@@ -155,6 +155,7 @@ test('HopReach compatibility API handles UK pagination and coalesces concurrent 
 
 test('public RF acquisition fences every page by one converged generation', async () => {
   let generation = 62;
+  let eligibleCount = 2;
   let changeDuringPage = false;
   let policyReads = 0;
   const query = async <T extends QueryResultRow>(sql: string, params?: unknown[]) => {
@@ -165,10 +166,10 @@ test('public RF acquisition fences every page by one converged generation', asyn
     assert(sql.includes('FROM core.private_node_prefixes') && sql.includes('FROM core.node_identity_aliases'));
     const offset = Number(params?.[1]);
     if (changeDuringPage) generation += 1;
-    return { rows: [{
+    return { rows: [{ total: String(eligibleCount), nodes: offset >= eligibleCount ? [] : [{
       public_key: offset === 0 ? KEY_A : KEY_B, name: 'Repeater',
-      lat: 50, lon: -2, last_heard: null, first_seen: null, advert_count: 1, total: '2',
-    }] as T[] };
+      lat: 50, lon: -2, last_heard: null, first_seen: null, advert_count: 1,
+    }] }] as T[] };
   };
   const app = express();
   app.use('/hopreach', createHopReachCompatibilityRoutes(query));
@@ -188,6 +189,13 @@ test('public RF acquisition fences every page by one converged generation', asyn
     assert.equal(second.status, 200);
     assert.equal((await second.json() as { nodes: Array<{ public_key: string }> }).nodes[0]?.public_key, KEY_B);
     assert.equal(policyReads, 5);
+
+    for (const offset of [2, 3]) {
+      const emptyPage = await fetch(nodes + '&generation=62&offset=' + offset);
+      assert.deepEqual(await emptyPage.json(), { nodes: [], total: 2, visibility_generation: 62 });
+    }
+    eligibleCount = 0;
+    assert.deepEqual(await (await fetch(nodes)).json(), { nodes: [], total: 0, visibility_generation: 62 });
 
     changeDuringPage = true;
     const raced = await fetch(nodes);
