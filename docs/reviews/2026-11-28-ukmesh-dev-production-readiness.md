@@ -39,8 +39,32 @@ The timed HTTP read tool loads the stated backend source for each window.
 The first full-size soak stopped at its pre-publication baseline count with zero
 events sent. [#313](https://github.com/gadgethd/ukmesh/pull/313) measured those
 same 72,120 generated hashes in 10.86 seconds within the existing 30-second
-deadline. The full 72,000-event run and companion persistence checks remain
-release gates.
+deadline. The patched counter passed the pre-publication check on the next run.
+
+The second run completed the 40-minute publication on the existing 10× stores.
+The broker acknowledged **72,000 of 72,000** QoS 1 packets and **240 of 240**
+auxiliary messages. At the 120-second drain deadline the UKMesh client had
+received **21,357 of 72,000** expected live frames. The final parent-key count
+hit its 30-second client deadline. The run produced no independent UKMesh
+per-hash reconciliation receipt.
+
+The broker's dropped-message counter increased from 0 to 41,865 during the
+measurement and drain. Scrapes showed 19–20 deliveries in the UKMesh intake queue,
+one active handler and approximately one row per completed database batch. These
+broker-wide drops are a separate signal from the count of missing live frames.
+UKMesh persisted 42 of 160 expected auxiliary observations and ledger rows, 10
+of 40 statuses and 13 of 40 tagged messages by the companion check. CoreScope
+and Beacon each persisted all 72,000 ACK packets and observations, together with
+all expected typed traffic. Health Check passed all five checks.
+
+CoreScope's web process reached 509 MiB of working memory under its 512 MiB
+container limit before the kernel killed it. Subsequent cold starts also ran out
+of memory. CoreScope failed 1,440 of 5,148 read probes. Beacon passed all 5,330.
+Across 340 steady resource samples the runtime peaked at 2,719 MiB, and all
+samples met the available-memory floor. Swap growth was 58 MiB. The sustained
+swap-traffic, healthy-service, resident-coverage and container-stability gates
+failed. Keep promotion on hold for ingest throughput, live delivery and
+CoreScope availability.
 
 The initial 10× candidate loaded the installed checkout's backend source. Its
 qualification-only controller revision was `2422374a`. That run predates
