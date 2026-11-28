@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, get } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -78,6 +78,14 @@ test('isolated app edge serves the shell and credentials-free current projection
   await mkdir(join(beaconAssets, 'assets'), { recursive: true });
   await writeFile(join(beaconAssets, 'ukmesh-feed.html'), '<title>Beacon Channels preview</title>');
   await writeFile(join(beaconAssets, 'assets/channels-abcdef.js'), '/* Channels preview */');
+  // The unprivileged Nginx worker reads these synthetic bind mounts under its own UID.
+  for (const directory of [assets, join(assets, 'icons'), beaconAssets, join(beaconAssets, 'assets')]) {
+    await chmod(directory, 0o755);
+  }
+  for (const file of [join(assets, 'map.js'), join(assets, 'icons/phosphor-sprite.svg'),
+    join(beaconAssets, 'ukmesh-feed.html'), join(beaconAssets, 'assets/channels-abcdef.js')]) {
+    await chmod(file, 0o644);
+  }
   const coreConfig = include => `server {
     listen 127.0.0.1:${edgePort};
     proxy_read_timeout 10s;
