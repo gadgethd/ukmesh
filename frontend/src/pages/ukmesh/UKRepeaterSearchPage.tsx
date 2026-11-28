@@ -261,13 +261,15 @@ export const UKRepeaterSearchPage: React.FC = () => {
   const [nearby, setNearby] = useState<{ key: string; status: string; coords?: { latitude: number; longitude: number } }>();
   const currentNearby = nearby?.key === detailScopeKey ? nearby : undefined;
 
+  const needsNearbyIndex = Boolean(currentNearby?.coords);
+
   useEffect(() => {
     if (navigation !== 'REPLACE') setSearchQuery(urlQuery);
     if (navigation === 'POP') setShowResults(Boolean(urlQuery) && !nodeKey);
   }, [navigation, urlQuery, nodeKey]);
 
   useEffect(() => {
-    if (runtimeFeatures.privacyGeneration < 1) return;
+    if (!needsNearbyIndex || currentIndex !== undefined || runtimeFeatures.privacyGeneration < 1) return;
     const controller = new AbortController();
     loadCompleteNodeSnapshot(controller.signal, network, observer).then(nodes => {
       if (!controller.signal.aborted) setIndex({ key: detailScopeKey, attempt: indexAttempt, nodes });
@@ -275,7 +277,7 @@ export const UKRepeaterSearchPage: React.FC = () => {
       if (!controller.signal.aborted) setIndex({ key: detailScopeKey, attempt: indexAttempt, nodes: null });
     });
     return () => controller.abort();
-  }, [detailScopeKey, network, observer, runtimeFeatures.privacyGeneration, indexAttempt]);
+  }, [detailScopeKey, network, observer, runtimeFeatures.privacyGeneration, indexAttempt, needsNearbyIndex, currentIndex]);
 
   useEffect(() => {
     if (runtimeFeatures.privacyGeneration < 1) return;
@@ -401,13 +403,13 @@ export const UKRepeaterSearchPage: React.FC = () => {
   };
   const copyIdentity = selectedNode && JSON.stringify([detailScopeKey, selectedNode.node_id]);
   const canLoad = runtimeFeatures.privacyGeneration > 0;
-  const loadingNodes = canLoad && currentIndex === undefined;
-  const nodesError = !canLoad || currentIndex === null;
+  const loadingNodes = canLoad && needsNearbyIndex && currentIndex === undefined;
+  const nodesError = !canLoad || (needsNearbyIndex && currentIndex === null);
   const retryIndex = () => {
     if (!canLoad) window.location.reload();
     else setIndexAttempt(value => value + 1);
   };
-  const resolvingNode = Boolean(nodeKey) && (directLookup.status === 'loading' || loadingNodes);
+  const resolvingNode = Boolean(nodeKey) && directLookup.status === 'loading';
 
   return (
     <>
@@ -428,11 +430,11 @@ export const UKRepeaterSearchPage: React.FC = () => {
               optionClassName="repeater-search-box__result"
               isOpen={showResults}
               onOpenChange={setShowResults}
-              emptyContent={lookup.status === 'loading' || loadingNodes ? (
+              emptyContent={lookup.status === 'loading' ? (
                   <div className="repeater-search-box__no-results">
                     <LoadingIndicator label="Loading repeaters..." variant="inline" />
                   </div>
-                ) : nodesError || lookup.status === 'error' ? (
+                ) : !canLoad || lookup.status === 'error' ? (
                   <div className="repeater-search-box__no-results" role="alert">
                     Could not complete repeater search.
                   </div>
