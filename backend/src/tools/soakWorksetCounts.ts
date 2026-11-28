@@ -19,9 +19,11 @@ const parentKeys = (since: string) => `observations AS MATERIALIZED (
   SELECT DISTINCT observation_id, packet_hash, network FROM observations WHERE observation_id IS NOT NULL
 )`;
 
-const parentPaths = `path_keys k JOIN mesh.packet_paths p
+// The redundant lower bound lets PostgreSQL exclude old path chunks before joining.
+const parentPaths = (since: string) => `path_keys k JOIN mesh.packet_paths p
   ON p.time=k.time AND p.packet_hash=k.packet_hash AND p.network=k.network
-    AND COALESCE(p.rx_node_id,'')=k.rx_node_id AND p.topic=k.topic`;
+    AND COALESCE(p.rx_node_id,'')=k.rx_node_id AND p.topic=k.topic
+    AND (${since}::timestamptz IS NULL OR p.time >= ${since}::timestamptz)`;
 const parentFacts = `observation_keys k JOIN mesh.multibyte_path_facts f
   ON f.observation_id=k.observation_id AND f.packet_hash=k.packet_hash AND f.network=k.network`;
 const parentLedger = `observation_keys k JOIN mesh.ingest_observation_ledger l
@@ -30,7 +32,7 @@ const parentLedger = `observation_keys k JOIN mesh.ingest_observation_ledger l
 /** Exact persisted children of each owned packet observation. */
 export const SOAK_WORKSET_COUNTS_SQL = `WITH ${parentKeys('$2')}
 SELECT observed.packets,
-  CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentPaths}) ELSE 0 END AS paths,
+  CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentPaths('$2')}) ELSE 0 END AS paths,
   CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentFacts}) ELSE 0 END AS facts,
   CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentLedger}) ELSE 0 END AS ledger
 FROM (SELECT count(*)::integer AS packets FROM observations) observed`;
@@ -39,7 +41,7 @@ const parentAuditCounts = `${parentKeys('$4')}, packets AS (
   SELECT packet_hash, count(*)::integer AS n, count(DISTINCT topic)::integer AS observers
     FROM observations GROUP BY packet_hash
 ), paths AS (
-  SELECT k.packet_hash, count(*)::integer AS n FROM ${parentPaths} GROUP BY k.packet_hash
+  SELECT k.packet_hash, count(*)::integer AS n FROM ${parentPaths('$4')} GROUP BY k.packet_hash
 ), facts AS (
   SELECT k.packet_hash, count(*)::integer AS n FROM ${parentFacts} GROUP BY k.packet_hash
 ), ledger AS (
