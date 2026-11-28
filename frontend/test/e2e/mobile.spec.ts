@@ -25,7 +25,7 @@ async function installApiFixtures(page: Page) {
   });
 
   await page.route('**/api/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
+    const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/api/runtime-config') return route.fulfill({ json: { version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300 } });
     if (pathname === '/api/feed/regions') return route.fulfill({ json: { network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'] } });
     if (pathname === '/api/stats') {
@@ -61,15 +61,17 @@ async function installApiFixtures(page: Page) {
       return route.fulfill({ json: { inferredNodes: [], inferredActiveNodeIds: [] } });
     }
     if (pathname === '/api/nodes/map') {
+      const limit = Number(searchParams.get('limit') ?? 2000);
+      const nodes = repeaterNodes.slice(0, limit);
       return route.fulfill({
         json: {
-          nodes: repeaterNodes,
+          nodes,
           page: {
             snapshot: '2026-07-18T12:00:00.000Z',
             nextCursor: null,
             complete: true,
-            returned: repeaterNodes.length,
-            rowLimit: 2_000,
+            returned: nodes.length,
+            rowLimit: limit,
           },
         },
       });
@@ -310,7 +312,7 @@ test('repeater search results stay bounded and scroll inside the menu', async ({
 
   await page.getByRole('combobox', { name: 'Search repeaters' }).fill('Repeater');
   const results = page.locator('.repeater-search-box__results');
-  await expect(results).toBeVisible();
+  await expect(results.getByRole('option')).toHaveCount(10);
   const box = await results.boundingBox();
   expect(box?.height ?? PHONE.height).toBeLessThanOrEqual(PHONE.height * 0.47);
   const listbox = results.locator('.ui-combobox__listbox');
