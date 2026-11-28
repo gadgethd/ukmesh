@@ -7,6 +7,7 @@
  * candidate bounding/capping, emissions, transitions, the unresolved baseline,
  * max-product trellis traversal, and per-position margin/ambiguity calculation.
  */
+import { isInServiceArea } from './ukServiceArea.js';
 import {
   OBSERVER_DISTANCE_DECAY_KM,
   type PathScoreWeights,
@@ -231,9 +232,16 @@ export function indexCandidatesByHash(
     const positioned = !(candidate.lat == null || candidate.lon == null
         || !Number.isFinite(candidate.lat) || !Number.isFinite(candidate.lon)
         || (candidate.lat === 0 && candidate.lon === 0));
-    if (!positioned && !includeUnpositioned) continue;
-    const point = { lat: candidate.lat!, lon: candidate.lon! };
-    if (positioned && bounds && !isInBounds(point, bounds)) continue;
+    if (!positioned) {
+      if (!includeUnpositioned) continue;
+    } else {
+      const point = { lat: candidate.lat!, lon: candidate.lon! };
+      if (bounds && !isInBounds(point, bounds)) continue;
+      // A multi-byte hash can collide with a repeater outside the mesh's service area
+      // (continental Europe); resolving to one would attribute a hop to a node that
+      // cannot possibly have relayed it, so the candidate is dropped instead.
+      if (!isInServiceArea(point.lat, point.lon)) continue;
+    }
     const upperNodeId = candidate.nodeId.toUpperCase();
     for (const hash of hashesByByte.get(upperNodeId.slice(0, 2)) ?? []) {
       if (!upperNodeId.startsWith(hash)) continue;
