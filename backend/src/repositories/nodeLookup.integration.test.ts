@@ -14,6 +14,7 @@ import { convergePacketVisibility } from '../privacy/convergence.js';
 import { createNodeRepository } from './nodes.js';
 import { createDatabaseRuntime } from '../db/databaseRuntime.js';
 import { mockRuntimeQuery } from '../db/fixtures/mockRuntimeQuery.js';
+import { getPacketDetail } from './packetReads.js';
 import { getViableLinks } from './topologyReads.js';
 import { getNodes, getNodePrivacyRows } from './nodeReads.js';
 import { buildScopePlaceholders, buildNodeScopeClause } from '../db/readScope.js';
@@ -72,6 +73,40 @@ test('indexed node projections and search retain canonical view results for alia
   const generation = (await pool.query('SELECT generation::text FROM ops.public_visibility_state WHERE singleton')).rows[0].generation;
   await convergePacketVisibility(pool, { apply: true, expectedGeneration: generation });
 
+  await t.test('packet detail shares one visibility snapshot for the primary and ordered hearings', async inner => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const hash = key('F');
+      await client.query(`INSERT INTO mesh.packets
+        (time, packet_hash, rx_node_id, src_node_id, topic, topic_prefix, network, packet_type,
+         path_hashes, path_hash_size_bytes, visibility_ok, is_private, iata)
+        VALUES
+        ('2026-08-02T02:00:00Z',$1,$2,NULL,'meshcore/fixture','meshcore','ukmesh',3,'{}',1,true,false,'BBB'),
+        ('2026-08-02T01:00:00Z',$1,$3,$4,'meshcore/fixture','meshcore','ukmesh',3,'{}',1,true,false,'AAA'),
+        ('2026-08-02T03:00:00Z',$1,$2,$5,'meshcore/fixture','meshcore','ukmesh',3,'{}',1,false,true,'CCC')`,
+      [hash, key('4'), key('2'), key('3'), key('9')]);
+      let calls = 0;
+      mockRuntimeQuery(inner, (sql, params) => { calls++; return client.query(sql, params); });
+      const detail = await getPacketDetail(hash);
+      assert.equal(calls, 1);
+      assert.ok(detail);
+      assert.equal(detail.rxNodeId, key('2'));
+      assert.equal(detail.iata, 'AAA');
+      assert.deepEqual(detail.observations.map(row => [row.rxNodeId, row.iata, row.time.toISOString()]), [
+        [key('1'), 'AAA', '2026-08-02T01:00:00.000Z'],
+        [key('4'), 'BBB', '2026-08-02T02:00:00.000Z'],
+      ]);
+      assert.equal(await getPacketDetail(hash, 'test'), null);
+      assert.equal(await getPacketDetail(key('E')), null);
+      await client.query('UPDATE ops.public_visibility_state SET generation=generation+1 WHERE singleton');
+      assert.equal(await getPacketDetail(hash), null);
+      assert.equal(calls, 4);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
   await t.test('observer scope switches proofs with the current packet visibility state', async () => {
     const client = await pool.connect();
     try {
