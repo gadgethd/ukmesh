@@ -228,13 +228,14 @@ while IFS= read -r payload_name; do
 done < <(jq -r '.files | keys[]' "$manifest_path")
 for required_payload in \
   analytics.dump owner-auth.dump redis-state.tgz mosquitto-state.tgz \
-  mosquitto-config.tgz configuration.tgz infra-configuration.tgz; do
+  mosquitto-config.tgz configuration.tgz infra-configuration.tgz health-check.json; do
   jq -e --arg name "$required_payload" '.files[$name] != null' \
     "$manifest_path" >/dev/null || {
       echo "missing backup payload: $required_payload" >&2
       exit 65
     }
 done
+bash "$script_dir/lib/restore-healthcheck.sh" "$payload_dir/health-check.json" "$tmp_dir/health-check-data"
 infra_configuration_members="$(tar -tzf "$payload_dir/infra-configuration.tgz")"
 for required_infra_configuration in \
   .env docker-compose.yml README.md ROLLBACK.md; do
@@ -538,7 +539,7 @@ jq -n \
     application_image_id: $application_image_id,
     verify_key_sha256: $verify_key_sha256,
     schema_version: $schema_version,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"],
     evidence: {
       integrity: $integrity,
       owner_lookup_count: $owner_lookup_count,
@@ -549,6 +550,7 @@ jq -n \
       integrity: "passed",
       timescale_restore: "passed",
       owner_lookup: "passed",
+      health_check: "passed",
       readiness: "passed"
     },
     status: "verified"

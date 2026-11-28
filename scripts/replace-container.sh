@@ -197,7 +197,7 @@ if ! jq -e --arg candidate "$source_revision" '.application_source_revision == $
   echo "Restore drill did not verify the proposed application revision" >&2
   exit 65
 fi
-for dataset in analytics owner_auth mosquitto redis configuration; do
+for dataset in analytics owner_auth mosquitto redis configuration health_check; do
   jq -e --arg dataset "$dataset" '.datasets | index($dataset) != null' \
     "$receipt_path" >/dev/null
 done

@@ -149,6 +149,13 @@ schema_version="$(
 )"
 schema_version="${schema_version//$'\r'/}"
 
+echo "Capturing Health Check observer profiles and retained results..."
+health_container="$("${app_compose[@]}" ps --status running -q mesh-health-check)"
+test -n "$health_container" || { echo "Health Check service unavailable" >&2; exit 65; }
+docker inspect "$health_container" | jq -e '.[0].Mounts | any(.Destination == "/app/data" and (.Type == "volume" or .Type == "bind"))' >/dev/null
+docker exec -i "$health_container" node - /app/data \
+  <"$script_dir/lib/healthcheck-snapshot.cjs" >"$payload_dir/health-check.json"
+
 echo "Checkpointing Redis durable queues and state..."
 docker exec -i "$redis_container" sh -c \
   'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning BGSAVE >/dev/null || true'
@@ -195,6 +202,7 @@ tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   logging \
   backend/src/db/migrations backend/src/db/schema backend/src/db/owner-auth.sql \
   scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh scripts/replace-container.sh \
+  scripts/lib/healthcheck-snapshot.cjs scripts/lib/restore-healthcheck.sh \
   scripts/lib/analytics-snapshot.sh scripts/lib/analytics-baseline.sql \
   scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
   scripts/bootstrap-mosquitto.sh vacuum-compressed-chunks.sh
@@ -241,7 +249,7 @@ jq -n \
     started_at: $started_at,
     completed_at: $completed_at,
     schema_version: $schema_version,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"],
     analytics_baseline: $baseline[0],
     files: $files
   }' >"$manifest_path"
@@ -299,7 +307,7 @@ jq -n \
     archive: $archive,
     archive_sha256: $archive_sha256,
     archive_bytes: $archive_bytes,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"],
     encryption: "CMS-AES-256-CBC-CHUNKED-v1",
     status: "complete"
   }' >"$receipt_partial"
