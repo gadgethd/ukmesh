@@ -272,6 +272,26 @@ test('indexed node projections and search retain canonical view results for alia
   const beforeDecoder = (await readFile(new URL('../db/migrations/110_repair_decode_multibyte_path.sql', import.meta.url), 'utf8'))
     .replace('public.meshcore_decode_multibyte_path', 'public.lookup_decoder_before');
   await pool.query(beforeDecoder);
+  const decoderClient = await pool.connect();
+  try {
+    await decoderClient.query('BEGIN');
+    const decode = async () => (await decoderClient.query({
+      name: 'decoder_identity_change',
+      text: 'SELECT fully_decoded FROM public.meshcore_decode_multibyte_path(NULL,2,2,$1)',
+      values: [['D1D1', 'D2D2']],
+    })).rows[0].fully_decoded;
+    const addRepeater = async (id: string) => decoderClient.query(
+      "INSERT INTO core.nodes(node_id,network,role,lat,lon) VALUES ($1,'ukmesh',2,51,-1)", [id]);
+    await addRepeater('D1D1'.padEnd(64, '1'));
+    await addRepeater('D2D2'.padEnd(64, '2'));
+    for (let call = 0; call < 8; call++) assert.equal(await decode(), true);
+    await addRepeater('D1D1'.padEnd(64, '3'));
+    assert.equal(await decode(), false, 'a later ambiguous hop is visible on the same connection');
+  } finally {
+    await decoderClient.query('ROLLBACK');
+    decoderClient.release();
+  }
+
   for (const rx of [key('1'), key('2'), key('3'), key('6'), key('A'), null]) {
     for (const hops of [null, -1, 0, 1, 2, 5]) {
       for (const path of [null, [], ['1111', '4444'], ['AAAA', '7777'], ['7777', '8888', '1111'],
