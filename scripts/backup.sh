@@ -168,6 +168,13 @@ docker inspect "$health_container" | jq -e '.[0].Mounts | any(.Destination == "/
 docker exec -i "$health_container" node - /app/data \
   <"$script_dir/lib/healthcheck-snapshot.cjs" >"$payload_dir/health-check.json"
 
+source "$script_dir/lib/companion-recovery.sh"
+capture_companions "$app_project_name" "$payload_dir" "$tmp_dir"
+companion_datasets='[]'
+if [[ -f "$payload_dir/companion-layout.json" ]]; then
+  companion_datasets='["corescope_projection","beacon_native","beacon_projection"]'
+fi
+
 echo "Checkpointing Redis durable queues and state..."
 docker exec -i "$redis_container" sh -c \
   'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning BGSAVE >/dev/null || true'
@@ -214,6 +221,7 @@ tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   logging \
   backend/src/db/migrations backend/src/db/schema backend/src/db/owner-auth.sql \
   scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh scripts/replace-container.sh \
+  scripts/lib/companion-recovery.sh scripts/lib/core-projection-backup.py scripts/lib/beacon-baseline.py \
   scripts/lib/healthcheck-snapshot.cjs scripts/lib/restore-healthcheck.sh \
   scripts/lib/analytics-snapshot.sh scripts/lib/analytics-baseline.sql \
   scripts/lib/restore-owner-grants.sql scripts/lib/restore-owner-session.mjs \
@@ -253,6 +261,7 @@ jq -n \
   --arg source_revision "$source_revision" \
   --arg started_at "$started_at" \
   --arg completed_at "$completed_at" \
+  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   --slurpfile baseline "$tmp_dir/analytics-baseline.json" \
   --arg owner_layout "$owner_layout" \
@@ -264,7 +273,7 @@ jq -n \
     started_at: $started_at,
     completed_at: $completed_at,
     schema_version: $schema_version,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"],
+    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     analytics_baseline: $baseline[0],
     owner_layout: $owner_layout,
     database_acls: true,
@@ -313,6 +322,7 @@ jq -n \
   --arg archive "$(basename "$archive_path")" \
   --arg archive_sha256 "$archive_sha256" \
   --argjson archive_bytes "$archive_bytes" \
+  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   '{
     format: "meshcore-backup-receipt-v1",
@@ -324,7 +334,7 @@ jq -n \
     archive: $archive,
     archive_sha256: $archive_sha256,
     archive_bytes: $archive_bytes,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"],
+    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     encryption: "CMS-AES-256-CBC-CHUNKED-v1",
     status: "complete"
   }' >"$receipt_partial"

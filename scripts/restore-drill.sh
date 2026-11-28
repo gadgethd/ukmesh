@@ -347,6 +347,21 @@ if [[ "$owner_db" == meshcore_owner_auth ]]; then
   docker exec "$postgres_name" createdb -U meshcore "$owner_db"
   restore_database "$owner_db" "$payload_dir/owner-auth.dump"
 fi
+companion_datasets='[]'
+if jq -e '.datasets | any(. == "corescope_projection" or . == "beacon_projection" or . == "beacon_native")' "$manifest_path" >/dev/null; then
+  companion_datasets='["corescope_projection","beacon_native","beacon_projection"]'
+  jq -e --argjson companions "$companion_datasets" '.datasets | contains($companions)' "$manifest_path" >/dev/null
+  jq -e '.files["companion-layout.json"] and .files["corescope-projection.tgz"]' "$manifest_path" >/dev/null
+  while IFS= read -r layout; do
+    jq -e --arg dump "beacon-$layout.dump" --arg proof "beacon-$layout-baseline.json" \
+      '.files[$dump] and .files[$proof]' "$manifest_path" >/dev/null
+  done < <(jq -r '.[]' "$payload_dir/companion-layout.json")
+  source "$script_dir/lib/analytics-snapshot.sh"
+  source "$script_dir/lib/companion-recovery.sh"
+  restore_companions "$postgres_name" meshcore "$payload_dir" "$tmp_dir"
+elif [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
+  echo "Archive lacks the required companion stores" >&2; exit 65
+fi
 echo "PostgreSQL datasets restored."
 
 echo "Restoring Redis durable state..."
@@ -549,6 +564,7 @@ jq -n \
   --arg verify_key_sha256 "sha256:$restore_verify_key_sha256" \
   --argjson restore_duration_seconds "$restore_duration_seconds" \
   --argjson recovery_point_age_seconds "$recovery_point_age_seconds" \
+  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   --argjson integrity "$integrity_json" \
   --argjson owner_lookup_count "$owner_lookup_count" \
@@ -568,7 +584,7 @@ jq -n \
     application_image_id: $application_image_id,
     verify_key_sha256: $verify_key_sha256,
     schema_version: $schema_version,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"],
+    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     evidence: {
       integrity: $integrity,
       owner_lookup_count: $owner_lookup_count,
