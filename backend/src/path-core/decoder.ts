@@ -237,8 +237,9 @@ export function indexCandidatesByHash(
     } else {
       const point = { lat: candidate.lat!, lon: candidate.lon! };
       if (bounds && !isInBounds(point, bounds)) continue;
-      // A multi-byte hash can collide with a repeater outside the UK; resolving to one
-      // would attribute a UK hop to a foreign node, so the candidate is dropped instead.
+      // A multi-byte hash can collide with a repeater outside the mesh's service area
+      // (continental Europe); resolving to one would attribute a hop to a node that
+      // cannot possibly have relayed it, so the candidate is dropped instead.
       if (!isInServiceArea(point.lat, point.lon)) continue;
     }
     const upperNodeId = candidate.nodeId.toUpperCase();

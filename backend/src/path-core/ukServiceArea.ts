@@ -37,15 +37,22 @@ export function isInServiceAreaExact(lat: number, lon: number): boolean {
 }
 
 /**
- * True when a coordinate falls inside the UK service area: Great Britain, Northern
- * Ireland, the Isle of Man, Jersey and Guernsey, buffered by 3 km.
+ * True when a coordinate falls inside the mesh service area: Great Britain, the island
+ * of Ireland, the Isle of Man, Jersey and Guernsey, buffered by 3 km.
+ *
+ * Ireland is in the area deliberately. Live evidence shows Scottish↔Irish routes that
+ * use coherent 9–77 km hops through `Alba-Éireann-01`, `Slieve Rushen` and the Dublin and
+ * Mayo repeaters, and some of that traffic is observed from Irish receivers inside the
+ * ukmesh scope. Excluding Ireland would strip the Irish half of real cross-border paths.
+ * What the gate actually removes is continental Europe — France, the Netherlands,
+ * Belgium, Germany, Denmark and beyond — none of which can be a hop in this mesh.
  *
  * The buffer is what makes this safe to gate on. The raw coastline puts 29 live UK
  * repeaters (Newbiggin, Selsey, Brixham Berry Head, Sheppey, St Osyth, Hove …) up to
- * 1.9 km offshore, while the nearest non-UK repeaters are 6.9 km out — so 3 km separates
- * them cleanly instead of deleting real nodes.
+ * 1.9 km offshore, while the nearest non-service-area repeaters are 6.9 km out — so 3 km
+ * separates them cleanly instead of deleting real nodes.
  *
- * A precomputed 0.05-degree grid answers almost every query in constant time; the 3.1 %
+ * A precomputed 0.05-degree grid answers almost every query in constant time; the 3.8 %
  * of cells that straddle the boundary fall back to exact point-in-polygon.
  */
 export function isInServiceArea(lat: number, lon: number): boolean {

@@ -18,16 +18,21 @@ const INSIDE: Array<[string, number, number]> = [
   ['Isle of Man', 54.236, -4.548],
   ['Jersey', 49.214, -2.131],
   ['Guernsey', 49.456, -2.582],
+  // Ireland is part of the mesh: Scottish↔Irish routes hop through these on 9–77 km links.
+  ['Dublin', 53.35, -6.26],
+  ['Cork', 51.897, -8.474],
+  ['Cooley Point', 53.981, -6.141],
+  ['Mayo repeater (NOC-PYMC-JLO)', 53.863, -9.278],
+  ['Slieve Rushen', 54.1546, -7.6281],
 ];
 
 const OUTSIDE: Array<[string, number, number]> = [
-  ['Dublin', 53.35, -6.26],
-  ['Cork', 51.897, -8.474],
   ['Paris', 48.857, 2.352],
   ['Amsterdam', 52.37, 4.895],
-  ['Cooley Point', 53.981, -6.141],
   ['Fecamp', 49.753, 0.361],
   ['Emmerich', 51.836, 6.252],
+  ['Copenhagen', 55.676, 12.568],
+  ['Brest', 48.39, -4.486],
 ];
 
 test('service area includes UK coastal repeaters the unbuffered coastline rejects', () => {
@@ -36,7 +41,7 @@ test('service area includes UK coastal repeaters the unbuffered coastline reject
   }
 });
 
-test('service area excludes non-UK repeaters', () => {
+test('service area excludes continental repeaters', () => {
   for (const [name, lat, lon] of OUTSIDE) {
     assert.equal(isInServiceArea(lat, lon), false, `${name} (${lat},${lon}) must be outside`);
   }
@@ -62,16 +67,20 @@ test('grid agrees with the exact polygon across the whole bounding box', () => {
   assert.ok(checked > 10_000, `expected a dense sweep, checked ${checked}`);
 });
 
-test('candidate index drops non-UK repeaters and keeps UK coastal ones', () => {
+test('candidate index drops continental repeaters and keeps coastal and Irish ones', () => {
   const candidates: CandidateNodeEvidence[] = [
     { nodeId: 'A1B2C3D4', name: 'Newbiggin', lat: 55.1836, lon: -1.5098 },
-    { nodeId: 'A1B2C3E5', name: 'Dublin', lat: 53.35, lon: -6.26 },
-    { nodeId: 'A1B2C3F6', name: 'No position', lat: null, lon: null },
+    { nodeId: 'A1B2C3E5', name: 'Paris', lat: 48.857, lon: 2.352 },
+    { nodeId: 'A1B2C3F6', name: 'Mayo', lat: 53.863, lon: -9.278 },
+    { nodeId: 'A1B2C3A7', name: 'No position', lat: null, lon: null },
   ];
   const index = indexCandidatesByHash(['A1B2C3'], candidates, null);
   const resolved = index.get('A1B2C3');
-  assert.equal(resolved?.length, 1);
-  assert.equal(resolved?.[0]?.name, 'Newbiggin');
+  assert.equal(resolved?.length, 2);
+  assert.deepEqual(
+    resolved?.map((node) => node.name).sort(),
+    ['Mayo', 'Newbiggin'],
+  );
 });
 
 test('a full candidate pass stays within the path-resolution budget', () => {
