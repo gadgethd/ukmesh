@@ -23,3 +23,9 @@ export function isPermanentPersistenceError(error: unknown): boolean {
     : (typeof error === 'string' ? error : '');
   return message !== '' && PERMANENT_ERROR_MESSAGE.test(message);
 }
+
+// Driver error messages can contain the offending input. Keep only SQLSTATE in diagnostics.
+export function diagnosticSqlState(error: unknown): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'UNKNOWN';
+}

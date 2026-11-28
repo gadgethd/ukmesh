@@ -22,3 +22,18 @@ test('packet processing enforces wire bounds before decode and refuses a closed 
   await processor.close();
   await assert.rejects(processor.process({ topic: 'owned', payload: '{}' }), /MQTT_PACKET_PROCESSOR_CLOSED/);
 });
+
+test('invalid JSON diagnostics contain the message kind and size only', async t => {
+  const log = t.mock.method(console, 'warn', () => {});
+  const events = createIngestEvents();
+  const processor = createPacketProcessor({ clientId: 'fixture', events,
+    markMqttPersistenceHealthy: () => assert.fail('invalid envelope was persisted'),
+    committedFollowUps: { schedule() {}, start() {}, close: async () => {} } });
+  t.after(events.close);
+  t.after(processor.close);
+  const payload = 'fixture-only invalid JSON';
+  await processor.process({ topic: `meshcore/ZZZ/${'AB'.repeat(32)}/packets`, payload });
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['[mqtt] rejected invalid JSON envelope', { kind: 'packets', bytes: Buffer.byteLength(payload) }],
+  ]);
+});
