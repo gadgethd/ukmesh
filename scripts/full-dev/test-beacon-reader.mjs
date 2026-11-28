@@ -115,6 +115,14 @@ test('Beacon history credential exposes only current public GroupText and exact 
     readerURL.username = role;
     readerURL.password = password;
     reader = new Pool({connectionString: readerURL.href, max: 1});
+    if (process.env.BEACON_TEST_LISTENER_BINARY) {
+      const check = spawnSync(process.env.BEACON_TEST_LISTENER_BINARY, ['-test.run=^TestSourceStartupOwnedFixture$', '-test.v'], {
+        encoding: 'utf8', timeout: 15_000, env: { BEACON_PUBLIC_SOURCE_FIXTURE_URL: readerURL.href },
+      });
+      assert.ifError(check.error);
+      assert.equal(check.status, 0, 'listener refused generated source-role fixture');
+      assert.match(check.stdout, /--- PASS: TestSourceStartupOwnedFixture\b/);
+    }
     const checkNativeReader = phase => {
       if (!nativeTest) return;
       const run = spawnSync(nativeTest, ['-test.run=^TestPublicSourceFixtureIntegration$', '-test.v'], {

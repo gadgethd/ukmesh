@@ -40,3 +40,17 @@ Restore the previous ingress routes first when rolling back. Keep the previous
 digest references, CoreScope assets and projection data through the rollback
 window. The asset volume name includes the CoreScope revision so open and
 rolled-back origins can serve their corresponding assets.
+
+For the Beacon role rehearsal, compile the companion's Go test binaries with
+`go test -c` for `./internal/publicsource`, `./cmd/beacon-public` and
+`./internal/publicprojection`. Pass the three executable paths in
+`BEACON_TEST_NATIVE_BINARY`, `BEACON_TEST_LISTENER_BINARY` and
+`BEACON_TEST_PROJECTION_BINARY`. For a staged companion checkout, set
+`BEACON_TEST_PROJECTION_SCHEMA` to its `internal/publicprojection/schema.sql`.
+
+Set `BEACON_TEST_DATABASE_URL` and `BEACON_PROJECTION_TEST_DATABASE_URL` to
+the local DEV sample and Beacon administrative connections on loopback ports
+5433 and 5435. From the UKMesh root, run
+`node --test scripts/full-dev/test-beacon-{reader,listener-roles}.mjs`.
+Each test creates a disposable database and credentials, exercises the native
+code with the restricted role, and removes its fixture.
