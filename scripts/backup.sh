@@ -134,10 +134,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Creating consistent PostgreSQL custom-format dumps..."
-docker exec -i "$timescaledb_container" \
-  pg_dump -U "$db_user" -d "$analytics_db" \
-  --format=custom --compress=6 --no-owner --no-acl \
-  >"$payload_dir/analytics.dump"
+source "$project_dir/scripts/lib/analytics-snapshot.sh"
+dump_analytics_snapshot "$timescaledb_container" "$db_user" "$analytics_db" \
+  "$project_dir/scripts/lib/analytics-baseline.sql" "$payload_dir/analytics.dump" "$tmp_dir/analytics-baseline.json"
 docker exec -i "$timescaledb_container" \
   pg_dump -U "$db_user" -d "$owner_db" \
   --format=custom --compress=6 --no-owner --no-acl \
@@ -196,6 +195,7 @@ tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   logging \
   backend/src/db/migrations backend/src/db/schema backend/src/db/owner-auth.sql \
   scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh scripts/replace-container.sh \
+  scripts/lib/analytics-snapshot.sh scripts/lib/analytics-baseline.sql \
   scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
   scripts/bootstrap-mosquitto.sh vacuum-compressed-chunks.sh
 infra_configuration_stage="$tmp_dir/infra-configuration"
@@ -232,6 +232,7 @@ jq -n \
   --arg started_at "$started_at" \
   --arg completed_at "$completed_at" \
   --argjson schema_version "$schema_version" \
+  --slurpfile baseline "$tmp_dir/analytics-baseline.json" \
   --argjson files "$manifest_files" \
   '{
     format: "meshcore-backup-manifest-v1",
@@ -241,6 +242,7 @@ jq -n \
     completed_at: $completed_at,
     schema_version: $schema_version,
     datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    analytics_baseline: $baseline[0],
     files: $files
   }' >"$manifest_path"
 
