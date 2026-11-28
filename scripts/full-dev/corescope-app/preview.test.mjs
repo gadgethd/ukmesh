@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, get } from 'node:http';
 import { createRequire } from 'node:module';
@@ -35,7 +35,7 @@ test.before(async () => {
 
 test('isolated app edge serves the shell and credentials-free current projection only', {
   skip: !process.env.TEST_CORESCOPE_APP_EDGE,
-  timeout: 45_000,
+  timeout: 75_000,
 }, async t => {
   const temporary = await mkdtemp(join(tmpdir(), 'ukmesh-core-edge-'));
   t.after(() => rm(temporary, { recursive: true, force: true }));
@@ -96,27 +96,31 @@ test('isolated app edge serves the shell and credentials-free current projection
   }\n`;
   await writeFile(config, coreConfig(true) + feedConfig(true));
   const name = 'ukmesh-core-edge-' + process.pid;
-  const edge = spawn('docker', ['run', '--pull=never', '--rm', '--name', name, '--network', 'host', '--memory', '32m',
+  t.after(() => { spawnSync('docker', ['rm', '-f', name], { timeout: 5_000, stdio: 'ignore' }); });
+  const edge = spawnSync('docker', ['run', '--detach', '--pull=never', '--name', name, '--network', 'host', '--memory', '32m',
     '--memory-swap', '32m', '-v', `${config}:/etc/nginx/conf.d/default.conf:ro`,
     '-v', `${fileURLToPath(new URL('.', import.meta.url))}:/etc/nginx/corescope-app:ro`,
     '-v', `${fileURLToPath(new URL('../ingress', import.meta.url))}:/etc/nginx/ukmesh-ingress:ro`,
     '-v', `${assets}:/srv/corescope/public:ro`, '-v', `${beaconAssets}:/srv/beacon-feed:ro`,
-    image], { stdio: ['ignore', 'pipe', 'pipe'] });
-  let edgeLog = '';
-  edge.stderr.on('data', data => { edgeLog += data.toString(); });
-  edge.stdout.resume();
-  t.after(() => { spawnSync('docker', ['rm', '-f', name], { timeout: 5_000, stdio: 'ignore' }); });
+    image], { encoding: 'utf8', timeout: 30_000 });
+  assert.ifError(edge.error);
+  assert.equal(edge.status, 0, edge.stderr);
 
   const origin = `http://127.0.0.1:${edgePort}`;
   const read = (path, options) => fetch(origin + path, { signal: AbortSignal.timeout(4_000), ...options });
-  for (let attempt = 0; attempt < 60; attempt++) {
-    if (edge.exitCode != null) assert.fail(edgeLog);
+  const startupDeadline = performance.now() + 15_000;
+  for (;;) {
     const shell = await read('/').catch(() => null);
     if (shell) {
       assert.equal(await shell.text(), '<title>CoreScope preview</title>');
       break;
     }
-    assert.ok(attempt < 59, edgeLog || 'preview did not start');
+    if (performance.now() >= startupDeadline) {
+      const state = spawnSync('docker', ['inspect', '--format', '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}', name],
+        { encoding: 'utf8', timeout: 3_000 });
+      const logs = spawnSync('docker', ['logs', '--tail', '12', name], { encoding: 'utf8', timeout: 3_000 });
+      assert.fail('Nginx preview readiness timed out: ' + state.stdout + logs.stderr + logs.stdout);
+    }
     await delay(100);
   }
 
