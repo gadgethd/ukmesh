@@ -9,7 +9,7 @@ import {
   type PacketPrivacyInput,
   type PrivatePrefixRow,
 } from '../privacy/privatePrefixCache.js';
-import { isPermanentPersistenceError } from '../platform/persistenceErrors.js';
+import { diagnosticSqlState, isPermanentPersistenceError } from '../platform/persistenceErrors.js';
 import { observationIdentityKey } from './observationIdentity.js';
 
 const MAX_BATCH_SIZE = 50;
@@ -126,7 +126,7 @@ export async function classifyForAdmission(
     try {
       await refreshPrivatePrefixCache(queryFn);
     } catch (error) {
-      console.error('[db] private prefix cache refresh failed', (error as Error).message);
+      console.error('[db] private prefix cache refresh failed', diagnosticSqlState(error));
     }
   }
   return privatePrefixCache.classify(input);
@@ -182,7 +182,7 @@ function scheduleFlush(): void {
   timer = setTimeout(() => {
     timer = null;
     void flush().catch((error) => {
-      console.error('[db] packet batch flush failed', (error as Error).message);
+      console.error('[db] packet batch flush failed', diagnosticSqlState(error));
     });
   }, FLUSH_INTERVAL_MS);
   timer.unref();
@@ -196,7 +196,7 @@ function scheduleImmediateFlush(): void {
   queueMicrotask(() => {
     immediateScheduled = false;
     void flush().catch((error: unknown) => {
-      console.error('[db] packet batch flush failed', error instanceof Error ? error.message : error);
+      console.error('[db] packet batch flush failed', diagnosticSqlState(error));
     });
   });
 }
@@ -229,7 +229,7 @@ export function enqueuePacket(packet: PacketBatchInput): Promise<PacketBatchResu
     void flush().catch((error: unknown) => {
       // Individual packet promises carry the error to intake/quarantine. A
       // detached flush must not also trigger the global rejection shutdown.
-      console.error('[db] packet batch flush failed', error instanceof Error ? error.message : error);
+      console.error('[db] packet batch flush failed', diagnosticSqlState(error));
     });
   }
   else scheduleFlush();
@@ -307,7 +307,7 @@ export async function persistEntriesCore(
     try {
       await refreshPrivatePrefixCache(query);
     } catch (error) {
-      console.error('[db] private prefix cache refresh failed', (error as Error).message);
+      console.error('[db] private prefix cache refresh failed', diagnosticSqlState(error));
     }
   }
 
@@ -704,7 +704,7 @@ export async function persistEntriesCore(
   });
   if (rows.some((row) => !row.prefix_cache_fresh)) {
     void refreshPrivatePrefixCache(query).catch((error: unknown) => {
-      console.error('[db] private prefix cache refresh failed', (error as Error).message);
+      console.error('[db] private prefix cache refresh failed', diagnosticSqlState(error));
     });
   }
   return rows;
