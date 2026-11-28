@@ -193,6 +193,10 @@ openssl dgst -sha256 -verify "$receipt_verify_key" \
   -signature "$receipt_signature" "$receipt_path" >/dev/null
 test "$(jq -r '.format' "$receipt_path")" = "meshcore-restore-receipt-v1"
 test "$(jq -r '.status' "$receipt_path")" = "verified"
+if ! jq -e --arg candidate "$source_revision" '.application_source_revision == $candidate' "$receipt_path" >/dev/null; then
+  echo "Restore drill did not verify the proposed application revision" >&2
+  exit 65
+fi
 for dataset in analytics owner_auth mosquitto redis configuration; do
   jq -e --arg dataset "$dataset" '.datasets | index($dataset) != null' \
     "$receipt_path" >/dev/null
