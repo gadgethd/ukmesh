@@ -18,7 +18,7 @@ The baseline is the remote `ukmesh-dev` tip. The supplied checkout was at `97b61
 | Companion recovery | [#307](https://github.com/gadgethd/ukmesh/pull/307) captures the two Health Check state documents and verifies their contents after restore. [#310](https://github.com/gadgethd/ukmesh/pull/310) covers CoreScope's SQLite projection and cursors, plus Beacon's native and public databases in separate and consolidated layouts. |
 | Qualification reliability | [#306](https://github.com/gadgethd/ukmesh/pull/306) preserves outgoing deliveries across an archive bridge restart while clearing its unused remote session. [#308](https://github.com/gadgethd/ukmesh/pull/308) bounds Beacon readiness history and preserves the first read-window failure. [#311](https://github.com/gadgethd/ukmesh/pull/311) separates Docker startup from edge readiness timing, closes an audit connection before database teardown, and waits for the alert worker to publish dead-letter metrics. |
 
-CI for the Beacon listener flagged Gorilla WebSocket v1.5.3. Beacon #2 pins the fixed revision and passed hosted CI, including the Go vulnerability check. The same dependency appears in the CoreScope and HopReach release inputs. Verify each module graph and release image. [Go vulnerability record](https://pkg.go.dev/vuln/GO-2026-6278)
+CI for the Beacon listener flagged Gorilla WebSocket v1.5.3. Beacon #2 pins the fixed revision and passed hosted CI, including the Go vulnerability check. [CoreScope #7](https://github.com/gadgethd/CoreScope/pull/7) updates both native module graphs and [UKMesh #317](https://github.com/gadgethd/ukmesh/pull/317) updates the vendored HopReach release source. HopReach’s full test suite passed on its release toolchain, Go 1.25.7. Go 1.27 rejected the existing WebGPU archive’s LLVM bitcode during a separate forward-compatibility test. Verify the release images on their selected toolchains. [Go vulnerability record](https://pkg.go.dev/vuln/GO-2026-6278)
 
 The protected host evidence stays on DEV. This review contains aggregate results.
 The Beacon listener passed its native source and projection permission tests on generated PostgreSQL fixtures. Review the companion implementations before selecting their release commits.
@@ -94,6 +94,21 @@ visibility statement reduced median latency from 1.03 to 0.45 ms and p95 from
 1.54 to 0.83 ms. The change preserves both per-caller database checks. A new
 matched read run is still needed for the end-to-end map gate.
 [#316](https://github.com/gadgethd/ukmesh/pull/316)
+
+On the retained 10× database, [#318](https://github.com/gadgethd/ukmesh/pull/318)
+reduced median multibyte path decoder time from 10.16 to 3.20 ms and p95 from
+17.14 to 4.73 ms. Sixty alternating measurements per implementation returned
+identical results for the same replay path. A disposable logical copy of 1×
+then exercised the serial packet processor with two 160-packet windows per
+implementation. Every window produced 160 ledger rows and 160 committed
+callbacks. After ten warmups per window the original handled 44.6 and 52.4
+packets/s. The candidate handled 60.7 and 71.0 packets/s. That test excludes
+broker delivery, network WebSockets and concurrent companion reads.
+
+[CoreScope #5](https://github.com/gadgethd/CoreScope/pull/5) reduced allocation
+for a 650,000-row integer index from 18.9 MB to 6.3 MB. [CoreScope #6](https://github.com/gadgethd/CoreScope/pull/6)
+reduced allocation for a 650,000-transmission graph snapshot from 20.8 MB to
+5.6 MB. The complete server tests passed on both branches.
 
 ## What passed
 
