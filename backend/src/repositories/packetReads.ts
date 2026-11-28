@@ -456,38 +456,33 @@ export async function getRecentPacketEvents(limit = 200, network?: string, obser
 
 export async function getPacketDetail(hash: string, network = 'ukmesh') {
   const scope = buildScopePlaceholders(2, network);
-  const [primary, observations] = await Promise.all([
-    query(
-      `/* ukmesh:packet-detail */ SELECT p.time, p.packet_hash, p.rx_node_id, p.src_node_id, p.topic, p.iata,
+  const result = await query(
+    `/* ukmesh:packet-detail */ WITH visible AS MATERIALIZED (
+       SELECT p.time, p.packet_hash, p.rx_node_id, p.src_node_id, p.topic, p.iata,
               p.packet_type, p.route_type, p.hop_count, p.rssi, p.snr,
-              p.payload, p.path_hashes, p.path_hash_size_bytes, p.raw_hex,
-              mt.tags, mt.confidence AS tag_confidence
+              p.payload, p.path_hashes, p.path_hash_size_bytes, p.raw_hex
        FROM mesh.packets p
-       LEFT JOIN mesh.message_tags mt ON mt.packet_hash = p.packet_hash
        WHERE p.packet_hash = $1
          ${buildPacketScopeClause(scope, 'p', network)}
          ${buildPublicPacketPrivacyClause('p')}
-       ORDER BY
-         CASE WHEN p.src_node_id IS NOT NULL THEN 1 ELSE 0 END DESC,
-         CASE WHEN p.raw_hex IS NOT NULL THEN 1 ELSE 0 END DESC,
-         p.time DESC
-       LIMIT 1`,
-      [hash, ...scope.params],
-    ),
-    query(
-      `/* ukmesh:packet-detail */ SELECT COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(p.rx_node_id))) AS rx_node_id,
-              p.iata, p.time, p.rssi, p.snr, p.hop_count
-       FROM mesh.packets p
-       LEFT JOIN core.node_identity_aliases rx_alias
-         ON rx_alias.source_node_id = UPPER(BTRIM(p.rx_node_id))
-       WHERE p.packet_hash = $1
-         ${buildPacketScopeClause(scope, 'p', network)}
-         ${buildPublicPacketPrivacyClause('p')}
-       ORDER BY p.time ASC`,
-      [hash, ...scope.params],
-    ),
-  ]);
-  const row = primary.rows[0];
+     ), primary_packet AS (
+       SELECT * FROM visible
+       ORDER BY (src_node_id IS NOT NULL) DESC, (raw_hex IS NOT NULL) DESC, time DESC
+       LIMIT 1
+     )
+     SELECT primary_packet.*, mt.tags, mt.confidence AS tag_confidence,
+       (SELECT json_agg(json_build_object(
+          'rxNodeId', COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(v.rx_node_id))),
+          'iata', v.iata, 'time', v.time, 'rssi', v.rssi, 'snr', v.snr, 'hopCount', v.hop_count
+        ) ORDER BY v.time)
+        FROM visible v
+        LEFT JOIN core.node_identity_aliases rx_alias ON rx_alias.source_node_id = UPPER(BTRIM(v.rx_node_id))
+       ) AS observations
+     FROM primary_packet
+     LEFT JOIN mesh.message_tags mt ON mt.packet_hash = primary_packet.packet_hash`,
+    [hash, ...scope.params],
+  );
+  const row = result.rows[0];
   if (!row) return null;
   return {
     time: row.time as Date,
@@ -507,13 +502,9 @@ export async function getPacketDetail(hash: string, network = 'ukmesh') {
     rawHex: row.raw_hex as string | null,
     tags: (row.tags as Record<string, unknown> | null) ?? null,
     tagConfidence: (row.tag_confidence as Record<string, unknown> | null) ?? null,
-    observations: observations.rows.map((r) => ({
-      rxNodeId: r.rx_node_id as string | null,
-      iata: r.iata as string | null,
-      time: r.time as Date,
-      rssi: r.rssi as number | null,
-      snr: r.snr as number | null,
-      hopCount: r.hop_count as number | null,
-    })),
+    observations: (row.observations as Array<{
+      rxNodeId: string | null; iata: string | null; time: string;
+      rssi: number | null; snr: number | null; hopCount: number | null;
+    }>).map((observation) => ({ ...observation, time: new Date(observation.time) })),
   };
 }
