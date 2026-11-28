@@ -16,7 +16,7 @@ import { shouldDiscardUnverifiedTxAdvert, statusEnvelopeTargetsObserver } from '
 import { extractNeighborNodes } from '../mqtt/neighborPayload.js';
 import { parseMqttTopic } from '../mqtt/topic.js';
 import { validPacketIntegers } from '../mqtt/envelopeSafety.js';
-import { isPermanentPersistenceError } from '../platform/persistenceErrors.js';
+import { diagnosticSqlState, isPermanentPersistenceError } from '../platform/persistenceErrors.js';
 import { waitForInFlightPacket } from '../mqtt/dedupeRegistry.js';
 import { admitPacketToRam } from '../ram/liveStore.js';
 import { getRamIngestMode } from '../ram/protocol.js';
@@ -216,14 +216,26 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     mqttIngestOutcomesTotal.inc({ outcome: `${kind}_quarantined` });
     console.warn(
       `[mqtt] quarantined ${kind} envelope with out-of-domain field(s): ` +
-      violations.map((violation) => `${violation.field}=${String(violation.value)} (${violation.reason})`).join(', '),
+      violations.map((violation) => `${violation.field} (${violation.reason})`).join(', '),
     );
   }
 
-  function quarantinePersistenceFailure(error: unknown): void {
+  async function quarantinePersistenceFailure(topic: string, payload: Buffer, error: unknown): Promise<void> {
+    const code = diagnosticSqlState(error);
+    const kind = parseMqttTopic(topic, TOPIC_PREFIXES, BLOCKED_PUBLIC_IATAS)?.suffix ?? 'unknown';
+    try {
+      await query(`INSERT INTO ops.ingest_rejections AS ir (message_hash, topic, reason, payload_bytes)
+        VALUES ($1, $2, $3, $4) ON CONFLICT (message_hash) DO UPDATE
+        SET last_seen_at = NOW(), occurrences = ir.occurrences + 1`, [
+        createHash('sha256').update(topic).update(payload).digest('hex'), kind,
+        `SQLSTATE:${code}`, payload.length,
+      ]);
+    } catch (cause) {
+      // Failure to store the receipt must leave the message eligible for redelivery.
+      throw new Error('MQTT_QUARANTINE_WRITE_FAILED', { cause });
+    }
     mqttIngestOutcomesTotal.inc({ outcome: 'packet_quarantined' });
-    const message = error instanceof Error ? error.message : String(error);
-    console.error('[mqtt] quarantined packet after deterministic persistence error:', message);
+    console.error('[mqtt] quarantined deterministic persistence error', code);
   }
 
   function handleIncomingMqttPacket(packet: { topic: string; payload: Buffer | string; dup?: boolean; messageId?: number; qos?: number; retain?: boolean }): Promise<void> {
@@ -249,15 +261,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     return handleMessage(packet.topic, rawPayload, packet.dup === true, packet.messageId, packet.qos ?? 1, packet.retain === true)
       .catch(async (error: unknown) => {
         if (!isPermanentPersistenceError(error)) throw error;
-        // Quarantine evidence must commit before this delivery can be acknowledged.
-        await query(`INSERT INTO ops.ingest_rejections AS ir (message_hash, topic, reason, payload_bytes)
-          VALUES ($1, $2, $3, $4) ON CONFLICT (message_hash) DO UPDATE
-          SET last_seen_at = NOW(), occurrences = ir.occurrences + 1`, [
-          createHash('sha256').update(packet.topic).update(rawPayload).digest('hex'),
-          packet.topic.replaceAll('\u0000', '').slice(0, 512),
-          `SQLSTATE:${(error as { code: string }).code}`, rawPayload.length,
-        ]);
-        mqttIngestOutcomesTotal.inc({ outcome: 'packet_quarantined' });
+        await quarantinePersistenceFailure(packet.topic, rawPayload, error);
       })
       .then(() => mqttIngestOutcomesTotal.inc({ outcome: 'processed' }))
       .finally(() => {
@@ -292,7 +296,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       json = parsed as Record<string, unknown>;
     } catch {
       mqttIngestOutcomesTotal.inc({ outcome: 'invalid_json' });
-      console.warn(`[mqtt] non-JSON payload on topic ${topic}: ${rawStr.slice(0, 80)}`);
+      console.warn('[mqtt] rejected invalid JSON envelope', { kind: suffix, bytes: rawPayload.length });
       return;
     }
 
@@ -338,11 +342,11 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       try {
         await persistStatusWrites(writes, (code) => {
           mqttIngestOutcomesTotal.inc({ outcome: 'status_telemetry_rejected' });
-          console.warn('[mqtt] rejected status data:', { nodeId, code });
+          console.warn('[mqtt] rejected status data', diagnosticSqlState({ code }));
         });
       } catch (error) {
         mqttIngestOutcomesTotal.inc({ outcome: 'status_persist_failure' });
-        console.error('[mqtt] status persistence error:', error instanceof Error ? error.message : error);
+        console.error('[mqtt] status persistence error', diagnosticSqlState(error));
         throw error;
       }
       markMqttPersistenceHealthy();
@@ -362,7 +366,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         markMqttPersistenceHealthy();
       } catch (error) {
         mqttIngestOutcomesTotal.inc({ outcome: 'neighbors_persist_failure' });
-        console.error('[mqtt] neighbor persistence error:', error instanceof Error ? error.message : error);
+        console.error('[mqtt] neighbor persistence error', diagnosticSqlState(error));
         throw error;
       }
       return;
@@ -445,7 +449,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
             && (decodedPathHashSizeBytes * decodedHops) > 64
           ) {
             console.warn(
-              `[mqtt] dropping impossible multibyte path metadata: hash=${canonicalPacketId ?? 'unknown'} size=${decodedPathHashSizeBytes} hops=${decodedHops} raw=${rawHex.slice(0, 24)}…`,
+              '[mqtt] dropping impossible multibyte path metadata', { size: decodedPathHashSizeBytes, hops: decodedHops },
             );
             decodedHops = undefined;
             decodedPathHashSizeBytes = undefined;
@@ -466,9 +470,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
 
             if (!advertSignatureValid) {
               mqttIngestOutcomesTotal.inc({ outcome: 'invalid_advert_signature' });
-              console.warn(
-                `[mqtt] ignoring advert identity with invalid signature: key=${senderKey?.slice(0, 16) ?? 'unknown'}…`,
-              );
+              console.warn('[mqtt] ignoring advert identity with invalid signature');
               summary = undefined;
             }
 
@@ -505,10 +507,9 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
                   signals:      evalResult.signals,
                   totalScore:   evalResult.totalScore,
                   network,
-                }).catch((err: Error) => console.error('[spam-detect] insertOrUpdateSpamSuspect error:', err.message));
+                }).catch((error: unknown) => console.error('[spam-detect] writing spam suspect failed', diagnosticSqlState(error)));
                 console.warn(
                   `[spam-detect] ${evalResult.verdict.toUpperCase()} score=${evalResult.totalScore} ` +
-                  `name="${advertName}" key=${senderKey?.slice(0, 16)}… ` +
                   `signals=${evalResult.signals.map((s) => s.name).join(',')}`
                 );
               }
@@ -544,7 +545,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
                   });
                 } catch (err) {
                   mqttIngestOutcomesTotal.inc({ outcome: 'advert_persist_failure' });
-                  console.error('[mqtt] advert node upsert failed:', (err as Error).message);
+                  console.error('[mqtt] advert node upsert failed', diagnosticSqlState(err));
                 }
               }
             }
@@ -730,10 +731,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         try {
           emit(livePacket, upstreamEnvelope);
         } catch (error) {
-          console.error(
-            '[mqtt] packet subscriber failed after ingest:',
-            error instanceof Error ? error.message : String(error),
-          );
+          console.error('[mqtt] packet subscriber failed after ingest', diagnosticSqlState(error));
         }
       };
       if (MQTT_INGEST_MODE === 'ram') {
@@ -769,7 +767,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         // duplicate rather than a second attempt) and acknowledge. Transient
         // failures still leave the message unacknowledged for redelivery.
         if (ingestFailureAction(err) === 'ack_quarantine') {
-          quarantinePersistenceFailure(err);
+          await quarantinePersistenceFailure(topic, rawPayload, err);
           rememberPacket(dedupeKey);
           return;
         }
@@ -778,7 +776,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         });
         console.error(
           MQTT_INGEST_MODE === 'ram' ? '[mqtt] ram admission failed' : '[mqtt] db insert failed',
-          err instanceof Error ? err.message : String(err),
+          diagnosticSqlState(err),
         );
         throw err;
       }

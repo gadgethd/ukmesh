@@ -93,13 +93,16 @@ type NodesRouteDeps = {
   nodesLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
 };
 
+// Map pages fetch and encode a full page for each dispatched read.
+const MAP_READ_ADMISSION_MS = 8;
+
 export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => void {
   let closed = false;
   const topAdvertsCache = new BoundedTtlMap<string, { ts: number; data: unknown[] }>(API_CACHE_POLICIES.topAdvertsCache);
   const topAdvertsInflight = new Map<string, Promise<unknown[]>>();
   const mapReads = createReadBatcher<Readonly<{
     payload: ReturnType<typeof PreparedJson>; snapshot: string; complete: boolean;
-  }>>(value => value);
+  }>>(value => value, MAP_READ_ADMISSION_MS);
   const historyReads = createReadBatcher<ReturnType<typeof PreparedJson>>(value => value);
   const {
     getNodes,

@@ -226,15 +226,28 @@ while IFS= read -r payload_name; do
     exit 65
   fi
 done < <(jq -r '.files | keys[]' "$manifest_path")
+case "$(jq -r '.owner_layout // "legacy"' "$manifest_path")" in
+  consolidated) owner_db=meshcore ;;
+  separate) owner_db=meshcore_owner_auth ;;
+  legacy) owner_db="${RESTORE_OWNER_DATABASE:?Set RESTORE_OWNER_DATABASE for archives without owner layout metadata}" ;;
+  *) echo "Unknown owner layout in backup manifest" >&2; exit 65 ;;
+esac
+owner_payload=()
+case "$owner_db" in
+  meshcore) ;;
+  meshcore_owner_auth) owner_payload=(owner-auth.dump) ;;
+  *) echo "Unsupported restored owner database" >&2; exit 65 ;;
+esac
 for required_payload in \
-  analytics.dump owner-auth.dump redis-state.tgz mosquitto-state.tgz \
-  mosquitto-config.tgz configuration.tgz infra-configuration.tgz; do
+  analytics.dump "${owner_payload[@]}" redis-state.tgz mosquitto-state.tgz \
+  mosquitto-config.tgz configuration.tgz infra-configuration.tgz health-check.json; do
   jq -e --arg name "$required_payload" '.files[$name] != null' \
     "$manifest_path" >/dev/null || {
       echo "missing backup payload: $required_payload" >&2
       exit 65
     }
 done
+bash "$script_dir/lib/restore-healthcheck.sh" "$payload_dir/health-check.json" "$tmp_dir/health-check-data"
 infra_configuration_members="$(tar -tzf "$payload_dir/infra-configuration.tgz")"
 for required_infra_configuration in \
   .env docker-compose.yml README.md ROLLBACK.md; do
@@ -294,7 +307,10 @@ done
 postgres_logs="$(docker logs "$postgres_name" 2>&1)"
 grep -q 'PostgreSQL init process complete' <<<"$postgres_logs"
 docker exec "$postgres_name" pg_isready -U meshcore -d meshcore >/dev/null
-docker exec "$postgres_name" createdb -U meshcore meshcore_owner_auth
+for bootstrap in bootstrap-backend-roles.sql bootstrap-reader-roles.sql; do
+  docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d meshcore \
+    < "$project_dir/scripts/$bootstrap" >/dev/null
+done
 timescale_evidence="$tmp_dir/timescale-restore.jsonl"
 : >"$timescale_evidence"
 restore_database() {
@@ -305,7 +321,7 @@ restore_database() {
     docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 \
       -c 'CREATE EXTENSION IF NOT EXISTS timescaledb; SELECT timescaledb_pre_restore();' >/dev/null
     docker exec -i "$postgres_name" pg_restore \
-      -U meshcore -d "$database" --no-owner --no-acl --exit-on-error <"$dump_path"
+      -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
     jobs_before="$(docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 -Atc \
       "SELECT COALESCE(json_agg(json_build_object('job_id', job_id, 'proc_schema', proc_schema, 'proc_name', proc_name, 'scheduled', scheduled) ORDER BY job_id), '[]'::json) FROM timescaledb_information.jobs")"
     # Retain the restored scheduling inventory, then prevent retention or other
@@ -323,11 +339,29 @@ restore_database() {
       >>"$timescale_evidence"
   else
     docker exec -i "$postgres_name" pg_restore \
-      -U meshcore -d "$database" --no-owner --no-acl --exit-on-error <"$dump_path"
+      -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
   fi
 }
 restore_database meshcore "$payload_dir/analytics.dump"
-restore_database meshcore_owner_auth "$payload_dir/owner-auth.dump"
+if [[ "$owner_db" == meshcore_owner_auth ]]; then
+  docker exec "$postgres_name" createdb -U meshcore "$owner_db"
+  restore_database "$owner_db" "$payload_dir/owner-auth.dump"
+fi
+companion_datasets='[]'
+if jq -e '.datasets | any(. == "corescope_projection" or . == "beacon_projection" or . == "beacon_native")' "$manifest_path" >/dev/null; then
+  companion_datasets='["corescope_projection","beacon_native","beacon_projection"]'
+  jq -e --argjson companions "$companion_datasets" '.datasets | contains($companions)' "$manifest_path" >/dev/null
+  jq -e '.files["companion-layout.json"] and .files["corescope-projection.tgz"]' "$manifest_path" >/dev/null
+  while IFS= read -r layout; do
+    jq -e --arg dump "beacon-$layout.dump" --arg proof "beacon-$layout-baseline.json" \
+      '.files[$dump] and .files[$proof]' "$manifest_path" >/dev/null
+  done < <(jq -r '.[]' "$payload_dir/companion-layout.json")
+  source "$script_dir/lib/analytics-snapshot.sh"
+  source "$script_dir/lib/companion-recovery.sh"
+  restore_companions "$postgres_name" meshcore "$payload_dir" "$tmp_dir"
+elif [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
+  echo "Archive lacks the required companion stores" >&2; exit 65
+fi
 echo "PostgreSQL datasets restored."
 
 echo "Restoring Redis durable state..."
@@ -420,12 +454,10 @@ docker build \
   "$project_dir" >/dev/null
 application_image_id="$(docker image inspect "$application_image" --format '{{.Id}}')"
 database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore"
-owner_db="${RESTORE_OWNER_DATABASE:-meshcore_owner_auth}"
-case "$owner_db" in
-  meshcore|meshcore_owner_auth) ;;
-  *) echo "Unsupported restored owner database" >&2; exit 64 ;;
-esac
-owner_database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/$owner_db"
+owner_password="$(openssl rand -hex 24)"
+owner_database_url="postgresql://meshcore_owner:${owner_password}@timescaledb:5432/$owner_db"
+docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
+  <<< "ALTER ROLE meshcore_owner PASSWORD '$owner_password'" >/dev/null
 redis_url="redis://redis:6379"
 
 docker run --rm \
@@ -437,6 +469,12 @@ docker run --rm \
   -e NODE_ENV=production \
   "$application_image" \
   node dist/tools/migrate.js >/dev/null
+
+docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
+  < "$project_dir/scripts/lib/restore-owner-grants.sql" >/dev/null
+docker run --rm --network "$network_name" -e "OWNER_DATABASE_URL=$owner_database_url" \
+  -e "DATABASE_URL=$database_url" -v "$project_dir/scripts/lib/restore-owner-session.mjs:/app/restore-owner-session.mjs:ro" \
+  "$application_image" node /app/restore-owner-session.mjs >/dev/null
 
 docker run -d \
   --name "$backend_name" \
@@ -526,6 +564,7 @@ jq -n \
   --arg verify_key_sha256 "sha256:$restore_verify_key_sha256" \
   --argjson restore_duration_seconds "$restore_duration_seconds" \
   --argjson recovery_point_age_seconds "$recovery_point_age_seconds" \
+  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   --argjson integrity "$integrity_json" \
   --argjson owner_lookup_count "$owner_lookup_count" \
@@ -545,7 +584,7 @@ jq -n \
     application_image_id: $application_image_id,
     verify_key_sha256: $verify_key_sha256,
     schema_version: $schema_version,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     evidence: {
       integrity: $integrity,
       owner_lookup_count: $owner_lookup_count,
@@ -556,6 +595,8 @@ jq -n \
       integrity: "passed",
       timescale_restore: "passed",
       owner_lookup: "passed",
+      owner_session_revocation: "passed",
+      health_check: "passed",
       readiness: "passed"
     },
     status: "verified"

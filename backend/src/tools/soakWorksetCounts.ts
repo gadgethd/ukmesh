@@ -7,40 +7,41 @@ const wanted = `wanted AS MATERIALIZED (
   SELECT DISTINCT packet_hash FROM unnest($1::text[]) AS input(packet_hash)
 )`;
 
+// Let PostgreSQL choose one scan of each eligible chunk for large hash sets.
+// The parent rows also establish whether any child keys can possibly match.
 const parentKeys = (since: string) => `observations AS MATERIALIZED (
   SELECT p.time, p.packet_hash, p.network, p.rx_node_id, p.topic, p.observation_id
-    FROM wanted w CROSS JOIN LATERAL (
-      SELECT time, packet_hash, network, rx_node_id, topic, observation_id
-        FROM mesh.packets
-        WHERE packet_hash=w.packet_hash AND (${since}::timestamptz IS NULL OR time >= ${since}::timestamptz)
-        OFFSET 0
-    ) p
+    FROM mesh.packets p
+    WHERE p.packet_hash = ANY($1::text[]) AND (${since}::timestamptz IS NULL OR p.time >= ${since}::timestamptz)
 ), path_keys AS MATERIALIZED (
   SELECT DISTINCT time, packet_hash, network, COALESCE(rx_node_id,'') AS rx_node_id, topic FROM observations
 ), observation_keys AS MATERIALIZED (
   SELECT DISTINCT observation_id, packet_hash, network FROM observations WHERE observation_id IS NOT NULL
 )`;
 
-const parentPaths = `path_keys k JOIN mesh.packet_paths p
+// The redundant lower bound lets PostgreSQL exclude old path chunks before joining.
+const parentPaths = (since: string) => `path_keys k JOIN mesh.packet_paths p
   ON p.time=k.time AND p.packet_hash=k.packet_hash AND p.network=k.network
-    AND COALESCE(p.rx_node_id,'')=k.rx_node_id AND p.topic=k.topic`;
+    AND COALESCE(p.rx_node_id,'')=k.rx_node_id AND p.topic=k.topic
+    AND (${since}::timestamptz IS NULL OR p.time >= ${since}::timestamptz)`;
 const parentFacts = `observation_keys k JOIN mesh.multibyte_path_facts f
   ON f.observation_id=k.observation_id AND f.packet_hash=k.packet_hash AND f.network=k.network`;
 const parentLedger = `observation_keys k JOIN mesh.ingest_observation_ledger l
   ON l.observation_id=k.observation_id AND l.packet_hash=k.packet_hash AND l.network=k.network`;
 
 /** Exact persisted children of each owned packet observation. */
-export const SOAK_WORKSET_COUNTS_SQL = `WITH ${wanted}, ${parentKeys('$2')}
-SELECT (SELECT count(*)::integer FROM observations) AS packets,
-  (SELECT count(*)::integer FROM ${parentPaths}) AS paths,
-  (SELECT count(*)::integer FROM ${parentFacts}) AS facts,
-  (SELECT count(*)::integer FROM ${parentLedger}) AS ledger`;
+export const SOAK_WORKSET_COUNTS_SQL = `WITH ${parentKeys('$2')}
+SELECT observed.packets,
+  CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentPaths('$2')}) ELSE 0 END AS paths,
+  CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentFacts}) ELSE 0 END AS facts,
+  CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentLedger}) ELSE 0 END AS ledger
+FROM (SELECT count(*)::integer AS packets FROM observations) observed`;
 
 const parentAuditCounts = `${parentKeys('$4')}, packets AS (
   SELECT packet_hash, count(*)::integer AS n, count(DISTINCT topic)::integer AS observers
     FROM observations GROUP BY packet_hash
 ), paths AS (
-  SELECT k.packet_hash, count(*)::integer AS n FROM ${parentPaths} GROUP BY k.packet_hash
+  SELECT k.packet_hash, count(*)::integer AS n FROM ${parentPaths('$4')} GROUP BY k.packet_hash
 ), facts AS (
   SELECT k.packet_hash, count(*)::integer AS n FROM ${parentFacts} GROUP BY k.packet_hash
 ), ledger AS (

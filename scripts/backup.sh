@@ -24,7 +24,7 @@ allow_local="${BACKUP_ALLOW_LOCAL_STAGING:-false}"
 minimum_free_bytes="${BACKUP_MIN_FREE_BYTES:-10737418240}"
 db_user="${POSTGRES_USER:-meshcore}"
 analytics_db="${POSTGRES_DB:-meshcore}"
-owner_db="${OWNER_POSTGRES_DB:-meshcore_owner_auth}"
+
 busybox_image="busybox@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028"
 
 for command in docker openssl jq tar sha256sum stat findmnt df find sort split; do
@@ -93,6 +93,16 @@ app_compose=(
   --project-name "$app_project_name"
 )
 "${app_compose[@]}" config -q
+# Read only the database name from the rendered backend DSN. The full config
+# stays in the pipe and never appears in a receipt or log.
+owner_db="$("${app_compose[@]}" config --format json | jq -er --arg analytics "$analytics_db" '
+  def endpoint: capture("^postgres(?:ql)?://(?:[^/?#]*@)?(?<server>[^/?#]+)/(?<db>[A-Za-z0-9_-]+)(?:[?][^#]*)?$");
+  .services.backend.environment as $env | ($env.DATABASE_URL | endpoint) as $main
+  | ($env.OWNER_DATABASE_URL | endpoint) as $owner
+  | select($main.db == $analytics and $main.server == $owner.server) | $owner.db
+')" || { echo "Cannot identify the owner database on the analytics server" >&2; exit 65; }
+owner_layout=separate
+[[ "$owner_db" != "$analytics_db" ]] || owner_layout=consolidated
 meshcore_infra_compose config -q
 declare -A service_container_ids=()
 for service in timescaledb redis mosquitto; do
@@ -137,10 +147,12 @@ echo "Creating consistent PostgreSQL custom-format dumps..."
 source "$project_dir/scripts/lib/analytics-snapshot.sh"
 dump_analytics_snapshot "$timescaledb_container" "$db_user" "$analytics_db" \
   "$project_dir/scripts/lib/analytics-baseline.sql" "$payload_dir/analytics.dump" "$tmp_dir/analytics-baseline.json"
-docker exec -i "$timescaledb_container" \
-  pg_dump -U "$db_user" -d "$owner_db" \
-  --format=custom --compress=6 --no-owner --no-acl \
-  >"$payload_dir/owner-auth.dump"
+if [[ "$owner_layout" == separate ]]; then
+  docker exec -i "$timescaledb_container" \
+    pg_dump -U "$db_user" -d "$owner_db" \
+    --format=custom --compress=6 --no-owner \
+    >"$payload_dir/owner-auth.dump"
+fi
 
 schema_version="$(
   docker exec -i "$timescaledb_container" \
@@ -148,6 +160,20 @@ schema_version="$(
     "SELECT COALESCE(MAX(((regexp_match(name, '^([0-9]+)_'))[1])::int), 0) FROM schema_migrations"
 )"
 schema_version="${schema_version//$'\r'/}"
+
+echo "Capturing Health Check observer profiles and retained results..."
+health_container="$("${app_compose[@]}" ps --status running -q mesh-health-check)"
+test -n "$health_container" || { echo "Health Check service unavailable" >&2; exit 65; }
+docker inspect "$health_container" | jq -e '.[0].Mounts | any(.Destination == "/app/data" and (.Type == "volume" or .Type == "bind"))' >/dev/null
+docker exec -i "$health_container" node - /app/data \
+  <"$script_dir/lib/healthcheck-snapshot.cjs" >"$payload_dir/health-check.json"
+
+source "$script_dir/lib/companion-recovery.sh"
+capture_companions "$app_project_name" "$payload_dir" "$tmp_dir"
+companion_datasets='[]'
+if [[ -f "$payload_dir/companion-layout.json" ]]; then
+  companion_datasets='["corescope_projection","beacon_native","beacon_projection"]'
+fi
 
 echo "Checkpointing Redis durable queues and state..."
 docker exec -i "$redis_container" sh -c \
@@ -195,7 +221,11 @@ tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   logging \
   backend/src/db/migrations backend/src/db/schema backend/src/db/owner-auth.sql \
   scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh scripts/replace-container.sh \
+  scripts/lib/companion-recovery.sh scripts/lib/core-projection-backup.py scripts/lib/beacon-baseline.py \
+  scripts/lib/healthcheck-snapshot.cjs scripts/lib/restore-healthcheck.sh \
   scripts/lib/analytics-snapshot.sh scripts/lib/analytics-baseline.sql \
+  scripts/lib/restore-owner-grants.sql scripts/lib/restore-owner-session.mjs \
+  scripts/bootstrap-backend-roles.sql scripts/bootstrap-reader-roles.sql \
   scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
   scripts/bootstrap-mosquitto.sh vacuum-compressed-chunks.sh
 infra_configuration_stage="$tmp_dir/infra-configuration"
@@ -231,8 +261,10 @@ jq -n \
   --arg source_revision "$source_revision" \
   --arg started_at "$started_at" \
   --arg completed_at "$completed_at" \
+  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   --slurpfile baseline "$tmp_dir/analytics-baseline.json" \
+  --arg owner_layout "$owner_layout" \
   --argjson files "$manifest_files" \
   '{
     format: "meshcore-backup-manifest-v1",
@@ -241,8 +273,10 @@ jq -n \
     started_at: $started_at,
     completed_at: $completed_at,
     schema_version: $schema_version,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     analytics_baseline: $baseline[0],
+    owner_layout: $owner_layout,
+    database_acls: true,
     files: $files
   }' >"$manifest_path"
 
@@ -288,6 +322,7 @@ jq -n \
   --arg archive "$(basename "$archive_path")" \
   --arg archive_sha256 "$archive_sha256" \
   --argjson archive_bytes "$archive_bytes" \
+  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   '{
     format: "meshcore-backup-receipt-v1",
@@ -299,7 +334,7 @@ jq -n \
     archive: $archive,
     archive_sha256: $archive_sha256,
     archive_bytes: $archive_bytes,
-    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
+    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     encryption: "CMS-AES-256-CBC-CHUNKED-v1",
     status: "complete"
   }' >"$receipt_partial"

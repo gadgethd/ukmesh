@@ -197,10 +197,13 @@ if ! jq -e --arg candidate "$source_revision" '.application_source_revision == $
   echo "Restore drill did not verify the proposed application revision" >&2
   exit 65
 fi
-for dataset in analytics owner_auth mosquitto redis configuration; do
+for dataset in analytics owner_auth mosquitto redis configuration health_check; do
   jq -e --arg dataset "$dataset" '.datasets | index($dataset) != null' \
     "$receipt_path" >/dev/null
 done
+if [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
+  jq -e '.datasets | contains(["corescope_projection","beacon_native","beacon_projection"])' "$receipt_path" >/dev/null
+fi
 now_epoch="$(date +%s)"
 backup_epoch="$(date -d "$(jq -r '.backup_completed_at' "$receipt_path")" +%s)"
 restore_epoch="$(date -d "$(jq -r '.restore_verified_at' "$receipt_path")" +%s)"
