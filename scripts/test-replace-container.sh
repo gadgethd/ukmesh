@@ -298,7 +298,7 @@ run_case() {
       status:"verified",
       backup_completed_at:$now,
       restore_verified_at:$now,
-      datasets:["analytics","owner_auth","mosquitto","redis","configuration"]
+      datasets:["analytics","owner_auth","mosquitto","redis","configuration","health_check"]
     }' >"${test_root}/restore-receipt.json"
   : >"${test_root}/restore-receipt.json.sig"
   : >"${test_root}/receipt-verify.pem"

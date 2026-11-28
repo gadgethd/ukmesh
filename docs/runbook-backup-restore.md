@@ -1,7 +1,8 @@
 # Backup and restore runbook
 
 The backup set contains the analytics and owner-auth databases, Redis durable
-state, Mosquitto persistence and credentials, and the configuration needed to
+state, Mosquitto persistence and credentials, Health Check observer profiles
+and retained session results, and the configuration needed to
 reconstruct the release. The configuration payload includes the protected
 `.env` recovery secrets, Compose/Docker build definitions, edge policies,
 monitoring rules, database schema/migrations, and the recovery/deployment tools
@@ -139,6 +140,11 @@ identify the backed-up server. For a legacy archive, set
 The restore cluster bootstraps backend and reader roles before migrations.
 It verifies a generated owner relationship, creates and revokes a session
 through the candidate owner module, and connects as the owner portal role.
+
+The Health Check drill reconstructs both state files in a private temporary
+directory. It accepts the legacy results array and the current sessions object.
+Only the dataset name and pass status enter the receipt. A release requires
+a fresh archive containing both files from the running Health Check volume.
 
 Each dump's inventory determines whether Timescale restore hooks are needed,
 including the owner database when it contains the extension. The drill creates
