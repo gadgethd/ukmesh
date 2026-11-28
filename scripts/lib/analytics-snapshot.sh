@@ -15,7 +15,7 @@ dump_analytics_snapshot() (
   IFS= read -r baseline <&"$output"
   printf '%s\n' "$baseline" | jq -ce 'select(.packets >= 0 and .nodes >= 0)' > "$baseline_file"
   docker exec "$container" pg_dump -U "$db_user" -d "$database" --format=custom \
-    --compress=6 --no-owner --no-acl --snapshot="$snapshot" > "$dump_file"
+    --compress=6 --no-owner --snapshot="$snapshot" > "$dump_file"
   printf '%s\n' 'ROLLBACK;' '\q' >&"$input"
   wait "$exporter_pid"
 )
