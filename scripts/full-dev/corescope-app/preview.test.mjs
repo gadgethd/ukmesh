@@ -20,6 +20,19 @@ async function listen(server) {
   return server.address().port;
 }
 
+let image;
+test.before(async () => {
+  if (!process.env.TEST_CORESCOPE_APP_EDGE) return;
+  const dockerfile = await readFile(new URL('../../../Dockerfile.app', import.meta.url), 'utf8');
+  image = dockerfile.match(/^FROM (nginx:\S+)$/m)?.[1];
+  assert.ok(image, 'use the main app image pin');
+  if (spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore' }).status !== 0) {
+    const pull = spawnSync('docker', ['pull', image], { timeout: 120_000, stdio: 'inherit' });
+    if (pull.error) throw pull.error;
+    assert.equal(pull.status, 0, 'pinned Nginx image pull failed');
+  }
+});
+
 test('isolated app edge serves the shell and credentials-free current projection only', {
   skip: !process.env.TEST_CORESCOPE_APP_EDGE,
   timeout: 45_000,
@@ -82,11 +95,8 @@ test('isolated app edge serves the shell and credentials-free current projection
     location / { return 404; }
   }\n`;
   await writeFile(config, coreConfig(true) + feedConfig(true));
-  const dockerfile = await readFile(new URL('../../../Dockerfile.app', import.meta.url), 'utf8');
-  const image = dockerfile.match(/^FROM (nginx:\S+)$/m)?.[1];
-  assert.ok(image, 'use the main app image pin');
   const name = 'ukmesh-core-edge-' + process.pid;
-  const edge = spawn('docker', ['run', '--rm', '--name', name, '--network', 'host', '--memory', '32m',
+  const edge = spawn('docker', ['run', '--pull=never', '--rm', '--name', name, '--network', 'host', '--memory', '32m',
     '--memory-swap', '32m', '-v', `${config}:/etc/nginx/conf.d/default.conf:ro`,
     '-v', `${fileURLToPath(new URL('.', import.meta.url))}:/etc/nginx/corescope-app:ro`,
     '-v', `${fileURLToPath(new URL('../ingress', import.meta.url))}:/etc/nginx/ukmesh-ingress:ro`,
