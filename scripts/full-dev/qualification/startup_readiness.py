@@ -230,18 +230,18 @@ def _wait_running_consumers(snapshot_reader,initial,*,cancellation,clock=time.mo
             reads+=1
             _check_cancellation(cancellation)
             if clock()>=deadline:raise TimeoutError('startup readiness60 expired')
-            current=snapshot_reader(deadline,execute_fn=execute)
-            if _identities(current)!=identity:raise ValueError('startup owner/ref/broker identity changed')
             try:
+                current=snapshot_reader(deadline,execute_fn=execute)
+                if _identities(current)!=identity:raise ValueError('startup owner/ref/broker identity changed')
                 last={app:probe_fn(app,current['containers'][row['name']],current,deadline)for app,row in identity['owners'].items()}
                 if any(type(row)is not dict or type(row.get('ready'))is not bool for row in last.values()):raise ValueError('native readiness schema malformed')
                 if not all(row['ready']for row in last.values()):raise Unavailable('native readiness pending')
+                _check_cancellation(cancellation)
+                if clock()>deadline:raise TimeoutError('startup readiness60 expired')
+                final=snapshot_reader(deadline,execute_fn=execute)
+                if _identities(final)!=identity:raise ValueError('startup owner/ref/broker identity changed')
             except Unavailable:
                 last={};sleep(min(1,max(0,deadline-clock())));continue
-            _check_cancellation(cancellation)
-            if clock()>deadline:raise TimeoutError('startup readiness60 expired')
-            final=snapshot_reader(deadline,execute_fn=execute)
-            if _identities(final)!=identity:raise ValueError('startup owner/ref/broker identity changed')
             result.update(passed=True,observations=last);return result
     except BaseException as error:
         result.update(passed=False,error=type(error).__name__);raise
