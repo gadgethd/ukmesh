@@ -235,6 +235,14 @@ try {
   const auxiliaryController = new AbortController();
   let auxiliaryWork: Promise<void> | undefined;
   let drainStarted: number | undefined;
+  // The final SQL audit can time out after a failed drain. Retain the live
+  // connection and sampled broker counters with the timed drain receipt.
+  const drainEvidence = () => ({
+    wsPackets: seen.size, wsMissingCount: count - seen.size,
+    wsErrors, unexpectedCloses: wsUnexpectedCloses, closeCode: wsCloseCode,
+    brokerDropsBefore: beforeMetrics.get('meshcore_mqtt_broker_store{kind="dropped"}') ?? null,
+    brokerDropsLastSample: samples.at(-1)?.values['meshcore_mqtt_broker_store{kind="dropped"}'] ?? null,
+  });
   try {
     publication.begin(); // BEFORE either publisher can send, even if its promise later rejects.
     auxiliaryWork = auxiliaryTraffic ? publishFullStackTraffic(auxiliaryTraffic, broker.href, auxiliaryController.signal)
@@ -264,13 +272,13 @@ try {
             audit.totals[key] === expectedDeltas[key]);
       },
     }));
-    recordPhase('drain', { passed: drained, drainElapsedMs, wsPackets: seen.size });
+    recordPhase('drain', { passed: drained, drainElapsedMs, ...drainEvidence() });
   } catch (error) {
     failure=error; auxiliaryController.abort();
     if (auxiliaryWork) await auxiliaryWork.catch(() => undefined);
     if (drainStarted !== undefined && !publication.completedPhases.drain) {
       recordPhase('drain', { passed: false, drainElapsedMs: performance.now() - drainStarted,
-        wsPackets: seen.size, error: { name: error instanceof Error ? error.name : 'Error' } });
+        ...drainEvidence(), error: { name: error instanceof Error ? error.name : 'Error' } });
     }
   }
   finally { clearInterval(timer);timer=undefined;await readWork; }
