@@ -1,5 +1,6 @@
 import { browserLane, browserLaunchOptions } from '../../test/browserLane.js';
 import { mapHandle } from '../../test/browserMapHandle.js';
+import { MAP_INITIAL_LOAD_TIMEOUT_MS } from '../components/Map/mapConfig.js';
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
 
@@ -99,13 +100,17 @@ browserTest('topology preserves native layers, selection and controls across rep
     const canvas = page.locator('.topology-page__workspace canvas');
     await expect(canvas).toBeVisible();
     const map = await mapHandle(page);
+    const renderBudget = { timeout: MAP_INITIAL_LOAD_TIMEOUT_MS };
+    await expect.poll(() => map.evaluate(map =>
+      Boolean(map.getLayer('topology-node') && map.isSourceLoaded('topology-nodes')),
+    ), renderBudget).toBe(true);
     await map.evaluate(map => { map.jumpTo({ center: [-1.05, 52.05], zoom: 8 }); });
-    await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('topology-node')) && map.queryRenderedFeatures({ layers: ['topology-node'] }).length)).toBe(2);
+    await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('topology-node')) && map.queryRenderedFeatures({ layers: ['topology-node'] }).length), renderBudget).toBe(2);
     await page.getByRole('checkbox', { name: 'Multibyte evidence only' }).check();
     for (let attempt = 0; attempt < 2; attempt++) {
       await map.evaluate((map, style) => { map.setStyle(style, { diff: false }); }, style);
       await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('topology-links'))
-        && map.queryRenderedFeatures({ layers: ['topology-node'] }).length === 2)).toBe(true);
+        && map.queryRenderedFeatures({ layers: ['topology-node'] }).length === 2), renderBudget).toBe(true);
       assert.equal(await page.locator('.maplibregl-ctrl-zoom-in').count(), 1);
     }
     await canvas.scrollIntoViewIfNeeded();
