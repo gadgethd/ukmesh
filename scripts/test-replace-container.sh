@@ -289,10 +289,12 @@ run_case() {
   local now
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   jq -n \
+    --arg candidate "${FIXTURE_DRILL_REVISION:-$source_revision}" \
     --arg now "$now" \
     '{
       format:"meshcore-restore-receipt-v1",
       receipt_id:"restore-fixture",
+      application_source_revision:$candidate,
       status:"verified",
       backup_completed_at:$now,
       restore_verified_at:$now,
@@ -351,6 +353,14 @@ run_case() {
     ! grep -Eq '^compose .* (up|run) ' "${test_root}/docker.log"
     printf '%s passed\n' "$case_name"
     return 0
+  fi
+
+  if [ -n "${FIXTURE_DRILL_REVISION:-}" ]; then
+    test "$status" = 65
+    grep -q 'did not verify the proposed application revision' "${test_root}/stderr.log"
+    ! grep -Eq '^compose .* (up|run) ' "${test_root}/docker.log" || return 1
+    printf '%s passed\n' "$case_name"
+    return
   fi
 
   if [ "$adoption_mode" != "valid" ] && [ "$adoption_mode" != "overlay" ] && [ "$adoption_mode" != "long_service_list" ]; then
@@ -470,3 +480,5 @@ run_case worker_healthy true false deployed 1 public-key valid tagger-worker
 
 printf 'replace-container rollback, compatibility and Compose adoption drills passed\n'
 bash "${script_dir}/test-check-compose-adoption.sh"
+
+FIXTURE_DRILL_REVISION=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa run_case different_drill_candidate true false stopped 0 public-key
