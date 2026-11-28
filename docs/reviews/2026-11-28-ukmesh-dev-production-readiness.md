@@ -39,6 +39,7 @@ The timed HTTP read tool loads the stated backend source for each window.
 | Unmodified 1× | The fixture contained 174,192 observations. Zero public observations qualified for the seven-day observer window, so the first lookup stopped before latency measurement. The other retained 1× fixture also had zero qualifying observations. |
 | 1× after controlled traffic | The existing 1× fixture passed all 19 typed-traffic checks, including 480 new UKMesh observations and ledger rows. On the packet-detail candidate the worst single-reader p95 was 86 ms. The eight-reader cache-miss map first-page p95 was 106, 57 and 115 ms across the three trials against a 100 ms gate. The paired protocol stopped at that failure. The response was 297,801 bytes. |
 | Initial 10× | The fixture contained 2,157,330 observations and 11,092 recently eligible observations. The historical baseline's worst regional-map p95 was 3,317 ms with eight readers and cache misses. The initial candidate's single-reader trials passed. Its third eight-reader cache-miss trial exceeded 250 ms for packet detail (473 ms), a missing packet (398 ms), and the next map page (645 ms). The paired run failed. |
+| 10× after the soak | On the refreshed 10× store, the historical baseline finished all four UKMesh HTTP modes. At eight readers, worst regional-map p95 was 1,122 ms on misses and 1,658 ms warm. CoreScope failed 403 of 5,162 companion requests, while Beacon passed all 5,238. The paired protocol stopped before it reached the packet-detail candidate. |
 
 The first full-size soak stopped at its pre-publication baseline count with zero
 events sent. [#313](https://github.com/gadgethd/ukmesh/pull/313) measured those
@@ -49,8 +50,10 @@ The second run completed the 40-minute publication on the existing 10× stores.
 The broker acknowledged **72,000 of 72,000** QoS 1 packets and **240 of 240**
 auxiliary messages. At the 120-second drain deadline the UKMesh client had
 received **21,357 of 72,000** expected live frames. The final parent-key count
-hit its 30-second client deadline. The run produced no independent UKMesh
-per-hash reconciliation receipt.
+hit its 30-second client deadline. After DEV returned to its original services, a separate read-only check of the
+same 72,120 hashes finished in 16.84 seconds. It found 30,353 packet and ledger
+rows, 30,308 path and fact rows, and 41,782 hashes with incorrect counts. The
+120-second drain and in-run verification both failed.
 
 The broker's dropped-message counter increased from 0 to 41,865 during the
 measurement and drain. Scrapes showed 19–20 deliveries in the UKMesh intake queue,
@@ -73,6 +76,24 @@ CoreScope availability.
 The initial 10× candidate loaded the installed checkout's backend source. Its
 qualification-only controller revision was `2422374a`. That run predates
 the packet-detail fix. It supplies a comparison point for that fix.
+
+A later count over the same 10× workset confirmed the totals. Adding the
+parent observation’s time bound directly to the path join let PostgreSQL scan
+one eligible path chunk instead of seven. Query time fell from 4.71 to 1.37
+seconds in the two diagnostic runs. [#313](https://github.com/gadgethd/ukmesh/pull/313)
+
+On a disposable 1× database copy with 174,672 observations, migrations 143,
+153, 155 and 156 took 0.53, 0.18, 0.60 and 0.27 seconds respectively. All 20
+concurrent read and write-lock probes passed, the longest took 182 ms, and the
+row count matched afterward. Both owner layouts, the three companion restore
+checks, the 13-image release inventory, rollback failure handling and the
+restricted Nginx edge also passed their local checks.
+
+A 200-sample comparison on the same copy found that preparing the existing
+visibility statement reduced median latency from 1.03 to 0.45 ms and p95 from
+1.54 to 0.83 ms. The change preserves both per-caller database checks. A new
+matched read run is still needed for the end-to-end map gate.
+[#316](https://github.com/gadgethd/ukmesh/pull/316)
 
 ## What passed
 
