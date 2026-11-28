@@ -1,0 +1,23 @@
+FROM golang@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/ cmd/
+COPY db/ db/
+COPY docs/ docs/
+COPY internal/ internal/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /out/beacon ./cmd/beacon
+
+FROM scratch
+ARG UKMESH_VERSION=2.0.0
+ARG SOURCE_REVISION=unknown
+ARG COMPANION_REVISION=unknown
+LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      io.ukmesh.companion.revision="${COMPANION_REVISION}"
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/beacon /bin/beacon
+COPY borders/ /app/borders/
+WORKDIR /app
+USER 1000:1000
+ENTRYPOINT ["/bin/beacon"]

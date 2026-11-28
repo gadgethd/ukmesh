@@ -109,6 +109,24 @@ jobs:
             context: .
             file: Dockerfile.mosquitto-reloader
             build_args: ''
+          - component: corescope
+            image: ukmesh-corescope
+            context: third_party/corescope
+            file: Dockerfile.corescope
+            companion_path: third_party/corescope
+            build_args: ''
+          - component: beacon-server
+            image: ukmesh-beacon-server
+            context: third_party/beacon-server
+            file: Dockerfile.beacon-server
+            companion_path: third_party/beacon-server
+            build_args: ''
+          - component: beacon-web
+            image: ukmesh-beacon-web
+            context: third_party/beacon-web
+            file: Dockerfile.beacon-web
+            companion_path: third_party/beacon-web
+            build_args: ''
           - component: health-check
             image: meshcore-health-check
             context: .
@@ -133,6 +151,16 @@ jobs:
           git submodule update --init -- third_party/meshcore-health-check
           revision=$(bash scripts/healthcheck-source.sh --verify)
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned companion source
+        if: matrix.companion_path
+        id: companion
+        env:
+          SOURCE_PATH: ${{ matrix.companion_path }}
+        run: |
+          git submodule update --init --depth 1 -- "$SOURCE_PATH"
+          expected=$(git rev-parse "HEAD:$SOURCE_PATH")
+          test "$(git -C "$SOURCE_PATH" rev-parse HEAD)" = "$expected"
+          printf 'revision=%s\n' "$expected" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -145,6 +173,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           labels: |
             org.opencontainers.image.revision=${{ env.SOURCE_REVISION }}
+            ${{ (steps.companion.outputs.revision || steps.health_source.outputs.revision) && format('io.ukmesh.companion.revision={0}', steps.companion.outputs.revision || steps.health_source.outputs.revision) || '' }}
             io.ukmesh.release.version=${{ steps.identity.outputs.version }}
             ${{ matrix.component == 'hopreach' && 'org.opencontainers.image.source=https://github.com/gadgethd/ukmesh' || '' }}
             ${{ matrix.component == 'hopreach' && 'org.opencontainers.image.licenses=AGPL-3.0-only WITH Commons-Clause' || '' }}
@@ -164,6 +193,7 @@ jobs:
             SOURCE_REVISION=${{ env.SOURCE_REVISION }}
             UKMESH_VERSION=${{ steps.identity.outputs.version }}
             ${{ matrix.component == 'health-check' && format('MESH_HEALTH_CHECK_REF={0}', steps.health_source.outputs.revision) || '' }}
+            ${{ matrix.companion_path && format('COMPANION_REVISION={0}', steps.companion.outputs.revision) || '' }}
             ${{ matrix.build_args }}
           provenance: false
           sbom: false
@@ -209,11 +239,13 @@ jobs:
       - name: Write release inventory
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          COMPANION_REVISION: ${{ steps.companion.outputs.revision || steps.health_source.outputs.revision }}
           ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
         run: |
           jq -n \
             --arg component "${{ matrix.component }}" \
             --arg source_revision "$SOURCE_REVISION" \
+            --arg companion_revision "$COMPANION_REVISION" \
             --arg release_revision "$GITHUB_SHA" \
             --arg image "${REGISTRY}/${IMAGE_NAME}@${DIGEST}" \
             --arg sbom "sbom-${{ matrix.component }}.spdx.json" \
@@ -230,7 +262,7 @@ jobs:
               scan: $scan,
               signature: $signature,
               provenance: $provenance
-            }' > "inventory-${{ matrix.component }}.json"
+            } + (if $companion_revision == "" then {} else {companion_revision: $companion_revision} end)' > "inventory-${{ matrix.component }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ github.sha }}-${{ matrix.component }}
@@ -272,6 +304,9 @@ jobs:
           - component: rf-worker
           - component: hopreach
           - component: mosquitto-reloader
+          - component: corescope
+          - component: beacon-server
+          - component: beacon-web
           - component: health-check
     steps:
       - name: Download the image job's release evidence
