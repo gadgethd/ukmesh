@@ -260,7 +260,9 @@ browserTest('a delayed CSRF lookup cannot submit an unmounted owner action under
     await page.getByTitle('Turn packet sharing on for RelayLens').click();
     await expect.poll(() => Boolean(heldCsrf)).toBe(true);
     await page.getByRole('link', { name: 'Privacy', exact: true }).click();
-    await expect(page.getByRole('heading', { name: /Privacy/i }).first()).toBeVisible();
+    await expect(page).toHaveURL(new URL('/privacy', base).href);
+    await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible({ timeout: 14_000 });
+    await expect(page.getByRole('switch', { name: 'Share packets with RelayLens' })).toHaveCount(0);
     actor = 'second-owner';
     await page.locator('a[href="/login"]').first().click();
     await expect(page.locator(`article[data-canonical-id="${first}"]`)).toContainText('New owner repeater');
