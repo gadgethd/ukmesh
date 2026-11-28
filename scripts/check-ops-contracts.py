@@ -19,6 +19,9 @@ def release_components(document):
         result[job] = set(names)
     if result['image'] != result['sign']:
         raise ValueError('release build/sign components differ')
+    required = {'corescope', 'beacon-server', 'beacon-web', 'health-check'}
+    if missing := required - result['image']:
+        raise ValueError('release omits integrated companions: ' + ', '.join(sorted(missing)))
     return result['image']
 
 

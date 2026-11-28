@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type pg from 'pg';
 
 export const FIXED_PREPARED_STATEMENTS = Object.freeze({
+  publicResponseGeneration: 'public_response_generation_v1',
   packetBatchSingle: 'packet_batch_single_v1',
   packetBatchSingleIdempotent: 'packet_batch_single_idempotent_v1',
 } as const);

@@ -130,9 +130,13 @@ The CI browser job runs this check on every change.
 
 ### Source graph and release targets (October 2026)
 
-MapLibre is pinned to 6.11.2. `src/plugins/maplibre-source.ts` reconstructs
+MapLibre is pinned to 6.19.0. `src/plugins/maplibre-source.ts` reconstructs
 its unmodified TypeScript/generated shader sources from the integrity-locked
-npm package's source maps. The upstream index-array barrel (which source maps
+npm package's source maps. 6.19.0 no longer ships source maps for the two
+`-shared` bundles, so the inventory requires the four renderer/worker maps and
+treats the shared maps as optional; it still fails closed unless the recovered
+sources contain `src/index.ts`, `src/source/worker.ts` and
+`src/util/actor_messages.ts`. The upstream index-array barrel (which source maps
 omit because it has no statements) is reproduced explicitly. No network fetch
 or mutable upstream checkout occurs during this step. The version check fails
 closed on an unqualified library upgrade. Requalify the emitted worker and
@@ -144,6 +148,18 @@ chunks instead of embedding a second bundled copy of their common code.
 Library chunk budgets measure their named chunks; every shared dependency and
 worker is also counted by the unchanged all-JavaScript ceiling.
 
+MapLibre 6.19 keeps its map state in a `zustand/vanilla` store that the renderer
+graph imports at module scope. Because the module worker shares that graph,
+`zustand/vanilla` has its own `codeSplitting` chunk. Do not fold it into the
+lazily imported `components/Map/maplibre.ts` facade: that gives the MapLibre
+core chunk an inbound edge to the facade, and the resulting chunk cycle runs the
+facade's module-scope `setWorkerUrl()` before the core chunk initialises
+`src/util/config.ts` (`TypeError: Cannot set properties of undefined (setting
+'WORKER_URL')`, rendered as the app error boundary). Do not fold it into the
+React chunk either: the worker then reaches the app entry and its `document`
+access (`ReferenceError: document is not defined`) and fails to start. Keep the
+group in place when changing renderer chunking.
+
 `VITE_BUILD_TARGET=app` emits the dashboard routes; `public-website` and
 `dev-website` emit the public/owner routes. An unset target retains the combined
 local-development behaviour. Use direct `import.meta.env.VITE_BUILD_TARGET`
@@ -151,7 +167,7 @@ access so Vite can eliminate the other host's route tree at build time.
 `build-target.json` binds budget checks to the artifact. A website must contain
 no dashboard App chunk. Both targets enforce JS/CSS ceilings in CI and in their Dockerfiles.
 
-The November candidate preserves MapLibre 6.11.2 and deck.gl 9.4 while meeting
+The November candidate uses MapLibre 6.19.0 and deck.gl 9.4 while meeting
 2,900 KiB raw / 850 KiB gzip for all JavaScript, including worker/shared chunks.
 The temporary 3,200/900 allowance has been removed. Renderer (820/225), charts
 (400/110) and CSS (230/42) ceilings remain unchanged. Terser and compact code

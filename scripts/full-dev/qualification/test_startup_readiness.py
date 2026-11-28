@@ -47,6 +47,22 @@ class BoundedPreparation(unittest.TestCase):
         value=self.wait(snapshot(),probe,clock)
         self.assertEqual(remaining,[60,59,58]);self.assertEqual(value['reads'],3)
         self.assertFalse(value['quiescence_claim']);self.assertEqual(value['observations']['ukmesh']['outstanding'],8)
+    def test_transient_initial_or_final_docker_inspection_retries_the_whole_read(self):
+        for failed_read in (1, 2):
+            with self.subTest(failed_read=failed_read):
+                calls = []
+                def inspect(deadline, **kwargs):
+                    calls.append(deadline)
+                    if len(calls) == failed_read:
+                        raise r.Unavailable('probe-timeout')
+                    return snapshot()
+                clock = Clock()
+                value = r.wait_running_consumers(inspect, snapshot(), clock=clock, sleep=clock.sleep,
+                    probe_fn=lambda *args: {'ready': True}, save=lambda value: None)
+                self.assertTrue(value['passed'])
+                self.assertEqual(value['reads'], 2)
+                self.assertEqual(set(calls), {60})
+
     def test_never_ready_expires_without_a_new_window(self):
         clock=Clock();saved=[];deadlines=[]
         def unavailable(app,item,state,deadline):deadlines.append(deadline);raise r.Unavailable('503')
@@ -191,7 +207,12 @@ class NativeContracts(unittest.TestCase):
             run.return_value=subprocess.CompletedProcess([],0,records(container),b'')
             mock_docker=Mock(side_effect=AssertionError('journal should not scan unfiltered Docker logs'))
             deadline=time.monotonic()+60
-            raw=r._beacon_logs(item,deadline,mock_docker)
+            raw=r._beacon_logs(item,deadline,mock_docker,broker_started='2026-11-15T10:00:04Z')
+            self.assertIn('@'+str(int(r.timestamp('2026-11-15T10:00:04Z'))),run.call_args.args[0])
+            query=run.call_args.args[0]; pattern=query[query.index('--grep')+1]
+            for event in ('msg=connected','msg="subscribe failed"','msg="connection lost"','msg=stopped','level=ERROR'):
+                self.assertRegex('component=ingest '+event,pattern)
+            self.assertNotRegex('component=ingest msg="packet received"',pattern)
             self.assertIn('CONTAINER_ID_FULL='+container,run.call_args.args[0])
             self.assertEqual(run.call_args.args[1],deadline)
             self.assertEqual(run.call_args.kwargs['limit_seconds'],5)

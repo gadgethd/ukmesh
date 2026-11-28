@@ -25,7 +25,7 @@ async function installApiFixtures(page: Page) {
   });
 
   await page.route('**/api/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
+    const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/api/runtime-config') return route.fulfill({ json: { version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300 } });
     if (pathname === '/api/feed/regions') return route.fulfill({ json: { network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'] } });
     if (pathname === '/api/stats') {
@@ -61,15 +61,17 @@ async function installApiFixtures(page: Page) {
       return route.fulfill({ json: { inferredNodes: [], inferredActiveNodeIds: [] } });
     }
     if (pathname === '/api/nodes/map') {
+      const limit = Number(searchParams.get('limit') ?? 2000);
+      const nodes = repeaterNodes.slice(0, limit);
       return route.fulfill({
         json: {
-          nodes: repeaterNodes,
+          nodes,
           page: {
             snapshot: '2026-07-18T12:00:00.000Z',
             nextCursor: null,
             complete: true,
-            returned: repeaterNodes.length,
-            rowLimit: 2_000,
+            returned: nodes.length,
+            rowLimit: limit,
           },
         },
       });
@@ -204,7 +206,7 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
 test('map controls and disclaimer leave the map usable on a phone', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
-  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'domcontentloaded' });
 
   const find = page.getByRole('button', { name: 'Find', exact: true });
   await find.click();
@@ -240,7 +242,7 @@ test('map controls and disclaimer leave the map usable on a phone', async ({ pag
 test('mobile map menu floats over the map; feed hides behind the Live chip', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
-  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'domcontentloaded' });
 
   // Default state: compact floating bar, packet feed hidden.
   const controlsBox = await page.locator('.mobile-controls').boundingBox();
@@ -310,7 +312,7 @@ test('repeater search results stay bounded and scroll inside the menu', async ({
 
   await page.getByRole('combobox', { name: 'Search repeaters' }).fill('Repeater');
   const results = page.locator('.repeater-search-box__results');
-  await expect(results).toBeVisible();
+  await expect(results.getByRole('option')).toHaveCount(10);
   const box = await results.boundingBox();
   expect(box?.height ?? PHONE.height).toBeLessThanOrEqual(PHONE.height * 0.47);
   const listbox = results.locator('.ui-combobox__listbox');

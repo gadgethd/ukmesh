@@ -99,23 +99,30 @@ except(URLError,TimeoutError,ConnectionError):sys.exit(75)
 def _env(item):return dict(row.split('=',1)for row in item['Config'].get('Env',[]))
 
 
-def _beacon_logs(item,deadline,execute):
+def _beacon_logs(item,deadline,execute,*,broker_started=None):
     container=item['Id'];started=item['State']['StartedAt']
     log_driver=item.get('HostConfig',{}).get('LogConfig',{}).get('Type')
     if log_driver!='journald':
         return execute(['logs','--timestamps','--since',started,container],merge_stderr=True).stdout
     if not re.fullmatch(r'[0-9a-f]{64}',container):raise ValueError('invalid Beacon journal identity')
-    # Read the same Docker log records without streaming hours of access logs
-    # through the daemon. Keep the enclosing readiness and output limits.
-    pattern=r'beacon starting|component=ingest|"component"[[:space:]]*:[[:space:]]*"ingest"'
-    result=_run(['journalctl','--no-pager','--quiet','--output=json',
-                 '--output-fields=MESSAGE,CONTAINER_ID_FULL','--since',f'@{int(timestamp(started))}',
-                 '--grep',pattern,f'CONTAINER_ID_FULL={container}'],deadline,limit_seconds=5)
-    if result.returncode and (result.returncode!=1 or result.stdout):
-        raise RuntimeError('native Beacon journal read failed')
-    if not result.stdout:raise Unavailable('native Beacon journal events unavailable')
+    # Select the process marker separately. Per-packet ingest logs from before
+    # the current broker epoch cannot prove or invalidate its connection.
+    start=int(timestamp(started))
+    epoch=max(start,int(timestamp(broker_started))) if broker_started else start
+    prefix=['journalctl','--no-pager','--quiet','--output=json','--output-fields=MESSAGE,CONTAINER_ID_FULL']
+    def events(since,pattern,extra=()):
+        result=_run([*prefix,'--since',f'@{since}',*extra,'--grep',pattern,
+                     f'CONTAINER_ID_FULL={container}'],deadline,limit_seconds=5)
+        if result.returncode and (result.returncode!=1 or result.stdout):
+            raise RuntimeError('native Beacon journal read failed')
+        if not result.stdout:raise Unavailable('native Beacon journal events unavailable')
+        return result.stdout.splitlines()
+    marker=events(start,'beacon starting',('--until',f'@{start+SECONDS}','-n','1'))
+    # Include every event that _beacon_events interprets, in either slog format.
+    # Parsing below still checks the exact component, broker, timestamp and level.
+    lifecycle=r'(?i)^(?=.*(?:component=ingest|"component"\s*:\s*"ingest"))(?=.*(?:connected|subscribe|connection lost|stopped|level=(?:error|fatal)|"level"\s*:\s*"(?:error|fatal)")).*$'
     rows=[]
-    for line in result.stdout.splitlines():
+    for line in [*marker,*events(epoch,lifecycle)]:
         row=json.loads(line);message=row.get('MESSAGE');sampled=row.get('__REALTIME_TIMESTAMP')
         if row.get('CONTAINER_ID_FULL')!=container or not isinstance(message,str) or '\n' in message \
                 or not isinstance(sampled,str) or not sampled.isascii() or not sampled.isdigit():
@@ -184,7 +191,7 @@ def probe(app,item,snapshot,deadline):
     if any(states[name]is not(name in configured)for name in states):raise Unavailable('Beacon native broker status pending')
     events={}
     if configured:
-        raw=_beacon_logs(item,deadline,execute)
+        raw=_beacon_logs(item,deadline,execute,broker_started=snapshot['broker']['started_at'])
         events=_beacon_events(raw,item,snapshot['broker'],configured)
     return {'ready':True,'process_started_at':native['process_started_at'],'native_events':events,
             'api_state_is_only_hint':True,'quiescence_claim':False}
@@ -223,18 +230,18 @@ def _wait_running_consumers(snapshot_reader,initial,*,cancellation,clock=time.mo
             reads+=1
             _check_cancellation(cancellation)
             if clock()>=deadline:raise TimeoutError('startup readiness60 expired')
-            current=snapshot_reader(deadline,execute_fn=execute)
-            if _identities(current)!=identity:raise ValueError('startup owner/ref/broker identity changed')
             try:
+                current=snapshot_reader(deadline,execute_fn=execute)
+                if _identities(current)!=identity:raise ValueError('startup owner/ref/broker identity changed')
                 last={app:probe_fn(app,current['containers'][row['name']],current,deadline)for app,row in identity['owners'].items()}
                 if any(type(row)is not dict or type(row.get('ready'))is not bool for row in last.values()):raise ValueError('native readiness schema malformed')
                 if not all(row['ready']for row in last.values()):raise Unavailable('native readiness pending')
+                _check_cancellation(cancellation)
+                if clock()>deadline:raise TimeoutError('startup readiness60 expired')
+                final=snapshot_reader(deadline,execute_fn=execute)
+                if _identities(final)!=identity:raise ValueError('startup owner/ref/broker identity changed')
             except Unavailable:
                 last={};sleep(min(1,max(0,deadline-clock())));continue
-            _check_cancellation(cancellation)
-            if clock()>deadline:raise TimeoutError('startup readiness60 expired')
-            final=snapshot_reader(deadline,execute_fn=execute)
-            if _identities(final)!=identity:raise ValueError('startup owner/ref/broker identity changed')
             result.update(passed=True,observations=last);return result
     except BaseException as error:
         result.update(passed=False,error=type(error).__name__);raise

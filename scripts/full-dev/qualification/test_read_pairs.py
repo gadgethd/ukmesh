@@ -469,6 +469,22 @@ class ReadPairs(unittest.TestCase):
                     proof = measured.native_evidence(mode, record, {'boundaries': collectors[0].boundaries})
                     self.assertGreater(proof['events'], 0)
 
+    def test_partial_window_retains_its_first_failure_through_source_validation(self):
+        def fail_window(*args, directory, **kwargs):
+            directory.mkdir()
+            common.write_json(directory / 'summary.json', {'label': kwargs['label'], 'passed': False})
+            raise RuntimeError('native read window failed')
+
+        with patch.object(benchmarks, 'active_fixture', return_value={'kind': '1x'}), \
+             patch.object(benchmarks, 'expected_sources', return_value=self.sources), \
+             patch.object(benchmarks, 'phase_context', return_value={}), \
+             patch.object(benchmarks, 'read_once', side_effect=fail_window):
+            with self.assertRaisesRegex(RuntimeError, 'native read window failed'):
+                benchmarks.reads_pair(self.root, native_only=True)
+        self.assertFalse(common.read_json(self.root / 'reads-native.json')['passed'])
+        batch = next(self.root.glob('reads-1x-paired-*/summary.json'))
+        self.assertEqual(common.read_json(batch)['errors'], ['RuntimeError: native read window failed'])
+
     def test_final_context_failure_or_late_completion_cannot_publish_green(self):
         for fault in ('context', 'deadline'):
             with tempfile.TemporaryDirectory() as temporary:
@@ -488,11 +504,11 @@ class ReadPairs(unittest.TestCase):
                     return {'passed': True, 'valid': True, 'protocol': IDENTITY, 'diagnostic_only': False, 'missing': []}
                 with patch.object(benchmarks, 'active_fixture', return_value=fixture), patch.object(benchmarks, 'expected_sources', return_value=self.sources), \
                      patch.object(benchmarks, 'phase_context', side_effect=current), patch.object(benchmarks, 'read_once', side_effect=read), \
-                     patch.object(benchmarks, 'read_comparison', side_effect=comparison), patch.object(benchmarks, 'validate_measurements'), \
+                     patch.object(benchmarks, 'native_read_comparison', side_effect=comparison), patch.object(benchmarks, 'validate_measurements'), \
                      patch.object(benchmarks.time, 'monotonic', side_effect=lambda: clock[0]):
-                    with self.assertRaises((RuntimeError, TimeoutError)): benchmarks.reads_pair(run)
+                    with self.assertRaises((RuntimeError, TimeoutError)): benchmarks.reads_pair(run, native_only=True)
                 self.assertEqual(len(produced), 6)
-                self.assertFalse(common.read_json(run/'reads.json')['passed'])
+                self.assertFalse(common.read_json(run/'reads-native.json')['passed'])
                 batch = next(run.glob('reads-10x-paired-*'))
                 self.assertFalse(common.read_json(batch/'summary.json')['passed'])
                 self.assertFalse(common.read_json(batch/'progress.json')['passed'])

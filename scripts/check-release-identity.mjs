@@ -17,6 +17,7 @@ for (const component of ['backend', 'frontend', 'scripts']) {
   assert.equal(lock.packages[''].version, version, `${component} root lock metadata differs`);
 }
 for (const dockerfile of ['Dockerfile', 'Dockerfile.backend', 'Dockerfile.app',
+  'Dockerfile.corescope', 'Dockerfile.beacon-server', 'Dockerfile.beacon-web',
   'Dockerfile.website', 'Dockerfile.mesh-health-check', 'Dockerfile.mosquitto-reloader',
   'viewshed-worker/Dockerfile', 'tagger-worker/Dockerfile']) {
   const source = read(dockerfile);

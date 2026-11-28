@@ -258,14 +258,15 @@ def reads_pair(run: Path, *, diagnostic_only: bool = False, native_only: bool = 
             validate_measurements(prior_demand + demands, expected_sources())
             canonical = (native_read_comparison(prior + records) if native_only else
                          read_comparison(prior + records, demand_runs=prior_demand + demands))
-        except BaseException as caught: error = caught
+        except BaseException as caught: error = error or caught
     final, final_context_error = context, None
     try: final = phase_context(run)
     except BaseException as caught:
-        error = caught; final_context_error = safe_error(caught)
+        error = error or caught
+        final_context_error = safe_error(caught)
     closure_deadline = deadline if diagnostic_only or native_only else demand_deadline
     if time.monotonic() >= closure_deadline:
-        error = TimeoutError('paired read collection budget exhausted at final closure')
+        error = error or TimeoutError('paired read collection budget exhausted at final closure')
     stable = final == context and error is None
     result = {'at': utc_now(), 'context': final, 'context_before': context, 'protocol': IDENTITY,
               'diagnostic_only': diagnostic_only, 'native_only': native_only, 'batch_id': batch,

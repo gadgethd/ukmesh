@@ -141,9 +141,12 @@ its separate receipt/allowlist procedure.
 
 The signed receipt records the backup's `source_revision` separately from the
 current `application_source_revision` and local immutable `application_image_id`.
-Archive/payload checksums are verified before restore. Recorded sample
-fingerprints identify the restored data; compare them with source-snapshot
-evidence when proving equality. The drill uses `--no-owner --no-acl`; deployment
+The drill verifies archive and payload checksums and compares restored packet
+and node counts and ordered sample hashes with the analytics dump's exported
+PostgreSQL snapshot. Expected-empty datasets pass when both sides agree.
+Create a new backup to qualify an older archive that lacks this baseline.
+Deployment requires a receipt from a drill run against the release revision.
+The drill uses `--no-owner --no-acl`; deployment
 role grants and previous-image compatibility require the separate
 [upgrade rehearsal](upgrade-2.0.md#rehearsal-order).
 

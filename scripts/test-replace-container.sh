@@ -116,6 +116,10 @@ case "$command_name" in
           if [[ "$*" == *"timescaledb"* ]]; then
             printf '30\n'
           elif [[ "$*" == *"/readyz"* ]]; then
+            if [[ ${MOCK_SMOKE:-} == readiness || ( ${MOCK_SMOKE:-} == candidate_readiness && $(cat "$MOCK_DOCKER_LOG.image") == "$MOCK_DESIRED_IMAGE" ) ]]; then
+              printf '{"status":"degraded"}\n'
+              exit 0
+            fi
             printf '{"status":"ready"}\n'
           elif [[ "$*" == *"/metrics"* ]]; then
             printf 'meshcore_process_start_time_seconds 1\n'
@@ -126,6 +130,7 @@ case "$command_name" in
           exit 0
           ;;
         up)
+          printf '%s\n' "${TAGGER_WORKER_IMAGE:-${BACKEND_IMAGE:-}}" >"$MOCK_DOCKER_LOG.image"
           if [ "${MOCK_FAIL_DESIRED_DEPLOY:-false}" = "true" ] \
             && [ "${BACKEND_IMAGE:-}" = "$MOCK_DESIRED_IMAGE" ]; then
             exit 1
@@ -201,7 +206,11 @@ case "$command_name" in
         printf 'true\n'
         ;;
       *'.State.Health'*)
-        printf 'healthy\n'
+        if [[ ${MOCK_SMOKE:-} == unhealthy && $(cat "$MOCK_DOCKER_LOG.image") == "$MOCK_DESIRED_IMAGE" ]]; then
+          printf 'unhealthy\n'
+        else
+          printf 'healthy\n'
+        fi
         ;;
       *)
         printf 'unexpected docker inspect invocation: %s\n' "$*" >&2
@@ -280,10 +289,12 @@ run_case() {
   local now
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   jq -n \
+    --arg candidate "${FIXTURE_DRILL_REVISION:-$source_revision}" \
     --arg now "$now" \
     '{
       format:"meshcore-restore-receipt-v1",
       receipt_id:"restore-fixture",
+      application_source_revision:$candidate,
       status:"verified",
       backup_completed_at:$now,
       restore_verified_at:$now,
@@ -344,6 +355,14 @@ run_case() {
     return 0
   fi
 
+  if [ -n "${FIXTURE_DRILL_REVISION:-}" ]; then
+    test "$status" = 65
+    grep -q 'did not verify the proposed application revision' "${test_root}/stderr.log"
+    ! grep -Eq '^compose .* (up|run) ' "${test_root}/docker.log" || return 1
+    printf '%s passed\n' "$case_name"
+    return
+  fi
+
   if [ "$adoption_mode" != "valid" ] && [ "$adoption_mode" != "overlay" ] && [ "$adoption_mode" != "long_service_list" ]; then
     if [ "$status" -ne 65 ]; then
       printf '%s: expected Compose adoption rejection (65), got %s\n' "$case_name" "$status" >&2
@@ -365,7 +384,9 @@ run_case() {
     printf '%s passed\n' "$case_name"
     return 0
   fi
-  if [ "$status" -eq 0 ]; then
+  if [[ $expected_status == deployed ]]; then
+    test "$status" -eq 0
+  elif [ "$status" -eq 0 ]; then
     printf '%s: expected a controlled failure\n' "$case_name" >&2
     return 1
   fi
@@ -452,5 +473,12 @@ for service in tagger-worker hopreach; do
   run_case "${service}_supports_signed_release_preflight" false false stopped 0 keyless valid "$service"
 done
 
-printf 'replace-container rollback, compatibility and Compose adoption drills passed (20/20)\n'
+MOCK_SMOKE=candidate_readiness run_case worker_failed_readiness true false rolled_back 2 public-key valid tagger-worker
+MOCK_SMOKE=unhealthy run_case worker_unhealthy true false rolled_back 2 public-key valid tagger-worker
+MOCK_SMOKE=readiness run_case worker_failed_rollback_probe true false rollback_failed 2 public-key valid tagger-worker
+run_case worker_healthy true false deployed 1 public-key valid tagger-worker
+
+printf 'replace-container rollback, compatibility and Compose adoption drills passed\n'
 bash "${script_dir}/test-check-compose-adoption.sh"
+
+FIXTURE_DRILL_REVISION=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa run_case different_drill_candidate true false stopped 0 public-key

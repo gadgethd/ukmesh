@@ -420,12 +420,18 @@ docker build \
   "$project_dir" >/dev/null
 application_image_id="$(docker image inspect "$application_image" --format '{{.Id}}')"
 database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore"
-owner_database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore_owner_auth"
+owner_db="${RESTORE_OWNER_DATABASE:-meshcore_owner_auth}"
+case "$owner_db" in
+  meshcore|meshcore_owner_auth) ;;
+  *) echo "Unsupported restored owner database" >&2; exit 64 ;;
+esac
+owner_database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/$owner_db"
 redis_url="redis://redis:6379"
 
 docker run --rm \
   --network "$network_name" \
   -e "DATABASE_URL=$database_url" \
+  -e "POSTGRES_PASSWORD=$restore_password" \
   -e DATABASE_STATEMENT_TIMEOUT_MS=0 \
   -e MIGRATION_016_PRIVATE_PREFIXES_APPROVAL=supersede-016-and-017-with-authoritative-privacy-and-026 \
   -e NODE_ENV=production \
@@ -442,6 +448,7 @@ docker run -d \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   -v "$mosquitto_config_volume:/mosquitto/config:ro" \
   -e "DATABASE_URL=$database_url" \
+  -e "POSTGRES_PASSWORD=$restore_password" \
   -e "OWNER_DATABASE_URL=$owner_database_url" \
   -e "REDIS_URL=$redis_url" \
   -e "REDIS_PASSWORD=$restore_password" \
@@ -476,36 +483,20 @@ docker exec "$backend_name" wget -qO- 'http://127.0.0.1:3000/api/stats?network=u
   | jq -e '.totalNodes >= 0' >/dev/null
 
 owner_lookup_count="$(
-  docker exec "$postgres_name" psql -U meshcore -d meshcore_owner_auth -Atc \
+  docker exec "$postgres_name" psql -U meshcore -d "$owner_db" -Atc \
     'SELECT COUNT(*) FROM core.owner_accounts oa LEFT JOIN core.owner_account_nodes oan ON oan.mqtt_username = oa.mqtt_username'
 )"
 case "$owner_lookup_count" in
   ''|*[!0-9]*) echo "owner lookup verification failed" >&2; exit 65 ;;
 esac
 
-integrity_json="$(
-  docker exec "$postgres_name" psql -U meshcore -d meshcore -Atc "
-    WITH packet_sample AS (
-      SELECT packet_hash, time, network
-      FROM mesh.packets
-      ORDER BY time, packet_hash
-      LIMIT 1000
-    ), node_sample AS (
-      SELECT node_id, COALESCE(name, '') AS name
-      FROM core.nodes
-      ORDER BY node_id
-      LIMIT 1000
-    )
-    SELECT json_build_object(
-      'packet_sample_rows', (SELECT COUNT(*) FROM packet_sample),
-      'packet_sample_md5', (SELECT md5(COALESCE(string_agg(packet_hash || time::text || network, '' ORDER BY time, packet_hash), '')) FROM packet_sample),
-      'node_sample_rows', (SELECT COUNT(*) FROM node_sample),
-      'node_sample_md5', (SELECT md5(COALESCE(string_agg(node_id || name, '' ORDER BY node_id), '')) FROM node_sample)
-    )"
-)"
-printf '%s' "$integrity_json" | jq -e \
-  '.packet_sample_rows >= 0 and (.packet_sample_md5 | length == 32) and .node_sample_rows >= 0 and (.node_sample_md5 | length == 32)' \
-  >/dev/null
+source "$project_dir/scripts/lib/analytics-snapshot.sh"
+integrity_json="$(read_analytics_baseline "$postgres_name" meshcore meshcore "$project_dir/scripts/lib/analytics-baseline.sql")"
+if ! jq -e --argjson actual "$integrity_json" '.analytics_baseline == $actual' "$manifest_path" >/dev/null; then
+  echo "Restored analytics differ from the logical baseline in the backup manifest" >&2
+  exit 65
+fi
+
 schema_version="$(
   docker exec "$postgres_name" psql -U meshcore -d meshcore -Atc \
     "SELECT COALESCE(MAX(((regexp_match(name, '^([0-9]+)_'))[1])::int), 0) FROM schema_migrations"
