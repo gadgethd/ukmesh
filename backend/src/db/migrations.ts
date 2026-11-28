@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type pg from 'pg';
 import { runOnlineMigration } from './onlineMigration.js';
 import { resolveDbAssetPath } from './assets.js';
@@ -474,11 +475,24 @@ export async function runMigrations(
   const client = await pool.connect();
   let locked = false;
   try {
-    await client.query(
-      'SELECT pg_advisory_lock(hashtext(current_database()), hashtext($1))',
-      [MIGRATION_LOCK_NAME],
+    // A blocking advisory-lock SELECT holds its snapshot while the other runner
+    // builds partial/expression indexes concurrently and waits for old readers.
+    const limits = await client.query<{ wait_ms: number | null }>(
+      `SELECT min(NULLIF(setting::bigint, 0))::float8 AS wait_ms FROM pg_settings
+       WHERE name IN ('lock_timeout', 'statement_timeout')`,
     );
-    locked = true;
+    const deadline = performance.now() + (limits.rows[0]!.wait_ms ?? Infinity);
+    while (!locked) {
+      const result = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_lock(hashtext(current_database()), hashtext($1)) AS acquired',
+        [MIGRATION_LOCK_NAME],
+      );
+      locked = result.rows[0]!.acquired;
+      if (locked) break;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error('Timed out waiting for the migration advisory lock');
+      await delay(Math.min(250, remaining));
+    }
 
     const ledgerState = await assertCanonicalLedger(client);
 
