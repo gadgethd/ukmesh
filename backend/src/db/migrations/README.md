@@ -57,3 +57,19 @@ Why it was skipped is stored in
 replacement), next to the `superseded-post-move` ledger row written in the same
 transaction. `src/db/migrationSupersession.integration.test.ts` proves both
 paths against a real database.
+
+### Retained index builds
+
+The runner stages pending migrations 143, 153, 155 and 156 by their original
+filename and checksum. Existing ledger entries are preserved. Ordinary tables
+use concurrent index builds. Timescale hypertables use one transaction per
+chunk, which can block writes on the chunk being indexed. Measure concurrent
+ingest and map reads on the retained-size fixture before promoting a release.
+A conflicting index definition stops the migration. A matching interrupted
+index is rebuilt on retry. Each step limits lock acquisition to one second and
+execution to sixty seconds, respecting stricter session limits.
+
+Migration 153 refreshes planner statistics. Schedule the optional heap
+reordering separately in an approved maintenance window if measured reads
+justify the exclusive lock. Inspect `execution_mode = 'online-staged'` in
+`public.schema_migrations` for the staged path.

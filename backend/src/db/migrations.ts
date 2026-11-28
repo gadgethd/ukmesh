@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type pg from 'pg';
+import { runOnlineMigration } from './onlineMigration.js';
 import { resolveDbAssetPath } from './assets.js';
 
 const MIGRATIONS_TABLE = 'public.schema_migrations';
@@ -753,6 +754,16 @@ export async function runMigrations(
           );
           continue;
         }
+      }
+
+      if (await runOnlineMigration(client, migration)) {
+        await client.query(
+          `INSERT INTO ${MIGRATIONS_TABLE} (name, checksum_sha256, execution_mode)
+           VALUES ($1, $2, 'online-staged')`,
+          [migration.name, migration.checksumSha256],
+        );
+        executed.push(migration.name);
+        continue;
       }
 
       if (migration.transactional) {
