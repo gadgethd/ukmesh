@@ -372,28 +372,28 @@ smoke_service() {
   local container_id metrics
   local metrics_service=backend
   if [[ $target_service == mqtt-ingest ]]; then metrics_service=mqtt-ingest; fi
-  container_id="$(docker compose --project-name "$project_name" ps -q "$target_service")"
-  test -n "$container_id"
-  test "$(docker inspect "$container_id" --format '{{.State.Running}}')" = "true"
+  container_id="$(docker compose --project-name "$project_name" ps -q "$target_service")" || return 1
+  test -n "$container_id" || return 1
+  test "$(docker inspect "$container_id" --format '{{.State.Running}}')" = "true" || return 1
   local health
-  health="$(docker inspect "$container_id" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')"
-  test "$health" = "healthy" || test "$health" = "none"
+  health="$(docker inspect "$container_id" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')" || return 1
+  test "$health" = "healthy" || test "$health" = "none" || return 1
   docker compose --project-name "$project_name" exec -T backend \
     wget -qO- http://127.0.0.1:3000/readyz \
-    | jq -e '.status == "ready"' >/dev/null
+    | jq -e '.status == "ready"' >/dev/null || return 1
   metrics="$(docker compose --project-name "$project_name" exec -T "$metrics_service" \
     wget -qO- http://127.0.0.1:9091/metrics)" || return 1
   grep -q '^meshcore_process_' <<<"$metrics" || return 1
   case "$target_service" in
     backend)
       curl --fail --silent http://127.0.0.1:3000/readyz \
-        | jq -e '.status == "ready"' >/dev/null
+        | jq -e '.status == "ready"' >/dev/null || return 1
       ;;
-    app-ukmesh) curl --fail --silent http://127.0.0.1:3003/ >/dev/null ;;
-    website-ukmesh) curl --fail --silent http://127.0.0.1:3004/ >/dev/null ;;
+    app-ukmesh) curl --fail --silent http://127.0.0.1:3003/ >/dev/null || return 1 ;;
+    website-ukmesh) curl --fail --silent http://127.0.0.1:3004/ >/dev/null || return 1 ;;
     mesh-health-check)
       curl --fail --silent http://127.0.0.1:3090/api/bootstrap \
-        | jq -e '.mqtt.connected == true' >/dev/null
+        | jq -e '.mqtt.connected == true' >/dev/null || return 1
       ;;
   esac
 }
