@@ -103,12 +103,9 @@ def main(argv=None):
                 )
                 new = errs = 0
                 max_t = cursor
-                for ph, ts, rx_node_id, network, sender, message in rows:
+                for ph, ts, rx_node_id, network in rows:
                     if ts > max_t:
                         max_t = ts
-                    cur.execute("SELECT 1 FROM mesh.message_tags WHERE packet_hash=%s", (ph,))
-                    if cur.fetchone():
-                        continue
                     status, ms, err = tagger_service.tag_message(
                         cur, ph, ts, rx_node_id, network, settings, classify
                     )

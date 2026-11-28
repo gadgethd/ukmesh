@@ -101,6 +101,8 @@ def load_public_message(cur, ph, ts, rx_node_id, network, networks):
           AND rx_node_id IS NOT DISTINCT FROM %s
           AND network IS NOT DISTINCT FROM %s AND network=ANY(%s::text[])
           AND packet_type=5 {PUBLIC_PACKET_PRIVACY_SQL}
+          AND NOT EXISTS (SELECT 1 FROM mesh.message_tags tagged
+                          WHERE tagged.packet_hash = packets.packet_hash)
           AND payload->'decrypted'->>'message' IS NOT NULL AND policy.ready
         ORDER BY time DESC LIMIT 1
       ) candidate ON TRUE
@@ -150,9 +152,7 @@ def public_packet_keys(cur, ph, ts, networks):
 CANDIDATE_SQL = f"""
               SELECT * FROM (
                 SELECT DISTINCT ON (packet_hash)
-                       packet_hash, time, rx_node_id, network,
-                       payload->'decrypted'->>'sender' AS sender,
-                       payload->'decrypted'->>'message' AS message
+                       packet_hash, time, rx_node_id, network
                 FROM mesh.packets
                 WHERE packet_type = 5
                   AND payload->'decrypted'->>'message' IS NOT NULL
