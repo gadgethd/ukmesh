@@ -155,6 +155,22 @@ class CandidatePagingTests(TaggerDatabaseFixture):
                 )
         self.assertEqual(self.candidates(), [])
 
+    def test_batch_returns_keys_only_and_rechecks_tags_before_classification(self):
+        with self.conn.cursor() as cur:
+            for index in range(200):
+                self.add(f"batch-{index}", self.cursor_time)
+            rows = repository.candidates(cur, self.cursor_time, 120, ("ukmesh",), 200)
+            self.assertEqual(len(rows), 200)
+            self.assertTrue(all(len(row) == 4 for row in rows))
+            ph, ts, observer, network = rows[0]
+            cur.execute("INSERT INTO mesh.message_tags (packet_hash, packet_time, tags) VALUES (%s,%s,'{}')",
+                        (ph, ts))
+            status, _, _ = tagger_service.tag_message(
+                cur, ph, ts, observer, network, self.settings(), self.classify,
+                sleep=lambda _: None,
+            )
+            self.assertEqual(status, "skipped")
+
     def classify(self, _sender, _message):
         raise AssertionError("unexpected external classifier call")
 
