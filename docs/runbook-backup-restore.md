@@ -124,6 +124,33 @@ per-method counts, configured/desired/rendered/applied generations, last error,
 and ACL readback exactly match the pre-reset baseline. Do not rewrite
 `OWNER_MQTT_USERNAME_MAP` as part of this preservation step.
 
+## Companion stores
+
+When the projection services exist, the same encrypted archive includes the
+CoreScope projection, native Beacon database and Beacon projection database.
+The backup identifies the CoreScope configuration and data mounts from the
+ingestor container. It copies the committed source cursors before taking the
+online SQLite snapshot, so a resumed cursor can repeat a committed batch.
+The snapshot must contain the dedicated public projection metadata.
+
+Set `BACKUP_REQUIRE_COMPANIONS=true` for companion release, backup and restore
+commands. Set `BACKUP_BEACON_POSTGRES_CONTAINER`, `BACKUP_BEACON_POSTGRES_USER`
+and `BACKUP_BEACON_DATABASE` from the deployed native Beacon inventory.
+The projection database name comes from the listener. If it uses a separate
+PostgreSQL service or backup role, also set `BACKUP_BEACON_PROJECTION_CONTAINER`
+and `BACKUP_BEACON_PROJECTION_USER`. Match these containers to the deployed
+endpoints before running a drill. Co-located native and projection schemas
+share a single database snapshot. Independent databases have separate
+snapshots and capture times.
+
+The drill reconstructs CoreScope into a new private directory and verifies
+SQLite integrity. It restores each Beacon archive to an isolated database and
+compares counts and ordered sample hashes to the dump snapshot. The scratch
+data check restores without ACLs. Prove the deployed read-only and projection
+roles on the candidate separately before cutting over. Private configs, cursor
+files and rows stay in the encrypted archive and temporary drill directory.
+The signed receipts list the three dataset names.
+
 ## Isolated restore drill
 
 The drill requires a clean candidate checkout and creates an internal Docker network and disposable PostgreSQL, Redis,

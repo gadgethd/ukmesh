@@ -201,6 +201,9 @@ for dataset in analytics owner_auth mosquitto redis configuration health_check; 
   jq -e --arg dataset "$dataset" '.datasets | index($dataset) != null' \
     "$receipt_path" >/dev/null
 done
+if [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
+  jq -e '.datasets | contains(["corescope_projection","beacon_native","beacon_projection"])' "$receipt_path" >/dev/null
+fi
 now_epoch="$(date +%s)"
 backup_epoch="$(date -d "$(jq -r '.backup_completed_at' "$receipt_path")" +%s)"
 restore_epoch="$(date -d "$(jq -r '.restore_verified_at' "$receipt_path")" +%s)"
