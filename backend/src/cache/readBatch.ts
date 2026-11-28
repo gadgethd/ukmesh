@@ -8,7 +8,7 @@ const READ_ADMISSION_MS = 4;
 
 /** Share only reads not yet dispatched. The projection defines caller ownership:
  * clone mutable values, or retain an immutable representation. */
-export function createReadBatcher<T>(copy: (value: T) => T): {
+export function createReadBatcher<T>(copy: (value: T) => T, admissionMs = READ_ADMISSION_MS): {
   run: (key: string, load: () => Promise<T>) => Promise<T>;
   close: () => void;
 } {
@@ -36,7 +36,7 @@ export function createReadBatcher<T>(copy: (value: T) => T): {
           pending.delete(key);
           try { resolve(load()); }
           catch (error) { reject(error); }
-        }, READ_ADMISSION_MS),
+        }, admissionMs),
       };
       pending.set(key, entry);
       return value.then(copy);

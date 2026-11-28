@@ -135,3 +135,25 @@ test('close does not cancel already-dispatched work owned by its callers', async
   assert.equal(await first, 7);
   await assert.rejects(batch.run('same', async () => 9), /READ_BATCH_CLOSED/);
 });
+
+test('a configured map window shares only reads admitted before dispatch', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const usual = createReadBatcher<number>(value => value);
+  const map = createReadBatcher<number>(value => value, 8);
+  let loads = 0;
+  const load = async () => ++loads;
+  const first = map.run('map', load);
+  const separate = usual.run('history', load);
+  t.mock.timers.tick(4);
+  assert.equal(await separate, 1);
+  const same = map.run('map', load);
+  t.mock.timers.tick(3);
+  assert.equal(loads, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await Promise.all([first, same]), [2, 2]);
+  const fresh = map.run('map', load);
+  t.mock.timers.tick(8);
+  assert.equal(await fresh, 3);
+  map.close();
+  usual.close();
+});
