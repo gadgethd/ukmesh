@@ -17,6 +17,8 @@ The baseline is the remote `ukmesh-dev` tip. The supplied checkout was at `97b61
 | Companion recovery | [#307](https://github.com/gadgethd/ukmesh/pull/307) captures the two Health Check state documents and verifies their contents after restore. [#310](https://github.com/gadgethd/ukmesh/pull/310) covers CoreScope's SQLite projection and cursors, plus Beacon's native and public databases in separate and consolidated layouts. |
 | Qualification reliability | [#306](https://github.com/gadgethd/ukmesh/pull/306) preserves outgoing deliveries across an archive bridge restart while clearing its unused remote session. [#308](https://github.com/gadgethd/ukmesh/pull/308) bounds Beacon readiness history and preserves the first read-window failure. [#311](https://github.com/gadgethd/ukmesh/pull/311) separates Docker startup from edge readiness timing, closes an audit connection before database teardown, and waits for the alert worker to publish dead-letter metrics. |
 
+CI for the Beacon listener flagged Gorilla WebSocket v1.5.3. The Beacon PR now pins the fixed revision. The same dependency appears in the CoreScope and HopReach release inputs. Verify each module graph and release image. [Go vulnerability record](https://pkg.go.dev/vuln/GO-2026-6278)
+
 The protected host evidence stays on DEV. This review contains aggregate results.
 The Beacon listener passed its native source and projection permission tests on generated PostgreSQL fixtures. Review the companion implementations before selecting their release commits.
 Review the recovery changes together so the final restore drill includes the
@@ -34,6 +36,7 @@ The timed HTTP read tool loads the stated backend source for each window.
 | Read workload | Observed result |
 | --- | --- |
 | Unmodified 1× | The fixture contained 174,192 observations. Zero public observations qualified for the seven-day observer window, so the first lookup stopped before latency measurement. The other retained 1× fixture also had zero qualifying observations. |
+| 1× after controlled traffic | The existing 1× fixture passed all 19 typed-traffic checks, including 480 new UKMesh observations and ledger rows. On the packet-detail candidate the worst single-reader p95 was 86 ms. The eight-reader cache-miss map first-page p95 was 106, 57 and 115 ms across the three trials against a 100 ms gate. The paired protocol stopped at that failure. The response was 297,801 bytes. |
 | Initial 10× | The fixture contained 2,157,330 observations and 11,092 recently eligible observations. The historical baseline's worst regional-map p95 was 3,317 ms with eight readers and cache misses. The initial candidate's single-reader trials passed. Its third eight-reader cache-miss trial exceeded 250 ms for packet detail (473 ms), a missing packet (398 ms), and the next map page (645 ms). The paired run failed. |
 
 The first full-size soak stopped at its pre-publication baseline count with zero
