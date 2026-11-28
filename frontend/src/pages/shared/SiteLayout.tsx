@@ -13,7 +13,7 @@ const primary = [
 ] as const;
 const healthCheckLink = ['/health-check', 'Health Check'] as const;
 const groups = [
-  ['Tools', [['/topology', 'Topology'], ['/companion', 'Companions'], ['/spam', 'Spam']]],
+  ['Tools', [['/topology', 'Topology'], ['/tropo', 'Tropo'], ['/companion', 'Companions'], ['/spam', 'Spam']]],
   ['Help', [['/install', 'Install'], ['/docs', 'Docs'], ['/open-source', 'Open Source']]],
 ] as const;
 

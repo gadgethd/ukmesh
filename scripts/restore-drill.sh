@@ -420,12 +420,18 @@ docker build \
   "$project_dir" >/dev/null
 application_image_id="$(docker image inspect "$application_image" --format '{{.Id}}')"
 database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore"
-owner_database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore_owner_auth"
+owner_db="${RESTORE_OWNER_DATABASE:-meshcore_owner_auth}"
+case "$owner_db" in
+  meshcore|meshcore_owner_auth) ;;
+  *) echo "Unsupported restored owner database" >&2; exit 64 ;;
+esac
+owner_database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/$owner_db"
 redis_url="redis://redis:6379"
 
 docker run --rm \
   --network "$network_name" \
   -e "DATABASE_URL=$database_url" \
+  -e "POSTGRES_PASSWORD=$restore_password" \
   -e DATABASE_STATEMENT_TIMEOUT_MS=0 \
   -e MIGRATION_016_PRIVATE_PREFIXES_APPROVAL=supersede-016-and-017-with-authoritative-privacy-and-026 \
   -e NODE_ENV=production \
@@ -442,6 +448,7 @@ docker run -d \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   -v "$mosquitto_config_volume:/mosquitto/config:ro" \
   -e "DATABASE_URL=$database_url" \
+  -e "POSTGRES_PASSWORD=$restore_password" \
   -e "OWNER_DATABASE_URL=$owner_database_url" \
   -e "REDIS_URL=$redis_url" \
   -e "REDIS_PASSWORD=$restore_password" \
@@ -476,7 +483,7 @@ docker exec "$backend_name" wget -qO- 'http://127.0.0.1:3000/api/stats?network=u
   | jq -e '.totalNodes >= 0' >/dev/null
 
 owner_lookup_count="$(
-  docker exec "$postgres_name" psql -U meshcore -d meshcore_owner_auth -Atc \
+  docker exec "$postgres_name" psql -U meshcore -d "$owner_db" -Atc \
     'SELECT COUNT(*) FROM core.owner_accounts oa LEFT JOIN core.owner_account_nodes oan ON oan.mqtt_username = oa.mqtt_username'
 )"
 case "$owner_lookup_count" in

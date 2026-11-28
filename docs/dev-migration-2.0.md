@@ -7,10 +7,9 @@ against the actual deployment, and VPS cutover are still deferred.
 
 ## What changes
 
-This comparison uses `main` at `1dac8d20` and `ukmesh-dev` at `ea33da99`, the
-merge of PR #264. The branches diverged at `d17f2577`. At those revisions,
-28 commits were unique to `main` and 342 to `ukmesh-dev`. Recheck both tips
-before planning an upgrade.
+The deployment comparison below describes the original 2.0 transition. The
+reconciliation includes `main` through `e7c0c3c` and DEV through `9dac76f`.
+Verify the actual deployment ledger before rehearsing an upgrade.
 
 | Area | `main` | `ukmesh-dev` |
 | --- | --- | --- |
@@ -18,7 +17,7 @@ before planning an upgrade.
 | Browser entry points | Local Compose serves the main website on port 3004, the app on 3003, and the test site on 3006. | The DEV launcher uses 5173, 3003, and 3005. The optional DEV gateway's website on 8083 integrates CoreScope Live, Beacon channels, and the guided Health Check. |
 | Companion sources and storage | Health Check uses a separately configured source ref. | UKMesh pins CoreScope, Beacon Server, Beacon Web, and Health Check as Git submodules. Beacon 2 has its own PostgreSQL database. CoreScope owns a separate SQLite store and ingestor. |
 | RF coverage | HopReach computes Standard and Precision on the stack host. | The VM runs the coordinator and publishes tiles. An external worker computes Standard and Precision. DEV can qualify the workflow with a mock worker. |
-| Database | The branch carries `136_node_status_radio.sql` after the shared migration history. | The branch carries `136_public_snapshot_visibility.sql` and additional migrations through 156 at this revision. Region and spam publication require current privacy-generation evidence. |
+| Database | The branch carries `136_node_status_radio.sql` after the shared migration history. | The branch carries `136_public_snapshot_visibility.sql` plus `157_node_status_radio.sql` and `158_owner_role_grants.sql`. Region and spam publication require current privacy-generation evidence. |
 
 Fetch both remote refs explicitly if the original checkout was cloned with
 `--single-branch`.
@@ -102,16 +101,16 @@ covers themed assets and rollback.
    backfills, alerting, tagging, analytics, and dependency and CI changes.
    Check the actual code and feature behavior on both sides. Qualify the
    reconciled revision on a fresh fixture and on a restored copy.
-3. Resolve the migration prefix conflict before using retained data. The two
-   branches each use prefix `136` for a different file. Keeping both files
-   unchanged in one migration directory makes the runner reject the pair.
-   On each retained database, inspect the migration ledger with a read-only
-   session:
+3. Compare both ledgers on an isolated restored database. The reconciled
+   directory has one migration with prefix 136 (public snapshot visibility).
+   Radio schema support and owner privileges are in migrations 157 and 158.
+   An older installation can have recorded the earlier radio migration under
+   prefix 136. Record the full filename and checksum before running the candidate.
 
    ```sql
    SELECT name, checksum_sha256
    FROM public.schema_migrations
-   WHERE name LIKE '136!_%' ESCAPE '!'
+   WHERE left(name, 4) IN ('136_', '157_', '158_')
    ORDER BY name;
    ```
 
@@ -121,7 +120,8 @@ covers themed assets and rollback.
    privacy generation. See the
    [migration contract](../backend/src/db/migrations/README.md).
 4. Restore the backup into isolated DEV stores with separate credentials.
-   Keep UKMesh and owner auth on their intended separate databases. Bootstrap
+   Set `RESTORE_OWNER_DATABASE` to the source owner layout (`meshcore` for
+   consolidated owners or `meshcore_owner_auth` for separate owners). Bootstrap
    roles, apply the explicit pending migrations, and provision the owner schema
    before starting candidate writers. The migration job uses the built
    backend's `db:migrate` script with the restored database's
