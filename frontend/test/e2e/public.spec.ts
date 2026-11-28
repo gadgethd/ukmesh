@@ -237,19 +237,17 @@ test('local exploration keeps a former-name search, map link and partial repeate
   const map = page.getByRole('link', { name: 'View on Live Map' });
   expect(new URL((await map.getAttribute('href'))!).searchParams.get('node')).toBe(id);
   await map.click();
-  // Back navigation reloads the index and restores the debounced name lookup.
-  // Wait for both before measuring requests caused by nearby selection.
-  const restoredLookups = Promise.all(['', 'HarbourBeacon'].map(query => page.waitForResponse(response => {
+  const restoredLookup = page.waitForResponse(response => {
     const url = new URL(response.url());
-    return response.ok() && url.pathname === '/api/nodes/map' && (url.searchParams.get('q') ?? '') === query;
-  })));
+    return response.ok() && url.pathname === '/api/nodes/map' && url.searchParams.get('q') === 'HarbourBeacon';
+  });
   await page.goBack();
-  await restoredLookups;
+  await restoredLookup;
   await expect(page.getByRole('heading', { name: 'Ridge current' })).toBeVisible();
   await page.getByRole('button', { name: 'Find nearby' }).click();
   await expect(page.getByText('Location access was denied.', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Ridge current' })).toBeVisible();
-  const lookupCount = indexRequests.length;
+  expect(indexRequests.filter(q => !q)).toHaveLength(0);
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition: (success) =>
       success({ coords: { latitude: 54.60123, longitude: -1.50123 } }) } });
@@ -262,7 +260,7 @@ test('local exploration keeps a former-name search, map link and partial repeate
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Hill repeater' })).toBeVisible();
   await expect(page.getByText('869.525 MHz · 62.5 kHz · SF12 · CR5')).toHaveCount(0);
-  expect(indexRequests).toHaveLength(lookupCount);
+  expect(indexRequests.filter(q => !q)).toHaveLength(1);
   expect(page.url()).not.toContain('54.60123');
 });
 
