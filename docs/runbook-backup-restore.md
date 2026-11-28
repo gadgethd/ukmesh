@@ -131,6 +131,15 @@ boots the current backend read-only, checks readiness and stats, samples data
 integrity and owner lookups, signs a restore receipt, then removes the isolated
 containers and volumes.
 
+The backup records whether the rendered backend configuration keeps owner accounts in
+the analytics database or in a separate database. Both database URLs must
+identify the backed-up server. For a legacy archive, set
+`RESTORE_OWNER_DATABASE=meshcore` for consolidated accounts or
+`RESTORE_OWNER_DATABASE=meshcore_owner_auth` for a separate owner store.
+The restore cluster bootstraps backend and reader roles before migrations.
+It verifies a generated owner relationship, creates and revokes a session
+through the candidate owner module, and connects as the owner portal role.
+
 Each dump's inventory determines whether Timescale restore hooks are needed,
 including the owner database when it contains the extension. The drill creates
 the extension, enters `timescaledb_pre_restore`, restores serially, records
@@ -143,8 +152,10 @@ The signed receipt records the backup's `source_revision` separately from the
 current `application_source_revision` and local immutable `application_image_id`.
 Archive/payload checksums are verified before restore. Recorded sample
 fingerprints identify the restored data; compare them with source-snapshot
-evidence when proving equality. The drill uses `--no-owner --no-acl`; deployment
-role grants and previous-image compatibility require the separate
+evidence when proving equality. Current dumps retain database ACLs. The drill restores these after bootstrapping
+the shipped roles and verifies the owner session privileges against existing
+objects. An archive that references additional deployment-specific roles needs
+equivalent role provisioning. Previous-image compatibility requires the separate
 [upgrade rehearsal](upgrade-2.0.md#rehearsal-order).
 
 ```bash
