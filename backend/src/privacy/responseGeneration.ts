@@ -1,3 +1,5 @@
+import { FIXED_PREPARED_STATEMENTS, type FixedPreparedStatementName } from '../db/preparedStatements.js';
+
 export const PUBLIC_RESPONSE_GENERATION_SQL = `SELECT current.generation::text AS generation
     FROM ops.public_visibility_state current
     JOIN ops.packet_visibility_materialization_state materialized USING (singleton)
@@ -11,9 +13,9 @@ export const PUBLIC_RESPONSE_GENERATION_SQL = `SELECT current.generation::text A
 /** A fresh authority read for delivery of derived public snapshots. Pending
  * rematerialization must close this gate before the worker advances generation. */
 export async function readPublicResponseGeneration(
-  query: (sql: string) => Promise<{ rows: Array<{ generation: string }> }>,
+  query: (sql: string, params?: unknown[], signal?: AbortSignal, statement?: FixedPreparedStatementName) => Promise<{ rows: Array<{ generation: string }> }>,
 ): Promise<number> {
-  const result = await query(PUBLIC_RESPONSE_GENERATION_SQL);
+  const result = await query(PUBLIC_RESPONSE_GENERATION_SQL, undefined, undefined, FIXED_PREPARED_STATEMENTS.publicResponseGeneration);
   const generation = Number(result.rows[0]?.generation);
   if (!Number.isSafeInteger(generation) || generation < 1) {
     throw new Error('PUBLIC_VISIBILITY_GENERATION_UNAVAILABLE');
