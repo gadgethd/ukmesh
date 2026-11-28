@@ -47,6 +47,22 @@ class BoundedPreparation(unittest.TestCase):
         value=self.wait(snapshot(),probe,clock)
         self.assertEqual(remaining,[60,59,58]);self.assertEqual(value['reads'],3)
         self.assertFalse(value['quiescence_claim']);self.assertEqual(value['observations']['ukmesh']['outstanding'],8)
+    def test_transient_initial_or_final_docker_inspection_retries_the_whole_read(self):
+        for failed_read in (1, 2):
+            with self.subTest(failed_read=failed_read):
+                calls = []
+                def inspect(deadline, **kwargs):
+                    calls.append(deadline)
+                    if len(calls) == failed_read:
+                        raise r.Unavailable('probe-timeout')
+                    return snapshot()
+                clock = Clock()
+                value = r.wait_running_consumers(inspect, snapshot(), clock=clock, sleep=clock.sleep,
+                    probe_fn=lambda *args: {'ready': True}, save=lambda value: None)
+                self.assertTrue(value['passed'])
+                self.assertEqual(value['reads'], 2)
+                self.assertEqual(set(calls), {60})
+
     def test_never_ready_expires_without_a_new_window(self):
         clock=Clock();saved=[];deadlines=[]
         def unavailable(app,item,state,deadline):deadlines.append(deadline);raise r.Unavailable('503')
