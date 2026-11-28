@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import contextlib
 import tempfile
 import time
 import unittest
@@ -123,6 +124,27 @@ with target_lease(path=Path(sys.argv[1])):
             self.assertEqual(actions, ['select originals', 'start fixture', 'select originals', 'start originals', 'inventory'])
             receipt = json.loads((evidence / 'resume-fixture.json').read_text())
             self.assertEqual(receipt['fixture'], token)
+
+    def test_pending_return_to_originals_keeps_original_target_and_requires_owning_fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            intent = {'status': 'pending', 'requested_selection': {'targets': 'original'},
+                      'old_selection': {'token': 'owned'}}
+            with patch.object(fixture_session, 'restore_lease', return_value=contextlib.nullcontext()), \
+                 patch.object(fixture_session, 'read_intent', return_value=intent), \
+                 patch.object(fixture_session, 'selection_files', return_value={'selection': {'targets': 'original'}}), \
+                 patch.object(fixture_session, 'selection_values', return_value={}), \
+                 patch.object(fixture_session, 'original_values', return_value={}), \
+                 patch.object(fixture_session, 'switch') as switch, \
+                 patch.object(fixture_session, 'restore_when_quiescent') as select, \
+                 patch.object(fixture_session, 'run_controller', return_value=0) as controller:
+                with self.assertRaisesRegex(ValueError, 'does not belong'):
+                    fixture_session.restore(root, 'another')
+                fixture_session.restore(root, 'owned')
+                switch.assert_not_called()
+                select.assert_called_once()
+                self.assertEqual([c.args[1] for c in controller.call_args_list],
+                                 [['start'], ['inventory', '--run', str(root / 'restored')]])
 
     def test_restore_retries_through_recent_intake_then_requires_fresh_proof(self):
         pending = IntakeNotQuiescentError('ukmesh intake is not quiescent')

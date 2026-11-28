@@ -73,13 +73,20 @@ def restore(evidence: Path, token: str) -> None:
         resumed_at = None
         intent = read_intent()
         if intent and intent['status'] == 'pending':
-            if intent['requested_selection'].get('token') != token:
-                raise ValueError('the pending target does not belong to this fixture session')
-            switch(token)
-            status = run_controller('scripts/dev-all.sh', ['start'], recovery)
-            if status:
-                raise RuntimeError(f'canonical pending fixture start could not be resumed (exit {status}); '
-                                   'resume this fixture through dev-all before restoring the original stores')
+            requested = intent['requested_selection']
+            if requested.get('targets') == 'original':
+                if intent.get('old_selection', {}).get('token') != token:
+                    raise ValueError('the pending restoration does not belong to this fixture session')
+                # The return switch already started. Resume the same guarded
+                # selection and start below, including an interrupted file publish.
+            else:
+                if requested.get('token') != token:
+                    raise ValueError('the pending target does not belong to this fixture session')
+                switch(token)
+                status = run_controller('scripts/dev-all.sh', ['start'], recovery)
+                if status:
+                    raise RuntimeError(f'canonical pending fixture start could not be resumed (exit {status}); '
+                                       'resume this fixture through dev-all before restoring the original stores')
         selection = selection_files()['selection']
         on_originals = selection.get('targets') == 'original'
         if not on_originals and selection.get('token') != token:
