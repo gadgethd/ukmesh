@@ -99,7 +99,7 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
   const topAdvertsInflight = new Map<string, Promise<unknown[]>>();
   const mapReads = createReadBatcher<Readonly<{
     payload: ReturnType<typeof PreparedJson>; snapshot: string; complete: boolean;
-  }>>(value => value);
+  }>>(value => value, 8);
   const historyReads = createReadBatcher<ReturnType<typeof PreparedJson>>(value => value);
   const {
     getNodes,
