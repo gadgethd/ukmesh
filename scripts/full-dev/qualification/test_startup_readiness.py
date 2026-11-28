@@ -191,7 +191,12 @@ class NativeContracts(unittest.TestCase):
             run.return_value=subprocess.CompletedProcess([],0,records(container),b'')
             mock_docker=Mock(side_effect=AssertionError('journal should not scan unfiltered Docker logs'))
             deadline=time.monotonic()+60
-            raw=r._beacon_logs(item,deadline,mock_docker)
+            raw=r._beacon_logs(item,deadline,mock_docker,broker_started='2026-11-15T10:00:04Z')
+            self.assertIn('@'+str(int(r.timestamp('2026-11-15T10:00:04Z'))),run.call_args.args[0])
+            query=run.call_args.args[0]; pattern=query[query.index('--grep')+1]
+            for event in ('msg=connected','msg="subscribe failed"','msg="connection lost"','msg=stopped','level=ERROR'):
+                self.assertRegex('component=ingest '+event,pattern)
+            self.assertNotRegex('component=ingest msg="packet received"',pattern)
             self.assertIn('CONTAINER_ID_FULL='+container,run.call_args.args[0])
             self.assertEqual(run.call_args.args[1],deadline)
             self.assertEqual(run.call_args.kwargs['limit_seconds'],5)
