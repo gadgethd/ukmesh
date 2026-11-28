@@ -235,19 +235,25 @@ export function createHopReachCompatibilityRoutes(query: QueryFn): Router {
         const authority = (sql: string) => query<{ generation: string }>(sql, [], AbortSignal.timeout(2000));
         const generation = await readPublicResponseGeneration(authority);
         if (expected !== null && expected !== generation) throw new Error('RF_VISIBILITY_CHANGED');
-        const result = await query<HopReachNodeRow & { total: string }>(
-          `SELECT n.node_id AS public_key, n.name, n.lat, n.lon,
-                  n.last_seen AS last_heard, n.created_at AS first_seen, n.advert_count,
-                  COUNT(*) OVER ()::text AS total
-             FROM core.node_identity_nodes n
-            WHERE ${PUBLIC_RF_REPEATER_WHERE}
-            ORDER BY n.node_id
-            LIMIT $1 OFFSET $2`,
+        const result = await query<{ nodes: HopReachNodeRow[]; total: string }>(
+          `WITH eligible AS MATERIALIZED (
+             SELECT n.node_id AS public_key, n.name, n.lat, n.lon,
+                    n.last_seen AS last_heard, n.created_at AS first_seen, n.advert_count
+               FROM core.node_identity_nodes n
+              WHERE ${PUBLIC_RF_REPEATER_WHERE}
+           ), page AS (
+             SELECT * FROM eligible ORDER BY public_key LIMIT $1 OFFSET $2
+           )
+           SELECT (SELECT count(*)::text FROM eligible) AS total,
+                  COALESCE(json_agg(page ORDER BY public_key), '[]'::json) AS nodes
+             FROM page`,
           [limit, offset],
           AbortSignal.timeout(5000),
         );
         if (await readPublicResponseGeneration(authority) !== generation) throw new Error('RF_VISIBILITY_CHANGED');
-        res.json({ nodes: result.rows.map(nodeDto), total: Number(result.rows[0]?.total ?? 0), visibility_generation: generation });
+        const [page] = result.rows;
+        if (!page) throw new Error('RF_PAGE_MISSING');
+        res.json({ nodes: page.nodes.map(nodeDto), total: Number(page.total), visibility_generation: generation });
       } catch {
         res.status(503).json({ error: 'public RF acquisition unavailable' });
       }
