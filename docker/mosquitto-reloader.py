@@ -15,6 +15,8 @@ PASSWD_PATH = os.environ.get("MOSQUITTO_PASSWD_PATH", "/mosquitto/config/passwd"
 RELOAD_ACK_TIMEOUT_SECONDS = float(os.environ.get("MOSQUITTO_RELOAD_ACK_TIMEOUT_SECONDS", "3"))
 RELOAD_MARKER = b"Reloading config."
 RELOAD_LOCK = threading.Lock()
+PROC_NAME = os.environ.get("MOSQUITTO_PROC_NAME", "mosquitto")
+BROKER_PID_OVERRIDE = os.environ.get("MOSQUITTO_PID", "").strip()
 
 
 def ensure_config_ownership() -> None:
@@ -102,12 +104,47 @@ def wait_for_reload_ack(
         time.sleep(min(0.05, remaining))
 
 
+def resolve_broker_pid(proc_root: str = "/proc", process_name: str = PROC_NAME) -> int:
+    """Locate the broker in the shared PID namespace.
+
+    Signalling PID 1 only works while mosquitto owns PID 1. Docker's
+    ``init: true`` puts docker-init there instead, and an unprivileged reloader
+    then receives EPERM. Resolve the broker by name so an init shim cannot break
+    ACL reloads.
+    """
+    if BROKER_PID_OVERRIDE:
+        try:
+            return int(BROKER_PID_OVERRIDE)
+        except ValueError as error:
+            raise RuntimeError("MOSQUITTO_PID must be an integer") from error
+
+    expected = process_name.encode()
+    matches = []
+    for entry in os.listdir(proc_root):
+        if not entry.isdigit() or int(entry) == os.getpid():
+            continue
+        try:
+            with open(os.path.join(proc_root, entry, "comm"), "rb") as comm:
+                name = comm.read().strip()
+        except OSError:
+            continue
+        if name == expected:
+            matches.append(int(entry))
+
+    if not matches:
+        raise RuntimeError(f"no {process_name} process found under {proc_root}")
+    if len(matches) > 1:
+        raise RuntimeError(f"expected one {process_name} process, found {sorted(matches)}")
+    return matches[0]
+
+
 def signal_and_wait_for_reload(
     log_path: str = LOG_PATH,
     timeout_seconds: float = RELOAD_ACK_TIMEOUT_SECONDS,
 ) -> bool:
+    broker_pid = resolve_broker_pid()
     cursor = capture_log_cursor(log_path)
-    os.kill(1, signal.SIGHUP)
+    os.kill(broker_pid, signal.SIGHUP)
     return wait_for_reload_ack(cursor, timeout_seconds, log_path)
 
 

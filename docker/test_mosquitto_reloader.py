@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import signal
 import tempfile
 import threading
 import time
@@ -40,6 +41,59 @@ class ReloadAcknowledgementTests(unittest.TestCase):
             broker_log.flush()
             cursor = reloader.capture_log_cursor(broker_log.name)
             self.assertFalse(reloader.wait_for_reload_ack(cursor, 0.02, broker_log.name))
+
+
+class BrokerResolutionTests(unittest.TestCase):
+    """The broker must be found by name, not assumed to own PID 1."""
+
+    def setUp(self) -> None:
+        self.proc_root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.proc_root.cleanup)
+
+    def add_process(self, pid: int, name: str) -> None:
+        directory = Path(self.proc_root.name) / str(pid)
+        directory.mkdir()
+        (directory / "comm").write_bytes(f"{name}\n".encode())
+
+    def test_resolves_broker_when_init_shim_owns_pid_one(self) -> None:
+        self.add_process(1, "docker-init")
+        self.add_process(7, "mosquitto")
+        self.add_process(9, "python3")
+        self.assertEqual(
+            reloader.resolve_broker_pid(self.proc_root.name, "mosquitto"), 7
+        )
+
+    def test_rejects_missing_broker(self) -> None:
+        self.add_process(1, "docker-init")
+        with self.assertRaisesRegex(RuntimeError, "no mosquitto process"):
+            reloader.resolve_broker_pid(self.proc_root.name, "mosquitto")
+
+    def test_rejects_ambiguous_brokers(self) -> None:
+        self.add_process(7, "mosquitto")
+        self.add_process(8, "mosquitto")
+        with self.assertRaisesRegex(RuntimeError, "expected one mosquitto process"):
+            reloader.resolve_broker_pid(self.proc_root.name, "mosquitto")
+
+    def test_honours_explicit_pid_override(self) -> None:
+        with mock.patch.object(reloader, "BROKER_PID_OVERRIDE", "42"):
+            self.assertEqual(
+                reloader.resolve_broker_pid(self.proc_root.name, "mosquitto"), 42
+            )
+
+    def test_rejects_non_integer_override(self) -> None:
+        with mock.patch.object(reloader, "BROKER_PID_OVERRIDE", "broker"), \
+             self.assertRaisesRegex(RuntimeError, "must be an integer"):
+            reloader.resolve_broker_pid(self.proc_root.name, "mosquitto")
+
+
+class SignalTargetTests(unittest.TestCase):
+    def test_signals_the_resolved_broker_pid(self) -> None:
+        with mock.patch.object(reloader, "resolve_broker_pid", return_value=7), \
+             mock.patch.object(reloader, "capture_log_cursor", return_value=(1, 2, 0)), \
+             mock.patch.object(reloader, "wait_for_reload_ack", return_value=True), \
+             mock.patch.object(reloader.os, "kill") as kill:
+            self.assertTrue(reloader.signal_and_wait_for_reload("/unused/log", 0.5))
+        kill.assert_called_once_with(7, signal.SIGHUP)
 
 
 class ConfigOwnershipTests(unittest.TestCase):
