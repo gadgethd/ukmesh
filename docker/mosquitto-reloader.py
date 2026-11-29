@@ -16,7 +16,6 @@ RELOAD_ACK_TIMEOUT_SECONDS = float(os.environ.get("MOSQUITTO_RELOAD_ACK_TIMEOUT_
 RELOAD_MARKER = b"Reloading config."
 RELOAD_LOCK = threading.Lock()
 PROC_NAME = os.environ.get("MOSQUITTO_PROC_NAME", "mosquitto")
-BROKER_PID_OVERRIDE = os.environ.get("MOSQUITTO_PID", "").strip()
 
 
 def ensure_config_ownership() -> None:
@@ -112,12 +111,6 @@ def resolve_broker_pid(proc_root: str = "/proc", process_name: str = PROC_NAME) 
     then receives EPERM. Resolve the broker by name so an init shim cannot break
     ACL reloads.
     """
-    if BROKER_PID_OVERRIDE:
-        try:
-            return int(BROKER_PID_OVERRIDE)
-        except ValueError as error:
-            raise RuntimeError("MOSQUITTO_PID must be an integer") from error
-
     expected = process_name.encode()
     matches = []
     for entry in os.listdir(proc_root):
