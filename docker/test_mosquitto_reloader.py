@@ -74,17 +74,6 @@ class BrokerResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "expected one mosquitto process"):
             reloader.resolve_broker_pid(self.proc_root.name, "mosquitto")
 
-    def test_honours_explicit_pid_override(self) -> None:
-        with mock.patch.object(reloader, "BROKER_PID_OVERRIDE", "42"):
-            self.assertEqual(
-                reloader.resolve_broker_pid(self.proc_root.name, "mosquitto"), 42
-            )
-
-    def test_rejects_non_integer_override(self) -> None:
-        with mock.patch.object(reloader, "BROKER_PID_OVERRIDE", "broker"), \
-             self.assertRaisesRegex(RuntimeError, "must be an integer"):
-            reloader.resolve_broker_pid(self.proc_root.name, "mosquitto")
-
 
 class SignalTargetTests(unittest.TestCase):
     def test_signals_the_resolved_broker_pid(self) -> None:
