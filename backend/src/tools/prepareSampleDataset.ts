@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { assertLocalDatabaseUrl } from './sampleData.js';
 import { convergePacketVisibility } from '../privacy/convergence.js';
 import { refreshNodeIdentityAliases } from '../db/nodeIdentity.js';
-import { backfillMultibyteObservationIds, backfillMultibytePathFacts } from '../stats/multibytePathFacts.js';
+import { backfillMultibyteObservationIds } from '../stats/multibytePathFacts.js';
+import { prepareFixturePathFacts } from './prepareFixturePathFacts.js';
 import { backfillPackets } from './backfillPacketIdentity.js';
 import { withHeavyWorkAdmission } from '../analysis/heavyWorkAdmission.js';
 
@@ -61,7 +62,7 @@ export async function prepareSampleDataset(databaseUrl: string): Promise<void> {
         const cutoff = new Date(Math.max(bounds.last.getTime(), Date.now()));
         const query = <T extends pg.QueryResultRow>(sql: string, params?: unknown[]) => pool.query<T>(sql, params);
         while (await backfillMultibyteObservationIds(query, { windowStart, cutoff, batchSize: 5000 })) { /* bounded batches */ }
-        await backfillMultibytePathFacts(query, { windowStart, cutoff, visibilityGeneration: current });
+        await prepareFixturePathFacts(maintenance, windowStart, cutoff, current);
         const identity = await backfillPackets(pool, 5000, false, 0, null);
         if (identity.status !== 'packets_complete') throw new Error('fixture packet identity backfill is incomplete');
       }
