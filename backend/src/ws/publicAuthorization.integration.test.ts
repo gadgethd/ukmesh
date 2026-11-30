@@ -84,7 +84,24 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await write(before, source);
     for (let i = 0; i < 100 && !cursors.has(before); i++) await delay(25);
     assert.ok(cursors.has(before));
-    const resumeCursor = cursors.get(before)!;
+    // Identical timestamps and reverse-sorted observation UUIDs distinguish
+    // admission order from a timestamp sort or the ledger's UUID dedupe order.
+    const { persistEntriesCore } = await import('../db/packetBatch.js');
+    const { buildPacketBatchInput } = await import('../db/packetInput.js');
+    const { ingestQuery, withIngestTransaction } = await import('../db/runtime.js');
+    const ordered = ['04', '05', '06'].map(prefix => prefix.repeat(32));
+    const time = new Date();
+    const entries = ordered.map((packetHash, index) => {
+      const observationId = `00000000-0000-4000-8000-00000000000${3 - index}`;
+      const live = { id: observationId, packetHash, rxNodeId: source, topic: 'meshcore/ZZZ/fixture/packets',
+        network: 'teesside', packetType: 7, ts: time.getTime() };
+      const input = buildPacketBatchInput({ ...live, rawHex: '', forwarding: { packet: live, upstreamEnvelope: {} } });
+      return { observationId, input: { ...input, time } };
+    });
+    await persistEntriesCore(entries, ingestQuery, true, withIngestTransaction);
+    for (let i = 0; i < 100 && !ordered.every(hash => cursors.has(hash)); i++) await delay(25);
+    assert.deepEqual(seen.filter(hash => ordered.includes(hash)), ordered, 'wire order within a committed batch');
+    const resumeCursor = cursors.get(ordered[2]!)!;
     await write(missed, source);
     await write(hidden, observer);
     // Frozen vo=1 and a stale WS private-name index cannot grant permission.

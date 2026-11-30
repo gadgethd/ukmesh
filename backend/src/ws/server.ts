@@ -554,11 +554,6 @@ export function initWebSocketServer(
     const start = starts.get(req);
     if (!start) controlOnly.add(ws);
     const snapshotCursor = reqUrl.searchParams.get('packet_cursor') === '1' ? start?.cursor : undefined;
-    if (start?.expired) {
-      ws.once('close', () => { clientScopes.delete(ws); websocketClients.set(wss.clients.size); });
-      ws.close(4009, 'packet cursor expired; refresh snapshot');
-      return;
-    }
 
     // Install cleanup before initial-state work can reject, close the socket,
     // or outlive a client that disconnects during the database read.
@@ -570,6 +565,10 @@ export function initWebSocketServer(
     ws.on('error', (err) => {
       console.error('[ws] client error', err.message);
     });
+    if (start?.expired) {
+      ws.close(4009, 'packet cursor expired; refresh snapshot');
+      return;
+    }
 
     // Synthetic handshake probes explicitly opt out of the expensive initial
     // state. The WebSocket control-frame ping/pong still proves the full HTTP

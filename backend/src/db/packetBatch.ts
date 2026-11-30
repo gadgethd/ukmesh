@@ -473,7 +473,9 @@ export async function persistEntriesCore(
                 CASE WHEN path_is_valid AND NOT is_private
                      THEN (forwarding_payload->'packet'->>'ts')::bigint END
          FROM candidate_rows
-         WHERE TRUE
+         -- DISTINCT ON above arbitrates UUID reuse. Assign sequence values in
+         -- writer admission order so socket cursors preserve each topic's FIFO.
+         ORDER BY row_id
          ON CONFLICT (observation_id) DO NOTHING
          RETURNING observation_id
        ),

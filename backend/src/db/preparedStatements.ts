@@ -7,8 +7,7 @@ export const FIXED_PREPARED_STATEMENTS = Object.freeze({
   packetBatchSingleIdempotent: 'packet_batch_single_idempotent_v1',
 } as const);
 
-// The normal writer admits eight concurrent MQTT handlers by default. Keep
-// separate statement definitions for the shapes it produces most often.
+// Cache the small write shapes. Larger batches use unnamed statements.
 const packetWriteStatements = [
   FIXED_PREPARED_STATEMENTS.packetBatchSingle, 'packet_batch_2_v1', 'packet_batch_3_v1',
   'packet_batch_4_v1', 'packet_batch_5_v1', 'packet_batch_6_v1', 'packet_batch_7_v1', 'packet_batch_8_v1',
