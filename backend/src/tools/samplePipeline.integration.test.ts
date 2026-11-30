@@ -26,7 +26,7 @@ test('synthetic loader and derived-state preparation work on the complete migrat
   const url = new URL(endpoint!);
   url.pathname = `/${name}`;
   await admin.query(`CREATE DATABASE ${name}`);
-  const pool = new pg.Pool({ connectionString: url.href, max: 2 });
+  const pool = new pg.Pool({ connectionString: url.href, max: 2, application_name: name });
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ukmesh-synthetic-'));
   const previous = process.env[BASE_SCHEMA_BOOTSTRAP_ENV];
   t.after(async () => {
@@ -118,13 +118,19 @@ test('synthetic loader and derived-state preparation work on the complete migrat
     const cutoffLowerBound = Date.now();
     try {
       await Promise.race([openingChartReady, openingChart.then(() => { throw new Error('opening chart ended before its barrier'); })]);
+      // A Timescale worker can hold its own advisory lock in this database.
+      // Keep an unrelated holder present while identifying the chart's claim.
+      await blocker.connect();
+      blockerConnected = true;
+      await blocker.query('SELECT pg_advisory_lock(1::bigint)');
       const holders = (await pool.query(`
         SELECT DISTINCT activity.pid, md5(activity.query) AS fingerprint
         FROM pg_locks locks JOIN pg_stat_activity activity ON activity.pid = locks.pid
         WHERE locks.locktype = 'advisory' AND locks.granted
           AND locks.database = (SELECT oid FROM pg_database WHERE datname = current_database())
           AND activity.datname = current_database() AND activity.pid <> pg_backend_pid()
-      `)).rows;
+          AND activity.application_name = $1
+      `, [name])).rows;
       assert.equal(holders.length, 1, 'the opening chart must own the unique granted advisory claim in this fixture');
       const fingerprint = String(holders[0].fingerprint);
       const before = (await pool.query(`SELECT generation::text FROM ops.public_visibility_state WHERE singleton`)).rows;
@@ -143,8 +149,6 @@ test('synthetic loader and derived-state preparation work on the complete migrat
         (SELECT COUNT(*)::int FROM mesh.multibyte_path_facts) AS facts`)).rows, beforeRows,
       'preparation must not mutate derived inputs before admission');
 
-      await blocker.connect();
-      blockerConnected = true;
       const blockerPid = Number((await blocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       await blocker.query('BEGIN');
       await blocker.query('LOCK TABLE mesh.ingest_observation_ledger IN ACCESS EXCLUSIVE MODE');
