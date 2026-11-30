@@ -76,6 +76,41 @@ window. The 1× latency target is 100 ms. This first-page comparison uses the
 application's live snapshot selection, while the formal lookup matrix fixes a
 timestamp and requests 1,000 rows.
 
+The full-stack 1× comparison used the sealed historical baseline and candidate
+`4f0376a4c944`. In the candidate's 15 completed eight-reader trials, map
+first-page p95 ranged from 45.3 to 94.9 ms, next-page from 41.5 to
+95.1 ms and regional-map from 26.6 to 40.4 ms. An eight-reader cache-miss
+node-history trial reached 163.5 ms against the 100 ms limit. The paired
+suite failed before completing its fixed-demand phase. An independent candidate
+rerun recorded first-page p95 up to 99.5 ms, next-page up to 71.8 ms and
+regional-map up to 35.2 ms. Its name-search p95 reached 108.6 ms.
+
+The revised multibyte decoder used indexed raw prefixes when the receiver,
+aliases and legacy spellings allowed it. In two comparisons on the retained
+10× database, the old and revised decoders agreed in all 384 pairs per run.
+The repeats sampled the same two-hop radio path used by the generated
+workload. In the second comparison, median time fell from 2.30 to 1.76 ms
+and p95 from 2.94 to 2.17 ms. A separate PostgreSQL fixture exercises
+diverse paths, receiver trimming, aliases, collisions, legacy names and
+malformed hashes. All six tests passed. [Decoder change #334](https://github.com/gadgethd/ukmesh/pull/334)
+
+Four further wire runs used separate copies of the retained 1× dataset, the
+same decoder, a 120 packets/second offer and 1,800 distinct packets per run.
+Controls bracketed the two individual changes. All four runs recorded
+1,800 broker acknowledgements, durable commits, ledger entries and distinct
+WebSocket packets, zero duplicates and zero additional broker drops.
+
+| Variant | Packet write statements | Historic relay updates | Time from first publication through drain | Mean time to wire acknowledgement |
+| --- | ---: | ---: | ---: | ---: |
+| Opening control | 450 | 1,800 | 25.78 s | 269.09 ms |
+| Prepared write batches only | 348 | 1,800 | 21.46 s | 194.06 ms |
+| Grouped relay hints only | 470 | 1,312 | 24.81 s | 233.87 ms |
+| Closing control | 450 | 1,800 | 34.09 s | 361.71 ms |
+
+The prepared writer reused a named statement on all 348 writes. Relay
+grouping retained the same-time, network and prefix-width boundaries and
+kept each packet's independent path-cache notice. [Packet writes #333](https://github.com/gadgethd/ukmesh/pull/333) · [Relay hints #335](https://github.com/gadgethd/ukmesh/pull/335)
+
 The DEV controller also tried to resume archive replay before recording that
 the original services had completed their restart. A full inventory verified
 the restored stores, followed by replay and LAN access. The controller fix
@@ -113,6 +148,13 @@ after measurement. The fixture web service temporarily used 768 MiB during
 recovery. The controller verified the original stores and images, the
 44-service inventory, the original 512 MiB limit, replay and LAN access
 before the next test.
+
+After that workload the same fixture held 760,687 CoreScope transmissions
+and 761,117 observations. On the revised candidate, two canonical 10×
+start attempts failed with an unhealthy CoreScope web service at 512 MiB
+before any timed map requests. The kernel recorded OOM kills in that
+container's cgroup. The original store switch completed its companion
+startup with the normal 512 MiB limit after recovery.
 
 CoreScope's DEV configuration sets a Go heap target of 256 MiB and leaves the
 in-memory packet store uncapped. Its Audio Lab buckets currently scan the
