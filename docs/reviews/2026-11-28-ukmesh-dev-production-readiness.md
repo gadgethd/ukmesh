@@ -1,6 +1,12 @@
 # UKMesh production readiness audit
 
-**Hold production promotion.** The full 40-minute DEV rehearsal acknowledged 72,000 MQTT packets, but UKMesh delivered 21,357 distinct WebSocket frames by the drain deadline. The retained database subsequently showed 41,782 hashes with incorrect counts. CoreScope also restarted under the 512 MiB limit. The reviewed changes and the combined candidate now have separate, identified source revisions. [UKMesh candidate #319](https://github.com/gadgethd/ukmesh/pull/319) · [CoreScope candidate #8](https://github.com/gadgethd/CoreScope/pull/8)
+**Hold production promotion.** The November 30 full-scale rehearsal acknowledged all
+72,000 MQTT packets in 40 minutes. The public WebSocket received 29,044 distinct
+packets by the 120-second drain deadline, with 42,956 missing and zero duplicates.
+After intake became idle, a separate database audit found incorrect counts for
+35,007 of 72,120 expected hashes. The November 28 rehearsal delivered 21,357
+frames and found 41,782 hashes with incorrect database counts. CoreScope's web service restarted under its
+512 MiB limit in both runs.
 
 The initial audit baseline is the remote `ukmesh-dev` tip. The supplied checkout was at `97b613e`. The source comparison uses remote `main` at `e7c0c3c`. The deployed revision, database layout, traffic and available maintenance window still need to be obtained from the deployment inventory. [Candidate](https://github.com/gadgethd/ukmesh/commit/9dac76fd22dae725489120a2fa16b7634854bfd8) · [Main comparison](https://github.com/gadgethd/ukmesh/commit/e7c0c3cb5382f4021ee7604eb8366c6fc0586f28)
 
@@ -32,6 +38,89 @@ Review the recovery changes together so the final restore drill includes the
 owner-role and companion checks. A signed restoration of the retained operating
 backup and a timed rollback with the deployed previous images still require the
 release operator.
+
+## Map and live delivery follow-up on 30 November
+
+The public feed resumes live delivery after a reconnect. Clients refresh the
+HTTP snapshot to recover their current view. The delivery check counts logical
+packets on the public socket, including packets carried in a bundle.
+
+| Isolated check on a disposable copy of the retained 1× fixture | Result |
+| --- | --- |
+| Ordered durable ingest at 30 QoS 1 packets per second | All 1,800 broker acknowledgements, commits, ledger entries and distinct WebSocket receipts accounted for. Zero duplicate receipts and zero broker drop increments. Drain took 0.20 seconds. |
+| First map page, eight readers | Mean query and row transfer fell from 24.36 and 30.26 ms in the two control windows to 22.08 and 21.89 ms with indexed singleton reads. Candidate HTTP p95 exceeded 100 ms in one of six trials, at 105.2 ms. |
+| Next map page, eight readers | Mean query and row transfer fell from 22.14 and 29.26 ms to 16.27 and 19.49 ms. Candidate HTTP p95 ranged from 45.6 to 65.1 ms across six trials. |
+| Map response parity on disposable PostgreSQL | All six integration tests passed, including 168 field, scope and page combinations compared with both the canonical view and the sealed source baseline. |
+
+Removing the map admission window raised p95 above 137 ms in every trial and
+issued 1,218 queries. The candidate keeps request grouping. The ingest change
+permits a following same-topic ACK packet to enter a database batch after its
+predecessor has submitted its write. Commit effects and wire acknowledgements
+remain ordered within the topic. The qualification client now counts duplicate
+receipts, and the services expose aggregate counts at Redis publication and
+socket write completion. [Metrics and qualification #327](https://github.com/gadgethd/ukmesh/pull/327) · [Ordered intake #328](https://github.com/gadgethd/ukmesh/pull/328) · [Indexed map pages #329](https://github.com/gadgethd/ukmesh/pull/329)
+
+The repeater index lets the server choose its first-page timestamp. Previously each
+arrival chose its timestamp before the eight-millisecond grouping window, splitting
+equivalent requests across millisecond boundaries. The follow-up chooses the
+timestamp when the query starts. A regression sends staggered first-page
+arrivals alongside an explicit timestamp, then checks SQL, page metadata,
+response headers and both per-request visibility checks. [Current first page #331](https://github.com/gadgethd/ukmesh/pull/331)
+
+The repeater page comparison used its actual 2,000-row request with eight
+clients and 160 measured requests per window. With the original code, the two
+control windows issued 156 and 155 map queries with HTTP p95 of 214.4 and
+230.8 ms. In the two intervening candidate windows, query counts fell to 65
+and 62 and p95 to 157.8 and 171.5 ms. The response data matched in every
+window. The 1× latency target is 100 ms. This first-page comparison uses the
+application's live snapshot selection, while the formal lookup matrix fixes a
+timestamp and requests 1,000 rows.
+
+The DEV controller also tried to resume archive replay before recording that
+the original services had completed their restart. A full inventory verified
+the restored stores, followed by replay and LAN access. The controller fix
+records completion after both stacks start and before it resumes replay. [DEV recovery #330](https://github.com/gadgethd/ukmesh/pull/330)
+
+The November 30 rehearsal ran candidate `9bfcdad259f9` with CoreScope
+`0242c78e5183`. CoreScope completed its initial load of 688,567 retained
+transmissions and 688,957 observations. The earlier memory proof covered
+533,245 transmissions. During the measured window, the kernel killed the
+CoreScope web process 11 times under its 512 MiB limit. The separate
+ingestor kept running. The full stack also incurred sustained swap traffic.
+The public WebSocket service received all 26,977 packet notifications Redis
+had published at a late sample, while broker drops had already increased by
+34,818. These aggregate counters include other traffic. The qualification
+client recorded zero socket errors and zero unexpected closes. The last mixed-load
+sample showed 34,998 additional broker drops. The 270 resource samples recorded
+a 2.64 GiB runtime peak, 71.9 MiB of swap growth and a minimum 11.39 GiB free
+disk. Sustained swap traffic, complete service coverage and stability failed.
+The database connection reserve, durability and deadlock gates passed. Host swap
+reads reached 8.91 GiB and writes reached 7.08 GiB across sampling. The
+CoreScope ingestor retained all 72,000 ACK transmissions and observations.
+Beacon retained 71,896 of each at its verification deadline. CoreScope failed
+1,623 of 4,619 companion HTTP reads. Beacon completed 5,251 with zero
+failures. UKMesh committed 64 of 160 expected auxiliary packet observations,
+13 of 40 statuses and 17 of 40 tagged messages by the typed-traffic check.
+
+After intake became idle, a read-only audit checked all 72,120 owned hashes.
+It found 37,133 packet rows, 37,061 paths, 37,061 multibyte facts and 37,133
+ledger rows. Counts were incorrect for 35,007 hashes. The audit took
+15.46 seconds on the idle fixture. The original mixed-load database count
+timed out at 30 seconds.
+
+The changing CoreScope process identity prevented a guarded store switch
+after measurement. The fixture web service temporarily used 768 MiB during
+recovery. The controller verified the original stores and images, the
+44-service inventory, the original 512 MiB limit, replay and LAN access
+before the next test.
+
+CoreScope's DEV configuration sets a Go heap target of 256 MiB and leaves the
+in-memory packet store uncapped. Its Audio Lab buckets currently scan the
+resident packet slice. Before enabling a smaller store, give those buckets
+retained-history reads and compare their output on records older than the
+resident window. Check the remaining history consumers the same way. Then
+repeat the grown-fixture cold start and the 40-minute live run under the
+existing 512 MiB container limit. [Audio Lab handler](https://github.com/gadgethd/CoreScope/blob/0242c78e5183860929d4f629fb9c8258013fed0c/cmd/server/routes.go#L3226)
 
 ## Measurements on the retained DEV datasets
 
