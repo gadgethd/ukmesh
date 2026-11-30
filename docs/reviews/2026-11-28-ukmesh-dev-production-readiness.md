@@ -214,6 +214,83 @@ matched. PostgreSQL tests covered equal timestamps and a failure injected
 during the second batch. Offline preparation has a two-hour process deadline.
 The timed workload keeps its existing limits. [Fixture preparation #337](https://github.com/gadgethd/ukmesh/pull/337)
 
+The revised application then ran three minutes at 30 packets per second on
+the alternate 10× fixture with the full stack. All 5,400 QoS 1 publications
+and 18 auxiliary messages were acknowledged. At the 120-second drain
+deadline, the public WebSocket had delivered 2,172 distinct packets with
+3,228 missing, zero duplicates, zero socket errors and zero unexpected
+closes. The sampled broker drop counter remained zero. The timed audit
+found 3,215 hashes with incorrect counts. It found 2,196 packet and ledger
+rows and 2,188 paths and facts. All resource checks passed in this short
+window. The mixed HTTP workload returned successful responses, but p95
+reached 1,382.9 ms for the map and 1,750.6 ms for the observer map.
+
+PostgreSQL counted 277 packet-write statements averaging 1,011 ms between
+the start of this check and the drain receipt. The separate writer and
+visibility lock statements averaged 0.01 and 0.13 ms respectively. This
+narrows the next investigation to work inside the write and its triggers
+under concurrent reads.
+
+The 40-minute run acknowledged 72,000 generated packets and 240 auxiliary
+messages. By the 120-second deadline the socket had received 11,308 distinct
+packets. There were 60,692 missing, zero duplicates, zero socket errors and
+zero unexpected closes. The last native sample recorded 51,971 additional
+broker drops. The timed database audit found mismatches for 60,663 of
+72,120 hashes. It counted 11,464 packet and ledger rows and 11,436 paths and
+facts. Map p95 was 1,576.4 ms across 477 requests, with three failures.
+Observer-map p95 was 1,745.2 ms, with two failures. Both companion ingestors
+stored all 72,000 ACK transmissions and observations. The resource checks
+found 199.6 MiB of swap growth and sustained swap traffic. The services stayed
+stable. This window started after the short run, with 20 intake deliveries
+still queued and eight writes waiting to be batched at warm-up.
+
+Once the accepted traffic drained and all 44 original DEV services were
+restored, independent read-only audits rechecked both worksets. Every one
+of the short run's 5,409 hashes had the expected database counts. In the
+40-minute workset, 52,100 of 72,120 hashes still had incorrect counts.
+The idle database held 20,030 packet and ledger rows and 19,986 paths and
+facts for that workset.
+
+During the 40-minute window, PostgreSQL recorded 177 calls to the
+link worker's viable-pair query in an early sample. They took 68.5 seconds of
+database execution time and read 1,787,275 shared blocks. From the start of the long run through its drain, the same query ran 1,916 times, accumulated 1,247.1 seconds of execution time and read 15,501,661 shared blocks. The synthetic
+receiver was present in the node catalog but did not qualify as a positioned
+repeater. The worker looked up the entire node and link graph on each cache
+miss, then discarded the job because its receiver was still unavailable.
+The follow-up checks missing endpoint IDs with the same eligibility filters.
+A newly eligible endpoint still triggers a full graph refresh for its scope.
+[Worker topology lookup #338](https://github.com/gadgethd/ukmesh/pull/338)
+
+The worker comparison used one read-only repeatable-read snapshot and the
+live worker role. The expanded fixture contained 557,532 CoreScope transmissions
+and 557,577 observations. Two eight-job control windows took 3,108 and
+3,117 ms. Each read the entire node list and viable-pair graph eight times.
+The two candidate windows took 50 and 42 ms. Each performed eight indexed
+endpoint lookups and zero full scans. All positioned nodes and 99,521 physical
+pairs matched. Both versions also refreshed the graph when a required
+eligible endpoint was missing from a stale cache. The revised runtime
+image passed all 11 worker-boundary tests.
+
+On the expanded 10× fixture the revised worker passed both single-reader
+lookup modes. With eight readers and cache misses, first-page map p95
+ranged from 53.2 to 337.6 ms over three trials. Next-page p95 stayed between
+54.9 and 74.4 ms, and regional-map p95 between 31.2 and 124.6 ms. Node
+history reached 374.9 ms. The candidate protocol stopped at the cache-miss
+failure before the eight-reader warm mode. The three first-page trial p95s
+were 337.6, 121.8 and 53.2 ms in order. That route made 145 map queries
+averaging 57.2 ms through the application database wrapper, alongside
+1,218 per-request visibility checks for 609 requests including warm-ups.
+
+With the revised worker, the next three-minute mixed run acknowledged 5,400
+packets and 18 auxiliary messages. The socket received 2,814 distinct packets
+by the 120-second deadline, with 2,586 missing and zero duplicates, socket
+errors or unexpected closes. The sampled broker drop counter stayed at zero.
+The timed database audit found mismatches for 2,557 of 5,409 hashes.
+All resource checks passed. Mixed map p95 fell from 1,382.9 to 1,165.5 ms
+and observer-map p95 from 1,750.6 to 1,290.6 ms. The 357 packet-write
+statements averaged 794 ms during the revised window. The retained fixture
+grew between mixed runs, so these are sequential measurements.
+
 CoreScope's DEV configuration sets a Go heap target of 256 MiB and leaves the
 in-memory packet store uncapped. Its Audio Lab buckets currently scan the
 resident packet slice. Before enabling a smaller store, give those buckets
