@@ -421,7 +421,7 @@ jobs:
             viewshed-worker/Dockerfile tagger-worker/Dockerfile \
             third_party/hopreach/Dockerfile | sort -u)
       - name: Build worker images
-        run: python scripts/ci-retry.py build docker build -f viewshed-worker/Dockerfile -t meshcore-viewshed-worker:test viewshed-worker
+        run: python scripts/ci-retry.py build docker build --build-arg USE_AZURE_UBUNTU_MIRROR=true -f viewshed-worker/Dockerfile -t meshcore-viewshed-worker:test viewshed-worker
       - name: Test retained observed-link worker image
         run: scripts/test-worker-fixtures.sh
       - name: Bootstrap clean Mosquitto credentials
