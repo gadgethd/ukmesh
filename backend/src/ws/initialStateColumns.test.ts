@@ -66,6 +66,16 @@ test('decoder rejects malformed versions, shapes, indices and envelopes', () => 
   }
 });
 
+test('a negotiated compact snapshot carries its exclusive reconnect cursor', () => {
+  const encoded = encodeInitialStateColumns(snapshot());
+  assert.equal(decodeInitialStateColumns(encoded).cursor, undefined);
+  const cursor = '9007199254740993';
+  assert.equal(decodeInitialStateColumns({ ...encoded, cursor }).cursor, cursor);
+  for (const invalid of [1, '-1', '01', null]) {
+    assert.throws(() => decodeInitialStateColumns({ ...encoded, cursor: invalid }), /Invalid initial-state/);
+  }
+});
+
 test('only advertised compact initial messages decode; legacy and live messages retain identity', () => {
   const legacy = snapshot([{ id: 'one' }]);
   const live = { type: 'packet', data: { packetHash: 'one' }, ts: 10 };

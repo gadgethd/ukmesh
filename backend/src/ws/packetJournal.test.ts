@@ -37,3 +37,14 @@ test('database and policy interruptions and a slow client replay from the last d
     assert.deepEqual(snapshots.slice(0,5), ['1', '1', '1', '1', '4']);
   } finally { await journal.close(); }
 });
+
+test('compaction during a connection requests a fresh snapshot without advancing the cursor', async () => {
+  let reset!: () => void;
+  const expired = new Promise<void>(resolve => { reset = resolve; });
+  const query = (async () => ({ rows: [{ cursor: '12', expired: true, packet: null }] })) as DatabaseQueryFn;
+  const journal = createPacketJournal(query, async () => null, async () => []);
+  try {
+    journal.add('5', () => assert.fail('expired range cannot be delivered'), reset);
+    await Promise.race([expired, delay(500).then(() => { throw new Error('missing cursor reset'); })]);
+  } finally { await journal.close(); }
+});

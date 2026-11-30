@@ -54,7 +54,7 @@ function keys(value: unknown, expected: readonly string[]): value is Row {
 /** Parsed producer wire only: JSON.parse owns nested JSON values. Validate the
  * column structure here; assemble own properties so __proto__ remains data. */
 export function decodeInitialStateColumns(value: unknown): InitialState {
-  const hasCursor = object(value) && Object.hasOwn(value, 'cursor');
+  const hasCursor = object(value) && Object.prototype.hasOwnProperty.call(value, 'cursor');
   if (hasCursor && (typeof value['cursor'] !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(value['cursor']))) invalid();
   if (!keys(value, hasCursor ? ['type', 'format', 'data', 'ts', 'cursor'] : ['type', 'format', 'data', 'ts']) || value['type'] !== 'initial_state'
     || value['format'] !== INITIAL_STATE_COLUMNS_FORMAT || typeof value['ts'] !== 'number'
