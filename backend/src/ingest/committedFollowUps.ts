@@ -20,7 +20,33 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
 }) {
   const active = new Set<Promise<void>>();
   const maxInFlight = 64;
+  type Hint = { hashes: Set<string>; sizeBytes: number; network: string; seenAt: number; count: number };
+  const pending = new Map<string, Hint>();
+  let immediate: NodeJS.Immediate | undefined;
+  let inFlight = 0;
   let closed = false;
+
+  function dispatch(): void {
+    if (immediate) clearImmediate(immediate);
+    immediate = undefined;
+    for (const hint of pending.values()) {
+      const work = reactivateHistoricPathNodes(query, {
+        pathHashes: [...hint.hashes], sizeBytes: hint.sizeBytes, seenAt: new Date(hint.seenAt),
+        // Flood and TransportFlood both provide observed relay evidence.
+        routeType: 0, network: hint.network,
+      }).then(nodes => {
+        for (const node of nodes) emitNodeUpsert({ ...node });
+      }).catch((error: unknown) => {
+        console.error('[mqtt] path evidence error:', (error as Error).message);
+      }).finally(() => {
+        active.delete(work);
+        inFlight -= hint.count;
+        postPersistInFlightGauge.set(inFlight);
+      });
+      active.add(work);
+    }
+    pending.clear();
+  }
 
   function schedule(args: PostPersistFollowUpArgs): void {
     if (closed) return;
@@ -33,36 +59,33 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
     }
 
     const { decodedPathHashSizeBytes, decodedRouteType, network, path } = args;
-    if (decodedPathHashSizeBytes == null || decodedPathHashSizeBytes < 2 || !path?.length) return;
-    if (active.size >= maxInFlight) {
+    if ((decodedPathHashSizeBytes !== 2 && decodedPathHashSizeBytes !== 3)
+      || (decodedRouteType !== 0 && decodedRouteType !== 1) || !path?.length) return;
+    if (inFlight >= maxInFlight) {
       postPersistDroppedTotal.inc();
       return;
     }
 
-    // Multibyte path evidence can reactivate a unique repeater with stored
-    // coordinates; a full row restores it for clients that dropped it.
-    const work = reactivateHistoricPathNodes(query, {
-      pathHashes: path,
-      sizeBytes: decodedPathHashSizeBytes,
-      seenAt: new Date(),
-      routeType: decodedRouteType,
-      network,
-    }).then((nodes) => {
-      for (const node of nodes) emitNodeUpsert({ ...node });
-    }).catch((error: unknown) => {
-      console.error('[mqtt] path evidence error:', (error as Error).message);
-    }).finally(() => {
-      active.delete(work);
-      postPersistInFlightGauge.set(active.size);
-    });
-    active.add(work);
-    postPersistInFlightGauge.set(active.size);
+    // Updates at an identical instant set the same last_path_evidence_at.
+    // Keep different networks, prefix widths and observation times independent.
+    const seenAt = Date.now();
+    const key = JSON.stringify([network, decodedPathHashSizeBytes, seenAt]);
+    let hint = pending.get(key);
+    if (!hint) {
+      hint = { hashes: new Set(), network, sizeBytes: decodedPathHashSizeBytes, seenAt, count: 0 };
+      pending.set(key, hint);
+    }
+    for (const hash of path) hint.hashes.add(hash);
+    hint.count++;
+    postPersistInFlightGauge.set(++inFlight);
+    immediate ??= setImmediate(dispatch);
   }
 
   return {
     schedule,
     async close() {
       closed = true;
+      dispatch();
       await Promise.allSettled([...active]);
     },
   };
