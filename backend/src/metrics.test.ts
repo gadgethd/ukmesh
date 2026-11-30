@@ -16,6 +16,8 @@ const ALLOWED_LABEL_NAMES = new Set([
   'operation',
   'outcome',
   'phase',
+  'page',
+  'stage',
   'pool',
   'route',
   'state',
