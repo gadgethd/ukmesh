@@ -174,8 +174,11 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
         : networkFilters(network, observer);
       const fields = parsePublicMapFields(req.query['fields']);
       const limit = parsePublicMapLimit(req.query['limit']);
-      const snapshot = parsePublicMapSnapshot(req.query['snapshot']);
       const cursor = parsePublicMapCursor(req.query['cursor']);
+      const requestedSnapshot = req.query['snapshot'];
+      // First-page callers can accept the same server-selected snapshot until dispatch.
+      const fixedSnapshot = cursor === null && (requestedSnapshot == null || requestedSnapshot === '')
+        ? null : parsePublicMapSnapshot(requestedSnapshot);
       const search = parsePublicMapQuery(req.query['q']);
       const position = cursor === null ? 'first' : 'next';
       type AuthorityStage = 'initial_authority' | 'final_authority';
@@ -196,11 +199,12 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
         }
       };
       await publicJson(res, readGeneration, async generation => {
-        const key = JSON.stringify([generation, network, observer, region, fields, snapshot, cursor, limit, search]);
+        const key = JSON.stringify([generation, network, observer, region, fields, fixedSnapshot, cursor, limit, search]);
         const finishAdmission = timer('dispatch_wait');
         const result = await mapReads.run(key, async () => {
           finishAdmission();
           const finishQuery = timer('query_and_transfer');
+          const snapshot = fixedSnapshot ?? new Date().toISOString();
           const raw = await nodeRepository.listPublicMapRows(fields, filters, snapshot, cursor, limit, search);
           finishQuery();
           const finishEncoding = timer('encode');

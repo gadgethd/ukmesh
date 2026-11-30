@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express, { Router, type RequestHandler } from 'express';
@@ -63,15 +64,18 @@ async function fixture(t: test.TestContext) {
     setMapLoad: (load: typeof mapLoad) => { mapLoad = load; },
     setHistoryLoad: (load: typeof historyLoad) => { historyLoad = load; },
     cohort(count: number, generations?: number[]) {
+      const first = deferred<void>();
       const arrivals: Array<() => void> = [];
       read = () => new Promise<number>(resolve => {
         const captured = generations?.[arrivals.length] ?? generation;
         arrivals.push(() => resolve(captured));
+        if (arrivals.length === 1) first.resolve();
         if (arrivals.length === count) {
           read = async () => generation;
           for (const arrival of arrivals) arrival();
         }
       });
+      return first.promise;
     },
   };
 }
@@ -105,6 +109,34 @@ test('eight simultaneous map and history responses share only their respective b
   assert.equal(mapEncodes, 1, 'the exact row-budget encoding belongs to the cohort, not each response');
   assert.equal(historyEncodes, 1, 'the history body is encoded once for the cohort');
   assert.equal(bodyClones, 0, 'default immutable-wire delivery never clones the body');
+});
+
+test('first pages without a snapshot share the dispatched timestamp and each caller checks visibility', { timeout: 10_000 }, async t => {
+  const f = await fixture(t);
+  const route = '/nodes/map?network=ukmesh';
+  const firstArrival = f.cohort(3);
+  const first = f.get(route);
+  await firstArrival;
+  // Spread request arrivals across milliseconds before releasing their first authority checks.
+  await delay(15);
+  const responses = await Promise.all([first, f.get(route + '&snapshot='), f.get(f.map)]);
+  const snapshots = await Promise.all(responses.map(async response => {
+    assert.equal(response.status, 200);
+    const timestamp = (await response.json()).page.snapshot;
+    assert.equal(response.headers.get('x-map-snapshot'), timestamp);
+    return timestamp as string;
+  }));
+  assert.equal(f.calls.map.length, 2);
+  assert.equal(f.calls.reads, 6);
+  assert.equal(snapshots[0], snapshots[1]);
+  assert.equal(snapshots[2], new URL(f.map, 'http://localhost').searchParams.get('snapshot'));
+  assert.deepEqual(f.calls.map.map(args => args[2]).sort(), [snapshots[0], snapshots[2]].sort());
+
+  const later = await f.get(route);
+  const next = (await later.json()).page.snapshot;
+  assert.ok(Date.parse(next) > Date.parse(snapshots[0]!));
+  assert.equal(f.calls.map.length, 3);
+  assert.equal(f.calls.reads, 8);
 });
 
 test('map cohorts separate every normalized scope, ordered field list and exact page argument', { timeout: 10_000 }, async t => {

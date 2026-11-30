@@ -10,6 +10,11 @@
 # -f docker-compose.ci.yml`.
 
 services:
+  link-worker:
+    build:
+      args:
+        USE_AZURE_UBUNTU_MIRROR: "true"
+
   # The CI receiver uses an owned HTTP sink; no external alert destination is contacted.
   alert-forward-sink:
     image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}

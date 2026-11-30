@@ -11,6 +11,8 @@ function unqualifiedTargets(sql: string): string[] {
   const body = sql
     .replace(/--[^\n]*/g, '')
     .replace(/'([^']|'')*'/g, "''")
+    // DISTINCT FROM compares two values, including NULLs.
+    .replace(/\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b/gi, ' = ')
     // EXTRACT's FROM separates its field and value; it introduces no relation.
     .replace(/\bEXTRACT\s*\(\s*[a-z_]+\s+FROM\b/gi, 'EXTRACT(');
   const ctes = new Set(
@@ -28,6 +30,11 @@ function unqualifiedTargets(sql: string): string[] {
 test('SQL qualification guard distinguishes extraction values from relation targets', () => {
   assert.deepEqual(unqualifiedTargets('SELECT EXTRACT(year FROM retention), EXTRACT(month FROM retention) FROM ops.policy'), []);
   assert.deepEqual(unqualifiedTargets('SELECT EXTRACT(year FROM retention) FROM policy JOIN other ON true'), ['policy', 'other']);
+});
+
+test('SQL qualification guard distinguishes comparisons from relation targets', () => {
+  assert.deepEqual(unqualifiedTargets('SELECT a IS DISTINCT FROM b, x IS NOT DISTINCT FROM y FROM core.nodes'), []);
+  assert.deepEqual(unqualifiedTargets('SELECT a IS DISTINCT FROM b FROM policy'), ['policy']);
 });
 
 test('new migrations after 071 use qualified target tables', () => {
