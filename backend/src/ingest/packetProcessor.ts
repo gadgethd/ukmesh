@@ -1,9 +1,10 @@
+import type { OrderedPacketWrite } from '../mqtt/durableIntake.js';
 import type { IngestEvents } from './events.js';
 import type { CommittedFollowUps } from './committedFollowUps.js';
 import { createPublicPolicyReader } from '../privacy/policyReader.js';
 import { boundedEnvInteger } from '../platform/config/boundedNumber.js';
 import { createHash } from 'node:crypto';
-import { calcRegionKey, transportCodeMatchesRegion } from '@michaelhart/meshcore-decoder';
+import { calcRegionKey, PayloadType, transportCodeMatchesRegion } from '@michaelhart/meshcore-decoder';
 import { insertNodeNeighborSample, insertNodeStatusSample, upsertNode } from '../repositories/nodeState.js';
 import { insertPacket } from '../db/packetPersistence.js';
 import { insertOrUpdateSpamSuspect } from '../spam/suspectRepository.js';
@@ -238,7 +239,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     console.error('[mqtt] quarantined deterministic persistence error', code);
   }
 
-  function handleIncomingMqttPacket(packet: { topic: string; payload: Buffer | string; dup?: boolean; messageId?: number; qos?: number; retain?: boolean }): Promise<void> {
+  function handleIncomingMqttPacket(packet: { topic: string; payload: Buffer | string; dup?: boolean; messageId?: number; qos?: number; retain?: boolean }, order?: OrderedPacketWrite): Promise<void> {
     if (closed) return Promise.reject(new Error('MQTT_PACKET_PROCESSOR_CLOSED'));
     const startedAt = process.hrtime.bigint();
     const rawPayload = Buffer.isBuffer(packet.payload)
@@ -258,9 +259,10 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
 
     activeMqttIngests += 1;
     mqttIngestActive.set(activeMqttIngests);
-    return handleMessage(packet.topic, rawPayload, packet.dup === true, packet.messageId, packet.qos ?? 1, packet.retain === true)
+    return handleMessage(packet.topic, rawPayload, packet.dup === true, packet.messageId, packet.qos ?? 1, packet.retain === true, order)
       .catch(async (error: unknown) => {
         if (!isPermanentPersistenceError(error)) throw error;
+        if (order?.previous) await order.previous;
         await quarantinePersistenceFailure(packet.topic, rawPayload, error);
       })
       .then(() => mqttIngestOutcomesTotal.inc({ outcome: 'processed' }))
@@ -278,6 +280,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     messageId?: number,
     qos = 1,
     retained = false,
+    order?: OrderedPacketWrite,
   ): Promise<void> {
     const topicParts = parseMqttTopic(topic, TOPIC_PREFIXES, BLOCKED_PUBLIC_IATAS);
     if (!topicParts) {
@@ -300,6 +303,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       return;
     }
 
+    if (suffix !== 'packets' && order?.previous) await order.previous;
     const origin   = typeof json['origin'] === 'string' ? json['origin'] : undefined;
     if (suffix === 'status') {
       const model    = json['model']            as string | undefined;
@@ -392,6 +396,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
 
     let innerPayload: Record<string, unknown> | undefined;
     let canonicalPacketId: string | undefined;
+    let batchableAck = false;
     let decodedHops: number | undefined;
     let decodedPathHashSizeBytes: number | undefined;
     let decodedRouteType: number | undefined;
@@ -420,6 +425,8 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         if (decoded && compat.metadataValid) {
           resolvedPacketType = decoded.payloadType ?? resolvedPacketType;
           canonicalPacketId = compat.canonicalPacketId;
+          batchableAck = decoded.payloadType === PayloadType.Ack && !!canonicalPacketId && !redelivered
+            && !retained && qos === 1 && MQTT_INGEST_MODE !== 'ram';
           decodedHops = pathHashCount;
           decodedPathHashSizeBytes = pathHashSize;
           decodedRouteType = decodedRT;
@@ -460,6 +467,8 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
           summary = buildSummary(decoded.payloadType, decodedInner, rawHex, channelEntries);
 
           if (decoded.payloadType === 4) {
+            // Advert validation and node updates can depend on the previous write.
+            if (order?.previous) await order.previous;
             const inner     = decodedInner as unknown as Record<string, unknown> | undefined;
             const appData   = inner?.['appData'] as Record<string, unknown> | undefined;
             const loc       = appData?.['location'] as Record<string, number> | undefined;
@@ -568,6 +577,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       }
     }
 
+    if (!batchableAck && order?.previous) await order.previous;
     const hasDecodedAdvertPayload = Boolean(
       innerPayload
         && typeof innerPayload === 'object'
@@ -719,9 +729,14 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         transportCodes: decodedTransportCodes,
         regionScope:    decodedRegionScope,
       };
-      const visibility = MQTT_INGEST_MODE === 'ram'
-        ? await admitPacketToRam(persistInput, { key: ramDeliveryKey!, redelivered })
-        : await insertPacket(persistInput);
+      const write = MQTT_INGEST_MODE === 'ram'
+        ? admitPacketToRam(persistInput, { key: ramDeliveryKey!, redelivered })
+        : insertPacket(persistInput);
+      if (batchableAck) order?.submitted();
+      const visibility = await write.finally(async () => {
+        // Commit-dependent events and deterministic failure handling stay FIFO.
+        if (order?.previous) await order.previous;
+      });
       rememberPacket(dedupeKey);
       if (MQTT_INGEST_MODE !== 'ram') markMqttPersistenceHealthy();
       livePacket.isPrivate = visibility.isPrivate;

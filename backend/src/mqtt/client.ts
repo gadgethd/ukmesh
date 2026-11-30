@@ -219,7 +219,7 @@ export function createMqttRuntime(deps: { events: IngestEvents; committedFollowU
       probeTimer.unref();
       deliveryProbes.push({ probe, timer: probeTimer });
       durableIntakes.push(installDurableMqttIntake(client,
-        (packet) => probe.accept(packet) || brokerBacklog?.accept(packet) ? Promise.resolve() : processor.process(packet),
+        (packet, order) => probe.accept(packet) || brokerBacklog?.accept(packet) ? Promise.resolve() : processor.process(packet, order),
         (error) => reportMqttIngestFailure(client, error),
         {
           ...MQTT_INTAKE_CONFIG,
