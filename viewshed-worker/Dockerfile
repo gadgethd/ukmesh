@@ -2,6 +2,12 @@ FROM ghcr.io/osgeo/gdal:ubuntu-full-3.13.3@sha256:2dd0f81ef927ff4c3d4dbe4f73c029
 
 WORKDIR /app
 
+# The hosted amd64 CI workers can use Ubuntu's Azure mirror for the same signed suites.
+ARG USE_AZURE_UBUNTU_MIRROR=false
+RUN if [ "$USE_AZURE_UBUNTU_MIRROR" = true ]; then \
+      sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources; \
+    fi
+
 RUN apt-get -o APT::Update::Error-Mode=any update && apt-get install -y --no-install-recommends \
       python3-pip python3-venv python3-shapely libtcmalloc-minimal4 \
     && rm -rf /var/lib/apt/lists/*
