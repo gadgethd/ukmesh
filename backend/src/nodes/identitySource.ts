@@ -36,11 +36,18 @@ export function identityNodeSourceSql(candidateIdsSql: string): string {
  * ranking/aggregate projection only for aliases and normalisation collisions.
  * The collision branch deliberately supports legacy mixed-case/space IDs.
  */
-function identityReadParts(candidateIdsSql?: string, rowHydration: NodeRowHydration = 'ordered-scan') {
+function identityReadParts(candidateIdsSql?: string, rowHydration: NodeRowHydration = 'ordered-scan', rawPage = false) {
   const pointRows = rowHydration === 'indexed-points';
   // With a unique stored key, a normalization collision must include a legacy
   // key. Probe that small partial index instead of grouping the entire table.
-  const ctes = `WITH duplicate_ids AS MATERIALIZED (
+  const ctes = rawPage ? `WITH legacy AS MATERIALIZED (
+      SELECT node_id, UPPER(BTRIM(node_id)) AS normalized FROM core.nodes WHERE node_id<>UPPER(BTRIM(node_id))
+    ), grouped_ids AS MATERIALIZED (
+      SELECT canonical_node_id AS node_id FROM core.node_identity_aliases UNION SELECT normalized FROM legacy
+    ), excluded_ids AS MATERIALIZED (
+      SELECT source_node_id AS node_id FROM core.node_identity_aliases UNION ALL SELECT node_id FROM grouped_ids
+      UNION ALL SELECT node_id FROM legacy
+    )` : `WITH duplicate_ids AS MATERIALIZED (
       SELECT DISTINCT UPPER(BTRIM(legacy.node_id)) AS node_id
       FROM (SELECT node_id FROM core.nodes WHERE node_id<>UPPER(BTRIM(node_id)) OFFSET 0) legacy
       WHERE EXISTS (
@@ -48,7 +55,7 @@ function identityReadParts(candidateIdsSql?: string, rowHydration: NodeRowHydrat
         WHERE other.node_id<>legacy.node_id
       )
     )${candidateIdsSql ? `, lookup_candidates AS MATERIALIZED (${candidateIdsSql})` : ''}`;
-  const nodeId = 'UPPER(BTRIM(n.node_id))';
+  const nodeId = rawPage ? 'n.node_id' : 'UPPER(BTRIM(n.node_id))';
   // Observer sets benefit from indexed raw-row hydration. Broad regional
   // reads retain an ordered bulk scan; neither path truncates the candidates.
   const nodeRows = candidateIdsSql && pointRows ? `(
@@ -65,13 +72,13 @@ function identityReadParts(candidateIdsSql?: string, rowHydration: NodeRowHydrat
       n.last_mqtt_observer_seen_at, n.last_rx_at, n.last_status_at, n.observer_iata,
       ARRAY[n.node_id] AS identity_source_ids, 1::integer AS identity_member_count
     FROM ${nodeRows} n
-    WHERE ${nodeId} NOT IN (
+    WHERE ${rawPage ? 'n.node_id NOT IN (SELECT node_id FROM excluded_ids)' : `${nodeId} NOT IN (
       SELECT source_node_id FROM core.node_identity_aliases
       UNION SELECT canonical_node_id FROM core.node_identity_aliases
     )
-    AND ${nodeId} NOT IN (SELECT node_id FROM duplicate_ids)
+    AND ${nodeId} NOT IN (SELECT node_id FROM duplicate_ids)`}
     ${candidateIdsSql && !pointRows ? `AND (${nodeId} IN (SELECT node_id FROM lookup_candidates)) IS TRUE` : ''}`;
-  const multiple = `SELECT grouped.* FROM ${identityNodeSourceSql(`
+  const multiple = `SELECT grouped.* FROM ${identityNodeSourceSql(rawPage ? 'SELECT node_id FROM grouped_ids' : `
       SELECT node_id FROM (
         SELECT canonical_node_id AS node_id FROM core.node_identity_aliases
         UNION SELECT node_id FROM duplicate_ids
@@ -105,7 +112,7 @@ export function candidateIdentityNodeSourceSql(candidateIdsSql: string): string 
  * timestamp formatting until only the requested rows remain.
  */
 export function pagedIdentityNodeSourceSql({ where, limit, candidates }: PagedIdentitySourceOptions): string {
-  const parts = identityReadParts(candidates ? 'SELECT node_id FROM page_candidates' : undefined, candidates?.rowHydration);
+  const parts = identityReadParts(candidates ? 'SELECT node_id FROM page_candidates' : undefined, candidates?.rowHydration, !candidates);
   const page = (source: string, condition = where) => `SELECT n.* FROM (${source}) n WHERE ${condition}
     ORDER BY n.node_id LIMIT ${limit}`;
   const bulk = `${parts.ctes} (${page(parts.single)}) UNION ALL (${page(parts.multiple)})`;
