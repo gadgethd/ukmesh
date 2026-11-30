@@ -1,5 +1,6 @@
 import type { DatabaseQueryFn } from './contracts.js';
-import { FIXED_PREPARED_STATEMENTS } from './preparedStatements.js';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { packetWriteStatement } from './preparedStatements.js';
 import { boundedEnvInteger } from '../platform/config/boundedNumber.js';
 import { packetBatchDedupeTotal, packetBatchDuration, packetBatchFlushTotal, packetBatchQueueDepth, packetBatchQueueWait, packetBatchRetryTotal, packetBatchSize, packetBatchWriterContentionTotal } from '../metrics/ingest.js';
 import { privacyFilterTotal } from '../metrics/privacy.js';
@@ -192,8 +193,8 @@ let immediateScheduled = false;
 function scheduleImmediateFlush(): void {
   if (immediateScheduled) return;
   immediateScheduled = true;
-  // Collect synchronous producers in this turn without adding a timer wait.
-  queueMicrotask(() => {
+  // Let ready socket reads and their claim promises join the same write.
+  setImmediate(() => {
     immediateScheduled = false;
     void flush().catch((error: unknown) => {
       console.error('[db] packet batch flush failed', diagnosticSqlState(error));
@@ -695,9 +696,7 @@ export async function persistEntriesCore(
        ORDER BY row_id`,
       params,
       undefined,
-      entries.length === 1
-        ? (idempotent ? FIXED_PREPARED_STATEMENTS.packetBatchSingleIdempotent : FIXED_PREPARED_STATEMENTS.packetBatchSingle)
-        : undefined,
+      packetWriteStatement(entries.length, idempotent),
     );
     if (result.rows.length !== entries.length) throw new Error('PACKET_BATCH_RESULT_MISMATCH');
     return result.rows;
@@ -790,6 +789,9 @@ export function flush(): Promise<void> {
     while (pending.length > 0) {
       const batch = collapseDuplicatePackets(pending.splice(0, MAX_BATCH_SIZE));
       await writeBatchWithRetry(batch);
+      // Settling the previous write releases ordered MQTT handlers. Let their
+      // successors submit before taking a partially filled batch from the queue.
+      if (FLUSH_INTERVAL_MS === 0 && pending.length > 0 && pending.length < MAX_BATCH_SIZE) await nextTurn();
     }
   })().finally(() => {
     activeFlush = null;

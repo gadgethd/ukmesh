@@ -7,14 +7,28 @@ export const FIXED_PREPARED_STATEMENTS = Object.freeze({
   packetBatchSingleIdempotent: 'packet_batch_single_idempotent_v1',
 } as const);
 
-export type FixedPreparedStatementName = typeof FIXED_PREPARED_STATEMENTS[keyof typeof FIXED_PREPARED_STATEMENTS];
+// The normal writer admits eight concurrent MQTT handlers by default. Keep
+// separate statement definitions for the shapes it produces most often.
+const packetWriteStatements = [
+  FIXED_PREPARED_STATEMENTS.packetBatchSingle, 'packet_batch_2_v1', 'packet_batch_3_v1',
+  'packet_batch_4_v1', 'packet_batch_5_v1', 'packet_batch_6_v1', 'packet_batch_7_v1', 'packet_batch_8_v1',
+] as const;
+
+export type FixedPreparedStatementName =
+  | typeof FIXED_PREPARED_STATEMENTS[keyof typeof FIXED_PREPARED_STATEMENTS]
+  | typeof packetWriteStatements[number];
+
+export function packetWriteStatement(rows: number, idempotent: boolean): FixedPreparedStatementName | undefined {
+  if (idempotent) return rows === 1 ? FIXED_PREPARED_STATEMENTS.packetBatchSingleIdempotent : undefined;
+  return packetWriteStatements[rows - 1];
+}
 
 /** Explicit opt-in; this caches statement definitions, never read results. */
 export const BOUNDED_READ_PREPARATION = Object.freeze({ kind: 'bounded-read' } as const);
 export type BoundedReadPreparationHint = typeof BOUNDED_READ_PREPARATION;
 export type StatementHint = FixedPreparedStatementName | BoundedReadPreparationHint;
 
-const allowed = new Set<FixedPreparedStatementName>(Object.values(FIXED_PREPARED_STATEMENTS));
+const allowed = new Set<FixedPreparedStatementName>([...Object.values(FIXED_PREPARED_STATEMENTS), ...packetWriteStatements]);
 const readStatements = new WeakMap<pg.PoolClient, Set<string>>();
 const MAX_READ_STATEMENTS_PER_CLIENT = 32;
 
