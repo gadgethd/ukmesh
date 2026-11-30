@@ -1,6 +1,22 @@
 # UKMesh production readiness audit
 
-**Hold production promotion.** The full 40-minute DEV rehearsal acknowledged 72,000 MQTT packets, but UKMesh delivered 21,357 distinct WebSocket frames by the drain deadline. The retained database subsequently showed 41,782 hashes with incorrect counts. CoreScope also restarted under the 512 MiB limit. The reviewed changes and the combined candidate now have separate, identified source revisions. [UKMesh candidate #319](https://github.com/gadgethd/ukmesh/pull/319) · [CoreScope candidate #8](https://github.com/gadgethd/CoreScope/pull/8)
+**Hold production promotion.** The final 40-minute 10× run acknowledged all
+72,000 MQTT publications. At the end of the 120-second post-publication
+drain, the public WebSocket had received
+13,166 distinct packets, with 58,834 missing and zero duplicates.
+After intake settled, 49,554 of 72,120 expected hashes had incorrect
+database counts. The revised 1× map pages met their 100 ms p95 budget in all
+15 completed eight-reader trials. On the expanded 10× fixture, first-page
+p95 reached 337.6 ms against the 250 ms budget. Next-page and regional map
+reads stayed within budget in those trials. [Final 40-minute measurements](#final-40-minute-result-with-the-revised-link-worker)
+
+The earlier 40-minute run on `9bfcdad259f9` acknowledged all 72,000 MQTT
+packets. The public WebSocket received 29,044 distinct packets by the
+120-second drain deadline, with 42,956 missing and zero duplicates. A
+subsequent database audit found incorrect counts for 35,007 of 72,120
+expected hashes. The November 28 run delivered 21,357 frames and found
+41,782 hashes with incorrect database counts. CoreScope's web service
+restarted under its 512 MiB limit in both runs.
 
 The initial audit baseline is the remote `ukmesh-dev` tip. The supplied checkout was at `97b613e`. The source comparison uses remote `main` at `e7c0c3c`. The deployed revision, database layout, traffic and available maintenance window still need to be obtained from the deployment inventory. [Candidate](https://github.com/gadgethd/ukmesh/commit/9dac76fd22dae725489120a2fa16b7634854bfd8) · [Main comparison](https://github.com/gadgethd/ukmesh/commit/e7c0c3cb5382f4021ee7604eb8366c6fc0586f28)
 
@@ -32,6 +48,329 @@ Review the recovery changes together so the final restore drill includes the
 owner-role and companion checks. A signed restoration of the retained operating
 backup and a timed rollback with the deployed previous images still require the
 release operator.
+
+## Map and live delivery follow-up on 30 November
+
+The public feed resumes live delivery after a reconnect. Clients refresh the
+HTTP snapshot to recover their current view. The delivery check counts logical
+packets on the public socket, including packets carried in a bundle.
+
+| Isolated check on a disposable copy of the retained 1× fixture | Result |
+| --- | --- |
+| Ordered durable ingest at 30 QoS 1 packets per second | All 1,800 broker acknowledgements, commits, ledger entries and distinct WebSocket receipts accounted for. Zero duplicate receipts and zero broker drop increments. Drain took 0.20 seconds. |
+| First map page, eight readers | Mean query and row transfer fell from 24.36 and 30.26 ms in the two control windows to 22.08 and 21.89 ms with indexed singleton reads. Candidate HTTP p95 exceeded 100 ms in one of six trials, at 105.2 ms. |
+| Next map page, eight readers | Mean query and row transfer fell from 22.14 and 29.26 ms to 16.27 and 19.49 ms. Candidate HTTP p95 ranged from 45.6 to 65.1 ms across six trials. |
+| Map response parity on disposable PostgreSQL | All six integration tests passed, including 168 field, scope and page combinations compared with both the canonical view and the sealed source baseline. |
+
+Removing the map admission window raised p95 above 137 ms in every trial and
+issued 1,218 queries. The candidate keeps request grouping. The ingest change
+permits a following same-topic ACK packet to enter a database batch after its
+predecessor has submitted its write. Commit effects and wire acknowledgements
+remain ordered within the topic. The qualification client now counts duplicate
+receipts, and the services expose aggregate counts at Redis publication and
+socket write completion. [Metrics and qualification #327](https://github.com/gadgethd/ukmesh/pull/327) · [Ordered intake #328](https://github.com/gadgethd/ukmesh/pull/328) · [Indexed map pages #329](https://github.com/gadgethd/ukmesh/pull/329)
+
+The repeater index lets the server choose its first-page timestamp. Previously each
+arrival chose its timestamp before the eight-millisecond grouping window, splitting
+equivalent requests across millisecond boundaries. The follow-up chooses the
+timestamp when the query starts. A regression sends staggered first-page
+arrivals alongside an explicit timestamp, then checks SQL, page metadata,
+response headers and both per-request visibility checks. [Current first page #331](https://github.com/gadgethd/ukmesh/pull/331)
+
+The repeater page comparison used its actual 2,000-row request with eight
+clients and 160 measured requests per window. With the original code, the two
+control windows issued 156 and 155 map queries with HTTP p95 of 214.4 and
+230.8 ms. In the two intervening candidate windows, query counts fell to 65
+and 62 and p95 to 157.8 and 171.5 ms. The response data matched in every
+window. The 1× latency target is 100 ms. This first-page comparison uses the
+application's live snapshot selection, while the formal lookup matrix fixes a
+timestamp and requests 1,000 rows.
+
+The full-stack 1× comparison used the sealed historical baseline and candidate
+`4f0376a4c944`. In the candidate's 15 completed eight-reader trials, map
+first-page p95 ranged from 45.3 to 94.9 ms, next-page from 41.5 to
+95.1 ms and regional-map from 26.6 to 40.4 ms. An eight-reader cache-miss
+node-history trial reached 163.5 ms against the 100 ms limit. The paired
+suite failed before completing its fixed-demand phase. An independent candidate
+rerun recorded first-page p95 up to 99.5 ms, next-page up to 71.8 ms and
+regional-map up to 35.2 ms. Its name-search p95 reached 108.6 ms.
+
+The revised multibyte decoder used indexed raw prefixes when the receiver,
+aliases and legacy spellings allowed it. In two comparisons on the retained
+10× database, the old and revised decoders agreed in all 384 pairs per run.
+The repeats sampled the same two-hop radio path used by the generated
+workload. In the second comparison, median time fell from 2.30 to 1.76 ms
+and p95 from 2.94 to 2.17 ms. A separate PostgreSQL fixture exercises
+diverse paths, receiver trimming, aliases, collisions, legacy names and
+malformed hashes. All six tests passed. [Decoder change #334](https://github.com/gadgethd/ukmesh/pull/334)
+
+Four further wire runs used separate copies of the retained 1× dataset, the
+same decoder, a 120 packets/second offer and 1,800 distinct packets per run.
+Controls bracketed the two individual changes. All four runs recorded
+1,800 broker acknowledgements, durable commits, ledger entries and distinct
+WebSocket packets, zero duplicates and zero additional broker drops.
+
+| Variant | Packet write statements | Historic relay updates | Time from first publication through drain | Mean time to wire acknowledgement |
+| --- | ---: | ---: | ---: | ---: |
+| Opening control | 450 | 1,800 | 25.78 s | 269.09 ms |
+| Prepared write batches only | 348 | 1,800 | 21.46 s | 194.06 ms |
+| Grouped relay hints only | 470 | 1,312 | 24.81 s | 233.87 ms |
+| Closing control | 450 | 1,800 | 34.09 s | 361.71 ms |
+
+The prepared writer reused a named statement on all 348 writes. Relay
+grouping retained the same-time, network and prefix-width boundaries and
+kept each packet's independent path-cache notice. [Packet writes #333](https://github.com/gadgethd/ukmesh/pull/333) · [Relay hints #335](https://github.com/gadgethd/ukmesh/pull/335)
+
+The DEV controller also tried to resume archive replay before recording that
+the original services had completed their restart. A full inventory verified
+the restored stores, followed by replay and LAN access. The controller fix
+records completion after both stacks start and before it resumes replay. [DEV recovery #330](https://github.com/gadgethd/ukmesh/pull/330)
+
+The November 30 rehearsal ran candidate `9bfcdad259f9` with CoreScope
+`0242c78e5183`. CoreScope completed its initial load of 688,567 retained
+transmissions and 688,957 observations. The earlier memory proof covered
+533,245 transmissions. During the measured window, the kernel killed the
+CoreScope web process 11 times under its 512 MiB limit. The separate
+ingestor kept running. The full stack also incurred sustained swap traffic.
+The public WebSocket service received all 26,977 packet notifications Redis
+had published at a late sample, while broker drops had already increased by
+34,818. These aggregate counters include other traffic. The qualification
+client recorded zero socket errors and zero unexpected closes. The last mixed-load
+sample showed 34,998 additional broker drops. The 270 resource samples recorded
+a 2.64 GiB runtime peak, 71.9 MiB of swap growth and a minimum 11.39 GiB free
+disk. Sustained swap traffic, complete service coverage and stability failed.
+The database connection reserve, durability and deadlock gates passed. Host swap
+reads reached 8.91 GiB and writes reached 7.08 GiB across sampling. The
+CoreScope ingestor retained all 72,000 ACK transmissions and observations.
+Beacon retained 71,896 of each at its verification deadline. CoreScope failed
+1,623 of 4,619 companion HTTP reads. Beacon completed 5,251 with zero
+failures. UKMesh committed 64 of 160 expected auxiliary packet observations,
+13 of 40 statuses and 17 of 40 tagged messages by the typed-traffic check.
+
+After intake became idle, a read-only audit checked all 72,120 owned hashes.
+It found 37,133 packet rows, 37,061 paths, 37,061 multibyte facts and 37,133
+ledger rows. Counts were incorrect for 35,007 hashes. The audit took
+15.46 seconds on the idle fixture. The original mixed-load database count
+timed out at 30 seconds.
+
+The changing CoreScope process identity prevented a guarded store switch
+after measurement. The fixture web service temporarily used 768 MiB during
+recovery. The controller verified the original stores and images, the
+44-service inventory, the original 512 MiB limit, replay and LAN access
+before the next test.
+
+After that workload the same fixture held 760,687 CoreScope transmissions
+and 761,117 observations. On the revised candidate, two canonical 10×
+start attempts failed with an unhealthy CoreScope web service at 512 MiB
+before any timed map requests. The kernel recorded OOM kills in that
+container's cgroup. The original store switch completed its companion
+startup with the normal 512 MiB limit after recovery.
+
+A separate map-only comparison took a repeatable-read snapshot of the larger
+10× fixture's map relations, including the stored identity sightings, and
+copied it to a disposable database. The HTTP requests used the read-only API
+role, a fixed snapshot timestamp and eight concurrent readers. Two controls
+bracketed two candidate windows. Each window ran three 200-request trials
+per route. The two full pages each returned 1,000 nodes and the regional
+page returned 50. Response data matched across all 7,200 measured requests
+for their respective routes. The disposable database was removed afterward.
+
+| Map-only trial p95 on the larger 10× fixture | Historical baseline | Revised candidate |
+| --- | ---: | ---: |
+| First page | 56.0–84.7 ms | 49.1–102.7 ms |
+| Next page | 47.4–99.3 ms | 46.9–85.6 ms |
+| Regional map | 27.4–45.4 ms | 30.8–44.9 ms |
+
+Both revisions met the 250 ms route target on the map-only copy. Its fresh
+physical layout and absence of concurrent intake limit the comparison to
+these endpoints under this workload. The full-stack startup failures above
+remain part of the release decision.
+
+The other retained 10× fixture started successfully with 480,000 CoreScope
+transmissions at 512 MiB. With the full stack running, the candidate's
+eight-reader next-page p95 was 65.7–107.3 ms and regional p95 was
+34.2–62.9 ms. In the first warm trial, first-page p95 reached 332.7 ms
+and name search reached 287.8 ms. First-page p95 in the following two
+warm trials was 109.7 and 113.5 ms. A separate candidate run again missed
+the 250 ms first-page limit at 281.4 ms. Its next-page and regional p95
+stayed at or below 86.0 and 57.6 ms. The paired protocol stopped after
+one pair and before fixed-demand testing.
+
+The warm eight-reader stage counters cover all first-page map requests,
+including filtered and regional requests. In the paired run, six of 817
+shared database queries, including row transfer, exceeded 250 ms. In the
+independent run, none of 689 exceeded 250 ms. Every final response write
+in both runs finished within 100 ms. The HTTP timing includes client receipt.
+These aggregate counters identify slow database work in the first run but
+cannot attribute the repeated first-page spike to a single stage.
+
+The first attempt at mixed traffic on this fixture stopped during the
+30-minute fixture preparation deadline, before publication. Separate offline
+preparation completed the retained visibility checks. Its full historical
+path-fact statement then reached PostgreSQL's 15-minute maintenance
+deadline. The original services were restored and verified between runs.
+
+The submitted fixture-preparation change rebuilt all 840,831 eligible
+observations in 27 writes inside one transaction. The rebuild took 382 seconds
+and its longest write took 25 seconds. A comparison using an independent
+rebuild matched every observation's stored fact fields, excluding maintenance
+timestamps. The coverage interval, privacy generation and total row count also
+matched. PostgreSQL tests covered equal timestamps and a failure injected
+during the second batch. Offline preparation has a two-hour process deadline.
+The timed workload keeps its existing limits. [Fixture preparation #337](https://github.com/gadgethd/ukmesh/pull/337)
+
+The revised application then ran three minutes at 30 packets per second on
+the alternate 10× fixture with the full stack. All 5,400 QoS 1 publications
+and 18 auxiliary messages were acknowledged. At the 120-second drain
+deadline, the public WebSocket had delivered 2,172 distinct packets with
+3,228 missing, zero duplicates, zero socket errors and zero unexpected
+closes. The sampled broker drop counter remained zero. The timed audit
+found 3,215 hashes with incorrect counts. It found 2,196 packet and ledger
+rows and 2,188 paths and facts. All resource checks passed in this short
+window. The mixed HTTP workload returned successful responses, but p95
+reached 1,382.9 ms for the map and 1,750.6 ms for the observer map.
+
+PostgreSQL counted 277 packet-write statements averaging 1,011 ms between
+the start of this check and the drain receipt. The separate writer and
+visibility lock statements averaged 0.01 and 0.13 ms respectively. This
+narrows the next investigation to work inside the write and its triggers
+under concurrent reads.
+
+The 40-minute run acknowledged 72,000 generated packets and 240 auxiliary
+messages. By the 120-second deadline the socket had received 11,308 distinct
+packets. There were 60,692 missing, zero duplicates, zero socket errors and
+zero unexpected closes. The last native sample recorded 51,971 additional
+broker drops. The timed database audit found mismatches for 60,663 of
+72,120 hashes. It counted 11,464 packet and ledger rows and 11,436 paths and
+facts. Map p95 was 1,576.4 ms across 477 requests, with three failures.
+Observer-map p95 was 1,745.2 ms, with two failures. Both companion ingestors
+stored all 72,000 ACK transmissions and observations. The resource checks
+found 199.6 MiB of swap growth and sustained swap traffic. The services stayed
+stable. This window started after the short run, with 20 intake deliveries
+still queued and eight writes waiting to be batched at warm-up.
+
+Once the accepted traffic drained and all 44 original DEV services were
+restored, independent read-only audits rechecked both worksets. Every one
+of the short run's 5,409 hashes had the expected database counts. In the
+40-minute workset, 52,100 of 72,120 hashes still had incorrect counts.
+The idle database held 20,030 packet and ledger rows and 19,986 paths and
+facts for that workset.
+
+During the 40-minute window, PostgreSQL recorded 177 calls to the
+link worker's viable-pair query in an early sample. They took 68.5 seconds of
+database execution time and read 1,787,275 shared blocks. From the
+start of the long run through its drain, the same query ran 1,916 times,
+accumulated 1,247.1 seconds of execution time and read 15,501,661 shared
+blocks. PostgreSQL counts blocks fetched into its shared buffer pool. The
+operating system's page cache can satisfy those reads. The synthetic
+receiver was present in the node catalog but did not qualify as a positioned
+repeater. The worker looked up the entire node and link graph on each cache
+miss, then discarded the job because its receiver was still unavailable.
+The follow-up checks missing endpoint IDs with the same eligibility filters.
+A newly eligible endpoint still triggers a full graph refresh for its scope.
+[Worker topology lookup #338](https://github.com/gadgethd/ukmesh/pull/338)
+
+The worker comparison used one read-only repeatable-read snapshot and the
+live worker role. The expanded fixture contained 557,532 CoreScope transmissions
+and 557,577 observations. Two eight-job control windows took 3,108 and
+3,117 ms. Each read the entire node list and viable-pair graph eight times.
+The two candidate windows took 50 and 42 ms. Each performed eight indexed
+endpoint lookups and zero full scans. All positioned nodes and 99,521 physical
+pairs matched. Both versions also refreshed the graph when a required
+eligible endpoint was missing from a stale cache. The revised runtime
+image passed all 11 worker-boundary tests.
+
+On the expanded 10× fixture the revised worker passed both single-reader
+lookup modes. With eight readers and cache misses, first-page map p95
+ranged from 53.2 to 337.6 ms over three trials. Next-page p95 stayed between
+54.9 and 74.4 ms, and regional-map p95 between 31.2 and 124.6 ms. Node
+history reached 374.9 ms. The candidate protocol stopped at the cache-miss
+failure before the eight-reader warm mode. The three first-page trial p95s
+were 337.6, 121.8 and 53.2 ms in order. That route made 145 map queries
+averaging 57.2 ms through the application database wrapper, alongside
+1,218 per-request visibility checks for 609 requests including warm-ups.
+
+With the revised worker, the next three-minute mixed run acknowledged 5,400
+packets and 18 auxiliary messages. The socket received 2,814 distinct packets
+by the 120-second deadline, with 2,586 missing and zero duplicates, socket
+errors or unexpected closes. The sampled broker drop counter stayed at zero.
+The timed database audit found mismatches for 2,557 of 5,409 hashes.
+All resource checks passed. Mixed map p95 fell from 1,382.9 to 1,165.5 ms
+and observer-map p95 from 1,750.6 to 1,290.6 ms. The 357 packet-write
+statements averaged 794 ms during the revised window. The retained fixture
+grew between mixed runs, so these are sequential measurements.
+
+
+## Final 40-minute result with the revised link worker
+
+The map, ingestion and decoder image remained at `4f0376a4c944` for both
+runs. The second window used the two worker modules from [#338](https://github.com/gadgethd/ukmesh/pull/338)
+on the same DEV worker base image. The retained fixture held 557,532
+CoreScope transmissions before the revised worker's qualification. Both
+long windows used new packet identities and began with 20 intake deliveries
+queued and eight writes waiting to be batched.
+
+| 10× measure | Previous worker | Revised worker |
+| --- | ---: | ---: |
+| Broker-acknowledged packet publications | 72,000 | 72,000 |
+| Distinct public packets by the drain deadline | 11,308 | 13,166 |
+| Missing public packets at that deadline | 60,692 | 58,834 |
+| Duplicate logical packets on the socket | 0 | 0 |
+| Broker drop increase at the last native workload sample | 51,971 | 49,296 |
+| Expected hashes with incorrect counts after intake settled | 52,100 | 49,554 |
+| Full viable-link queries through drain | 1,916 | 44 |
+| PostgreSQL shared blocks read by those queries | 15,501,661 | 506,837 |
+
+The revised run also acknowledged 240 auxiliary messages. The public socket
+recorded zero errors and zero unexpected closes. The 40-minute timed hash
+audit reached its 30-second query timeout. The workload had already saved its
+publication and drain counts. It stopped before writing the HTTP latency
+summary for that window.
+
+After intake settled, an independent audit of the same expected hashes counted
+22,576 packet rows, 22,576 ledger rows, 22,529 paths and 22,529 facts from the
+40-minute run. All 5,409 hashes in the three-minute workset had the expected
+counts when checked after intake settled.
+
+CoreScope and Beacon each recorded all 72,000 ACK transmissions and 72,000
+observations. Minimum free disk was 13.10 GiB. Swap grew by 81.5 MiB.
+The Mosquitto configuration reloader was unhealthy in five samples.
+The resource checks also detected sustained swap traffic. Container restart
+counts stayed stable. The retained dataset grew between the two windows, so
+the change in delivery cannot be attributed to the worker alone.
+
+Between SQL samples bracketing the revised window, PostgreSQL completed
+1,847 packet-write statements averaging 1,366 ms. The separate writer and
+visibility lock statements averaged 0.04 and 0.64 ms. In 250 samples that
+caught an active packet write, PostgreSQL reported a data-file read 13 times
+and no wait event 237 times.
+
+After intake settled, three eight-observation writes against the same fixture
+ran under the ingest role and rolled back. Execution took 339, 59 and 41 ms.
+The packet insert was the longest named step in each plan at 246, 47 and
+30 ms. Those times include dependent work. The standalone path decoder took
+1.8–2.7 ms in four measurements and the privacy classifier took 0.7–1.5 ms.
+
+For live delivery, start with the packet insert, its ledger claim and the
+chunk triggers. Measure them under the same concurrent reads that produced
+the 1,366 ms average. Compare committed rows per second with the incoming
+30 packets per second before repeating the wire test.
+
+For the first map page, correlate the slow eight-reader requests with pool
+wait, visibility checks, shared query, serialization and client receipt in
+the same trial. Preserve both visibility checks and the cursor snapshot.
+The release gates remain 250 ms p95 at 10×, 72,000 distinct packets by 120
+seconds after publication and zero database-count mismatches.
+
+After qualification, the original DEV sources, stores and worker images passed the 44-service inventory at the configured 512 MiB CoreScope limit. Replay and LAN access were running.
+
+CoreScope's DEV configuration sets a Go heap target of 256 MiB and leaves the
+in-memory packet store uncapped. Its Audio Lab buckets currently scan the
+resident packet slice. Before enabling a smaller store, give those buckets
+retained-history reads and compare their output on records older than the
+resident window. Check the remaining history consumers the same way. Then
+repeat the grown-fixture cold start and the 40-minute live run under the
+existing 512 MiB container limit. [Audio Lab handler](https://github.com/gadgethd/CoreScope/blob/0242c78e5183860929d4f629fb9c8258013fed0c/cmd/server/routes.go#L3226)
 
 ## Measurements on the retained DEV datasets
 
@@ -126,7 +465,7 @@ A short wire test on the same UKMesh candidate used a disposable 1× database, a
 
 An earlier diagnostic used a 1,000-message broker queue and overlapped another database copy. It delivered 1,665 of 1,800 frames by 120 seconds. Keep that observation separate from the DEV-configured run. The candidate still needs the 40-minute 10× mixed rehearsal and zero per-hash mismatches.
 
-A separate draft groups matching map requests for eight milliseconds before dispatch. Two independent restores used alternating four- and eight-millisecond windows in A/B/B/A order. The longer window reduced map SQL executions from 803 to 473 and from 694 to 507. The first comparison improved from seven of twelve eight-reader p95 misses to two. Both versions missed twice in the repeat, where the worst p95 increased from 133.7 to 138.6 ms. Two variants that extended the wait only after a second request arrived also missed the latency target. The fixed eight-millisecond change is available for review separately from the frozen candidate. [Map follow-up #320](https://github.com/gadgethd/ukmesh/pull/320)
+An earlier follow-up grouped matching map requests for eight milliseconds before dispatch. Two independent restores used alternating four- and eight-millisecond windows in A/B/B/A order. The longer window reduced map SQL executions from 803 to 473 and from 694 to 507. The first comparison improved from seven of twelve eight-reader p95 misses to two. Both versions missed twice in the repeat, where the worst p95 increased from 133.7 to 138.6 ms. Two variants that extended the wait only after a second request arrived also missed the latency target. The eight-millisecond change subsequently merged into development. [Map follow-up #320](https://github.com/gadgethd/ukmesh/pull/320)
 
 ## Baseline verification
 
