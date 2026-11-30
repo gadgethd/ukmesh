@@ -248,6 +248,7 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
         native_output = run / "native-soak"
         code = node_tool("soakDatabaseLookups", ["--data-dir", str(source), "--output", str(native_output),
             "--base-url", "http://127.0.0.1:3100", "--metrics-url", "http://127.0.0.1:9091/metrics",
+            "--socket-metrics-url", "http://127.0.0.1:9094/metrics",
             "--broker", "ws://127.0.0.1:9002", "--limit", str(count), "--rate", "30",
             "--envelope-format", "observer", "--auxiliary-traffic", str(auxiliary / "traffic.json"),
             "--http-reader-socket", str(reader_socket),

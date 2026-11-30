@@ -638,18 +638,22 @@ export function initWebSocketServer(
         if (client.readyState !== WebSocket.OPEN) continue;
         const scope = clientScopes.get(client);
         const lines: string[] = [];
-        let bytes = 0;
+        let bytes = 0, packets = 0;
         for (const item of authorized) {
           if (scope && !shouldSendMessage(item.message, scope)) continue;
           if (scope) trackScopedNodes(item.message, scope);
+          if (item.message.type === 'packet') packets++;
           lines.push(item.serialized); bytes += item.bytes + 1;
         }
         if (!lines.length) continue;
         if (client.bufferedAmount > WS_MAX_BUFFERED_BYTES || bytes > WS_MAX_QUEUE_BYTES) {
+          if (packets) publicLiveOutcomesTotal.inc({ phase: 'socket_packet', outcome: 'slow_client' }, packets);
           disconnectSlowClient(client, 'public live delivery exceeded the bounded socket budget');
           continue;
         }
-        client.send(lines.join('\n'));
+        client.send(lines.join('\n'), error => {
+          if (packets) publicLiveOutcomesTotal.inc({ phase: 'socket_packet', outcome: error ? 'write_failed' : 'written' }, packets);
+        });
       }
     },
   });
@@ -661,6 +665,7 @@ export function initWebSocketServer(
       if (wss.clients.size === 0) return;
       let message: WSMessage;
       try { message = JSON.parse(messageStr) as WSMessage; } catch { return; }
+      if (message.type === 'packet') publicLiveOutcomesTotal.inc({ phase: 'redis_packet', outcome: 'received' });
       if (LOG_WS_PACKETS && message.type === 'packet') {
         console.log('[ws-sub] received packet:', (message.data as LivePacket)?.packetHash);
       }

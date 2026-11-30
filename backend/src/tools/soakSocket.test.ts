@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
 import type WebSocket from 'ws';
-import { readReplayInput, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, readReplayInput, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { SoakPublication } from './soakPublication.js';
 
 const receiver='0102'+'11'.repeat(30);
@@ -114,4 +114,13 @@ test('the actual pre-initial wire close code and bounded reason survive the fail
   assert.equal(events.listenerCount('close'),0);
   assert.deepEqual(socketCloseDetails(undefined,undefined),{code:null,reason:''},'absent wire codes are never invented');
   assert.deepEqual(socketCloseDetails(1006,Buffer.from('x'.repeat(512))),{code:1006,reason:'x'.repeat(256)});
+});
+
+test('counts duplicate cohort packets both within and across batched socket writes', () => {
+  const receipts = new SoakPacketReceipts(new Set(['first', 'second']));
+  const packet = (packetHash: string) => JSON.stringify({ type: 'packet', data: { packetHash } });
+  receipts.receive(Buffer.from([packet('first'), packet('first'), packet('auxiliary')].join('\n')));
+  receipts.receive(Buffer.from([packet('second'), packet('first')].join('\n')));
+  assert.deepEqual([...receipts.seen], ['first', 'second']);
+  assert.equal(receipts.duplicates, 2);
 });
