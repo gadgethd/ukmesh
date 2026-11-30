@@ -320,6 +320,26 @@ test('indexed node projections and search retain canonical view results for alia
     await addRepeater('D1D1'.padEnd(64, '1'));
     await addRepeater('D2D2'.padEnd(64, '2'));
     for (let call = 0; call < 8; call++) assert.equal(await decode(), true);
+    const rawHop = 'D1D1'.padEnd(64, '1');
+    await decoderClient.query(`INSERT INTO core.node_identity_aliases(source_node_id, canonical_node_id, confidence, reason)
+      VALUES ($1, $2, 'high', 'decoder fixture')`, [rawHop, 'E3E3'.padEnd(64, '3')]);
+    assert.equal(await decode(), false, 'a new alias removes its old raw prefix immediately');
+    await decoderClient.query('DELETE FROM core.node_identity_aliases WHERE source_node_id=$1', [rawHop]);
+    assert.equal(await decode(), true, 'removing the alias restores that raw prefix');
+    const receiver = 'E5E5'.padEnd(64, '5');
+    const finalHop = 'D2D2'.padEnd(64, '2');
+    const decodeAtReceiver = async () => (await decoderClient.query({
+      name: 'decoder_receiver_change',
+      text: 'SELECT * FROM public.meshcore_decode_multibyte_path($1,2,2,$2)',
+      values: [receiver, ['d1d1', 'd2d2']],
+    })).rows[0];
+    assert.equal((await decodeAtReceiver()).fully_decoded, true);
+    await decoderClient.query(`INSERT INTO core.node_identity_aliases(source_node_id, canonical_node_id, confidence, reason)
+      VALUES ($1, $2, 'high', 'decoder receiver fixture')`, [receiver, finalHop]);
+    assert.equal((await decodeAtReceiver()).fully_decoded, false, 'trimming the aliased receiver leaves one hop');
+    await decoderClient.query('DELETE FROM core.node_identity_aliases WHERE source_node_id=$1', [receiver]);
+    assert.equal((await decodeAtReceiver()).fully_decoded, true);
+
     await addRepeater('D1D1'.padEnd(64, '3'));
     assert.equal(await decode(), false, 'a later ambiguous hop is visible on the same connection');
   } finally {
@@ -330,7 +350,7 @@ test('indexed node projections and search retain canonical view results for alia
   for (const rx of [key('1'), key('2'), key('3'), key('6'), key('A'), null]) {
     for (const hops of [null, -1, 0, 1, 2, 5]) {
       for (const path of [null, [], ['1111', '4444'], ['AAAA', '7777'], ['7777', '8888', '1111'],
-        ['1111', '1111'], ['FFFF', '4444'], ['9999', 'AAAA'], ['111111', 'AAAAAA'], ['AAAB', '1111'], ['AAAB11', 'AAAB22'], ['AAFF', '1111'], ['AAFFB1', '111111']]) {
+        ['1111', '1111'], ['FFFF', '4444'], ['9999', 'AAAA'], ['111111', 'AAAAAA'], ['AAAB', '1111'], ['AAAB11', 'AAAB22'], ['AAFF', '1111'], ['AAFFB1', '111111'], ['____', '4444'], ['11%_', 'AAAA']]) {
         for (const width of [1, 2, 3]) {
           const params = [rx, hops, width, path];
           const before = await pool.query('SELECT * FROM public.lookup_decoder_before($1,$2,$3,$4)', params);
