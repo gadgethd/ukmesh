@@ -32,6 +32,8 @@ services:
       - wal_compression=${POSTGRES_WAL_COMPRESSION:-lz4}
     # Allow bounded read bursts to use spare capacity on the four-CPU DEV VM.
     cpus: ${POSTGRES_CPUS:-2.5}
+    # Give the durable packet writer CPU time when companion reads saturate the host.
+    cpu_shares: ${POSTGRES_CPU_SHARES:-8192}
     mem_limit: &postgres-memory 2g
     memswap_limit: *postgres-memory
     shm_size: "1g"

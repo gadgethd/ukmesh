@@ -65,6 +65,28 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
       await pub.publish('meshcore:live', packet('ready')); await delay(50);
     }
     assert.ok(seen.includes('ready'), 'prove the subscribed reader can receive before changing policy');
+    // A committed observation must be recoverable without a Redis notification.
+    const { initializePacketPersistence, insertPacket } = await import('../db/packetPersistence.js');
+    initializePacketPersistence();
+    const cursors = new Map<string, string>();
+    client.on('message', raw => {
+      for (const line of raw.toString().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.type === 'packet' && msg.cursor) cursors.set(msg.data.packetHash, msg.cursor);
+      }
+    });
+    const write = async (hash: string, rx: string) => {
+      const live = { id: crypto.randomUUID(), packetHash: hash, topic: 'meshcore/ZZZ/fixture/packets',
+        network: 'teesside', rxNodeId: rx, packetType: 7, ts: Date.now() };
+      await insertPacket({ ...live, rawHex: '', forwarding: { packet: live, upstreamEnvelope: {} } });
+    };
+    const before = '01'.repeat(32), missed = '02'.repeat(32), hidden = '03'.repeat(32);
+    await write(before, source);
+    for (let i = 0; i < 100 && !cursors.has(before); i++) await delay(25);
+    assert.ok(cursors.has(before));
+    const resumeCursor = cursors.get(before)!;
+    await write(missed, source);
+    await write(hidden, observer);
     // Frozen vo=1 and a stale WS private-name index cannot grant permission.
     await pool.query(`INSERT INTO private_node_prefixes(node_id, network, prefix_size_bytes, prefix)
       VALUES ($1, 'teesside', 1, 'AA'), ($2, 'teesside', 2, 'BBBB')`, [observer, 'BB'.repeat(32)]);
@@ -75,6 +97,18 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await pub.publish('meshcore:live', packet('revoked-path', { rxNodeId: source, path: ['BBBB'], pathHashSizeBytes: 2 }));
     await delay(150);
     assert.equal(seen.some((hash) => hash.startsWith('revoked-')), false, 'privacy changes must fence queued/live data');
+    const resumed = new WebSocket(socketURL + '&cursor=' + resumeCursor);
+    clients.push(resumed);
+    const replay: string[] = [];
+    resumed.on('message', raw => {
+      for (const line of raw.toString().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.type === 'packet') replay.push(msg.data.packetHash);
+      }
+    });
+    for (let i = 0; i < 120 && !replay.includes(missed); i++) await delay(25);
+    assert.deepEqual(replay, [missed], 'replay is exclusive and checks current privacy');
+    resumed.terminate();
     const burst = Array.from({ length: 800 }, (_, i) => `burst-${i}`);
     await Promise.all(burst.map((hash) => pub.publish('meshcore:live', packet(hash, { rxNodeId: source }))));
     for (let attempt = 0; attempt < 200 && seen.filter((h) => h.startsWith('burst-')).length < 800; attempt++) await delay(10);

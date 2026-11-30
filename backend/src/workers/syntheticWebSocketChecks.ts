@@ -9,7 +9,10 @@ function elapsedMs(started: number): number {
 function websocketUrl(baseUrl: string, skipInitialState: boolean): string {
   const url = new URL(`${baseUrl}/ws`);
   url.searchParams.set('network', 'ukmesh');
-  if (skipInitialState) url.searchParams.set('initial_state', '0');
+  if (skipInitialState) {
+    url.searchParams.set('initial_state', '0');
+    url.searchParams.set('control_only', '1');
+  }
   else url.searchParams.set(INITIAL_STATE_FORMAT_PARAMETER, INITIAL_STATE_COLUMNS_FORMAT);
   return url.toString();
 }

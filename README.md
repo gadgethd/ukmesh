@@ -267,6 +267,15 @@ The relay uses outbound MQTT. `mqtts://` is the expected production transport;
 `wss://`, `mqtt://`, and `ws://` are accepted for controlled testing. The
 dashboard browser WebSocket remains a separate live-display transport.
 
+Public `/ws` packet frames carry a decimal-string `cursor`. Consumers can request
+`packet_cursor=1` to receive a starting cursor with the initial snapshot. Save
+the cursor after processing each packet and pass it back as `cursor` when
+reconnecting with the same scope. Replay starts after that packet and applies
+the current public visibility rules. Close code 4009 means the cursor exceeds
+retained history or belongs to a different database. Open a fresh snapshot in
+that case. A new connection without a cursor starts at the current head.
+
+
 Destination rows are deliberately not writable through the owner API. Broker
 passwords are stored as AES-GCM ciphertext. To prepare a password for an
 operator SQL insert after `OWNER_PACKET_SHARE_ENCRYPTION_KEY` has been set:

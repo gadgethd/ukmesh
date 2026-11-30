@@ -8,6 +8,7 @@ export type InitialState = {
   type: 'initial_state';
   data: Record<Collection, Row[]>;
   ts: number;
+  cursor?: string;
 };
 type ColumnRows = { shapes: string[][]; rows: unknown[][] };
 type ColumnState = { type: 'initial_state'; format: typeof INITIAL_STATE_COLUMNS_FORMAT;
@@ -53,7 +54,9 @@ function keys(value: unknown, expected: readonly string[]): value is Row {
 /** Parsed producer wire only: JSON.parse owns nested JSON values. Validate the
  * column structure here; assemble own properties so __proto__ remains data. */
 export function decodeInitialStateColumns(value: unknown): InitialState {
-  if (!keys(value, ['type', 'format', 'data', 'ts']) || value['type'] !== 'initial_state'
+  const hasCursor = object(value) && Object.hasOwn(value, 'cursor');
+  if (hasCursor && (typeof value['cursor'] !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(value['cursor']))) invalid();
+  if (!keys(value, hasCursor ? ['type', 'format', 'data', 'ts', 'cursor'] : ['type', 'format', 'data', 'ts']) || value['type'] !== 'initial_state'
     || value['format'] !== INITIAL_STATE_COLUMNS_FORMAT || typeof value['ts'] !== 'number'
     || !Number.isSafeInteger(value['ts']) || value['ts'] < 0 || !keys(value['data'], collections)) invalid();
   const source = value['data'];
@@ -80,7 +83,7 @@ export function decodeInitialStateColumns(value: unknown): InitialState {
     if (used.size !== shapes.length) invalid();
     return [name, rows];
   })) as Record<Collection, Row[]>;
-  return { type: 'initial_state', data, ts: value['ts'] };
+  return { type: 'initial_state', data, ts: value['ts'], ...(hasCursor ? { cursor: value['cursor'] as string } : {}) };
 }
 
 /** Legacy and live envelopes pass through; an advertised compact frame must decode. */
