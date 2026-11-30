@@ -158,7 +158,17 @@ export async function backfillMultibyteObservationIds(
   return Number(result.rows[0]?.affected_rows ?? 0);
 }
 
-export function multibyteFactBackfillSql(): string {
+export const MULTIBYTE_FACT_INPUT = `p.time >= $1::timestamptz
+      AND p.time <= $2::timestamptz
+      AND p.path_hash_size_bytes BETWEEN 2 AND 3
+      AND COALESCE(cardinality(p.path_hashes), 0) > 0
+      AND p.observation_id IS NOT NULL`;
+
+export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'): string {
+  // Fixture batches may end within a group of observations at the same time.
+  const observationBounds = range === 'observations' ? `
+      AND ($4::uuid IS NULL OR (p.time, p.observation_id) > ($1::timestamptz, $4::uuid))
+      AND ($5::uuid IS NULL OR (p.time, p.observation_id) <= ($2::timestamptz, $5::uuid))` : '';
   const publicVisibility = publicPacketPathPrivacySql('p');
   // Resolve the small identity catalogue once. Process each observation's
   // hops in place so long windows do not spool several copies of packet paths.
@@ -232,11 +242,8 @@ export function multibyteFactBackfillSql(): string {
                node_prefixes.by_hash -> hop.hash ->> 'node_id' AS node_id
       ) matched
     ) resolution
-    WHERE p.time >= $1::timestamptz
-      AND p.time <= $2::timestamptz
-      AND p.path_hash_size_bytes BETWEEN 2 AND 3
-      AND COALESCE(cardinality(p.path_hashes), 0) > 0
-      AND p.observation_id IS NOT NULL
+    WHERE ${MULTIBYTE_FACT_INPUT}
+      ${observationBounds}
   ), written AS (
     INSERT INTO mesh.multibyte_path_facts (
       observation_id, observed_at, packet_hash, network, rx_node_id, src_node_id,

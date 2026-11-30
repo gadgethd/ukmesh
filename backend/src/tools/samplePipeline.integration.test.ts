@@ -9,6 +9,8 @@ import { BASE_SCHEMA_BOOTSTRAP_APPROVAL, BASE_SCHEMA_BOOTSTRAP_ENV, runMigration
 import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
 import { generateSampleDataset } from './generateSampleDataset.js';
 import { loadSampleDataset } from './loadSampleDataset.js';
+import { backfillMultibytePathFacts } from '../stats/multibytePathFacts.js';
+import { prepareFixturePathFacts } from './prepareFixturePathFacts.js';
 import { prepareSampleDataset } from './prepareSampleDataset.js';
 import { assertLocalDatabaseUrl } from './sampleData.js';
 import { refreshSampleRecent } from './refreshSampleRecent.js';
@@ -182,6 +184,52 @@ test('synthetic loader and derived-state preparation work on the complete migrat
   assert.equal((await pool.query(`SELECT COUNT(*)::int AS n FROM mesh.packets p WHERE ${publicPacketPrivacySql('p')}`)).rows[0].n, 25);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM mesh.multibyte_path_facts WHERE fully_decoded AND visibility_ok')).rows[0].n, 25);
   assert.ok(await readPublicResponseGeneration((sql) => pool.query(sql)) > 0);
+  await t.test('bounded fixture facts preserve tied timestamps, counts and rollback', async () => {
+    const start = new Date('2031-02-01T00:00:00Z');
+    const end = new Date(start.getTime() + 1000);
+    const client = await pool.connect();
+    try {
+      await client.query(`INSERT INTO mesh.packet_paths (time, packet_hash, rx_node_id, topic, network,
+        path_hashes, path_hash_size_bytes, hop_count, observation_id)
+        SELECT $1::timestamptz + CASE WHEN i <= 5 THEN INTERVAL '123456 microseconds'
+                        ELSE INTERVAL '123457 microseconds' END, upper(md5('fixture-batch-' || i)),
+          p.rx_node_id, p.topic, p.network, p.path_hashes, p.path_hash_size_bytes, p.hop_count,
+          ('00000000-0000-4000-8000-' || lpad(i::text,12,'0'))::uuid
+        FROM (SELECT * FROM mesh.packet_paths WHERE path_hash_size_bytes > 1 LIMIT 1) p
+        CROSS JOIN generate_series(1,7) i`, [start]);
+      const generation = await readPublicResponseGeneration(sql => client.query(sql));
+      const args = [start, end];
+      const facts = async () => (await client.query(
+        `SELECT to_jsonb(f) - 'created_at' - 'updated_at' AS fact FROM mesh.multibyte_path_facts f
+          WHERE observed_at BETWEEN $1 AND $2 ORDER BY observation_id`, args,
+      )).rows;
+      const count = async () => Number((await client.query(
+        'SELECT row_count FROM mesh.multibyte_path_fact_state WHERE singleton',
+      )).rows[0]!.row_count);
+      const reference = await backfillMultibytePathFacts((sql, params) => client.query(sql, params),
+        { windowStart: start, cutoff: end, visibilityGeneration: generation });
+      assert.equal(reference.affectedRows, 7);
+      const expected = await facts();
+      await client.query('DELETE FROM mesh.multibyte_path_facts WHERE observed_at BETWEEN $1 AND $2', args);
+      await client.query('UPDATE mesh.multibyte_path_fact_state SET row_count = 99 WHERE singleton');
+      await client.query(`ALTER TABLE mesh.multibyte_path_facts ADD CONSTRAINT fixture_second_batch
+        CHECK (observation_id <> '00000000-0000-4000-8000-000000000004') NOT VALID`);
+      await assert.rejects(prepareFixturePathFacts(client, start, end, generation, 2), /fixture_second_batch/);
+      assert.deepEqual(await facts(), []);
+      assert.equal(await count(), 99);
+      await client.query('ALTER TABLE mesh.multibyte_path_facts DROP CONSTRAINT fixture_second_batch');
+      await assert.rejects(prepareFixturePathFacts(client, start, end, generation + 1, 2), /visibility changed/);
+      await prepareFixturePathFacts(client, start, end, generation, 2);
+      assert.deepEqual(await facts(), expected);
+      assert.equal(await count(), reference.affectedRows);
+      await prepareFixturePathFacts(client, end, end, generation, 2);
+      assert.equal(await count(), 0);
+      await client.query('DELETE FROM mesh.multibyte_path_facts WHERE observed_at BETWEEN $1 AND $2', args);
+      await client.query('DELETE FROM mesh.packet_paths WHERE time BETWEEN $1 AND $2', args);
+    } finally {
+      client.release();
+    }
+  });
   // A policy change after loading must remain authoritative. Preparation uses
   // the actual generation and the existing privacy implementation.
   await pool.query("UPDATE core.nodes SET name='Synthetic private 🚫' WHERE node_id LIKE 'AABB%'");
