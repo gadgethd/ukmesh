@@ -47,9 +47,14 @@ class TopologyCache:
 
     def get(self, db, required_node_ids=()):
         self.refresh(db)
-        if any(
-            node_id and node_id not in self.snapshot.nodes
-            for node_id in required_node_ids
+        missing = [
+            node_id for node_id in dict.fromkeys(required_node_ids)
+            if node_id and node_id not in self.snapshot.nodes
+        ]
+        # Jobs with an unpositioned receiver cannot use the graph. Check the
+        # endpoints first so a newly eligible repeater still gets a fresh graph.
+        if missing and load_positioned_repeaters(
+            db, settings=self.settings, node_ids=missing
         ):
             self.refresh(db, force=True)
         return self.snapshot.nodes, self.snapshot.physical_pairs

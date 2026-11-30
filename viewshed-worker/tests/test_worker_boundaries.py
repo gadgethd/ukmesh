@@ -78,6 +78,30 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             public.snapshot.nodes["public"]["lat"] = 4.0
 
+    def test_missing_endpoint_reloads_graph_only_when_it_becomes_eligible(self):
+        cache = link_topology.TopologyCache()
+        db = mock.MagicMock()
+        graph = db.cursor.return_value.__enter__.return_value
+        graph.fetchall.side_effect = [[("a", "b")], [("a", "b"), ("a", "c")]]
+        nodes = {"a": {}, "b": {}}
+        with mock.patch.object(
+            link_topology, "load_positioned_repeaters",
+            side_effect=[nodes, {}, {}, {"c": {}}, {**nodes, "c": {}}],
+        ) as read:
+            cache.get(db)
+            original = cache.snapshot
+            cache.get(db, ("a", "c", "c"))
+            cache.get(db, ("c",))
+            self.assertIs(cache.snapshot, original)
+            self.assertEqual(graph.execute.call_count, 1)
+            current, pairs = cache.get(db, ("a", "c"))
+            self.assertIn("c", current)
+            self.assertIn(("a", "c"), pairs)
+            self.assertEqual(graph.execute.call_count, 2)
+            full = mock.call(db, settings=cache.settings)
+            endpoint = mock.call(db, settings=cache.settings, node_ids=["c"])
+            self.assertEqual(read.call_args_list, [full, endpoint, endpoint, endpoint, full])
+
 
 class LinkCommitTests(unittest.TestCase):
     def setUp(self):
