@@ -1,9 +1,14 @@
 # UKMesh production readiness audit
 
-**Hold production promotion.** On the revised candidate, the formal 1× map
-pages met their 100 ms p95 target across 15 completed eight-reader trials.
-On 10×, the first page exceeded its 250 ms target in both full-stack runs,
-at 332.7 and 281.4 ms. Next-page and regional reads met the target in both.
+**Hold production promotion.** The final 40-minute 10× run acknowledged all
+72,000 MQTT publications. At the end of the 120-second post-publication
+drain, the public WebSocket had received
+13,166 distinct packets, with 58,834 missing and zero duplicates.
+After intake settled, 49,554 of 72,120 expected hashes had incorrect
+database counts. The revised 1× map pages met their 100 ms p95 budget in all
+15 completed eight-reader trials. On the expanded 10× fixture, first-page
+p95 reached 337.6 ms against the 250 ms budget. Next-page and regional map
+reads stayed within budget in those trials. [Final 40-minute measurements](#final-40-minute-result-with-the-revised-link-worker)
 
 The earlier 40-minute run on `9bfcdad259f9` acknowledged all 72,000 MQTT
 packets. The public WebSocket received 29,044 distinct packets by the
@@ -253,7 +258,11 @@ facts for that workset.
 
 During the 40-minute window, PostgreSQL recorded 177 calls to the
 link worker's viable-pair query in an early sample. They took 68.5 seconds of
-database execution time and read 1,787,275 shared blocks. From the start of the long run through its drain, the same query ran 1,916 times, accumulated 1,247.1 seconds of execution time and read 15,501,661 shared blocks. The synthetic
+database execution time and read 1,787,275 shared blocks. From the
+start of the long run through its drain, the same query ran 1,916 times,
+accumulated 1,247.1 seconds of execution time and read 15,501,661 shared
+blocks. PostgreSQL counts blocks fetched into its shared buffer pool. The
+operating system's page cache can satisfy those reads. The synthetic
 receiver was present in the node catalog but did not qualify as a positioned
 repeater. The worker looked up the entire node and link graph on each cache
 miss, then discarded the job because its receiver was still unavailable.
@@ -290,6 +299,70 @@ All resource checks passed. Mixed map p95 fell from 1,382.9 to 1,165.5 ms
 and observer-map p95 from 1,750.6 to 1,290.6 ms. The 357 packet-write
 statements averaged 794 ms during the revised window. The retained fixture
 grew between mixed runs, so these are sequential measurements.
+
+
+## Final 40-minute result with the revised link worker
+
+The map, ingestion and decoder image remained at `4f0376a4c944` for both
+runs. The second window used the two worker modules from [#338](https://github.com/gadgethd/ukmesh/pull/338)
+on the same DEV worker base image. The retained fixture held 557,532
+CoreScope transmissions before the revised worker's qualification. Both
+long windows used new packet identities and began with 20 intake deliveries
+queued and eight writes waiting to be batched.
+
+| 10× measure | Previous worker | Revised worker |
+| --- | ---: | ---: |
+| Broker-acknowledged packet publications | 72,000 | 72,000 |
+| Distinct public packets by the drain deadline | 11,308 | 13,166 |
+| Missing public packets at that deadline | 60,692 | 58,834 |
+| Duplicate logical packets on the socket | 0 | 0 |
+| Broker drop increase at the last native workload sample | 51,971 | 49,296 |
+| Expected hashes with incorrect counts after intake settled | 52,100 | 49,554 |
+| Full viable-link queries through drain | 1,916 | 44 |
+| PostgreSQL shared blocks read by those queries | 15,501,661 | 506,837 |
+
+The revised run also acknowledged 240 auxiliary messages. The public socket
+recorded zero errors and zero unexpected closes. The 40-minute timed hash
+audit reached its 30-second query timeout. The workload had already saved its
+publication and drain counts. It stopped before writing the HTTP latency
+summary for that window.
+
+After intake settled, an independent audit of the same expected hashes counted
+22,576 packet rows, 22,576 ledger rows, 22,529 paths and 22,529 facts from the
+40-minute run. All 5,409 hashes in the three-minute workset had the expected
+counts when checked after intake settled.
+
+CoreScope and Beacon each recorded all 72,000 ACK transmissions and 72,000
+observations. Minimum free disk was 13.10 GiB. Swap grew by 81.5 MiB.
+The Mosquitto configuration reloader was unhealthy in five samples.
+The resource checks also detected sustained swap traffic. Container restart
+counts stayed stable. The retained dataset grew between the two windows, so
+the change in delivery cannot be attributed to the worker alone.
+
+Between SQL samples bracketing the revised window, PostgreSQL completed
+1,847 packet-write statements averaging 1,366 ms. The separate writer and
+visibility lock statements averaged 0.04 and 0.64 ms. In 250 samples that
+caught an active packet write, PostgreSQL reported a data-file read 13 times
+and no wait event 237 times.
+
+After intake settled, three eight-observation writes against the same fixture
+ran under the ingest role and rolled back. Execution took 339, 59 and 41 ms.
+The packet insert was the longest named step in each plan at 246, 47 and
+30 ms. Those times include dependent work. The standalone path decoder took
+1.8–2.7 ms in four measurements and the privacy classifier took 0.7–1.5 ms.
+
+For live delivery, start with the packet insert, its ledger claim and the
+chunk triggers. Measure them under the same concurrent reads that produced
+the 1,366 ms average. Compare committed rows per second with the incoming
+30 packets per second before repeating the wire test.
+
+For the first map page, correlate the slow eight-reader requests with pool
+wait, visibility checks, shared query, serialization and client receipt in
+the same trial. Preserve both visibility checks and the cursor snapshot.
+The release gates remain 250 ms p95 at 10×, 72,000 distinct packets by 120
+seconds after publication and zero database-count mismatches.
+
+After qualification, the original DEV sources, stores and worker images passed the 44-service inventory at the configured 512 MiB CoreScope limit. Replay and LAN access were running.
 
 CoreScope's DEV configuration sets a Go heap target of 256 MiB and leaves the
 in-memory packet store uncapped. Its Audio Lab buckets currently scan the
