@@ -121,7 +121,7 @@ def controller_lease(script,args,*,values_reader=None,snapshot_reader=inspect_sn
 def run(script,args):
     if script not in SCRIPTS:raise ValueError('unknown controller entry')
     entry_frame()  # If inherited, refuse forged or stale frames before borrowing the lease.
-    with controller_lease(script,args) as values:
+    with controller_lease(script,args):
         inherited,fds=child_context()
         env={**clean_environment(),**inherited,'UKMESH_COMPANION_ENV_CLEAN':'1'}
         if companion_lock_held():env['UKMESH_COMPANION_LOCKED']='1'
@@ -129,8 +129,6 @@ def run(script,args):
         frame={'pid':os.getpid(),'ticks':own['ticks'],'script':script,'args':args}
         env[FRAME]=json.dumps(frame,separators=(',',':'))
         result=subprocess.run(['bash',script,*args],env=env,pass_fds=fds,cwd=REPO)
-        if result.returncode==0 and script==str(REPO/'scripts/dev-all.sh') and (not args or args[0]=='start'):
-            mark_complete(values)
         return result.returncode
 
 
@@ -139,6 +137,16 @@ def main():
     if action=='verify':
         frame=entry_frame()
         return 0 if frame and frame['script']==args[0] and frame['args']==args[1:] else 1
+    if action=='complete-start':
+        from fixtures import selection_values
+        frame=entry_frame()
+        if args or not frame or frame['script']!=str(REPO/'scripts/dev-all.sh') or (
+                frame['args'] and frame['args'][0]!='start') or not companion_lock_held():
+            raise ValueError('full-stack start must own target completion')
+        # Both service controllers have returned. Verify inventory and store
+        # identities before replay tests whether the originals are applied.
+        mark_complete(selection_values())
+        return 0
     if action=='run':return run(args[0],args[1:])
     if action=='guard':
         validate_fd(int(os.environ[ENV]));print(json.dumps(guard(*args)));return 0
