@@ -9,7 +9,20 @@ from psycopg2 import sql
 from rf.config import ANTENNA_HEIGHT_M
 
 
-def load_positioned_repeaters(db, *, settings=DEFAULT_SETTINGS) -> dict[str, dict]:
+def load_positioned_repeaters(
+    db, *, settings=DEFAULT_SETTINGS, node_ids: list[str] | None = None
+) -> dict[str, dict]:
+    params = (
+        settings.UK_LAT_MIN,
+        settings.UK_LAT_MAX,
+        settings.UK_LON_MIN,
+        settings.UK_LON_MAX,
+        "%🚫%",
+    )
+    id_filter = ""
+    if node_ids is not None:
+        id_filter = " AND n.node_id = ANY(%s::text[])"
+        params += (node_ids,)
     with db.cursor() as cur:
         cur.execute(
             """
@@ -23,14 +36,8 @@ def load_positioned_repeaters(db, *, settings=DEFAULT_SETTINGS) -> dict[str, dic
               AND NOT (ABS(n.lat) < 1e-9 AND ABS(n.lon) < 1e-9)
               AND (n.name IS NULL OR n.name NOT LIKE %s)
               AND (n.role IS NULL OR n.role = 2)
-            """,
-            (
-                settings.UK_LAT_MIN,
-                settings.UK_LAT_MAX,
-                settings.UK_LON_MIN,
-                settings.UK_LON_MAX,
-                "%🚫%",
-            ),
+            """ + id_filter,
+            params,
         )
         return {
             row[0]: {
