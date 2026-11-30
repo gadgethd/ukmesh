@@ -40,6 +40,9 @@ function identityReadParts(candidateIdsSql?: string, rowHydration: NodeRowHydrat
   const pointRows = rowHydration === 'indexed-points';
   // With a unique stored key, a normalization collision must include a legacy
   // key. Probe that small partial index instead of grouping the entire table.
+  // In an unscoped ordered scan every non-normalized key is discoverable in
+  // the legacy partial index. Exclude its stored and normalized names along
+  // with alias endpoints. The remainder can use the raw primary key directly.
   const ctes = rawPage ? `WITH legacy AS MATERIALIZED (
       SELECT node_id, UPPER(BTRIM(node_id)) AS normalized FROM core.nodes WHERE node_id<>UPPER(BTRIM(node_id))
     ), grouped_ids AS MATERIALIZED (
