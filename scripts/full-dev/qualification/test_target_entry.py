@@ -61,6 +61,26 @@ CHILD
         data=json.loads(result.stdout);self.assertEqual(data['mode'],'READ');self.assertEqual(data['locked'],'1')
         self.assertNotIn('UNRELATED_SECRET',data['keys']);self.assertNotIn('PYTHONPATH',data['keys'])
 
+    def test_replay_resumes_after_verified_target_completion(self):
+        self.script.write_text(template)
+        companions=self.root/'scripts/companion-dev/control.sh'
+        companions.parent.mkdir(parents=True)
+        marker=self.root/'verified'
+        with (self.tools/'target_safety.py').open('a') as stream:
+            stream.write(f"def mark_complete(values):\n from pathlib import Path\n Path({str(marker)!r}).touch()\n")
+        replay=self.root/'scripts/full-dev/replay/control.py'
+        replay.parent.mkdir(parents=True)
+        replay.write_text(f"import sys\nfrom pathlib import Path\n"
+                          f"assert sys.argv[1:]==['resume'] and Path({str(marker)!r}).is_file()\n")
+        companions.write_text('exit 4\n')
+        result=subprocess.run(['bash',str(self.script),'start'],capture_output=True,timeout=5)
+        self.assertEqual(result.returncode,4)
+        self.assertFalse(marker.exists())
+        companions.write_text('exit 0\n')
+        result=subprocess.run(['bash',str(self.script),'start'],capture_output=True,timeout=5)
+        self.assertEqual(result.returncode,0,result.stderr.decode())
+        self.assertTrue(marker.is_file())
+
     def test_offline_help_does_not_inspect_or_require_selected_app_stores(self):
         with (self.tools/'target_safety.py').open('a') as stream:
             stream.write("def inspect_snapshot():raise RuntimeError('offline no applications')\n")
