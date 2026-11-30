@@ -5,6 +5,7 @@ import test from 'node:test';
 import pg from 'pg';
 import { Redis } from 'ioredis';
 import { WebSocket } from 'ws';
+import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from '../db/fixtures/baseSchema.js';
 
 const databaseURL = process.env['TEST_INGEST_DATABASE_URL'];
@@ -14,12 +15,11 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test('F01 ready WebSocket batches and cached initial state obey current authority', {
   skip: local(databaseURL) && local(redisURL) ? false : 'loopback PG/Redis fixtures required', timeout: 40_000,
-}, async () => {
-  const admin = new pg.Pool({ connectionString: databaseURL, max: 1 });
-  const name = `meshcore_ws_${process.pid}_${Date.now()}`;
-  await admin.query(`CREATE DATABASE "${name}"`);
-  const url = new URL(databaseURL!); url.pathname = `/${name}`;
+}, async t => {
+  const fixture = await createDisposableDatabase(t, databaseURL!, 'ws_public');
+  const url = new URL(fixture.url);
   const pool = new pg.Pool({ connectionString: url.toString(), max: 2, options: POST_MOVE_SEARCH_PATH });
+  fixture.addCleanup(() => pool.end());
   await bootstrapBaseSchemaFixture(pool);
   const observer = 'AA'.repeat(32), source = 'CC'.repeat(32);
   await pool.query(`INSERT INTO nodes(node_id, public_key, network, name) VALUES
@@ -127,7 +127,6 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await closeWebSocketServer(wss);
     configureRamStore(null);
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await pub.quit(); await closeDb(); await pool.end();
-    await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`); await admin.end();
+    await pub.quit(); await closeDb();
   }
 });
