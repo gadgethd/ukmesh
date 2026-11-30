@@ -16,7 +16,7 @@ import { CACHE_POLICY_REGISTRY } from '../cache/policyRegistry.js';
 import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
-import { readReplayInput, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, readReplayInput, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken } from './soakPublication.js';
@@ -34,10 +34,12 @@ const directory = path.resolve(requiredOption(args, 'data-dir'));
 const output = path.resolve(requiredOption(args, 'output'));
 const base = new URL(option(args, 'base-url') ?? 'http://127.0.0.1:3101');
 const metricsUrl = new URL(option(args, 'metrics-url') ?? 'http://127.0.0.1:9093/metrics');
+const socketMetrics = option(args, 'socket-metrics-url');
+const socketMetricsUrl = socketMetrics ? new URL(socketMetrics) : undefined;
 const broker = new URL(option(args, 'broker') ?? 'ws://127.0.0.1:9003');
 const envelopeFormat = option(args, 'envelope-format') ?? 'legacy';
 if (envelopeFormat !== 'legacy' && envelopeFormat !== 'observer') throw new Error('--envelope-format must be legacy or observer');
-for (const url of [base, metricsUrl, broker]) {
+for (const url of [base, metricsUrl, broker, ...(socketMetricsUrl ? [socketMetricsUrl] : [])]) {
   if (!['localhost','127.0.0.1','[::1]'].includes(url.hostname)) throw new Error('owned loopback endpoints required');
 }
 const count = Number(option(args, 'limit') ?? 72000), rate = Number(option(args, 'rate') ?? 30);
@@ -99,8 +101,8 @@ if(auxiliaryTraffic){
 const receiver = '0102' + '11'.repeat(30);
 const pool = new pg.Pool({ connectionString: endpoint, max: 1, statement_timeout: 30_000 });
 const percentile = (values: number[], q: number) => [...values].sort((a,b) => a-b)[Math.ceil(values.length*q)-1] ?? null;
-async function metrics() {
-  const response = await fetch(metricsUrl, { signal: AbortSignal.timeout(15_000) });
+async function scrape(url: URL) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`metrics HTTP ${response.status}`);
   const text = await response.text();
   if (text.length > 2*1024*1024) throw new Error('metrics byte budget exceeded');
@@ -108,6 +110,13 @@ async function metrics() {
     const match = /^(meshcore_[a-zA-Z0-9_]+(?:\{[^}]*\})?) ([0-9.eE+\-]+)$/.exec(line);
     return match ? [[match[1]!,Number(match[2])]] : [];
   }));
+}
+async function metrics() {
+  const [ingest, socket] = await Promise.all([scrape(metricsUrl), socketMetricsUrl ? scrape(socketMetricsUrl) : undefined]);
+  for (const [key, value] of socket ?? []) {
+    if (key.startsWith('meshcore_public_live_outcomes_total{')) ingest.set('socket_' + key, value);
+  }
+  return ingest;
 }
 async function counts(since?: Date) {
   return countSoakWorkset(queryCounts, workset.hashes, since ? { since } : {});
@@ -119,7 +128,8 @@ function queryCounts(text:string,values:unknown[]) {
 
 const samples: {elapsedMs: number; values: Record<string,number>}[] = [];
 const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null}[] = [];
-const seen = new Set<string>();
+const receipts = new SoakPacketReceipts(expected);
+const seen = receipts.seen;
 let ws: WebSocket | undefined, readWork: Promise<void> | undefined, timer: ReturnType<typeof setInterval> | undefined;
 let failure: unknown;
 let started = performance.now();
@@ -176,14 +186,10 @@ try {
   ws.on('error',()=>{ wsErrors++; });
   ws.on('message',bytes=>{
     try {
-      for (const line of bytes.toString().split('\n').filter(Boolean)) {
-        const value=JSON.parse(line), hash=value.data?.packetHash;
-        if (value.type==='packet' && expected.has(hash)) {
-          seen.add(hash);
-          if (seen.size === count && !publication.completedPhases.delivery) {
-            recordPhase('delivery', { passed: true, wsPackets: seen.size, expectedPackets: count });
-          }
-        }
+      receipts.receive(bytes);
+      if (seen.size === count && !publication.completedPhases.delivery) {
+        recordPhase('delivery', { passed: receipts.duplicates === 0, wsPackets: seen.size,
+          wsDuplicates: receipts.duplicates, expectedPackets: count });
       }
     } catch {wsErrors++;}
   });
@@ -216,7 +222,7 @@ try {
     try {
       const values=await metrics();
       samples.push({elapsedMs:performance.now()-started,values:Object.fromEntries([...values].filter(([key])=>
-        /resident_memory|heap_size_used|eventloop|queue_depth|mqtt_ingest_active|cache_entries|cache_bytes|mqtt_dedup_entries|mqtt_pre_resolve_history_entries|mqtt_post_persist_inflight|mqtt_broker_store|mqtt_intake_deliveries|mqtt_wire_ack_duration_seconds_count/.test(key)))});
+        /resident_memory|heap_size_used|eventloop|queue_depth|mqtt_ingest_active|cache_entries|cache_bytes|mqtt_dedup_entries|mqtt_pre_resolve_history_entries|mqtt_post_persist_inflight|mqtt_broker_store|public_live_outcomes|mqtt_ingest_outcomes|mqtt_intake_deliveries|mqtt_wire_ack_duration_seconds_count/.test(key)))});
     } catch { metricsFailures++; }
   };
   publication.stage='http-warmup';
@@ -238,8 +244,11 @@ try {
   // The final SQL audit can time out after a failed drain. Retain the live
   // connection and sampled broker counters with the timed drain receipt.
   const drainEvidence = () => ({
-    wsPackets: seen.size, wsMissingCount: count - seen.size,
+    wsDuplicates: receipts.duplicates, wsPackets: seen.size, wsMissingCount: count - seen.size,
     wsErrors, unexpectedCloses: wsUnexpectedCloses, closeCode: wsCloseCode,
+    liveStageSample: Object.fromEntries(Object.entries(samples.at(-1)?.values ?? {})
+      .filter(([key]) => /public_live_outcomes|mqtt_wire_ack_duration_seconds_count|mqtt_intake_deliveries|mqtt_ingest_outcomes/.test(key))
+      .map(([key, value]) => [key, value - (beforeMetrics.get(key) ?? 0)])),
     brokerDropsBefore: beforeMetrics.get('meshcore_mqtt_broker_store{kind="dropped"}') ?? null,
     brokerDropsLastSample: samples.at(-1)?.values['meshcore_mqtt_broker_store{kind="dropped"}'] ?? null,
   });
@@ -343,7 +352,7 @@ try {
     unchanged: drops.length >= 2 && drops.every(value => value === drops[0]) };
   const passed=!failure&&drained&&independentAudit.passed&&Object.entries(deltas).every(([key,value])=>value===expectedDeltas[key as keyof typeof expectedDeltas])
     && (!auxiliaryTraffic || (auxiliaryAcknowledgements===auxiliaryTraffic.events.length && brokerDropCheck.unchanged))
-    && failures.length===0 && metricsFailures===0 && wsErrors===0 && wsUnexpectedCloses===0 && wsOpened && seen.size===count
+    && failures.length===0 && metricsFailures===0 && wsErrors===0 && receipts.duplicates===0 && wsUnexpectedCloses===0 && wsOpened && seen.size===count
     && badOutcomes.length===0 && dropped.length===0 && dedupMaximum<=50_000
     && cacheViolations.length===0 && memoryPassed
     && (advisoryLatency || readLatencyPassed);
@@ -362,7 +371,7 @@ try {
     walBytes,walBytesPerPacket:walBytes/count,
     wsPackets:seen.size,wsMissingCount:count-seen.size,
     wsMissing:hashes.flatMap((hash,index)=>seen.has(hash)?[]:[{index,hash}]).slice(0,20),
-    wsErrors,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
+    wsDuplicates:receipts.duplicates,wsErrors,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
     metricsFailures,dedupMaximum,cacheViolations,memory,memoryPassed,latency,
     brokerDropCheck, readLatency: { budgetMs, passed: readLatencyPassed, advisory: advisoryLatency },
     reads,failures,badOutcomes,dropped,

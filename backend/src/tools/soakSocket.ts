@@ -34,6 +34,24 @@ export async function readReplayInput(directory: string, count: number, paired: 
   return { hashes, expected, socketScope };
 }
 
+/** The public wire may carry several logical events in one WebSocket message. */
+export class SoakPacketReceipts {
+  readonly seen = new Set<string>();
+  duplicates = 0;
+
+  constructor(private readonly expected: ReadonlySet<string>) {}
+
+  receive(bytes: RawData): void {
+    for (const line of bytes.toString().split('\n').filter(Boolean)) {
+      const message = JSON.parse(line);
+      const hash = message.data?.packetHash;
+      if (message.type !== 'packet' || !this.expected.has(hash)) continue;
+      if (this.seen.has(hash)) this.duplicates++;
+      else this.seen.add(hash);
+    }
+  }
+}
+
 export function soakSocketUrl(base: URL, scope: SoakSocketScope): URL {
   const socket=new URL('/ws?network='+scope.network,base);socket.protocol='ws:';
   if (scope.observer !== null) socket.searchParams.set('observer',scope.observer);

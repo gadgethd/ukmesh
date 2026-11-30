@@ -121,13 +121,15 @@ await withLookupSource(source, async (load, runtime) => {
       const explained = await query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${item.sql}`, item.params);
       plans.push({ workload: item.workload, sql: item.sql, calls: item.calls, totalMs: item.totalMs, plan: explained.rows[0]['QUERY PLAN'][0] });
     }
+    const stageMetric = (await load('metrics/nodes.ts')).mapStageDuration;
+    const mapStages = stageMetric ? (await stageMetric.get()).values : undefined;
     const databaseIdentity = await collectLookupDatabaseIdentity(runtime, databaseSetup);
     await mkdir(output, { recursive: true });
     const sourceIdentityAfter = await lookupSourceIdentity(source, sourceIdentity.revision);
     const sourceStable = JSON.stringify(sourceIdentityAfter) === JSON.stringify(sourceIdentity);
     const passed = sourceStable && (budgetMs === undefined || report.every(result => result.p95Ms <= budgetMs));
     await writeFile(path.join(output, 'lookups.json'), JSON.stringify({ version: 1,
-      at: new Date().toISOString(), snapshot, source, sourceIdentity, sourceIdentityAfter, sourceStable, passed,
+      at: new Date().toISOString(), snapshot, source, sourceIdentity, sourceIdentityAfter, sourceStable, passed, mapStages,
       commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
       diffSha256: createHash('sha256').update(execFileSync('git', ['diff', 'HEAD'])).digest('hex'),
       hardware: { cpus: os.cpus().length, model: os.cpus()[0]?.model, memory: os.totalmem() },

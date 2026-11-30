@@ -1,3 +1,4 @@
+import { mapStageDuration } from '../../metrics/nodes.js';
 import { API_CACHE_POLICIES } from '../cachePolicies.js';
 import type { Request, Response, Router } from 'express';
 import { BoundedTtlMap } from '../../cache/boundedTtlMap.js';
@@ -176,10 +177,32 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
       const snapshot = parsePublicMapSnapshot(req.query['snapshot']);
       const cursor = parsePublicMapCursor(req.query['cursor']);
       const search = parsePublicMapQuery(req.query['q']);
-      await publicJson(res, getPublicVisibilityGeneration, async generation => {
+      const position = cursor === null ? 'first' : 'next';
+      const timer = (stage: string) => mapStageDuration.startTimer({ page: position, stage });
+      const finishRequest = timer('request');
+      res.once('finish', () => finishRequest());
+      let authorityStage = 'initial_authority';
+      const readGeneration = async () => {
+        const finish = timer(authorityStage);
+        try { return await getPublicVisibilityGeneration(); }
+        finally {
+          finish();
+          if (authorityStage === 'final_authority') {
+            const finishDelivery = timer('response_write');
+            res.once('finish', () => finishDelivery());
+          }
+          authorityStage = 'final_authority';
+        }
+      };
+      await publicJson(res, readGeneration, async generation => {
         const key = JSON.stringify([generation, network, observer, region, fields, snapshot, cursor, limit, search]);
+        const finishAdmission = timer('dispatch_wait');
         const result = await mapReads.run(key, async () => {
+          finishAdmission();
+          const finishQuery = timer('query_and_transfer');
           const raw = await nodeRepository.listPublicMapRows(fields, filters, snapshot, cursor, limit, search);
+          finishQuery();
+          const finishEncoding = timer('encode');
           const hasExtraRow = raw.length > limit;
           const fitted = fitPublicMapRowsToByteBudget(raw, limit);
           const rows = fitted.rows;
@@ -192,6 +215,7 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
           // Default delivery shares only its immutable, already-budgeted bytes.
           const payload = PreparedJson({ nodes: rows, page },
             `{"nodes":${fitted.jsonRows},"page":${JSON.stringify(page)}}`, value => structuredClone(value));
+          finishEncoding();
           return Object.freeze({ payload, snapshot, complete });
         });
         res.setHeader('X-Map-Snapshot', result.snapshot);

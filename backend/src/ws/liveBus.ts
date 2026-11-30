@@ -29,11 +29,13 @@ export function createLivePublisher() {
   refresh();
   const timer = setInterval(refresh, 5 * 60_000).unref();
 
-  function publish(channel: string, data: string) {
-    void gate.run(redis, Buffer.byteLength(data), () => redis.publish(channel, data)).catch((error: unknown) => {
+  function publish(channel: string, data: string, packet = false) {
+    void gate.run(redis, Buffer.byteLength(data), () => redis.publish(channel, data)).then(subscribers => {
+      if (packet) publicLiveOutcomesTotal.inc({ phase: 'redis_packet', outcome: subscribers ? 'published' : 'no_subscribers' });
+    }).catch((error: unknown) => {
       if (channel === PATH_CHANNEL) pathGap = true;
       // PostgreSQL supplies reconnect snapshots. Do not queue live events across a privacy-generation change.
-      publicLiveOutcomesTotal.inc({ outcome: error instanceof RedisPublicationUnavailableError
+      publicLiveOutcomesTotal.inc({ phase: packet ? 'redis_packet' : 'redis_other', outcome: error instanceof RedisPublicationUnavailableError
         ? `redis_${error.reason}` : 'redis_publish_failed' });
     });
   }
@@ -47,8 +49,8 @@ export function createLivePublisher() {
   return {
     packet(packet: LivePacket) {
       if (!privacy.packetHasPrivateParticipant(packet)) {
-        publish(LIVE_CHANNEL, JSON.stringify({ type: 'packet', data: packet, ts: Date.now() } satisfies WSMessage));
-      }
+        publish(LIVE_CHANNEL, JSON.stringify({ type: 'packet', data: packet, ts: Date.now() } satisfies WSMessage), true);
+      } else publicLiveOutcomesTotal.inc({ phase: 'redis_packet', outcome: 'private' });
     },
     nodeSeen(nodeId: string, meta?: { network?: string; observerId?: string }) {
       if (!privacy.isReady || privacy.hasNode(nodeId)) return;
