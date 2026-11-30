@@ -36,6 +36,7 @@ export function installDurableMqttIntake(
   const originalSend = wire._sendPacket.bind(client);
   const sessions = new WeakMap<object, Map<number, Job>>();
   const pending: Job[] = [];
+  const failedWrites = new WeakSet<object>();
   const topics = new Map<string, TopicTail>();
   let active = 0;
   let count = 0;
@@ -81,7 +82,7 @@ export function installDurableMqttIntake(
         // Includes early rejection, duplicate detection, and failed writes.
         if (previous) await previous;
       }).then(() => {
-        if (job.packet.qos === 1 && !job.failed && client.connected && client.stream === job.stream) {
+        if (job.packet.qos === 1 && !job.failed && !failedWrites.has(job.stream) && client.connected && client.stream === job.stream) {
           if (!job.ack) throw new Error('MQTT_DURABLE_ACK_MISSING');
           originalSend(job.ack, (error) => {
             if (error) fail(job, error);
@@ -90,7 +91,10 @@ export function installDurableMqttIntake(
             }
           });
         }
-      }).catch((cause: unknown) => fail(job, cause)).finally(() => {
+      }).catch((cause: unknown) => {
+        failedWrites.add(job.stream);
+        fail(job, cause);
+      }).finally(() => {
         if (job.packet.qos === 1) sessions.get(job.stream)?.delete(job.packet.messageId!);
         active -= 1;
         count -= 1;

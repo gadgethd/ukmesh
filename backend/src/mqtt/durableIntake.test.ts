@@ -155,3 +155,22 @@ test('submitted writes overlap within the bound and release wire ACKs in topic o
   await intake.drain();
   assert.deepEqual(sent, [1, 2, 3, 4]);
 });
+
+test('a failed preceding write withholds subsequent wire acknowledgements on the failed stream', async () => {
+  const sent: number[] = [], failures: string[] = [];
+  const client = { connected: true, stream: {}, _sendPacket: (p: { messageId: number }) => sent.push(p.messageId) } as unknown as MqttClient;
+  const first = Promise.withResolvers<void>(), secondStarted = Promise.withResolvers<void>();
+  const intake = installDurableMqttIntake(client, async (packet, order) => {
+    if (packet.messageId === 1) { order.submitted(); await first.promise; }
+    else secondStarted.resolve();
+  }, error => failures.push(error.message));
+  for (const id of [1, 2]) {
+    const packet = { cmd: 'publish', qos: 1, messageId: id, topic: 'owned/packets', payload: Buffer.alloc(0) } as const;
+    client.handleMessage(packet, () => (client as any)._sendPacket({ cmd: 'puback', messageId: id }));
+  }
+  await secondStarted.promise;
+  first.reject(new Error('commit failed'));
+  await intake.drain();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(failures, ['commit failed']);
+});
