@@ -322,7 +322,7 @@ test('indexed node projections and search retain canonical view results for alia
     for (let call = 0; call < 8; call++) assert.equal(await decode(), true);
     const rawHop = 'D1D1'.padEnd(64, '1');
     await decoderClient.query(`INSERT INTO core.node_identity_aliases(source_node_id, canonical_node_id, confidence, reason)
-      VALUES ($1, $2, 1, 'decoder fixture')`, [rawHop, 'E3E3'.padEnd(64, '3')]);
+      VALUES ($1, $2, 'high', 'decoder fixture')`, [rawHop, 'E3E3'.padEnd(64, '3')]);
     assert.equal(await decode(), false, 'a new alias removes its old raw prefix immediately');
     await decoderClient.query('DELETE FROM core.node_identity_aliases WHERE source_node_id=$1', [rawHop]);
     assert.equal(await decode(), true, 'removing the alias restores that raw prefix');
