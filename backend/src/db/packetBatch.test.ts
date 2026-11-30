@@ -11,7 +11,7 @@ const { configurePacketBatch, enqueuePacket, flush, persistEntriesCore } = await
 if (originalFlushMs === undefined) delete process.env['MQTT_INGEST_FLUSH_MS'];
 else process.env['MQTT_INGEST_FLUSH_MS'] = originalFlushMs;
 
-test('only the two stable singleton forms request prepared statements', async () => {
+test('common row counts reuse bounded statements and multi-row retries stay unnamed', async () => {
   const hints: (string | undefined)[] = [];
   const query = async (text: string, params: unknown[] = [], _signal?: AbortSignal, hint?: string) => {
     if (text.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
@@ -26,7 +26,10 @@ test('only the two stable singleton forms request prepared statements', async ()
   await persistEntriesCore([entry], query, true, transaction);
   await persistEntriesCore([entry, entry], query, false, transaction);
   await persistEntriesCore([entry, entry], query, true, transaction);
-  assert.deepEqual(hints, ['packet_batch_single_v1', 'packet_batch_single_idempotent_v1', undefined, undefined]);
+  await persistEntriesCore(Array(8).fill(entry), query, false, transaction);
+  await persistEntriesCore(Array(9).fill(entry), query, false, transaction);
+  assert.deepEqual(hints, ['packet_batch_single_v1', 'packet_batch_single_idempotent_v1', 'packet_batch_2_v1',
+    undefined, 'packet_batch_8_v1', undefined]);
 });
 
 test('a poison row cannot reject the valid packet sharing its transaction', async () => {
