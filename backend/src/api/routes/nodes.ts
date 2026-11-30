@@ -178,10 +178,11 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
       const cursor = parsePublicMapCursor(req.query['cursor']);
       const search = parsePublicMapQuery(req.query['q']);
       const position = cursor === null ? 'first' : 'next';
-      const timer = (stage: string) => mapStageDuration.startTimer({ page: position, stage });
+      type AuthorityStage = 'initial_authority' | 'final_authority';
+      const timer = (stage: AuthorityStage | 'request' | 'response_write' | 'dispatch_wait' | 'query_and_transfer' | 'encode') => mapStageDuration.startTimer({ page: position, stage });
       const finishRequest = timer('request');
       res.once('finish', () => finishRequest());
-      let authorityStage = 'initial_authority';
+      let authorityStage: AuthorityStage = 'initial_authority';
       const readGeneration = async () => {
         const finish = timer(authorityStage);
         try { return await getPublicVisibilityGeneration(); }
