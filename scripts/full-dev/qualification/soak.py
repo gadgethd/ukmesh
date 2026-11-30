@@ -202,11 +202,12 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
         verify_prepared_fixture(database, source)
     else:
         preparation = [
-            ("loadSampleDataset", ["--data-dir", str(source), "--omit-packets", "--fast"]),
-            ("prepareSampleDataset", []),
+            ("loadSampleDataset", ["--data-dir", str(source), "--omit-packets", "--fast"], 1800),
+            # Retained visibility checks and path reconstruction run before the timed workload.
+            ("prepareSampleDataset", [], 7200),
         ]
-        for tool, args in preparation:
-            if node_tool(tool, args, database, run / (tool + ".log"), timeout=1800):
+        for tool, args, setup_timeout in preparation:
+            if node_tool(tool, args, database, run / (tool + ".log"), timeout=setup_timeout):
                 raise RuntimeError(tool + " fixture preparation failed")
     write_json(run / "soak-preparation.json", {"fixture": fixture["token"], "reuse_prepared": reuse_prepared})
     auxiliary = run / "auxiliary-source"
