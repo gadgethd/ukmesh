@@ -124,3 +124,34 @@ test('wire: QoS 0 packets without message IDs receive independent RAM admission 
   assert.equal(acknowledgements, 0);
   assert.deepEqual(errors, []);
 });
+
+test('submitted writes overlap within the bound and release wire ACKs in topic order', async () => {
+  const sent: number[] = [], started: number[] = [];
+  const client = { connected: true, stream: {}, _sendPacket: (p: { messageId: number }) => sent.push(p.messageId) } as unknown as MqttClient;
+  const commits = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
+  const intake = installDurableMqttIntake(client, async (packet, order) => {
+    const id = packet.messageId!;
+    started.push(id);
+    if (id !== 3) order.submitted();
+    await commits[id - 1]!.promise;
+  }, assert.fail, { concurrency: 2 });
+  for (let id = 1; id <= 4; id++) {
+    const packet = { cmd: 'publish', qos: 1, messageId: id, topic: 'owned/packets', payload: Buffer.alloc(0) } as const;
+    client.handleMessage(packet, () => (client as any)._sendPacket({ cmd: 'puback', messageId: id }));
+  }
+  await until(() => started.length === 2);
+  commits[1]!.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, []);
+  assert.deepEqual(started, [1, 2]);
+  commits[0]!.resolve();
+  await until(() => started.length === 3);
+  assert.deepEqual(sent, [1, 2]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(started, [1, 2, 3], 'ordinary handlers hold their topic through completion');
+  commits[2]!.resolve();
+  await until(() => started.length === 4);
+  commits[3]!.resolve();
+  await intake.drain();
+  assert.deepEqual(sent, [1, 2, 3, 4]);
+});

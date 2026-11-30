@@ -13,8 +13,8 @@ import { diagnosticSqlState, isPermanentPersistenceError } from '../platform/per
 import { observationIdentityKey } from './observationIdentity.js';
 
 const MAX_BATCH_SIZE = 50;
-// MQTT intake serializes each topic through commit, so a collection timer
-// cannot add the next delivery from a busy topic to the current batch.
+// Flush without waiting for more traffic. Verified ACK packets from the same
+// topic can accumulate in the bounded writer while the previous batch commits.
 const FLUSH_INTERVAL_MS = boundedEnvInteger('MQTT_INGEST_FLUSH_MS', 0, 0, 1_000);
 /**
  * Upper bound on entries waiting to be persisted. Reaching it refuses new
@@ -755,7 +755,11 @@ async function writeBatchWithRetry(batch: PendingPacket[]): Promise<void> {
     } catch (error) {
       if (batch.length > 1 && isPermanentPersistenceError(error)) {
         // Isolate bad rows from valid neighbours in the rolled-back batch.
-        await Promise.allSettled(batch.map((item) => writeBatchWithRetry([item])));
+        for (const item of batch) {
+          // The single-row attempt settles its own waiter on either outcome.
+          // Preserve the submission order when a transaction must be split.
+          try { await writeBatchWithRetry([item]); } catch { /* Continue with the next independent row. */ }
+        }
         return;
       }
       lastError = error;
