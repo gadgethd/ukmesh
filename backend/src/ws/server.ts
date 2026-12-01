@@ -30,6 +30,7 @@ import { trustedClientIp } from '../http/trustedProxy.js';
 import { websocketAdmissionsTotal, websocketClients, publicLiveOutcomesTotal } from '../metrics/websocket.js';
 import { publicInitialViableLinks, selectInitialViableLinks } from './initialStateLinks.js';
 import { serializeLegacyInitialState } from './initialStateWire.js';
+import { readSnapshotWithRetry } from './snapshotRead.js';
 import { loadInitialMapNodes } from './initialStateNodes.js';
 import { readRecentWithPending } from '../ram/liveRead.js';
 import { parseRegionFilter } from '../regions/filter.js';
@@ -153,8 +154,9 @@ const initialStateCache = new BoundedTtlMap<string, InitialStateEntry>(
   WS_CACHE_POLICIES.initialStateCache, { weightOf: preparedSnapshotWeight },
 );
 const initialStateInflight = new Map<string, Promise<InitialStateEntry>>();
-async function fetchInitialState(network: string | undefined, observer: string | undefined, region?: string): Promise<InitialStateEntry> {
-  const policy = await loadCurrentPublicPrivacyPolicy();
+async function fetchInitialState(network: string | undefined, observer: string | undefined, region?: string,
+  preflightSignal?: AbortSignal): Promise<InitialStateEntry> {
+  const policy = await loadCurrentPublicPrivacyPolicy(preflightSignal);
   if (!policy) throw new Error('WS_PUBLIC_AUTHORITY_UNAVAILABLE');
   const key = `${network ?? ''}:${observer ?? ''}${region ? `:region-${region}` : ''}`;
   const cached = initialStateCache.get(key);
@@ -168,10 +170,11 @@ async function fetchInitialState(network: string | undefined, observer: string |
   }
 
   const promise = (async () => {
+    const attempt = new AbortController();
     try {
       // Keep the configured read deadline so cold work cannot retain an
       // initial-state gate slot and a pool connection for minutes.
-      const signal = AbortSignal.timeout(WS_INITIAL_STATE_DB_TIMEOUT_MS);
+      const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(WS_INITIAL_STATE_DB_TIMEOUT_MS)]);
       // getRecentPackets: 5-minute window, all types (fast, CTE aggregation ~16 ms).
       // getRecentMessages: last 200 GRP (type=5) from Postgres so the feed can
       //   seed a proper message cache on first load instead of relying on live traffic.
@@ -210,12 +213,14 @@ async function fetchInitialState(network: string | undefined, observer: string |
         viableLinks,
       };
       snapshotWeights.set(entry, await measureSnapshotWeight(entry, signal));
-      const current = await loadCurrentPublicPrivacyPolicy();
+      const current = await loadCurrentPublicPrivacyPolicy(signal);
       signal.throwIfAborted();
       if (!current || current.currentGeneration !== entry.generation) throw new Error('WS_INITIAL_STATE_POLICY_CHANGED');
       initialStateCache.set(key, entry);
       return entry;
     } finally {
+      // A failed parallel read must release its siblings before the next attempt.
+      attempt.abort();
       initialStateInflight.delete(key);
     }
   })();
@@ -540,11 +545,18 @@ export function initWebSocketServer(
     if (skipInitialState) {
       // No application payload is required for a control-frame probe.
     } else if (WS_INITIAL_STATE_ENABLED) {
-      // Send initial state: served from cache so concurrent connects don't exhaust the DB pool.
+      const disconnected = new AbortController();
+      const onClose = () => disconnected.abort();
+      ws.once('close', onClose);
+      const budget = AbortSignal.any([disconnected.signal,
+        AbortSignal.timeout(Math.max(30_000, WS_INITIAL_STATE_DB_TIMEOUT_MS))]);
       try {
-        const entry = await initialStateGate.run(
-          () => fetchInitialState(network, observer, region),
-        );
+        // Back off outside the gate. Concurrent clients can still share a cold
+        // snapshot if the client that started it disconnects.
+        const entry = await readSnapshotWithRetry(() => initialStateGate.run(async () => {
+          budget.throwIfAborted();
+          return fetchInitialState(network, observer, region, budget);
+        }), budget);
         const { nodes, packets, messages, viableLinks } = entry;
         for (const node of nodes) {
           const nodeId = String((node as { node_id?: string }).node_id ?? '').toLowerCase();
@@ -568,10 +580,11 @@ export function initWebSocketServer(
           ws.close(1013, 'initial state is temporarily unavailable');
           return;
         }
-        const current = await loadCurrentPublicPrivacyPolicy();
+        const current = await readSnapshotWithRetry(() => loadCurrentPublicPrivacyPolicy(budget), budget);
         if (!current || current.currentGeneration !== entry.generation) throw new Error('WS_INITIAL_STATE_POLICY_CHANGED');
         if (ws.readyState === WebSocket.OPEN) ws.send(serialized);
       } catch (err) {
+        if (disconnected.signal.aborted) return;
         console.error('[ws] initial state error', (err as Error).message);
         ws.close(
           1013,
@@ -579,6 +592,9 @@ export function initWebSocketServer(
             ? 'initial state is busy'
             : 'initial state is temporarily unavailable',
         );
+        return;
+      } finally {
+        ws.off('close', onClose);
       }
     } else {
       if (ws.readyState === WebSocket.OPEN) {
