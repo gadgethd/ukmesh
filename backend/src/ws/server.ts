@@ -22,12 +22,13 @@ import {
 import { authorizePublicWsMessage } from './privacy.js';
 import { createPacketJournal, packetCursorBounds, validPacketCursor } from './packetJournal.js';
 import { subscribeLive } from './liveBus.js';
+import type { PrivatePrefixCache } from '../privacy/privatePrefixCache.js';
 import { createPublicPolicyReader } from '../privacy/policyReader.js';
 import { analyticsQuery, query } from '../db/runtime.js';
 import { createPublicBatch } from '../privacy/publicBatch.js';
 import { trustedClientIp } from '../http/trustedProxy.js';
 import { websocketAdmissionsTotal, websocketClients, publicLiveOutcomesTotal } from '../metrics/websocket.js';
-import { selectInitialViableLinks } from './initialStateLinks.js';
+import { publicInitialViableLinks, selectInitialViableLinks } from './initialStateLinks.js';
 import { serializeLegacyInitialState } from './initialStateWire.js';
 import { loadInitialMapNodes } from './initialStateNodes.js';
 import { readRecentWithPending } from '../ram/liveRead.js';
@@ -185,7 +186,7 @@ async function fetchInitialState(network: string | undefined, observer: string |
           // same contract as getRecentMessages (packet_type = 5).
           { limit: 200, network, observer, region, includePayload: true, packetTypes: [5], rowKind: 'messages' },
         ),
-        getCachedViableLinks(network, observer, signal, policy.currentGeneration, region),
+        getCachedViableLinks(network, observer, signal, policy, region),
       ]);
       const slimPackets = packets.map((packet) => slimInitialPacket(packet as InitialStateRow));
       const slimMessages = messages.map((message) => slimInitialPacket(message as InitialStateRow));
@@ -193,16 +194,13 @@ async function fetchInitialState(network: string | undefined, observer: string |
         getNodes, network, observer, [...packets, ...messages], region, signal,
       );
       const nodes = rawNodes.map((node) => slimInitialNode(node as InitialStateRow));
-      const regionNodeIds = new Set(nodes.map((node) => String(node['node_id']).toUpperCase()));
-      const viableLinks = selectInitialViableLinks(
-        rawViableLinks.filter((link) => (
-          ['ukmesh', 'test'].every((scope) => policy.classify({ network: scope,
-            rxNodeId: link.node_a_id, srcNodeId: link.node_b_id, pathHashes: null, pathHashSizeBytes: null }).visibilityOk)
-          && (!region || (regionNodeIds.has(link.node_a_id.toUpperCase())
-            && regionNodeIds.has(link.node_b_id.toUpperCase())))
-        )),
-        WS_INITIAL_STATE_MAX_VIABLE_LINKS,
-      );
+      let viableLinks = rawViableLinks;
+      if (region) {
+        const regionNodeIds = new Set(nodes.map((node) => String(node['node_id']).toUpperCase()));
+        viableLinks = selectInitialViableLinks(rawViableLinks.filter(link =>
+          regionNodeIds.has(link.node_a_id.toUpperCase()) && regionNodeIds.has(link.node_b_id.toUpperCase())
+        ), WS_INITIAL_STATE_MAX_VIABLE_LINKS);
+      }
       const entry: InitialStateEntry = {
         ts: Date.now(),
         generation: policy.currentGeneration,
@@ -246,13 +244,17 @@ async function getCachedViableLinks(
   network: string | undefined,
   observer: string | undefined,
   signal: AbortSignal,
-  generation = 0,
+  policy: PrivatePrefixCache,
   region?: string,
 ) {
-  const key = `${cacheKey(network, observer)}:${generation}${region ? `:region-${region}` : ''}`;
+  const key = `${cacheKey(network, observer)}:${policy.currentGeneration}${region ? `:region-${region}` : ''}`;
   const cached = viableLinksCache.get(key);
   if (cached && (Date.now() - cached.ts) < VIABLE_LINK_CACHE_TTL_MS) return cached.data;
-  const data = await getViableLinks(network, observer, signal, region);
+  const candidates = await getViableLinks(network, observer, signal, region);
+  const publicLinks = await publicInitialViableLinks(candidates, policy, signal);
+  // Region map membership is applied to the current node snapshot before ranking.
+  // Other scopes only ever consume the ranked seed. Weigh and retain that smaller array.
+  const data = region ? publicLinks : selectInitialViableLinks(publicLinks, WS_INITIAL_STATE_MAX_VIABLE_LINKS);
   const entry = { ts: Date.now(), data };
   snapshotWeights.set(entry, await measureSnapshotWeight(entry, signal));
   signal.throwIfAborted();
