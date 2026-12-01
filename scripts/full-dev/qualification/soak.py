@@ -29,7 +29,7 @@ from runtime_logs import collect_logs
 
 SOAK_PHASES = ('publication', 'delivery', 'drain', 'reconciliation')
 SOAK_HELPERS = {'publication': 'soakPublication.ts', 'counts': 'soakWorksetCounts.ts',
-                'socket': 'soakSocket.ts', 'replay': 'replaySampleMqtt.ts'}
+                'socket': 'soakSocket.ts', 'readSchedule': 'soakReadSchedule.ts', 'replay': 'replaySampleMqtt.ts'}
 
 
 def phase_receipts(output: Path, *, invocation: str, database: str, source: Path) -> list[dict]:
