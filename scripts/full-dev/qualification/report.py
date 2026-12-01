@@ -10,7 +10,34 @@ from context import phase_context
 
 REQUIRED = ("backups", "inventory", "work-smoke", "access", "reads", "parity",
             "other-operations", "resources", "soak", "steady-runtime-logs", "companion-commits", "core-projection", "recovery", "interfaces", "tests")
-ACCEPTANCE_PROFILES = ("full-stack", "mqtt-first")
+ACCEPTANCE_PROFILES = ("full-stack", "mqtt-first", "production")
+
+
+def production_reads_pass(value: dict) -> bool:
+    from math import ceil, isfinite
+    routes = ('map', 'search', 'missing-search', 'observer-map', 'history', 'packet', 'feed', 'links')
+    demand = value.get('readDemand', {})
+    if demand != {'scheduled': 3840, 'attempted': 3840, 'completed': 3840}:
+        return False
+    rows = value.get('reads', [])
+    if len(rows) != demand['scheduled'] or value.get('readLatency', {}).get('budgetMs') != 1000:
+        return False
+    slots = set()
+    times = {name: [] for name in routes}
+    for row in rows:
+        burst, slot, name = row.get('burstOrdinal'), row.get('slot'), row.get('name')
+        elapsed = row.get('ms')
+        if type(burst) is not int or not 1 <= burst <= 480 or type(slot) is not int or not 0 <= slot < 8:
+            return False
+        expected = 'background-charts' if slot == 7 and burst % 12 == 0 else routes[slot]
+        if name != expected or (burst, slot) in slots or row.get('status') != 200 or row.get('failureKind') is not None:
+            return False
+        if type(elapsed) not in (float, int) or not isfinite(elapsed) or elapsed < 0:
+            return False
+        slots.add((burst, slot))
+        if name in times:
+            times[name].append(elapsed)
+    return all(values and sorted(values)[ceil(.95 * len(values)) - 1] <= 1000 for values in times.values())
 
 
 def phase_check(name: str, value: dict, *, acceptance_profile: str = "full-stack") -> tuple[bool, str | None]:
@@ -39,13 +66,19 @@ def phase_check(name: str, value: dict, *, acceptance_profile: str = "full-stack
         if latency.get('advisory') is not (acceptance_profile == 'mqtt-first') \
                 or type(latency.get('passed')) is not bool:
             return False, 'mixed-read acceptance mode does not match the requested profile'
-        if acceptance_profile == 'full-stack' and latency['passed'] is not True:
+        if acceptance_profile != 'mqtt-first' and latency['passed'] is not True:
             return False, 'mixed-read latency failed'
+        if acceptance_profile == 'production' and (
+                value.get('wsOutOfOrder') != 0 or value.get('wsDuplicates') != 0 or value.get('wsErrors') != 0
+                or not 0 <= value.get('drainElapsedMs', -1) <= 120000):
+            return False, 'ordered public delivery within the drain deadline is required'
+        if acceptance_profile == 'production' and not production_reads_pass(value):
+            return False, 'production read demand, errors or per-route p95 failed'
         if value.get('acceptance_profile') != acceptance_profile:
             return False, 'soak receipt used another acceptance profile'
     if name == "reads":
         from read_protocol import IDENTITY, STEPS
-        native_only = acceptance_profile == 'mqtt-first'
+        native_only = acceptance_profile in ('mqtt-first', 'production')
         demand_count = 0 if native_only else len(STEPS)*2
         if value.get('diagnostic_only') is not False or value.get('protocol') != IDENTITY \
                 or value.get("missing") or len(value.get("runs", [])) != len(STEPS)*2 \
@@ -80,7 +113,7 @@ def phase_check(name: str, value: dict, *, acceptance_profile: str = "full-stack
 def report(run: Path, *, acceptance_profile: str = "full-stack") -> dict:
     if acceptance_profile not in ACCEPTANCE_PROFILES:
         raise ValueError("unknown qualification acceptance profile")
-    native_only = acceptance_profile == 'mqtt-first'
+    native_only = acceptance_profile in ('mqtt-first', 'production')
     if (run / "corescope-public-pg.json").exists() and (run / "corescope-public-ram.json").exists():
         try:
             from core_projection import core_projection
@@ -99,7 +132,7 @@ def report(run: Path, *, acceptance_profile: str = "full-stack") -> dict:
         try:
             value = read_json(path)
             passed, error = phase_check(name, value, acceptance_profile=acceptance_profile)
-            if name == 'soak' and native_only:
+            if name == 'soak' and acceptance_profile == 'mqtt-first':
                 advisory_evidence.append({'name': 'mixed-read-latency', 'path': str(path),
                                           'result': value.get('readLatency'), 'sha256': digest(path)})
             context = value.get("context")
@@ -153,13 +186,13 @@ def report(run: Path, *, acceptance_profile: str = "full-stack") -> dict:
                                   'available': demand_path.is_file(),
                                   **({'sha256': digest(demand_path)} if demand_path.is_file() else {})})
     result = {"at": utc_now(), "acceptance_profile": acceptance_profile,
-              "advisory": ['fixed-demand-80rps', 'mixed-read-latency'] if native_only else [],
+              "advisory": (['fixed-demand-80rps'] if acceptance_profile == 'production' else ['fixed-demand-80rps', 'mixed-read-latency']) if native_only else [],
               'advisory_evidence': advisory_evidence,
               "passed": all(row["passed"] for row in phases), "phases": phases,
               "failed_phases": [row["phase"] for row in phases if not row["passed"]]}
-    report_name = 'report-mqtt-first' if native_only else 'report'
+    report_name = 'report-' + acceptance_profile if native_only else 'report'
     write_json(run / (report_name + '.json'), result)
-    lines = ["# MQTT-first qualification" if native_only else "# Full-stack qualification", "", "Acceptance profile: " + acceptance_profile,
+    lines = ["# " + acceptance_profile.capitalize() + " qualification", "", "Acceptance profile: " + acceptance_profile,
              "Passed: " + str(result["passed"]), "",
              "| Phase | Result |", "| --- | --- |"]
     lines.extend(f"| {row['phase']} | {'PASS' if row['passed'] else 'FAIL'} |" for row in phases)

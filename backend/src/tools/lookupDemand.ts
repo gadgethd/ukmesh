@@ -10,7 +10,7 @@ export type DemandPolicy = { rps: number; duration_seconds: number; requests: nu
 export async function readDemandPolicy(file: string): Promise<DemandPolicy> {
   const value = JSON.parse(await readFile(file, 'utf8'));
   const p = value.demand as DemandPolicy;
-  if (value.version !== 4 || !p || p.cache !== 'warm' || p.clients !== 128
+  if (value.version !== 5 || !p || p.cache !== 'warm' || p.clients !== 128
     || p.max_active !== LOOKUP_RESPONSE_VALIDATION_LIMITS.maxPending || p.response_deadline_ms !== 30_000
     || !Array.isArray(p.case_order) || p.case_order.length !== 12 || new Set(p.case_order).size !== 12
     || p.case_order.some(name => typeof name !== 'string' || !name)

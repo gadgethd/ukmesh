@@ -91,7 +91,10 @@ def read_once(run: Path, *, label: str, source_root: Path, directory: Path | Non
                     '--observer-receipt', str(observer_receipt)]
             if index:
                 args.append('--reuse-observer-receipt')
-            if label == 'candidate': args += ['--budget-ms', str(PROFILE['budgets_ms'][scale])]
+            if label == 'candidate':
+                args += ['--budget-ms', str(PROFILE['budgets_ms'][scale])]
+                if scale == '10x':
+                    args += ['--map-page-budget-ms', str(PROFILE['first_map_page_10x_ms'])]
             counters = lookup_query_counters(database)
             companions.set_scope(f'c{concurrency}-{cache}')
             native_error = None

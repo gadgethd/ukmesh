@@ -50,12 +50,16 @@ const auxiliaryFile = option(args, 'auxiliary-traffic');
 const auxiliaryTraffic = auxiliaryFile ? await readFullStackTraffic(auxiliaryFile) : undefined;
 const httpWarmup=args.includes('--warmup-reads');
 const advisoryLatency = args.includes('--advisory-read-latency');
+const productionReads = args.includes('--production-reads');
+if (productionReads && (advisoryLatency || budgetMs !== 1000)) throw new Error('production reads require the 1000 ms gate');
+const plannedBursts = Math.ceil(count / rate / 5);
+let attemptedReads = 0;
 const readerSocket = option(args, 'http-reader-socket');
 if (readerSocket) {
   if (!auxiliaryTraffic || await realpath(readerSocket) !== path.join(path.dirname(output), 'http-reader/reader.sock')
     || !(await stat(readerSocket)).isSocket()) throw new Error('owned full-stack HTTP reader socket required');
 }
-async function readHttp(route: string, slot: number): Promise<{status: number; body: Buffer}> {
+async function readHttp(route: string, slot: number): Promise<{status: number; body: Buffer; upstreamFailure?: string}> {
   if (!readerSocket) {
     const response = await fetch(new URL(route,base), {signal:AbortSignal.timeout(15_000)});
     return {status: response.status, body: Buffer.from(await response.arrayBuffer())};
@@ -64,7 +68,11 @@ async function readHttp(route: string, slot: number): Promise<{status: number; b
     const request = http.get({socketPath: readerSocket, path: route, headers: {'x-owned-reader-slot': String(slot)}, timeout: 15000}, response => {
       const chunks: Buffer[] = []; let bytes = 0;
       response.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > 8*1024*1024) response.destroy(new Error('response budget exceeded')); else chunks.push(chunk); });
-      response.once('end', () => resolve({status: response.statusCode ?? 0, body: Buffer.concat(chunks)}));
+      response.once('end', () => {
+        const kind = response.headers['x-owned-reader-error'];
+        resolve({status: response.statusCode ?? 0, body: Buffer.concat(chunks),
+          upstreamFailure: kind === 'timeout' || kind === 'connection' ? kind : undefined});
+      });
       response.once('error', reject);
     });
     request.once('timeout', () => request.destroy(new Error('HTTP reader deadline')));
@@ -127,7 +135,7 @@ function queryCounts(text:string,values:unknown[]) {
 }
 
 const samples: {elapsedMs: number; values: Record<string,number>}[] = [];
-const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null}[] = [];
+const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null; failureKind: string|null}[] = [];
 const receipts = new SoakPacketReceipts(expected);
 const seen = receipts.seen;
 let ws: WebSocket | undefined, readWork: Promise<void> | undefined, timer: ReturnType<typeof setInterval> | undefined;
@@ -197,26 +205,39 @@ try {
   started=performance.now();
   let lastBackground=0, metricsFailures=0, measuredBurstOrdinal=0;
   const warmupReads: typeof reads = [];
-  const readBurst=async(target=reads,measureMetrics=true)=>{
-    const burstOrdinal=measureMetrics?++measuredBurstOrdinal:0;
+  const readBurst=async(target=reads,measureMetrics=true, burstOrdinal=measureMetrics?++measuredBurstOrdinal:0)=>{
     const selected=routes.map(route=>[...route]);
-    if (performance.now()-started-lastBackground>=60_000) {
+    if (productionReads ? (burstOrdinal > 0 && burstOrdinal % 12 === 0) : performance.now()-started-lastBackground>=60_000) {
       selected[selected.length-1]=['background-charts','/api/stats/charts?network=ukmesh'];
       lastBackground=performance.now()-started;
     }
     // Eight total HTTP slots, including background work; no overlapping bursts.
     await Promise.all(selected.map(async ([name,route],slot)=>{
       const at=performance.now(); let status=0,bytes=0,entries: number|null=null;
+      let failureKind: string|null = null;
+      if (measureMetrics) attemptedReads++;
       try {
         const response=await readHttp(route!,slot);
         status=response.status;
         const body=response.body; bytes=body.byteLength;
         if (bytes>8*1024*1024) throw new Error('response budget exceeded');
-        const value=JSON.parse(Buffer.from(body).toString());
-        entries=Array.isArray(value)?value.length:Array.isArray(value?.nodes)?value.nodes.length:null;
-      } catch { status=0; }
+        if (status !== 200) {
+          failureKind = response.upstreamFailure ?? 'http-status';
+        } else {
+          failureKind = 'invalid-json';
+          const value = JSON.parse(body.toString());
+          entries = Array.isArray(value) ? value.length : Array.isArray(value?.nodes) ? value.nodes.length : null;
+          failureKind = null;
+        }
+      } catch (error) {
+        const e = error as NodeJS.ErrnoException;
+        if (e.name === 'TimeoutError' || e.message === 'HTTP reader deadline') failureKind = 'timeout';
+        else if (e.message === 'response budget exceeded') failureKind = 'body-limit';
+        else if (e.code === 'ECONNRESET' && e.message === 'aborted') failureKind = 'incomplete-response';
+        else failureKind ??= 'connection';
+      }
       const ended=performance.now();
-      target.push({name:name!,ms:ended-at,startElapsedMs:at-started,slot,burstOrdinal,status,bytes,entries});
+      target.push({name:name!,ms:productionReads && measureMetrics ? ended-started-(burstOrdinal-1)*5000 : ended-at,startElapsedMs:at-started,slot,burstOrdinal,status,bytes,entries,failureKind});
     }));
     if (!measureMetrics) return;
     try {
@@ -228,7 +249,7 @@ try {
   publication.stage='http-warmup';
   if (httpWarmup) await readBurst(warmupReads,false);
   const warmupMs=httpWarmup?performance.now()-started:0;
-  const warmupPassed=!httpWarmup || (warmupReads.length===8 && warmupReads.every(row=>row.status===200));
+  const warmupPassed=!httpWarmup || (warmupReads.length===8 && warmupReads.every(row=>row.status===200 && !row.failureKind));
   if (httpWarmup) {
     await mkdir(output,{recursive:true});
     await writeFile(path.join(output,'warmup.json'),JSON.stringify({at:new Date().toISOString(),
@@ -236,7 +257,19 @@ try {
     if (!warmupPassed) throw new Error('full-stack route warmup failed; see warmup.json');
   }
   started=performance.now();
-  timer=setInterval(()=>{ if (!readWork) readWork=readBurst().finally(()=>{readWork=undefined;}); },5000);
+  if (productionReads) {
+    let lastSlot = -1;
+    const dispatch = () => {
+      const slot = Math.floor((performance.now() - started) / 5000);
+      if (slot >= plannedBursts || slot <= lastSlot) return;
+      lastSlot = slot;
+      if (!readWork) readWork = readBurst(reads, true, slot + 1).finally(() => { readWork = undefined; });
+    };
+    dispatch();
+    timer = setInterval(dispatch, 100);
+  } else {
+    timer=setInterval(()=>{ if (!readWork) readWork=readBurst().finally(()=>{readWork=undefined;}); },5000);
+  }
   let acknowledgedMs=0,drained=false,drainElapsedMs=0,auxiliaryAcknowledgements=0;
   const auxiliaryController = new AbortController();
   let auxiliaryWork: Promise<void> | undefined;
@@ -306,10 +339,10 @@ try {
   const elapsedMs=performance.now()-started;
   const walBytes=Number((await pool.query('SELECT pg_wal_lsn_diff(pg_current_wal_lsn(),$1)::text bytes',[walBefore])).rows[0].bytes);
   const deltas=Object.fromEntries(Object.entries(after).map(([key,value])=>[key,value-before[key as keyof typeof before]]));
-  const failures=reads.filter(row=>row.status!==200);
+  const failures=reads.filter(row=>row.status!==200 || row.failureKind !== null);
   const latency=[...new Set(reads.map(row=>row.name))].map(name=>{
     const rows=reads.filter(row=>row.name===name);
-    return {name,requests:rows.length,failures:rows.filter(row=>row.status!==200).length,
+    return {name,requests:rows.length,failures:rows.filter(row=>row.status!==200 || row.failureKind !== null).length,
       p50Ms:percentile(rows.map(row=>row.ms),.5),p95Ms:percentile(rows.map(row=>row.ms),.95),p99Ms:percentile(rows.map(row=>row.ms),.99)};
   });
   const badOutcomes=[...afterMetrics].filter(([key,value])=>/mqtt_ingest_outcomes_total/.test(key)
@@ -355,6 +388,7 @@ try {
     && failures.length===0 && metricsFailures===0 && wsErrors===0 && receipts.duplicates===0 && wsUnexpectedCloses===0 && wsOpened && seen.size===count
     && badOutcomes.length===0 && dropped.length===0 && dedupMaximum<=50_000
     && cacheViolations.length===0 && memoryPassed
+    && (!productionReads || (receipts.outOfOrder === 0 && attemptedReads === plannedBursts * 8 && reads.length === attemptedReads))
     && (advisoryLatency || readLatencyPassed);
   await mkdir(output,{recursive:true});
   await writeFile(path.join(output,'soak.json'),JSON.stringify({version:1,at:new Date().toISOString(),passed,phase:'complete',
@@ -371,9 +405,10 @@ try {
     walBytes,walBytesPerPacket:walBytes/count,
     wsPackets:seen.size,wsMissingCount:count-seen.size,
     wsMissing:hashes.flatMap((hash,index)=>seen.has(hash)?[]:[{index,hash}]).slice(0,20),
-    wsDuplicates:receipts.duplicates,wsErrors,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
+    wsDuplicates:receipts.duplicates,wsOutOfOrder:receipts.outOfOrder,wsErrors,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
     metricsFailures,dedupMaximum,cacheViolations,memory,memoryPassed,latency,
     brokerDropCheck, readLatency: { budgetMs, passed: readLatencyPassed, advisory: advisoryLatency },
+    ...(productionReads ? {readDemand: {scheduled: plannedBursts * 8, attempted: attemptedReads, completed: reads.length}} : {}),
     reads,failures,badOutcomes,dropped,
     beforeMetrics:Object.fromEntries(beforeMetrics),afterMetrics:Object.fromEntries(afterMetrics),samples,
     error:failure instanceof Error?failure.message:failure?String(failure):null},null,2)+'\n');

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -356,6 +357,33 @@ def evaluate(samples: list[dict], *, duration: float, warmup: float,
             "effective_limit_mismatches": limit_mismatches}
 
 
+@contextmanager
+def lifecycle_events(run, required):
+    # cgroup counters reset when the process restarts. Subscribe before the first
+    # sample and retain only the public service name, action, time and exit code.
+    path = run / 'container-lifecycle.tsv'
+    args = ['docker', 'events', '--since', str(int(time.time())), '--filter', 'type=container']
+    for name in sorted(required):
+        args.extend(['--filter', 'container=' + name])
+    for action in ('oom', 'die', 'restart', 'start'):
+        args.extend(['--filter', 'event=' + action])
+    args.extend(['--format', '{{.TimeNano}}\t{{.Actor.Attributes.name}}\t{{.Action}}\t{{index .Actor.Attributes "exitCode"}}'])
+    with path.open('x') as stream:
+        path.chmod(0o600)
+        process = subprocess.Popen(args, stdout=stream, stderr=subprocess.DEVNULL)
+        try:
+            yield
+            if process.poll() is not None:
+                raise RuntimeError('container lifecycle subscription ended early')
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def sample(run: Path, *, seconds: int, interval: float, warmup: int,
            stop_event: threading.Event | None = None, ready_event: threading.Event | None = None) -> dict:
     if not 1 <= seconds <= 86400 or not .5 <= interval <= 60 or warmup < 0 or warmup >= seconds:
@@ -369,7 +397,9 @@ def sample(run: Path, *, seconds: int, interval: float, warmup: int,
     start = time.monotonic()
     next_database_sample = start
     next_harness_sample = start
-    with output.open("x") as stream:
+    required = {service.get("container", service["name"]) for service in manifest["services"]
+                if service.get("required", True) and service.get("kind", "container") == "container"}
+    with lifecycle_events(run, required), output.open("x") as stream:
         output.chmod(0o600)
         while True:
             host = host_sample()
@@ -394,13 +424,20 @@ def sample(run: Path, *, seconds: int, interval: float, warmup: int,
                 stop_event.wait(interval)
             else:
                 time.sleep(min(interval, seconds - elapsed))
-    required = {service.get("container", service["name"]) for service in manifest["services"]
-                if service.get("required", True) and service.get("kind", "container") == "container"}
     # The raw samples already live on disk. Decode them after load so the
     # collector's heap does not grow with every resident and every sample.
     with output.open() as stream:
         rows = [json.loads(line) for line in stream]
     result = evaluate(rows, duration=seconds, warmup=warmup, required_containers=required)
+    events = []
+    for line in (run / 'container-lifecycle.tsv').read_text().splitlines():
+        timestamp, name, action, exit_code = line.split('\t')
+        if name in required:
+            events.append({'time_ns': int(timestamp), 'name': name, 'action': action,
+                           'exit_code': int(exit_code) if exit_code.isdigit() else None})
+    result['container_events'] = events
+    result['checks']['stable_lifecycle'] = not events
+    result['passed'] = all(result['checks'].values())
     harness = [row["harness"] for row in rows if "harness" in row]
     result["harness"] = {
         "samples": len(harness),
