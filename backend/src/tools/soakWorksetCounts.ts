@@ -49,9 +49,9 @@ const parentAuditCounts = `${parentKeys('$4')}, packets AS (
 )`;
 
 // Reuse one hash relation across the four independent tables and their partitions.
-const globalAuditCounts = `packets AS (
+const globalAuditCounts = (packetSource: string) => `packets AS (
   SELECT packet_hash, count(*)::integer AS n, count(DISTINCT topic)::integer AS observers
-    FROM mesh.packets JOIN wanted USING (packet_hash) GROUP BY packet_hash
+    FROM ${packetSource} JOIN wanted USING (packet_hash) GROUP BY packet_hash
 ), paths AS (
   SELECT packet_hash, count(*)::integer AS n
     FROM mesh.packet_paths JOIN wanted USING (packet_hash) GROUP BY packet_hash
@@ -91,7 +91,15 @@ FROM per_hash`;
 export const SOAK_PARENT_AUDIT_SQL = auditSQL(parentAuditCounts);
 
 /** Independent reconciliation finds children without a matching packet parent. */
-export const SOAK_HASH_AUDIT_SQL = auditSQL(globalAuditCounts);
+export const SOAK_HASH_AUDIT_SQL = auditSQL(globalAuditCounts('mesh.packets'));
+
+// At the 40-minute workload size, one scan of packet hashes and topics was faster
+// than probing each historical partition for each hash. OFFSET 0 keeps that
+// projection independent of the join. Every partition remains in scope.
+const LARGE_AUDIT_HASH_COUNT = 72_000;
+export const SOAK_LARGE_HASH_AUDIT_SQL = auditSQL(globalAuditCounts(
+  '(SELECT packet_hash, topic FROM mesh.packets OFFSET 0) all_packets',
+));
 
 
 export function soakWorkset(ackHashes: string[], auxiliaryHashes: string[] = []) {
@@ -118,7 +126,8 @@ export async function countSoakWorkset(query: Query, hashes: string[], options: 
 
 export async function auditSoakWorksetHashes(query: Query, hashes: string[], ackHashes: string[],
   dualObserverHashes: string[], now = () => performance.now()) {
-  return audit(query, SOAK_HASH_AUDIT_SQL, [hashes, ackHashes, dualObserverHashes], hashes.length, now);
+  const sql = hashes.length >= LARGE_AUDIT_HASH_COUNT ? SOAK_LARGE_HASH_AUDIT_SQL : SOAK_HASH_AUDIT_SQL;
+  return audit(query, sql, [hashes, ackHashes, dualObserverHashes], hashes.length, now);
 }
 
 export async function auditSoakWorksetParents(query: Query, hashes: string[], ackHashes: string[],
