@@ -1,3 +1,4 @@
+import { verifyExternalConsumerViews } from '../db/testing/externalConsumerViews.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -44,6 +45,7 @@ test('synthetic loader and derived-state preparation work on the complete migrat
   await admin.query(await readFile(new URL('../../../scripts/bootstrap-reader-roles.sql', import.meta.url), 'utf8'));
   process.env[BASE_SCHEMA_BOOTSTRAP_ENV] = BASE_SCHEMA_BOOTSTRAP_APPROVAL;
   await runMigrations(pool);
+  await verifyExternalConsumerViews(pool);
   assert.equal((await pool.query("SELECT relkind FROM pg_class WHERE oid='public.packets'::regclass")).rows[0].relkind, 'v');
   await generateSampleDataset(['--data-dir', directory, '--count', '25']);
   const args = ['--data-dir', directory, '--database-url', url.href];

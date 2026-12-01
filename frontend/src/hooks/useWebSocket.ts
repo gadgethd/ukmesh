@@ -16,6 +16,7 @@ type ConnectionOwner = {
   scope: ApiScope;
   scopeEpoch: number;
   cursor?: string;
+  cursorAppliedAt?: number;
   enabled: boolean;
 };
 
@@ -32,6 +33,7 @@ function stopConnection(owner: ConnectionOwner) {
 export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, scopeEpoch = 0, enabled = true) {
   const [readyState, setReadyState] = useState<WSReadyState>('connecting');
   const [lastMessageAt, setLastMessageAt] = useState<number | null>(null);
+  const [gap, setGap] = useState<{ owner: ConnectionOwner; value: NonNullable<WSConnectionState['historyGap']> } | null>(null);
   const handlerRef = useCommittedRef(onMessage);
   const owner = useMemo<ConnectionOwner>(() => ({
     active: false,
@@ -54,6 +56,7 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
 
   useEffect(() => {
     setLastMessageAt(null);
+    setGap(null);
     function connect() {
       if (!owner.enabled || !owner.active) return;
       if (owner.timer !== null) clearTimeout(owner.timer);
@@ -105,7 +108,15 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
             handlerRef.current(msg);
             const cursor = (parsed as { cursor?: unknown })?.cursor;
             if ((msg.type === 'packet' || msg.type === 'initial_state') && typeof cursor === 'string'
-              && /^(0|[1-9][0-9]{0,18})$/.test(cursor)) owner.cursor = cursor;
+              && /^(0|[1-9][0-9]{0,18})$/.test(cursor)) {
+              owner.cursor = cursor;
+              owner.cursorAppliedAt = Date.now();
+              if (msg.type === 'initial_state') {
+                const resumedAt = owner.cursorAppliedAt;
+                setGap(previous => previous?.owner === owner && previous.value.resumedAt === null
+                  ? { owner, value: { ...previous.value, resumedAt } } : previous);
+              }
+            }
           }
         } catch {
           // Resume from the last application event the handler completed.
@@ -114,7 +125,12 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
       };
       ws.onclose = event => {
         if (!isCurrent()) return;
-        if (event?.code === 4009) delete owner.cursor;
+        if (event?.code === 4009) {
+          const after = owner.cursorAppliedAt ?? Date.now();
+          delete owner.cursor;
+          setGap(previous => previous?.owner === owner && previous.value.resumedAt === null
+            ? previous : { owner, value: { after, resumedAt: null } });
+        }
         timestamps.flush();
         timestamps.stop();
         owner.timestamps = null;
@@ -130,5 +146,5 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
     connect();
   }, [owner]);
 
-  return { readyState, lastMessageAt } satisfies WSConnectionState;
+  return { readyState, lastMessageAt, historyGap: gap?.owner === owner ? gap.value : null } satisfies WSConnectionState;
 }

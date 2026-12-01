@@ -83,6 +83,7 @@ jobs:
       - name: Audit backend dependencies
         run: npm audit --audit-level=high
       - run: npm run typecheck
+      - run: npm run test:external-consumers:sql
       - run: npm run contract:check
       - name: Verify shared contract adapters
         run: node ../scripts/generate-shared-contracts.mjs --check && node --test ../scripts/generate-shared-contracts.test.mjs
@@ -307,6 +308,7 @@ jobs:
       - name: Audit frontend dependencies
         run: npm audit --audit-level=high
       - run: npm test
+      - run: npm run lint:css
       - name: Enforce both deployed frontend artifact budgets
         run: |
           VITE_BUILD_TARGET=app VITE_APP_HOSTNAME=app.ukmesh.com VITE_SITE=ukmesh VITE_NETWORK=ukmesh VITE_RF_COVERAGE_ENABLED=true npm run build

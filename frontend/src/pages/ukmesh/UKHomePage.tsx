@@ -53,23 +53,24 @@ export const UKHomePage: React.FC = () => {
             <p className="site-home__body">
               Find the repeaters that relay MeshCore traffic near you and see when they were last heard.
             </p>
+            <div className="site-home__lookup">
+              {searchOpen ? <Suspense fallback={<p className="site-home__search-loading" role="status">Opening repeater search…</p>}>
+                <HomeRepeaterSearch scope={scope} />
+              </Suspense> : <button type="button" className="site-btn site-btn--primary"
+                onClick={() => setSearchOpen(true)}>Find a repeater</button>}
+            </div>
           </div>
 
-          <section className="site-home__panel">
-            <h2>Explore your area</h2>
-            {searchOpen ? <Suspense fallback={<p className="site-home__search-loading" role="status">Opening repeater search…</p>}>
-              <HomeRepeaterSearch scope={scope} />
-            </Suspense> : <button type="button" className="site-btn site-btn--primary"
-              onClick={() => setSearchOpen(true)}>Find a repeater</button>}
-            <div className="site-home__actions">
-              <Link to="/regions" className="site-btn site-btn--ghost">Browse regions</Link>
+          <nav className="site-home__panel" aria-labelledby="explore-area">
+            <h2 id="explore-area">Explore your area</h2>
+            <div className="site-home__destinations">
               {site.embeddedTools
-                ? <Link to="/live-map" className="site-btn site-btn--ghost">Open Live Map</Link>
-                : <a href={site.appUrl} className="site-btn site-btn--ghost">Open Live Map</a>}
+                ? <Link to="/live-map">Open Live Map</Link>
+                : <a href={site.appUrl}>Open Live Map</a>}
+              <Link to="/regions">Browse regions</Link>
+              <Link to="/repeater">Browse nearby repeaters</Link>
             </div>
-            <p>MeshCore regions show where repeaters relay traffic for a named radio group.</p>
-            <Link to="/repeater">Browse repeaters and find nearby</Link>
-          </section>
+          </nav>
         </div>
       </section>
 
@@ -83,7 +84,7 @@ export const UKHomePage: React.FC = () => {
               <article key={`${packet.packet_hash}:${packet.time}`}>
                 <code>{packet.packet_hash.slice(0, 12)}</code>
                 <span>{packet.summary || `Packet type ${packet.packet_type ?? 'unknown'}`}</span>
-                <time>{new Date(packet.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                <time dateTime={packet.time} title={new Date(packet.time).toLocaleString()}>{new Date(packet.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
               </article>
             ))}
             {recent === undefined && <p role="status">Loading recent packets…</p>}
@@ -107,7 +108,7 @@ export const UKHomePage: React.FC = () => {
             {[
               { title: 'Set up a radio', text: 'Install the firmware, pair your phone, and select the UK public profile.', label: 'Install MeshCore', to: '/install' },
               { title: 'Become an observer', text: 'Report packets heard by your repeater or room server over MQTT.', label: 'Observer setup', to: '/install#mqtt-observer' },
-              { title: 'Check network activity', text: 'See recent packets and which observers received them.', label: 'Live packets', to: '/feed/packets' },
+              { title: 'Use your radio', text: 'Look up settings, repeater placement and troubleshooting advice.', label: 'Read the guides', to: '/docs' },
             ].map(card => <div className="site-home__card" key={card.title}>
               <h3>{card.title}</h3><p>{card.text}</p>
               <Link to={card.to} className="site-btn site-btn--ghost">{card.label}</Link>

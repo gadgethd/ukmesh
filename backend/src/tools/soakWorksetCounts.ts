@@ -37,7 +37,7 @@ SELECT observed.packets,
   CASE WHEN observed.packets > 0 THEN (SELECT count(*)::integer FROM ${parentLedger}) ELSE 0 END AS ledger
 FROM (SELECT count(*)::integer AS packets FROM observations) observed`;
 
-const parentAuditCounts = `${parentKeys('$4')}, packets AS (
+const parentAuditCounts = `${parentKeys('$4')}, packet_counts AS (
   SELECT packet_hash, count(*)::integer AS n, count(DISTINCT topic)::integer AS observers
     FROM observations GROUP BY packet_hash
 ), paths AS (
@@ -49,7 +49,7 @@ const parentAuditCounts = `${parentKeys('$4')}, packets AS (
 )`;
 
 // Reuse one hash relation across the four independent tables and their partitions.
-const globalAuditCounts = (packetSource: string) => `packets AS (
+const globalAuditCounts = (packetSource: string) => `packet_counts AS (
   SELECT packet_hash, count(*)::integer AS n, count(DISTINCT topic)::integer AS observers
     FROM ${packetSource} JOIN wanted USING (packet_hash) GROUP BY packet_hash
 ), paths AS (
@@ -71,7 +71,7 @@ const auditSQL = (counts: string) => `WITH ${wanted}, ${counts}, per_hash AS (
   FROM wanted w
   LEFT JOIN (SELECT DISTINCT unnest($2::text[]) AS packet_hash) a USING(packet_hash)
   LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS packet_hash) multi USING(packet_hash)
-  LEFT JOIN packets p USING(packet_hash)
+  LEFT JOIN packet_counts p USING(packet_hash)
   LEFT JOIN paths t USING(packet_hash)
   LEFT JOIN facts f USING(packet_hash)
   LEFT JOIN ledger l USING(packet_hash)

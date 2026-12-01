@@ -4,6 +4,7 @@ import { feedConnectionDot, feedConnectionLabel, feedConnectionStatus } from '..
 import type { WSConnectionState } from '../../features/realtime/protocol.js';
 import type { FeedPacket } from '../../features/packets/feedModel.js';
 import { PACKET_TYPE_LABELS } from '../../config/packetTypes.js';
+import { PacketHistoryGap } from '../../components/app/PacketHistoryGap.js';
 import { timeAgo } from '../../utils/time.js';
 
 export const FeedLiveStatus = React.memo(function FeedLiveStatus({ packets, connection, observerCount, children }: {
@@ -39,6 +40,7 @@ export const FeedLiveStatus = React.memo(function FeedLiveStatus({ packets, conn
       <span className="uk-feed-stats__sep" aria-hidden="true">·</span>
       <span className="uk-feed-stats__label uk-feed-stats__label--packet">Last packet: {timeAgo(packets[0]?.time, { now, empty: 'None received' })}</span>
     </div>
+    {connection.historyGap && <PacketHistoryGap gap={connection.historyGap} />}
     {activity.types.length > 0 && <div className="uk-feed-type-tags">
       {activity.types.map(([type, count]) => <span key={type} className="uk-feed-type-tag">
         {PACKET_TYPE_LABELS[Number(type)] ?? `T${type}`} <strong>{count}</strong>

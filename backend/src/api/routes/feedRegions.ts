@@ -39,14 +39,14 @@ export function registerFeedRegionRoute(
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
         const result = query<{ iata: string }>(`
-          WITH observers AS MATERIALIZED (
+          WITH recent_receivers AS MATERIALIZED (
             SELECT DISTINCT p.iata, p.rx_node_id
             FROM mesh.packets p
             WHERE p.time > NOW() - INTERVAL '7 days' AND p.rx_node_id IS NOT NULL
               ${filters.packetsAlias('p')}
           )
           SELECT DISTINCT COALESCE(NULLIF(BTRIM(UPPER(iata)), ''), 'UNK') AS iata
-          FROM observers
+          FROM recent_receivers
           WHERE rx_node_id ~ '^[0-9A-Fa-f]{64}$'`, filters.params, signal)
           .then(({ rows }) => {
             const regions = [...new Set(rows.map(({ iata }) => iata.trim().toUpperCase())
