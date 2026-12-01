@@ -11,6 +11,7 @@ Usage:
 Required environment:
   RESTORE_RECEIPT_PATH
   RESTORE_RECEIPT_VERIFY_KEY
+  RESTORE_RECEIPT_VERIFY_KEY_SHA256
 
 Signature trust (choose one):
   COSIGN_PUBLIC_KEY
@@ -113,7 +114,7 @@ if [[ ! "$source_revision" =~ ^[a-f0-9]{40}$ ]]; then
   echo "--source-revision must be a full Git commit" >&2
   exit 64
 fi
-for command in docker cosign jq openssl sha256sum git curl; do
+for command in docker cosign jq openssl sha256sum realpath git curl; do
   command -v "$command" >/dev/null || {
     echo "required command is unavailable: $command" >&2
     exit 69
@@ -134,6 +135,19 @@ for path in "$receipt_path" "$receipt_signature" "$receipt_verify_key"; do
     exit 66
   }
 done
+
+source "$script_dir/lib/restore-receipt-key.sh"
+check_restore_key_location "$receipt_verify_key" "$(dirname -- "$receipt_path")" "$(dirname -- "$receipt_signature")"
+# A drill can publish a new latest.json while images are verified. Read the
+# same receipt bytes throughout this preflight and keep the verified key stable.
+evidence_dir="$(mktemp -d)"
+trap 'rm -rf -- "$evidence_dir"' EXIT
+cp -- "$receipt_path" "$evidence_dir/receipt.json"
+cp -- "$receipt_verify_key" "$evidence_dir/verify.pem"
+receipt_path="$evidence_dir/receipt.json"
+verify_restore_key_fingerprint "$evidence_dir/verify.pem" "${RESTORE_RECEIPT_VERIFY_KEY_SHA256:-}" >/dev/null
+openssl dgst -sha256 -verify "$evidence_dir/verify.pem" \
+  -signature "$receipt_signature" "$receipt_path" >/dev/null
 
 cd "$project_dir"
 docker compose --project-name "$project_name" config -q
@@ -189,8 +203,6 @@ if [ "$desired_image" != "$backend_image" ]; then
   verify_image "$desired_image"
 fi
 
-openssl dgst -sha256 -verify "$receipt_verify_key" \
-  -signature "$receipt_signature" "$receipt_path" >/dev/null
 test "$(jq -r '.format' "$receipt_path")" = "meshcore-restore-receipt-v1"
 test "$(jq -r '.status' "$receipt_path")" = "verified"
 if ! jq -e --arg candidate "$source_revision" '.application_source_revision == $candidate' "$receipt_path" >/dev/null; then
@@ -272,6 +284,8 @@ config_sha="$(
     | sha256sum | awk '{print $1}'
 )"
 restore_receipt_id="$(jq -r '.receipt_id' "$receipt_path")"
+rm -rf -- "$evidence_dir"
+trap - EXIT
 
 write_release_status() {
   local status="$1"

@@ -226,7 +226,7 @@ tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   scripts/lib/analytics-snapshot.sh scripts/lib/analytics-baseline.sql \
   scripts/lib/restore-owner-grants.sql scripts/lib/restore-owner-session.mjs \
   scripts/bootstrap-backend-roles.sql scripts/bootstrap-reader-roles.sql \
-  scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
+  scripts/lib/restore-receipt-key.sh scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
   scripts/bootstrap-mosquitto.sh vacuum-compressed-chunks.sh
 infra_configuration_stage="$tmp_dir/infra-configuration"
 mkdir -p "$infra_configuration_stage"

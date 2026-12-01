@@ -20,6 +20,9 @@ signed release path.
 - The tracked checkout is clean and is exactly `SOURCE_REVISION`.
 - Current service health is green and the prior signed digest is recorded.
 
+Load the enrolled verifier fingerprint from the protected operator settings.
+The release preflight checks it before reading the signed restore evidence.
+
 Verify the evidence before changing a service:
 
 ```bash
@@ -47,7 +50,7 @@ export COSIGN_CERTIFICATE_OIDC_ISSUER='https://token.actions.githubusercontent.c
 export RESTORE_RECEIPT_PATH=/secure/receipts/latest.json
 # The verify key lives outside the receipts directory and is pinned by sha256.
 export RESTORE_RECEIPT_VERIFY_KEY=/secure/restore-receipt-trust/verify.pem
-export RESTORE_RECEIPT_VERIFY_KEY_SHA256="$(openssl pkey -pubin -in "$RESTORE_RECEIPT_VERIFY_KEY" -outform DER | sha256sum | awk '{print $1}')"
+export RESTORE_RECEIPT_VERIFY_KEY_SHA256="${RESTORE_RECEIPT_VERIFY_KEY_SHA256:?load the enrolled fingerprint from protected operator settings}"
 export RELEASE_RECEIPT_SIGNING_KEY=/secure/release/receipt-signing.pem
 export MESHCORE_INFRA_DIR=/home/ben/ukmesh/meshcore-infra
 export MESHCORE_INFRA_PROJECT_NAME=meshcore-infra
