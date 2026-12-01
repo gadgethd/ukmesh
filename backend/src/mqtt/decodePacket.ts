@@ -6,11 +6,11 @@ type KeyStore = ReturnType<typeof MeshCoreDecoder.createKeyStore>;
 let malformedPacketCount = 0;
 let lastMalformedPacketLogAt = 0;
 
-function reportMalformedPacket(reason: string, rawHex: string): void {
+function reportMalformedPacket(reason: string): void {
   malformedPacketCount += 1;
   const now = Date.now();
   if (now - lastMalformedPacketLogAt < 5_000) return;
-  console.warn(`[decode] dropped ${malformedPacketCount} malformed packet(s): ${reason}; sample=${rawHex.slice(0, 16)}…`);
+  console.warn(`[decode] dropped ${malformedPacketCount} malformed packet(s): ${reason}`);
   malformedPacketCount = 0;
   lastMalformedPacketLogAt = now;
 }
@@ -111,7 +111,7 @@ function parsePathMeta(rawHex: string): PathMeta | null {
 
   // Reserved hash-size mode (0b11 → 4 bytes) — reject fully (#3)
   if (pathHashSize > 3) {
-    reportMalformedPacket(`reserved path hash size mode ${pathHashSize}`, rawHex);
+    reportMalformedPacket(`reserved path hash size mode ${pathHashSize}`);
     return null;
   }
 
@@ -123,7 +123,6 @@ function parsePathMeta(rawHex: string): PathMeta | null {
   if (bytes.length < pathEnd) {
     reportMalformedPacket(
       `truncated path (need ${pathByteLength} path bytes, got ${bytes.length - pathStart})`,
-      rawHex,
     );
     return null;
   }
@@ -131,7 +130,7 @@ function parsePathMeta(rawHex: string): PathMeta | null {
   // A packet with no payload cannot be decoded meaningfully. Treat it as invalid
   // framing rather than deriving an identity from just routing metadata.
   if (bytes.length <= pathEnd) {
-    reportMalformedPacket('missing payload', rawHex);
+    reportMalformedPacket('missing payload');
     return null;
   }
 

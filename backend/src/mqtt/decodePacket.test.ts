@@ -56,11 +56,17 @@ test('canonical identity ignores route framing and relay path', () => {
   assert.notEqual(flood.canonicalPacketId, differentPayload.canonicalPacketId);
 });
 
-test('does not expose metadata or an identity for malformed framing', () => {
+test('malformed framing reports only the reason and count', t => {
+  const nextLog = Date.now() + 10_000;
+  t.mock.method(Date, 'now', () => nextLog);
+  const warning = t.mock.method(console, 'warn', () => undefined);
   // 0x82 declares two 3-byte hashes, but only two path bytes are present.
   const truncated = decodePacketCompat('0D82AABB', keyStore);
   const oddLength = decodePacketCompat('0', keyStore);
 
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(String(warning.mock.calls[0]!.arguments[0]),
+    /^\[decode\] dropped \d+ malformed packet\(s\): truncated path \(need 6 path bytes, got 2\)$/);
   assert.equal(truncated.metadataValid, false);
   assert.equal(truncated.decoded, undefined);
   assert.equal(truncated.pathHashes, undefined);
