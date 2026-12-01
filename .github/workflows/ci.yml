@@ -315,6 +315,7 @@ jobs:
           npm run budget
       - name: Install Chromium for public Lighthouse checks
         run: |
+          sudo bash ../scripts/ci-ubuntu-https.sh
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps chromium
           npx --no-install playwright install chromium
       - name: Enforce public Lighthouse navigation budgets
@@ -621,6 +622,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          sudo bash ../scripts/ci-ubuntu-https.sh
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps chromium
           npx --no-install playwright install chromium
       - name: Rehearse browser cache cutover and rollback
