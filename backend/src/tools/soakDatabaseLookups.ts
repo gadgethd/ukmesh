@@ -16,7 +16,8 @@ import { CACHE_POLICY_REGISTRY } from '../cache/policyRegistry.js';
 import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
-import { SoakPacketReceipts, readReplayInput, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { runScheduledReadBursts } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken } from './soakPublication.js';
@@ -101,6 +102,7 @@ if(auxiliaryTraffic){
       publication:await checksum(fileURLToPath(new URL('./soakPublication'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
       counts:await checksum(fileURLToPath(new URL('./soakWorksetCounts'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
       socket:await checksum(fileURLToPath(new URL('./soakSocket'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
+      readSchedule:await checksum(fileURLToPath(new URL('./soakReadSchedule'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
       replay:await checksum(fileURLToPath(new URL('./replaySampleMqtt'+path.extname(fileURLToPath(import.meta.url)),import.meta.url)))},inputSha256:{
       fixture:await checksum(path.join(directory,'fixture.json')),packets:await checksum(path.join(directory,'packets.csv.gz')),
       raw:await checksum(path.join(directory,'raw_packets.csv.gz')),auxiliary:await checksum(auxiliaryFile!)}};
@@ -138,7 +140,14 @@ const samples: {elapsedMs: number; values: Record<string,number>}[] = [];
 const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null; failureKind: string|null}[] = [];
 const receipts = new SoakPacketReceipts(expected);
 const seen = receipts.seen;
+const auxiliaryObservations = auxiliarySocketObservations(auxiliaryTraffic);
+const publicSockets = productionReads ? [
+  resumingPublicSocket(base, expected, 'legacy', Math.floor(count / 3), auxiliaryObservations, recordDelivery),
+  resumingPublicSocket(base, expected, 'columns-v1', Math.floor(2 * count / 3), auxiliaryObservations, recordDelivery),
+] : [];
 let ws: WebSocket | undefined, readWork: Promise<void> | undefined, timer: ReturnType<typeof setInterval> | undefined;
+const readController = new AbortController();
+let drainReadTimer: ReturnType<typeof setTimeout> | undefined;
 let failure: unknown;
 let started = performance.now();
 // Four small receipts preserve completed work if a later database check fails.
@@ -149,6 +158,13 @@ function recordPhase(phase: keyof SoakPublication['completedPhases'], details: R
     publicationStarted: publication.publicationStarted, ...details });
   mkdirSync(output, { recursive: true });
   writeFileSync(path.join(output, `phase-${phase}.json`), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
+}
+function recordDelivery() {
+  if (publication.completedPhases.delivery || seen.size !== count || publicSockets.some(client => !client.complete)) return;
+  const publicSocketReceipts = publicSockets.map(client => client.snapshot());
+  recordPhase('delivery', { passed: receipts.duplicates === 0 && (!productionReads || receipts.outOfOrder === 0)
+    && publicSocketReceipts.every(client => client.passed), wsPackets: seen.size, wsDuplicates: receipts.duplicates,
+    wsOutOfOrder: receipts.outOfOrder, expectedPackets: count, publicSocketReceipts });
 }
 try {
   for (let index=0; index<hashes.length; index+=3000) {
@@ -195,13 +211,10 @@ try {
   ws.on('message',bytes=>{
     try {
       receipts.receive(bytes);
-      if (seen.size === count && !publication.completedPhases.delivery) {
-        recordPhase('delivery', { passed: receipts.duplicates === 0, wsPackets: seen.size,
-          wsDuplicates: receipts.duplicates, expectedPackets: count });
-      }
+      recordDelivery();
     } catch {wsErrors++;}
   });
-  await waitForInitialState(ws);
+  await Promise.all([waitForInitialState(ws), ...publicSockets.map(client => client.connect())]);
   started=performance.now();
   let lastBackground=0, metricsFailures=0, measuredBurstOrdinal=0;
   const warmupReads: typeof reads = [];
@@ -258,15 +271,10 @@ try {
   }
   started=performance.now();
   if (productionReads) {
-    let lastSlot = -1;
-    const dispatch = () => {
-      const slot = Math.floor((performance.now() - started) / 5000);
-      if (slot >= plannedBursts || slot <= lastSlot) return;
-      lastSlot = slot;
-      if (!readWork) readWork = readBurst(reads, true, slot + 1).finally(() => { readWork = undefined; });
-    };
-    dispatch();
-    timer = setInterval(dispatch, 100);
+    readWork = runScheduledReadBursts(started, 5000, plannedBursts,
+      ordinal => readBurst(reads, true, ordinal), readController.signal).catch(error => {
+      if (!readController.signal.aborted) failure = error;
+    });
   } else {
     timer=setInterval(()=>{ if (!readWork) readWork=readBurst().finally(()=>{readWork=undefined;}); },5000);
   }
@@ -279,6 +287,7 @@ try {
   const drainEvidence = () => ({
     wsDuplicates: receipts.duplicates, wsPackets: seen.size, wsMissingCount: count - seen.size,
     wsErrors, unexpectedCloses: wsUnexpectedCloses, closeCode: wsCloseCode,
+    publicSocketReceipts: publicSockets.map(client => client.snapshot()),
     liveStageSample: Object.fromEntries(Object.entries(samples.at(-1)?.values ?? {})
       .filter(([key]) => /public_live_outcomes|mqtt_wire_ack_duration_seconds_count|mqtt_intake_deliveries|mqtt_ingest_outcomes/.test(key))
       .map(([key, value]) => [key, value - (beforeMetrics.get(key) ?? 0)])),
@@ -296,6 +305,7 @@ try {
     await Promise.all([auxiliaryWork, ackWork.then(()=>{publication.ackPublished=count;})]);
     drainStarted = performance.now();
     acknowledgedMs=drainStarted-started;
+    if (productionReads) drainReadTimer = setTimeout(() => readController.abort(), 120_000).unref();
     recordPhase('publication', { passed: true, acknowledgedMs, ackPublished: publication.ackPublished,
       auxiliaryPublished: publication.auxiliaryPublished });
     publication.stage='drain';
@@ -304,26 +314,26 @@ try {
     clearInterval(timer);
     timer = undefined;
     ({drained,drainElapsedMs}=await waitForSoakDrain({
-      count, acknowledgedAt: drainStarted, seenCount: () => seen.size,
+      count, acknowledgedAt: drainStarted, seenCount: () => Math.min(seen.size, ...publicSockets.map(client => client.received)),
       metrics: async () => { await readWork; return metrics(); },
       verifyCommit: async () => {
         const audit = await auditSoakWorksetParents(queryCounts, workset.hashes, workset.ackHashes,
           auxiliaryTraffic?.channelHashes ?? [], commitWindowStart);
-        return audit.mismatchCount === 0
+        return publicSockets.every(client => client.complete) && audit.mismatchCount === 0
           && (Object.keys(expectedDeltas) as (keyof typeof expectedDeltas)[]).every(key =>
             audit.totals[key] === expectedDeltas[key]);
       },
     }));
     recordPhase('drain', { passed: drained, drainElapsedMs, ...drainEvidence() });
   } catch (error) {
-    failure=error; auxiliaryController.abort();
+    failure=error; readController.abort(); auxiliaryController.abort();
     if (auxiliaryWork) await auxiliaryWork.catch(() => undefined);
     if (drainStarted !== undefined && !publication.completedPhases.drain) {
       recordPhase('drain', { passed: false, drainElapsedMs: performance.now() - drainStarted,
         ...drainEvidence(), error: { name: error instanceof Error ? error.name : 'Error' } });
     }
   }
-  finally { clearInterval(timer);timer=undefined;await readWork; }
+  finally { clearInterval(timer);timer=undefined;clearTimeout(drainReadTimer);readController.abort();await readWork; }
   publication.stage='final-verification';
   // The packet writer assigns observation time on this VM after publication.
   // The independent audit below still searches all partitions for these hashes.
@@ -383,7 +393,8 @@ try {
     afterMetrics.get(brokerDroppedKey)].filter((value): value is number => value !== undefined);
   const brokerDropCheck = { observed: drops.length >= 2, first: drops[0] ?? null, last: drops.at(-1) ?? null,
     unchanged: drops.length >= 2 && drops.every(value => value === drops[0]) };
-  const passed=!failure&&drained&&independentAudit.passed&&Object.entries(deltas).every(([key,value])=>value===expectedDeltas[key as keyof typeof expectedDeltas])
+  const publicSocketReceipts = publicSockets.map(client => client.snapshot());
+  const passed=publicSocketReceipts.every(client => client.passed) && !failure&&drained&&independentAudit.passed&&Object.entries(deltas).every(([key,value])=>value===expectedDeltas[key as keyof typeof expectedDeltas])
     && (!auxiliaryTraffic || (auxiliaryAcknowledgements===auxiliaryTraffic.events.length && brokerDropCheck.unchanged))
     && failures.length===0 && metricsFailures===0 && wsErrors===0 && receipts.duplicates===0 && wsUnexpectedCloses===0 && wsOpened && seen.size===count
     && badOutcomes.length===0 && dropped.length===0 && dedupMaximum<=50_000
@@ -405,7 +416,7 @@ try {
     walBytes,walBytesPerPacket:walBytes/count,
     wsPackets:seen.size,wsMissingCount:count-seen.size,
     wsMissing:hashes.flatMap((hash,index)=>seen.has(hash)?[]:[{index,hash}]).slice(0,20),
-    wsDuplicates:receipts.duplicates,wsOutOfOrder:receipts.outOfOrder,wsErrors,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
+    wsDuplicates:receipts.duplicates,wsOutOfOrder:receipts.outOfOrder,wsErrors,publicSocketReceipts,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
     metricsFailures,dedupMaximum,cacheViolations,memory,memoryPassed,latency,
     brokerDropCheck, readLatency: { budgetMs, passed: readLatencyPassed, advisory: advisoryLatency },
     ...(productionReads ? {readDemand: {scheduled: plannedBursts * 8, attempted: attemptedReads, completed: reads.length}} : {}),
@@ -414,7 +425,7 @@ try {
     error:failure instanceof Error?failure.message:failure?String(failure):null},null,2)+'\n');
   console.log(JSON.stringify({passed,elapsedMs,deltas,wsPackets:seen.size,httpFailures:failures.length,output}));
   if (!passed) throw new Error('mixed lookup/ingest qualification failed; see saved evidence');
-} finally { if(timer)clearInterval(timer);await readWork;ws?.terminate();await pool.end(); }
+} finally { if(timer)clearInterval(timer);clearTimeout(drainReadTimer);readController.abort();await readWork;for (const client of publicSockets) client.stop();ws?.terminate();await pool.end(); }
 
 }
 
