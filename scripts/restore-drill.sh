@@ -46,29 +46,9 @@ for path in \
     exit 66
   }
 done
-restore_verify_key_sha256="$(
-  printf '%s' "${restore_verify_key_sha256#sha256:}" | tr 'A-F' 'a-f'
-)"
-if ! [[ "$restore_verify_key_sha256" =~ ^[a-f0-9]{64}$ ]]; then
-  echo "RESTORE_RECEIPT_VERIFY_KEY_SHA256 must be a sha256 fingerprint of 64 hex characters" >&2
-  exit 78
-fi
-restore_verify_key_real="$(realpath -m -- "$restore_verify_key")"
-receipt_dir_real="$(realpath -m -- "$receipt_dir")"
-receipt_dir_real="${receipt_dir_real%/}"
-case "$restore_verify_key_real" in
-  "$receipt_dir_real"/*)
-    echo "RESTORE_RECEIPT_VERIFY_KEY must be provisioned outside RESTORE_RECEIPT_DIR" >&2
-    exit 78
-    ;;
-esac
-actual_verify_key_sha256="$(
-  openssl pkey -pubin -in "$restore_verify_key" -outform DER | sha256sum | awk '{print $1}'
-)"
-if [ "$actual_verify_key_sha256" != "$restore_verify_key_sha256" ]; then
-  echo "restore receipt verify key does not match RESTORE_RECEIPT_VERIFY_KEY_SHA256" >&2
-  exit 78
-fi
+source "$script_dir/lib/restore-receipt-key.sh"
+check_restore_key_location "$restore_verify_key" "$receipt_dir"
+restore_verify_key_sha256="$(verify_restore_key_fingerprint "$restore_verify_key" "$restore_verify_key_sha256")"
 
 openssl dgst -sha256 -verify "$backup_verify_key" \
   -signature "$backup_signature" "$backup_receipt" >/dev/null
