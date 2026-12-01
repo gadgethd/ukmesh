@@ -523,6 +523,19 @@
   padding: 14px 14px 10px;
   border-bottom: 1px solid var(--border);
 }
+/* Keep the detail pane mounted so returning from the map preserves its tab and scroll. */
+.node-dock__details:not([hidden]) { display: contents; }
+.node-dock__size {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
 .node-dock__heading { min-width: 0; }
 .node-dock__status {
   display: inline-block;
@@ -1627,6 +1640,9 @@
   }
   .map-annotation { top: 98px; max-width: calc(100vw - 30px); }
   .filter-launcher { display: none; }
+  .node-dock__header { align-items: center; }
+  .node-dock__heading { flex: 1; }
+  .node-dock .node-dock__close { width: 44px; height: 44px; }
   .node-drawer,
   .node-dock {
     position: fixed;
@@ -2216,7 +2232,7 @@
     left: 8px;
     z-index: 950;
     width: min(350px, calc(100vw - 16px));
-    max-height: calc(100dvh - 124px);
+    max-height: min(62dvh, calc(100dvh - 124px));
     overflow-y: auto;
     overscroll-behavior: contain;
     border: 1px solid var(--border-bright);

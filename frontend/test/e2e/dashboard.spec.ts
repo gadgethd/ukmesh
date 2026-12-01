@@ -293,7 +293,16 @@ test('RF polling pauses when unused or hidden and follows a visible node job wit
   await page.waitForTimeout(3500);
   expect(polls).toBe(beforeUnused);
   if (testInfo.project.name === 'dashboard-mobile') await page.getByRole('button', { name: 'Close menu', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Node details' }).getByRole('tab', { name: 'Path', exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Node details' });
+  if (testInfo.project.name === 'dashboard-mobile') {
+    const selectedUrl = page.url();
+    await details.getByRole('button', { name: 'Minimize' }).click();
+    await expect(details.getByRole('tab', { name: 'Path', exact: true })).toBeHidden();
+    await expect(details.getByRole('heading', { level: 2 })).toBeVisible();
+    await details.getByRole('button', { name: 'Show details' }).click();
+    expect(page.url()).toBe(selectedUrl);
+  }
+  await details.getByRole('tab', { name: 'Path', exact: true }).click();
   await page.getByRole('button', { name: 'Show RF coverage', exact: true }).first().click();
   await expect.poll(() => polls).toBeGreaterThan(beforeUnused);
   if (testInfo.project.name === 'dashboard-mobile') await page.getByRole('button', { name: 'Layers' }).first().click();
