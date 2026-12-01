@@ -1,3 +1,4 @@
+import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
 import { createPublicPolicyReader } from '../privacy/policyReader.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -772,22 +773,14 @@ test('privacy rename commits and rematerializes a compressed chunk above the old
 test('packet batch atomically coalesces observer, sighting, and stats writes', {
   skip: databaseUrl ? false : 'TEST_INGEST_DATABASE_URL is not configured',
 }, async (t) => {
-  const admin = new Pool({ connectionString: databaseUrl, max: 1 });
-  const name = `meshcore_coalesce_${process.pid}_${Date.now()}`;
-  await admin.query(`CREATE DATABASE "${name}"`);
-  const ownedUrl = new URL(databaseUrl!);
-  ownedUrl.pathname = `/${name}`;
+  const fixture = await createDisposableDatabase(t, databaseUrl!, 'meshcore_coalesce');
   const pool = new Pool({
-    connectionString: ownedUrl.toString(),
+    connectionString: fixture.url,
     application_name: 'meshcore-ingest-integration-test',
     options: POST_MOVE_SEARCH_PATH,
     max: 2,
   });
-  t.after(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-    await admin.end();
-  });
+  fixture.addCleanup(() => pool.end());
 
   // This fixture owns its ledger, so the base-schema bootstrap approval stays
   // out of it, but 072_backend_grants.sql still requires the operator roles.
