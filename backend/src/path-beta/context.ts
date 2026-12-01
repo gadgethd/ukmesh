@@ -18,6 +18,12 @@ export function resolverScope(network: string): string[] | null {
 
 const contextCache = new BoundedTtlMap<string, BetaResolveContext>(PATH_CACHE_POLICIES.contextCache, { maxWeight: PATH_CONTEXT_MAX_WEIGHT, weightOf: pathContextWeight, ttlMs: pathingConfig.contextTtlMs });
 
+/** Admission hint only. Resolution always checks the current privacy generation. */
+export function hasCachedPathContext(network: string): boolean {
+  const cached = contextCache.get(network);
+  return cached !== undefined && Date.now() - cached.loadedAt < pathingConfig.contextTtlMs;
+}
+
 export type PathPrefixPriorEvidence = {
   prefix: string;
   receiver_region: string;

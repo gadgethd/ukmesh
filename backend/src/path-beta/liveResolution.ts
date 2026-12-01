@@ -28,6 +28,7 @@ export function createPathResolutionRuntime(resolvePool: ResolvePool = createRes
   const enabled = process.env['PATH_BETA_PRERESOLVE_ENABLED'] === '1';
   const intervalMs = boundedEnvInteger('PATH_BETA_PRERESOLVE_MIN_INTERVAL_MS', 10_000, 1_000, 24 * 60 * 60_000);
   const historyMax = 50_000;
+  let started = false;
   let streamGeneration = 0;
   let sweepTimer: NodeJS.Timeout | undefined;
   let closed = false;
@@ -95,7 +96,17 @@ export function createPathResolutionRuntime(resolvePool: ResolvePool = createRes
       clearResolvedPaths();
     },
     start() {
-      if (closed || sweepTimer || !enabled) return;
+      if (closed || started) return;
+      started = true;
+      // Start with the same explicitly configured public scopes as the socket.
+      // An idle worker can prepare before the first propagation window closes.
+      const networks = new Set((process.env['WARMUP_NETWORKS'] ?? '').split(',').map(item => item.trim()).filter(Boolean));
+      for (const network of networks) {
+        void resolvePool.runBackground({type: 'prepareContext', network}).catch(() => {
+          if (!closed) console.error('[path-context] startup preparation could not be scheduled');
+        });
+      }
+      if (!enabled) return;
       sweepTimer = setInterval(() => {
         const cutoff = Date.now() - intervalMs * 6;
         for (const [key, ts] of preResolveLastStarted) {

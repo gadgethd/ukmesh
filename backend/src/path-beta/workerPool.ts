@@ -1,6 +1,8 @@
 import { Worker } from 'worker_threads';
 import { pathResolveBackground } from '../metrics/workers.js';
 
+const preparingContext = Symbol('preparing path context');
+
 type JobCallback = {
   background: boolean;
   resolve: (result: unknown) => void;
@@ -73,7 +75,7 @@ export class WorkerPool {
     const worker = new Worker(this.scriptUrl);
     this.activeWorkers.add(worker);
 
-    worker.on('message', (msg: { id: number; ok: boolean; result?: unknown; error?: string }) => {
+    worker.on('message', (msg: { id: number; ok: boolean; result?: unknown; error?: string; preparingContext?: boolean }) => {
       if (!this.activeWorkers.has(worker)) return;
       const jobId = this.workerJobs.get(worker);
       if (jobId !== msg.id) return;
@@ -83,7 +85,7 @@ export class WorkerPool {
       this.pendingJobs.delete(msg.id);
       if (cb) {
         this.cleanupCallback(cb);
-        if (msg.ok) cb.resolve(msg.result ?? null);
+        if (msg.ok) cb.resolve(cb.background && msg.preparingContext ? preparingContext : msg.result ?? null);
         else cb.reject(new Error(msg.error ?? 'Worker error'));
       }
       this.dispatchNext(worker);
@@ -169,7 +171,7 @@ export class WorkerPool {
       const id = ++this.jobId;
       const job: QueuedJob = {
         id,
-        msg: { ...msg, id },
+        msg: { ...msg, id, background },
         cb: { background, resolve: resolve as (result: unknown) => void, reject, signal },
       };
       job.cb.abortListener = () => {
@@ -224,7 +226,11 @@ export class WorkerPool {
       pathResolveBackground.inc({outcome: 'saturated'});
       return Promise.resolve(null);
     }
-    return this.enqueue<T | null>(msg, true, signal).then(result => {
+    return this.enqueue<T | null | typeof preparingContext>(msg, true, signal).then(result => {
+      if (result === preparingContext) {
+        pathResolveBackground.inc({outcome: 'preparing_context'});
+        return null;
+      }
       pathResolveBackground.inc({outcome: 'completed'});
       return result;
     }).catch((error: unknown) => {
