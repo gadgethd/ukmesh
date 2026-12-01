@@ -1,4 +1,5 @@
-import type WebSocket from 'ws';
+import WebSocket from 'ws';
+import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER } from '../contracts/initialStateColumns.generated.js';
 import type { RawData } from 'ws';
 import path from 'node:path';
 import { pairedReplayPackets } from './replaySampleMqtt.js';
@@ -49,13 +50,16 @@ export class SoakPacketReceipts {
   receive(bytes: RawData): void {
     for (const line of bytes.toString().split('\n').filter(Boolean)) {
       const message = JSON.parse(line);
-      const hash = message.data?.packetHash;
-      if (message.type !== 'packet' || !this.expected.has(hash)) continue;
-      if (this.seen.has(hash)) this.duplicates++;
-      else {
-        if (this.sequence.next().value !== hash) this.outOfOrder++;
-        this.seen.add(hash);
-      }
+      if (message.type === 'packet') this.receiveHash(message.data?.packetHash);
+    }
+  }
+
+  receiveHash(hash: unknown): void {
+    if (typeof hash !== 'string' || !this.expected.has(hash)) return;
+    if (this.seen.has(hash)) this.duplicates++;
+    else {
+      if (this.sequence.next().value !== hash) this.outOfOrder++;
+      this.seen.add(hash);
     }
   }
 }
@@ -100,4 +104,113 @@ export function waitForInitialState(socket: Pick<WebSocket, 'on' | 'off'>, timeo
     const timer = setTimeout(() => finish(new Error('WebSocket initial state deadline exceeded')), timeoutMs);
     socket.on('message', message); socket.on('error', failed); socket.on('close', closed);
   });
+}
+
+
+/** Each advert has one observation. A channel message has two receivers and
+ * repeats once at the first receiver. The broker status event is separate. */
+export function auxiliarySocketObservations(traffic?: {
+  ukmeshHashes: readonly string[]; channelHashes: readonly string[]; observerIds: readonly string[];
+}): ReadonlyMap<string, ReadonlySet<string>> {
+  const result = new Map<string, ReadonlySet<string>>();
+  if (!traffic) return result;
+  const channels = new Set(traffic.channelHashes);
+  for (const hash of traffic.ukmeshHashes) {
+    const receivers = channels.has(hash) ? traffic.observerIds : traffic.observerIds.slice(0, 1);
+    result.set(hash, new Set(receivers.map(id => id.toLowerCase())));
+  }
+  return result;
+}
+
+export type PublicSocketFormat = 'legacy' | typeof INITIAL_STATE_COLUMNS_FORMAT;
+
+/** Exercise the network-wide subscription through a real transport break. The
+ * cursor advances after processing each event, including inside NDJSON frames. */
+export function resumingPublicSocket(
+  base: URL, expected: ReadonlySet<string>, format: PublicSocketFormat, interruptAfter: number,
+  auxiliary: ReadonlyMap<string, ReadonlySet<string>>, onComplete?: () => void, offlineMs = 1500,
+) {
+  const receipts = new SoakPacketReceipts(expected);
+  const auxiliaryExpected = [...auxiliary.values()].reduce((total, receivers) => total + receivers.size, 0);
+  const seenAuxiliary = new Set<string>();
+  let auxiliaryDuplicates = 0;
+  const complete = () => receipts.seen.size === expected.size && seenAuxiliary.size === auxiliaryExpected;
+  let active: WebSocket | undefined;
+  let retry: NodeJS.Timeout | undefined;
+  let stopped = false, interrupted = false;
+  let snapshots = 0, errors = 0, unexpectedCloses = 0;
+  let cursor: string | undefined;
+
+  const connect = async () => {
+    const url = soakSocketUrl(base, {network: 'ukmesh', observer: null, ackRows: expected.size});
+    url.searchParams.set('packet_cursor', '1');
+    if (format === INITIAL_STATE_COLUMNS_FORMAT) url.searchParams.set(INITIAL_STATE_FORMAT_PARAMETER, format);
+    if (cursor !== undefined) url.searchParams.set('cursor', cursor);
+    const client = new WebSocket(url, {origin: 'http://127.0.0.1:5173'});
+    active = client;
+    let intentionalClose = false;
+    client.on('error', () => { if (!stopped) errors++; });
+    client.on('close', () => {
+      if (stopped) return;
+      if (!intentionalClose) { unexpectedCloses++; return; }
+      retry = setTimeout(() => {
+        void connect().catch(() => { if (!stopped) errors++; });
+      }, offlineMs);
+    });
+    client.on('message', bytes => {
+      if (stopped || intentionalClose) return;
+      try {
+        for (const line of bytes.toString().split('\n').filter(Boolean)) {
+          const event = JSON.parse(line);
+          if (event.type !== 'packet' && event.type !== 'initial_state') continue;
+          if (typeof event.cursor !== 'string' || !/^\d+$/.test(event.cursor)) {
+            errors++; continue;
+          }
+          if (event.type === 'initial_state') {
+            if ((event.format ?? 'legacy') !== format || (cursor !== undefined && event.cursor !== cursor)) errors++;
+            snapshots++;
+          } else {
+            if (cursor !== undefined && BigInt(event.cursor) <= BigInt(cursor)) errors++;
+            const hash = event.data?.packetHash;
+            receipts.receiveHash(hash);
+            const receivers = auxiliary.get(hash);
+            if (receivers) {
+              const receiver = String(event.data?.rxNodeId ?? '').toLowerCase();
+              const observation = hash + '/' + receiver;
+              if (!receivers.has(receiver)) errors++;
+              else if (seenAuxiliary.has(observation)) auxiliaryDuplicates++;
+              else seenAuxiliary.add(observation);
+            }
+            if (complete()) onComplete?.();
+          }
+          cursor = event.cursor;
+          if (!interrupted && receipts.seen.size >= interruptAfter) {
+            interrupted = intentionalClose = true;
+            client.terminate();
+            return;
+          }
+        }
+      } catch { errors++; }
+    });
+    await waitForInitialState(client, 30_000);
+  };
+
+  return {
+    connect,
+    get received() { return receipts.seen.size; },
+    get complete() { return complete(); },
+    snapshot() {
+      const received = receipts.seen.size, missing = expected.size - received;
+      return { format, received, missing, duplicates: receipts.duplicates, outOfOrder: receipts.outOfOrder,
+        auxiliaryExpected, auxiliaryReceived: seenAuxiliary.size, auxiliaryDuplicates,
+        snapshots, interrupted, errors, unexpectedCloses,
+        passed: complete() && auxiliaryDuplicates === 0 && snapshots === 2 && interrupted && errors === 0 && unexpectedCloses === 0
+          && receipts.duplicates === 0 && receipts.outOfOrder === 0 };
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(retry);
+      active?.terminate();
+    },
+  };
 }
