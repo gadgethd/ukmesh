@@ -5,9 +5,9 @@
 }
 .site-home__grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(320px, 0.9fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.85fr);
   gap: var(--ukmesh-gap);
-  align-items: start;
+  align-items: center;
 }
 .site-home__intro {
   display: grid;
@@ -24,23 +24,27 @@
   line-height: 1.7;
   color: var(--text-secondary);
 }
-.site-home__actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+.site-home__lookup { min-height: 44px; max-width: 34rem; }
+.site-home__lookup > button { min-height: 44px; }
 .site-home__panel {
+  padding: clamp(16px, 2.4vw, 28px);
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: var(--ukmesh-radius);
-  padding: clamp(16px, 2.4vw, 28px);
-  display: grid;
-  gap: 16px;
 }
-.site-home__panel > a {
-  color: var(--accent);
-  justify-self: start;
+.site-home__destinations { display: grid; margin-top: 8px; }
+.site-home__destinations a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
 }
+.site-home__destinations a:last-child { border-bottom: 0; }
+.site-home__destinations a::after { content: ''; width: 7px; height: 7px; margin-right: 4px; border-block-start: 2px solid var(--accent); border-inline-end: 2px solid var(--accent); transform: rotate(45deg); }
+.site-home__destinations a:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
 .site-check-steps {
   display: grid;
   gap: 12px;
@@ -265,12 +269,10 @@
     padding: 16px;
   }
 
-  .site-home__actions,
   .site-home__join-actions {
     width: 100%;
   }
 
-  .site-home__actions .site-btn,
   .site-home__join-actions .site-btn {
     flex: 1 1 100%;
   }
@@ -304,14 +306,6 @@
 }
 
 /* ── Landing page contrast and spacing ─────────────────────────────────── */
-.site-home__actions .site-btn--ghost {
-  background: rgba(13, 21, 32, 0.45);
-  border-color: rgba(138, 166, 196, 0.68);
-}
-.site-home__actions .site-btn--ghost:hover {
-  background: var(--bg-hover);
-  border-color: rgba(0, 196, 255, 0.72);
-}
 .site-home-feed > p {
   color: #b4c6d8;
 }
