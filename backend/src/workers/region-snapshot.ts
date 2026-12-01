@@ -1,5 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import pg from 'pg';
 import { databaseUrlForRole } from '../platform/config/database.js';
 import { closeMetricsServer } from '../metricsServer.js';
@@ -19,9 +22,11 @@ async function main(): Promise<void> {
   const shutdown = new AbortController();
   process.once('SIGTERM', () => shutdown.abort());
   process.once('SIGINT', () => shutdown.abort());
+  const cacheDir = await mkdtemp(join(tmpdir(), 'region-snapshot-')).catch(() => undefined);
   const refresher = new RegionSnapshotRefresher({ settings,
     query: (sql, params) => pool.query(sql, params),
-    run: signal => runRegionSnapshotChild(signal, { timeoutMs: settings.runTimeoutMs }),
+    run: signal => runRegionSnapshotChild(signal, { timeoutMs: settings.runTimeoutMs,
+      env: { REGION_DECODE_CACHE_FILE: cacheDir ? join(cacheDir, 'decodes.sqlite') : '' } }),
   });
   startWorkerMetrics();
   try {
@@ -32,6 +37,7 @@ async function main(): Promise<void> {
   } catch (error) {
     if (!shutdown.signal.aborted) throw error;
   } finally {
+    if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
     await pool.end();
     await closeMetricsServer();
   }
