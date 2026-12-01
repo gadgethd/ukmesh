@@ -34,9 +34,15 @@ export const SCOPED_PACKETS_SQL = `WITH scoped_observations AS (
 )
 SELECT observations.packet_hash, observations.t0, observations.t1,
        observations.raw,
-       (SELECT (array_agg(DISTINCT e) FILTER (WHERE e IS NOT NULL))[1:80]
-          FROM unnest(observations.paths) AS path(value)
-          CROSS JOIN LATERAL unnest(path.value::text[]) AS e) AS elems,
+       -- A single observation already supplies the whole path for this packet.
+       CASE WHEN cardinality(observations.paths) = 1 THEN
+         (SELECT (array_agg(DISTINCT e) FILTER (WHERE e IS NOT NULL))[1:80]
+            FROM unnest((observations.paths[1])::text[]) AS e)
+       ELSE
+         (SELECT (array_agg(DISTINCT e) FILTER (WHERE e IS NOT NULL))[1:80]
+            FROM unnest(observations.paths) AS path(value)
+            CROSS JOIN LATERAL unnest(path.value::text[]) AS e)
+       END AS elems,
        observations.observers
   FROM packet_observation_groups observations
  ORDER BY observations.packet_hash
