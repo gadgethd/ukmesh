@@ -208,30 +208,45 @@ browserTest('an old public-feed write cannot publish into a new login session', 
 });
 
 browserTest('a new comparison window hides old repeater series until every new series arrives', { timeout: 35_000 }, async () => {
-  let pendingSecond: Route | undefined;
+  let releaseSecond!: () => void;
+  const secondReady = new Promise<void>(resolve => { releaseSecond = resolve; });
+  const isNewSecond = (raw: string) => {
+    const url = new URL(raw);
+    return url.pathname === '/api/owner/live-last-hop' && url.searchParams.get('window') === '30d'
+      && url.searchParams.get('nodeId') === second;
+  };
   const point = (name: string, samples: number) => ({ bucket: '2026-11-12T12:00:00Z', lastHopNodeId: peerId,
     lastHopName: name, resolution: 'direct', avgSnr: samples / 10, avgRssi: -90, sampleCount: samples });
   const { browser, page, errors } = await setup(async route => { await route.fulfill({ json: live() }); }, async route => {
     const url = new URL(route.request().url());
     if (url.pathname !== '/api/owner/live-last-hop') return false;
     const id = url.searchParams.get('nodeId'), next = url.searchParams.get('window') === '30d';
-    if (next && id === second) { pendingSecond = route; return true; }
-    await route.fulfill({ json: { points: [point(next ? 'New hop' : 'Old hop', next ? 30 : id === second ? 20 : 10)] } }); return true;
+    if (isNewSecond(route.request().url())) {
+      await secondReady;
+      await route.fulfill({ json: { points: [point('New hop', 40)] } });
+    } else {
+      await route.fulfill({ json: { points: [point(next ? 'New hop' : 'Old hop', next ? 30 : id === second ? 20 : 10)] } });
+    }
+    return true;
   });
   try {
     await Promise.all([waitForOwnerResponse(page, 'live-last-hop', 'GET', 200), openOwnerDashboard(page, 'live-last-hop')]);
     await expect(page.getByRole('button', { name: 'Old hop (10)', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Add Second repeater to the RX strength comparison', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Second repeater (20)', exact: true })).toBeVisible();
-    await page.getByRole('group', { name: 'RX strength time window' }).getByRole('button', { name: '30d', exact: true }).click();
-    await expect.poll(() => Boolean(pendingSecond)).toBe(true);
+    await Promise.all([
+      page.waitForRequest(request => isNewSecond(request.url()), { timeout: 14_000 }),
+      page.getByRole('group', { name: 'RX strength time window' }).getByRole('button', { name: '30d', exact: true }).click(),
+    ]);
     await expect(page.getByRole('button', { name: 'New hop (30)', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Second repeater (20)', exact: true })).toHaveCount(0);
-    await pendingSecond!.fulfill({ json: { points: [point('New hop', 40)] } });
+    const response = page.waitForResponse(value => isNewSecond(value.url()) && value.status() === 200, { timeout: 14_000 });
+    releaseSecond();
+    assert.equal(await (await response).finished(), null);
     await expect(page.getByRole('button', { name: 'Second repeater (40)', exact: true })).toBeVisible();
     await expect(page.getByRole('img', { name: 'Comparing 2 repeaters: average SNR over the last 30 days', exact: true })).toBeVisible();
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  } finally { releaseSecond(); await browser.close(); }
 });
 
 browserTest('a delayed CSRF lookup cannot submit an unmounted owner action under a later session', { timeout: 35_000 }, async () => {
