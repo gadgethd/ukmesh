@@ -107,15 +107,34 @@ export function waitForInitialState(socket: Pick<WebSocket, 'on' | 'off'>, timeo
 }
 
 
+/** Each advert has one observation. A channel message has two receivers and
+ * repeats once at the first receiver. The broker status event is separate. */
+export function auxiliarySocketObservations(traffic?: {
+  ukmeshHashes: readonly string[]; channelHashes: readonly string[]; observerIds: readonly string[];
+}): ReadonlyMap<string, ReadonlySet<string>> {
+  const result = new Map<string, ReadonlySet<string>>();
+  if (!traffic) return result;
+  const channels = new Set(traffic.channelHashes);
+  for (const hash of traffic.ukmeshHashes) {
+    const receivers = channels.has(hash) ? traffic.observerIds : traffic.observerIds.slice(0, 1);
+    result.set(hash, new Set(receivers.map(id => id.toLowerCase())));
+  }
+  return result;
+}
+
 export type PublicSocketFormat = 'legacy' | typeof INITIAL_STATE_COLUMNS_FORMAT;
 
 /** Exercise the network-wide subscription through a real transport break. The
  * cursor advances after processing each event, including inside NDJSON frames. */
 export function resumingPublicSocket(
   base: URL, expected: ReadonlySet<string>, format: PublicSocketFormat, interruptAfter: number,
-  onComplete?: () => void, offlineMs = 1500,
+  auxiliary: ReadonlyMap<string, ReadonlySet<string>>, onComplete?: () => void, offlineMs = 1500,
 ) {
   const receipts = new SoakPacketReceipts(expected);
+  const auxiliaryExpected = [...auxiliary.values()].reduce((total, receivers) => total + receivers.size, 0);
+  const seenAuxiliary = new Set<string>();
+  let auxiliaryDuplicates = 0;
+  const complete = () => receipts.seen.size === expected.size && seenAuxiliary.size === auxiliaryExpected;
   let active: WebSocket | undefined;
   let retry: NodeJS.Timeout | undefined;
   let stopped = false, interrupted = false;
@@ -152,8 +171,17 @@ export function resumingPublicSocket(
             snapshots++;
           } else {
             if (cursor !== undefined && BigInt(event.cursor) <= BigInt(cursor)) errors++;
-            receipts.receiveHash(event.data?.packetHash);
-            if (receipts.seen.size === expected.size) onComplete?.();
+            const hash = event.data?.packetHash;
+            receipts.receiveHash(hash);
+            const receivers = auxiliary.get(hash);
+            if (receivers) {
+              const receiver = String(event.data?.rxNodeId ?? '').toLowerCase();
+              const observation = hash + '/' + receiver;
+              if (!receivers.has(receiver)) errors++;
+              else if (seenAuxiliary.has(observation)) auxiliaryDuplicates++;
+              else seenAuxiliary.add(observation);
+            }
+            if (complete()) onComplete?.();
           }
           cursor = event.cursor;
           if (!interrupted && receipts.seen.size >= interruptAfter) {
@@ -170,11 +198,13 @@ export function resumingPublicSocket(
   return {
     connect,
     get received() { return receipts.seen.size; },
+    get complete() { return complete(); },
     snapshot() {
       const received = receipts.seen.size, missing = expected.size - received;
       return { format, received, missing, duplicates: receipts.duplicates, outOfOrder: receipts.outOfOrder,
+        auxiliaryExpected, auxiliaryReceived: seenAuxiliary.size, auxiliaryDuplicates,
         snapshots, interrupted, errors, unexpectedCloses,
-        passed: missing === 0 && snapshots === 2 && interrupted && errors === 0 && unexpectedCloses === 0
+        passed: complete() && auxiliaryDuplicates === 0 && snapshots === 2 && interrupted && errors === 0 && unexpectedCloses === 0
           && receipts.duplicates === 0 && receipts.outOfOrder === 0 };
     },
     stop() {

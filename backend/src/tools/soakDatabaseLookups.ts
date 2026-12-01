@@ -16,7 +16,7 @@ import { CACHE_POLICY_REGISTRY } from '../cache/policyRegistry.js';
 import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
-import { SoakPacketReceipts, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken } from './soakPublication.js';
@@ -138,9 +138,10 @@ const samples: {elapsedMs: number; values: Record<string,number>}[] = [];
 const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null; failureKind: string|null}[] = [];
 const receipts = new SoakPacketReceipts(expected);
 const seen = receipts.seen;
+const auxiliaryObservations = auxiliarySocketObservations(auxiliaryTraffic);
 const publicSockets = productionReads ? [
-  resumingPublicSocket(base, expected, 'legacy', Math.floor(count / 3), recordDelivery),
-  resumingPublicSocket(base, expected, 'columns-v1', Math.floor(2 * count / 3), recordDelivery),
+  resumingPublicSocket(base, expected, 'legacy', Math.floor(count / 3), auxiliaryObservations, recordDelivery),
+  resumingPublicSocket(base, expected, 'columns-v1', Math.floor(2 * count / 3), auxiliaryObservations, recordDelivery),
 ] : [];
 let ws: WebSocket | undefined, readWork: Promise<void> | undefined, timer: ReturnType<typeof setInterval> | undefined;
 let failure: unknown;
@@ -155,7 +156,7 @@ function recordPhase(phase: keyof SoakPublication['completedPhases'], details: R
   writeFileSync(path.join(output, `phase-${phase}.json`), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
 }
 function recordDelivery() {
-  if (publication.completedPhases.delivery || seen.size !== count || publicSockets.some(client => client.received !== count)) return;
+  if (publication.completedPhases.delivery || seen.size !== count || publicSockets.some(client => !client.complete)) return;
   const publicSocketReceipts = publicSockets.map(client => client.snapshot());
   recordPhase('delivery', { passed: receipts.duplicates === 0 && (!productionReads || receipts.outOfOrder === 0)
     && publicSocketReceipts.every(client => client.passed), wsPackets: seen.size, wsDuplicates: receipts.duplicates,
@@ -318,7 +319,7 @@ try {
       verifyCommit: async () => {
         const audit = await auditSoakWorksetParents(queryCounts, workset.hashes, workset.ackHashes,
           auxiliaryTraffic?.channelHashes ?? [], commitWindowStart);
-        return audit.mismatchCount === 0
+        return publicSockets.every(client => client.complete) && audit.mismatchCount === 0
           && (Object.keys(expectedDeltas) as (keyof typeof expectedDeltas)[]).every(key =>
             audit.totals[key] === expectedDeltas[key]);
       },

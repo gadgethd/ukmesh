@@ -21,9 +21,10 @@ def production_public_sockets_pass(receipts: object) -> bool:
     if sorted(str(row.get('format')) for row in receipts) != ['columns-v1', 'legacy']:
         return False
     return all(row.get('received') == 72000 and row.get('snapshots') == 2
+               and row.get('auxiliaryExpected') == 160 and row.get('auxiliaryReceived') == 160
                and row.get('interrupted') is True and row.get('passed') is True
                and all(type(row.get(key)) is int and row[key] == 0
-                       for key in ('missing', 'duplicates', 'outOfOrder', 'errors', 'unexpectedCloses'))
+                       for key in ('missing', 'duplicates', 'auxiliaryDuplicates', 'outOfOrder', 'errors', 'unexpectedCloses'))
                for row in receipts)
 
 

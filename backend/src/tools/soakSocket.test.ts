@@ -9,7 +9,7 @@ import type WebSocket from 'ws';
 import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SoakPacketReceipts, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { SoakPublication } from './soakPublication.js';
 
 const receiver='0102'+'11'.repeat(30);
@@ -147,7 +147,8 @@ test('public qualification reconnects at the last processed line in each negotia
       assert.ok(address && typeof address !== 'string');
       const starts: Array<string | null> = [];
       const hashes = new Set(['one', 'two', 'three', 'four', 'five']);
-      const client = resumingPublicSocket(new URL('http://127.0.0.1:' + address.port), hashes, format, 2, undefined, 10);
+      const auxiliary = auxiliarySocketObservations({ukmeshHashes: ['channel'], channelHashes: ['channel'], observerIds: ['AA', 'BB']});
+      const client = resumingPublicSocket(new URL('http://127.0.0.1:' + address.port), hashes, format, 2, auxiliary, undefined, 10);
       server.on('connection', (ws, request) => {
         const q = new URL(request.url!, 'http://localhost').searchParams;
         starts.push(q.get('cursor'));
@@ -156,17 +157,19 @@ test('public qualification reconnects at the last processed line in each negotia
         const start = Number(q.get('cursor') ?? 0);
         ws.send(JSON.stringify({type: 'initial_state', cursor: String(start),
           ...(format === 'legacy' ? {} : {format})}));
-        ws.send([...hashes].slice(start).map((hash, i) => JSON.stringify({
-          type: 'packet', cursor: String(start + i + 1), data: {packetHash: hash},
+        const events = [...[...hashes].map(hash => ({packetHash: hash})),
+          {packetHash: 'channel', rxNodeId: 'AA'}, {packetHash: 'channel', rxNodeId: 'BB'}];
+        ws.send(events.slice(start).map((data, i) => JSON.stringify({
+          type: 'packet', cursor: String(start + i + 1), data,
         })).join('\n'));
       });
       try {
         await client.connect();
         const end = Date.now() + 5_000;
-        while (Date.now() < end && client.received < hashes.size) await delay(10);
+        while (Date.now() < end && !client.complete) await delay(10);
         assert.deepEqual(starts, [null, '2']);
         assert.deepEqual(client.snapshot(), {format, received: 5, missing: 0, duplicates: 0,
-          outOfOrder: 0, snapshots: 2, interrupted: true, errors: 0, unexpectedCloses: 0, passed: true});
+          outOfOrder: 0, auxiliaryExpected: 2, auxiliaryReceived: 2, auxiliaryDuplicates: 0, snapshots: 2, interrupted: true, errors: 0, unexpectedCloses: 0, passed: true});
       } finally {
         client.stop();
         await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
