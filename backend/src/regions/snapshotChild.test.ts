@@ -7,11 +7,17 @@ import test from 'node:test';
 import { runRegionSnapshotChild } from './snapshotChild.js';
 import { REGION_SNAPSHOT_DEFERRED_EXIT_CODE } from './snapshotOutcome.js';
 
+// Publish readiness only after the handler is installed and the complete PID is on disk.
+const publishPid = `
+const pidFile = process.env.PID_FILE;
+fs.writeFileSync(pidFile + '.tmp', String(process.pid));
+fs.renameSync(pidFile + '.tmp', pidFile);`;
+
 test('a region child that ignores SIGTERM is killed at its deadline and cannot outlive cancellation', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ukmesh-region-child-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const script = path.join(directory, 'child.mjs'), pidFile = path.join(directory, 'pid');
-  await writeFile(script, `import fs from 'node:fs'; process.on('SIGTERM',()=>{}); fs.writeFileSync(process.env.PID_FILE,String(process.pid)); setInterval(()=>{},1000);`);
+  await writeFile(script, `import fs from 'node:fs'; process.on('SIGTERM',()=>{}); ${publishPid} setInterval(()=>{},1000);`);
   const options = { script: pathToFileURL(script), env: { PID_FILE: pidFile }, timeoutMs: 1500, killGraceMs: 50 };
   await assert.rejects(runRegionSnapshotChild(new AbortController().signal, options), /REGION_SNAPSHOT_DEADLINE/);
   const deadlinePid = Number(await readFile(pidFile, 'utf8'));
@@ -19,6 +25,7 @@ test('a region child that ignores SIGTERM is killed at its deadline and cannot o
   await rm(pidFile);
   const shutdown = new AbortController();
   const running = runRegionSnapshotChild(shutdown.signal, { ...options, timeoutMs: 30_000 });
+  t.after(async () => { shutdown.abort(); await running.catch(() => undefined); });
   const pidReadyBy = Date.now() + 5_000;
   let pid = 0;
   while (Date.now() < pidReadyBy) {
@@ -51,7 +58,7 @@ test('a deferred exit during deadline or cancellation cannot hide the original f
 process.send('scoped-packets');
 process.send('arbitrary child data');
 process.on('SIGTERM', () => process.exit(${REGION_SNAPSHOT_DEFERRED_EXIT_CODE}));
-fs.writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000);`);
+${publishPid} setInterval(() => {}, 1000);`);
   const options = { script: pathToFileURL(script), env: { PID_FILE: pidFile }, timeoutMs: 1_500, killGraceMs: 50 };
   await assert.rejects(runRegionSnapshotChild(new AbortController().signal, options), { message: 'REGION_SNAPSHOT_DEADLINE stage=scoped-packets' });
   async function readPid() { return Number(await readFile(pidFile, 'utf8')); }
