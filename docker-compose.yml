@@ -428,6 +428,7 @@ services:
     restart: always
     logging: *service-journal
     cpus: 1.0
+    cpu_shares: ${REGION_SNAPSHOT_CPU_SHARES:-2048}
     mem_limit: &region-snapshot-worker-memory "${REGION_SNAPSHOT_MEMORY_LIMIT:-1g}"
     memswap_limit: *region-snapshot-worker-memory
     command: ["node", "--max-old-space-size=128", "dist/workers/region-snapshot.js"]
