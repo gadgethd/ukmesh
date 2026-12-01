@@ -1,5 +1,31 @@
 # UKMesh production readiness audit
 
+## Production decision on 1 December
+
+**Hold production promotion.** The durable journal delivered all 72,000 expected ACK packets to an observer-scoped public WebSocket in the 40-minute 10× run. The database reconciled every expected hash, and the drain took 13.4 seconds. That candidate recorded 22 failed HTTP reads and four CoreScope out-of-memory restarts. [Durable public packet delivery](https://github.com/gadgethd/ukmesh/pull/339)
+
+The subsequent 40-minute qualification attempted to exercise all three public socket clients with the same 72,000-packet target. Its last publication progress message reported 66,000. The run stalled under sustained host I/O pressure and produced no final publication or client reconciliation receipt. The remaining 6,000 are the difference from the planned publication count. The number of missing socket deliveries is unknown. In the last 277 resource samples, swap growth reached approximately 176 MiB against the 128 MiB limit. The full run failed qualification. [Integrated candidate](https://github.com/gadgethd/ukmesh/pull/342)
+
+An independent three-minute 10× probe completed all 288 scheduled HTTP requests and delivered all 5,400 expected packets to each of the three sockets. Both unfiltered clients also received all 12 auxiliary observations across deliberate disconnects. The search, history and links routes reached 1.41–1.43 seconds p95 against the one-second mixed-load budget. That budget applies separately from the accepted 350 ms standalone 10× first map page. [Three-client checks](https://github.com/gadgethd/ukmesh/pull/344) · [Matched demand](https://github.com/gadgethd/ukmesh/pull/348)
+
+The long run exposed repeated path graph loads at cache expiry and repeated region decoding under load. Development now prepares expired graph state separately from packet handling and reuses bounded region decode results across refreshes. These fixes still need a completed qualification on one integrated revision. [Path graph refresh](https://github.com/gadgethd/ukmesh/pull/352) · [Region decoding](https://github.com/gadgethd/ukmesh/pull/353)
+
+The browser requests the column initial-state format. On the retained 10× dataset the legacy format exceeded its 16 MiB wire budget before it could deliver an initial state. The revised legacy encoder fits the newest viable map links around the complete node set, packet history, messages and cursor. During a three-minute 10× diagnostic, the observer-scoped socket, unfiltered browser socket and unfiltered legacy socket each received all 5,400 expected ACK packets in order. Both unfiltered clients resumed after deliberate transport breaks. All three recorded zero duplicates. [Public WebSocket initial frame](https://github.com/gadgethd/ukmesh/pull/343)
+
+That same diagnostic completed 280 of 288 scheduled HTTP reads, all successfully. The history route reached 3.63 seconds p95 and swap grew by 291 MiB. Build and test processes also ran on the host during the diagnostic. The production profile requires all 3,840 scheduled reads in the full run, each foreground route at or below one second p95 and swap growth of at most 128 MiB. The standalone 10× first map page has the accepted 350 ms p95 budget. [Production qualification checks](https://github.com/gadgethd/ukmesh/pull/340)
+
+A second integrated three-minute run used the release checker to interrupt both formats. Each unfiltered client received all 5,400 ACK packets and all 12 auxiliary packet observations expected from the synthetic adverts and channel traffic. The observer-scoped client received all 5,400 ACK packets. Drain took 3.08 seconds. All resource and companion checks passed. The mixed HTTP run issued 280 of 288 scheduled reads and the feed reached 2.23 seconds p95. The capacity and scheduling changes remain under qualification. [Unfiltered resume checks](https://github.com/gadgethd/ukmesh/pull/344) · [Read demand accounting](https://github.com/gadgethd/ukmesh/pull/348)
+
+The retained resolver comparison checked all 240,089 eligible edges across 38,765 nodes with zero field mismatches. In consecutive cold processes, the bounded-fetch version used 236 MiB peak RSS versus 287 MiB for the original query. The corresponding load times were 2.38 and 1.91 seconds. [Resolver graph comparison](https://github.com/gadgethd/ukmesh/pull/346)
+
+With independent resolver preparation, all three public socket clients received all 5,400 acknowledged packets in the next retained 10× diagnostic. Both unfiltered clients also received every one of the 12 eligible auxiliary observations across reconnects. All 288 reads completed successfully. The eight-request bursts still reached 1.43 seconds p95 for search and 1.42 seconds for history. Drain took 3.05 seconds. Swap grew by 8.2 MiB and all resource checks passed. The resolver recorded zero path timeouts. The region worker exceeded its 180-second rebuild deadline once. [Resolver preparation](https://github.com/gadgethd/ukmesh/pull/347) · [Region refresh](https://github.com/gadgethd/ukmesh/pull/349)
+
+The CoreScope retained-history change passed the full server and ingestor Go test suites locally. In an isolated 512 MiB container, a cold start against 730,645 retained transmissions reached readiness in 2.31 seconds with a sampled 271.7 MiB peak. All 21 packet reads and the three Audio Lab bucket comparisons passed. The upstream PR still needs hosted CI. [CoreScope retained-history fix](https://github.com/gadgethd/CoreScope/pull/10)
+
+The last published UKMesh release supplies ten image digests with matching signing evidence. The current inventory adds CoreScope, Beacon Server and Beacon Web. The rollback rehearsal requires the actual previous deployment inventory and a fresh restore receipt signed on the operator's backup machine. [Previous release evidence](https://github.com/gadgethd/ukmesh/actions/runs/42042330112) · [Backup and restore runbook](../runbook-backup-restore.md)
+
+## November measurements before the durable journal
+
 **Hold production promotion.** The final 40-minute 10× run acknowledged all
 72,000 MQTT publications. At the end of the 120-second post-publication
 drain, the public WebSocket had received
