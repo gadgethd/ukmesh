@@ -1,7 +1,7 @@
 import type { DatabaseQueryFn } from '../db/contracts.js';
 import type { WorkerSnapshot, OperationalCheckRow } from './types.js';
 import { lifecyclePolicy, compressionPolicy } from '../db/dataLifecycle.js';
-import { INGEST_HEALTH_SQL, PATH_HASH_HEALTH_SQL } from './packetDiagnostics.js';
+import { INGEST_HEALTH_SQL, LATEST_PUBLIC_INGEST_SQL, PATH_HASH_HEALTH_SQL } from './packetDiagnostics.js';
 import { DATABASE_MAINTENANCE_SQL } from './vacuumBacklog.js';
 
 export const CORE_CAPACITY_TABLES = ['packets', 'node_status_samples', 'node_neighbor_samples'] as const;
@@ -193,6 +193,9 @@ export function createHealthRepository(query: DatabaseQueryFn) {
     },
     loadFrontendErrors() {
       return query<{ count: string }>(`SELECT COUNT(*) AS count FROM ops.frontend_error_events WHERE time > NOW() - INTERVAL '1 hour'`);
+    },
+    loadLatestPublicIngest() {
+      return query<{ global_last_packet_at: string | null }>(LATEST_PUBLIC_INGEST_SQL);
     },
     loadIngest() {
       return query<{

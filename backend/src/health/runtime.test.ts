@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Redis } from 'ioredis';
+import { toPublicHealthOverview } from './projections.js';
+import { INGEST_HEALTH_SQL, LATEST_PUBLIC_INGEST_SQL, PATH_HASH_HEALTH_SQL } from './packetDiagnostics.js';
 import { createHealthRuntime } from './runtime.js';
 import { metricsRegistry } from '../metrics/registry.js';
 import type { OperationalCheckRow } from './types.js';
@@ -39,6 +41,36 @@ test('health runtime starts probes explicitly and detaches only its own collecto
   assert.match(await metricsRegistry.metrics(), /\nmeshcore_privacy_generation_healthy 0\n/);
   assert.equal(second.counts().reads, 1);
   assert.equal(second.counts().disconnects, 1);
+});
+
+test('public health preserves incident status without scanning observer history or path hashes', async t => {
+  const queries: string[] = [];
+  const lastPacket = new Date(Date.now() - 70 * 60_000).toISOString();
+  const runtime = createHealthRuntime({
+    execute: async text => {
+      queries.push(text);
+      if (text === LATEST_PUBLIC_INGEST_SQL || text === INGEST_HEALTH_SQL) {
+        return { rows: [{ global_last_packet_at: lastPacket, active_nodes: '7' }] } as never;
+      }
+      if (text === PATH_HASH_HEALTH_SQL) return { rows: [{ two_byte: '11' }] } as never;
+      return { rows: [] } as never;
+    },
+    createRedis: () => ({
+      on() {}, disconnect() {}, get: async () => null, llen: async () => 0,
+      hmget: async () => [], zcard: async () => 0, zrange: async () => [], hvals: async () => [],
+      config: async (_command: string, setting: string) => [setting, setting === 'appendonly' ? 'yes' : 'noeviction'],
+    }) as unknown as Redis,
+  });
+  t.after(runtime.close);
+  const summary = await runtime.getPublicHealthOverview();
+  assert.ok(queries.includes(LATEST_PUBLIC_INGEST_SQL));
+  assert.ok(!queries.includes(INGEST_HEALTH_SQL) && !queries.includes(PATH_HASH_HEALTH_SQL));
+  assert.ok(summary.incidents.some(issue => issue.code === 'ingest_stale' && issue.severity === 'critical'));
+  const full = await runtime.getWorkerHealthOverview();
+  assert.equal(full.path_hashes.last_24h_hops.two_byte, 11);
+  assert.equal(full.ingest.active_nodes, 7);
+  const projected = toPublicHealthOverview(full);
+  assert.deepEqual(summary, { ...projected, generatedAt: summary.generatedAt });
 });
 
 test('operational checks observe detached failures and preserve blocking errors and retry', { timeout: 2_000 }, async t => {

@@ -1,14 +1,13 @@
 import { Router } from 'express';
 import { HEALTH_CACHE_TTL_MS } from '../bootstrap/caches.js';
 import { HealthSnapshotCache } from '../../health/snapshot.js';
-import { toPublicHealthOverview } from '../../health/projections.js';
 import type { HealthRuntime } from '../../health/runtime.js';
 import type { ReadIngestHealth } from '../../ingest/health.js';
 import { withMqttDeliveryHealth } from '../../health/mqttDelivery.js';
 
 export function createHealthRoutes(healthRuntime: HealthRuntime, readIngestHealth: ReadIngestHealth) {
     const router = Router();
-    const healthSnapshot = new HealthSnapshotCache(healthRuntime.getWorkerHealthOverview, Math.max(HEALTH_CACHE_TTL_MS * 5, 5 * 60_000));
+    const healthSnapshot = new HealthSnapshotCache(healthRuntime.getPublicHealthOverview, Math.max(HEALTH_CACHE_TTL_MS * 5, 5 * 60_000));
     let timer: ReturnType<typeof setInterval> | undefined;
     let closed = false;
   router.get('/health', async (_req, res) => {
@@ -26,7 +25,7 @@ export function createHealthRoutes(healthRuntime: HealthRuntime, readIngestHealt
     }
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     const { deliveryStalled } = await readIngestHealth();
-    res.json(withMqttDeliveryHealth(toPublicHealthOverview(current.data), deliveryStalled ? { state: 'stalled' } : undefined));
+    res.json(withMqttDeliveryHealth(current.data, deliveryStalled ? { state: 'stalled' } : undefined));
   });
 
 
