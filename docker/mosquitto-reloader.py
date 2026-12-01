@@ -81,7 +81,8 @@ def ensure_log_permissions() -> None:
     metadata = os.stat(LOG_PATH, follow_symlinks=False)
     if metadata.st_uid != os.getuid():
         raise RuntimeError("Mosquitto log is not owned by the broker runtime UID")
-    os.chmod(LOG_PATH, 0o640, follow_symlinks=False)
+    if stat.S_IMODE(metadata.st_mode) != 0o640:
+        os.chmod(LOG_PATH, 0o640, follow_symlinks=False)
 
 
 def capture_log_cursor(log_path: str = LOG_PATH) -> tuple[int, int, int]:

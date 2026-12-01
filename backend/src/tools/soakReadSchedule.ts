@@ -19,9 +19,10 @@ export async function runScheduledReadBursts(
 
 /** Both the drain receipt and final report use these route-level aggregates. */
 export function summarizeSoakReadLatency(reads: readonly {
-  name: string; ms: number; status: number; failureKind: string | null;
+  name: string; ms: number; status: number; failureKind: string | null; burstOrdinal: number;
 }[]) {
-  const routes = new Map<string, { times: number[]; failures: number }>();
+  type Failure = { burstOrdinal: number; status: number; kind: string };
+  const routes = new Map<string, { times: number[]; failures: number; firstFailure?: Failure }>();
   for (const read of reads) {
     let route = routes.get(read.name);
     if (!route) {
@@ -29,12 +30,20 @@ export function summarizeSoakReadLatency(reads: readonly {
       routes.set(read.name, route);
     }
     route.times.push(read.ms);
-    if (read.status !== 200 || read.failureKind !== null) route.failures++;
+    if (read.status !== 200 || read.failureKind !== null) {
+      route.failures++;
+      if (!route.firstFailure) {
+        const kind = read.failureKind ?? 'http-status';
+        // Preserve correlation across routes without recording messages, URLs or bodies.
+        const categories = ['http-status', 'timeout', 'connection', 'invalid-json', 'body-limit', 'incomplete-response'];
+        route.firstFailure = { burstOrdinal: read.burstOrdinal, status: read.status, kind: categories.includes(kind) ? kind : 'other' };
+      }
+    }
   }
-  return Array.from(routes, ([name, { times, failures }]) => {
+  return Array.from(routes, ([name, { times, failures, firstFailure }]) => {
     times.sort((a, b) => a - b);
     const percentile = (fraction: number) => times[Math.ceil(times.length * fraction) - 1]!;
-    return { name, requests: times.length, failures, p50Ms: percentile(.5),
+    return { name, requests: times.length, failures, ...(firstFailure && { firstFailure }), p50Ms: percentile(.5),
       p95Ms: percentile(.95), p99Ms: percentile(.99) };
   });
 }

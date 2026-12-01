@@ -34,7 +34,7 @@ export function StaticDocument({ url, title }: { url: string; title: string }) {
     }).catch(() => { if (!controller.signal.aborted) setStatus('error'); });
     return () => controller.abort();
   }, [url, attempt]);
-  return <>
+  return <div className="site-static-document">
     <header className="site-page-hero">
       <div className="site-content"><h1 className="site-page-hero__title">{title}</h1></div>
     </header>
@@ -47,5 +47,5 @@ export function StaticDocument({ url, title }: { url: string; title: string }) {
         setAttempt(value => value + 1);
       }}>Try again</button>
     </div>}
-  </>;
+  </div>;
 }
