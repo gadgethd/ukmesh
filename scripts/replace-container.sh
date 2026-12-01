@@ -204,9 +204,27 @@ done
 if [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
   jq -e '.datasets | contains(["corescope_projection","beacon_native","beacon_projection"])' "$receipt_path" >/dev/null
 fi
+receipt_epoch() {
+  local stamp
+  stamp="$(jq -er --arg field "$1" '.[$field] | strings | select(length > 0)' "$receipt_path")" || return 1
+  [[ "$stamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || return 1
+  date -d "$stamp" +%s
+}
 now_epoch="$(date +%s)"
-backup_epoch="$(date -d "$(jq -r '.backup_completed_at' "$receipt_path")" +%s)"
-restore_epoch="$(date -d "$(jq -r '.restore_verified_at' "$receipt_path")" +%s)"
+if ! backup_epoch="$(receipt_epoch backup_completed_at)" \
+  || ! drill_start_epoch="$(receipt_epoch restore_started_at)" \
+  || ! restore_epoch="$(receipt_epoch restore_verified_at)"; then
+  echo "signed restore evidence has missing or invalid recovery timestamps" >&2
+  exit 65
+fi
+# Use the signed timestamps, as recorded by restore-drill.sh, independently
+# of the age of the receipt at release time.
+if (( drill_start_epoch < backup_epoch || restore_epoch < drill_start_epoch
+  || restore_epoch - backup_epoch > 24 * 60 * 60
+  || restore_epoch - drill_start_epoch > 4 * 60 * 60 )); then
+  echo "signed restore drill missed the 24-hour RPO or 4-hour RTO, or has inconsistent timestamps" >&2
+  exit 65
+fi
 maximum_age="$((7 * 24 * 60 * 60))"
 if [ "$((now_epoch - backup_epoch))" -gt "$maximum_age" ] \
   || [ "$((now_epoch - restore_epoch))" -gt "$maximum_age" ] \

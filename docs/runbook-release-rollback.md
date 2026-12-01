@@ -14,7 +14,9 @@ signed release path.
   supported when releases intentionally use key-pair signing.
 - A complete encrypted backup has a signed receipt.
 - `scripts/restore-drill.sh` has produced a signed, verified restore receipt
-  less than seven days old.
+  less than seven days old. At verification the backup must have been at most
+  24 hours old and the isolated restore must have taken at most four hours.
+  The replacement preflight checks both intervals against the signed timestamps.
 - The tracked checkout is clean and is exactly `SOURCE_REVISION`.
 - Current service health is green and the prior signed digest is recorded.
 
