@@ -22,6 +22,9 @@
   "retention": {
     "packetDays": 30
   },
+  "packetStore": {
+    "maxMemoryMB": 64
+  },
   "runtime": {
     "maxMemoryMB": 256
   },
