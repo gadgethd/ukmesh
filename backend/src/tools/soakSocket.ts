@@ -39,7 +39,12 @@ export class SoakPacketReceipts {
   readonly seen = new Set<string>();
   duplicates = 0;
 
-  constructor(private readonly expected: ReadonlySet<string>) {}
+  outOfOrder = 0;
+  private readonly sequence: Iterator<string>;
+
+  constructor(private readonly expected: ReadonlySet<string>) {
+    this.sequence = expected.values();
+  }
 
   receive(bytes: RawData): void {
     for (const line of bytes.toString().split('\n').filter(Boolean)) {
@@ -47,7 +52,10 @@ export class SoakPacketReceipts {
       const hash = message.data?.packetHash;
       if (message.type !== 'packet' || !this.expected.has(hash)) continue;
       if (this.seen.has(hash)) this.duplicates++;
-      else this.seen.add(hash);
+      else {
+        if (this.sequence.next().value !== hash) this.outOfOrder++;
+        this.seen.add(hash);
+      }
     }
   }
 }

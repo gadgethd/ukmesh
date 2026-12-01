@@ -17,6 +17,7 @@ export type LookupBenchmarkOptions = {
   trials: number;
   cache: 'miss' | 'warm';
   budgetMs: number | undefined;
+  mapPageBudgetMs: number | undefined;
 };
 
 export function lookupBenchmarkOptions(args: string[]): LookupBenchmarkOptions {
@@ -26,6 +27,11 @@ export function lookupBenchmarkOptions(args: string[]): LookupBenchmarkOptions {
   const cache = option(args, 'cache') ?? 'miss';
   const rawBudget = option(args, 'budget-ms');
   const budgetMs = rawBudget === undefined ? undefined : Number(rawBudget);
+  const rawMapBudget = option(args, 'map-page-budget-ms');
+  const mapPageBudgetMs = rawMapBudget === undefined ? budgetMs : Number(rawMapBudget);
+  if (rawMapBudget !== undefined && (budgetMs === undefined || !Number.isFinite(mapPageBudgetMs) || Number(rawMapBudget) <= 0)) {
+    throw new Error('invalid lookup benchmark options');
+  }
   if (!Number.isSafeInteger(samples) || samples < 3 || samples > 1000
     || (concurrency !== 1 && concurrency !== 8)
     || !Number.isSafeInteger(trials) || trials < 1 || trials > 3
@@ -36,7 +42,7 @@ export function lookupBenchmarkOptions(args: string[]): LookupBenchmarkOptions {
   return {
     source: path.resolve(option(args, 'source-root') ?? 'src'),
     output: path.resolve(option(args, 'output') ?? `../plans/database-lookups/${Date.now()}`),
-    samples, concurrency, trials, cache, budgetMs,
+    samples, concurrency, trials, cache, budgetMs, mapPageBudgetMs,
   };
 }
 

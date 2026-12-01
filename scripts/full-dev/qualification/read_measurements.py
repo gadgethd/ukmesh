@@ -10,7 +10,7 @@ import statistics
 
 from common import owned_document
 from companion_reads import companion_summary, measured_companion_data
-from read_protocol import IDENTITY, PROFILE, STEPS
+from read_protocol import case_budget_ms, IDENTITY, PROFILE, STEPS
 from read_timeline import timeline
 
 
@@ -63,7 +63,7 @@ def native_evidence(mode, record, collector=None):
         if first + dt.timedelta(milliseconds=1) <= parse(opening['at']) or last >= parse(closing['at']) \
                 or not first <= parse(value['at']) <= last + dt.timedelta(milliseconds=1):
             raise ValueError('native timeline belongs outside its actual collector mode interval')
-    if record['label'] == 'candidate' and any(row['p95Ms'] > PROFILE['budgets_ms'][record['scale']] for row in rows):
+    if record['label'] == 'candidate' and any(row['p95Ms'] > case_budget_ms(record['scale'], row['name']) for row in rows):
         raise ValueError('a current-source native trial exceeds its absolute budget')
     return proof
 
@@ -138,7 +138,7 @@ def native_read_comparison(runs, *, scales=('1x', '10x'), diagnostic_only=False)
             for (concurrency, cache, name), old in native['A'].items():
                 new = native['B'][(concurrency, cache, name)]
                 nine = len(old) == len(new) == wanted_trials
-                budget = PROFILE['budgets_ms'][scale]
+                budget = case_budget_ms(scale, name)
                 within = all(value <= budget for value in new) and (not diagnostic_only or all(value <= budget for value in old))
                 comparisons.append({'scale': scale, 'concurrency': concurrency, 'cache': cache, 'name': name,
                     'baseline_p95_ms': statistics.median(old), 'candidate_p95_ms': statistics.median(new),

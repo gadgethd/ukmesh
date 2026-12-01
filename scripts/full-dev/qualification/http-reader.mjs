@@ -12,7 +12,7 @@ export function allowedRoute(value) {
 }
 export function createReader(upstreamPort = 3000) {
   const agents = Array.from({length: 8}, (_, index) => new http.Agent({keepAlive: true,
-    maxSockets: 1, localAddress: `127.0.3.${index + 1}`}));
+    timeout: 5000, maxSockets: 1, localAddress: `127.0.3.${index + 1}`}));
   let active = 0;
   const server = http.createServer((request, response) => {
     const index = Number(request.headers['x-owned-reader-slot']);
@@ -21,6 +21,7 @@ export function createReader(upstreamPort = 3000) {
       response.writeHead(400); response.end(); return;
     }
     active++;
+    let upstreamFailure = 'connection';
     const upstream = http.get({host: '127.0.0.1', port: upstreamPort, path: request.url,
       agent: agents[index], timeout: 15000, headers: {'user-agent': 'UKMesh-owned-soak-reader'}}, received => {
       let bytes = 0;
@@ -29,8 +30,12 @@ export function createReader(upstreamPort = 3000) {
       received.on('error', () => response.destroy());
       received.pipe(response);
     });
-    upstream.on('timeout', () => upstream.destroy());
-    upstream.on('error', () => { if (!response.headersSent) response.writeHead(502); response.end(); });
+    upstream.on('timeout', () => { upstreamFailure = 'timeout'; upstream.destroy(); });
+    upstream.on('error', () => {
+      if (response.headersSent) { response.destroy(); return; }
+      response.writeHead(502, {'x-owned-reader-error': upstreamFailure});
+      response.end();
+    });
     response.once('close', () => { active--; upstream.destroy(); });
   });
   server.on('close', () => agents.forEach(agent => agent.destroy()));

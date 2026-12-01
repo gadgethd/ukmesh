@@ -655,6 +655,23 @@ class EvidenceAcceptance(unittest.TestCase):
                     self.assertEqual(cli.main(), 0)
                     self.assertEqual(operation.call_args.kwargs['acceptance_profile'], expected)
 
+    def test_production_route_gate_audits_every_scheduled_read(self):
+        names = ['map', 'search', 'missing-search', 'observer-map', 'history', 'packet', 'feed', 'links']
+        rows = [{'burstOrdinal': burst, 'slot': slot, 'status': 200, 'ms': 1000,
+                 'name': 'background-charts' if slot == 7 and burst % 12 == 0 else name}
+                for burst in range(1, 481) for slot, name in enumerate(names)]
+        value = {'reads': rows, 'readDemand': dict.fromkeys(('scheduled', 'attempted', 'completed'), 3840),
+                 'readLatency': {'budgetMs': 1000}}
+        self.assertTrue(report.production_reads_pass(value))
+        for change in ({'status': 0}, {'failureKind': 'invalid-json'}, {'burstOrdinal': 2}, {'ms': float('nan')}):
+            with self.subTest(change=change):
+                self.assertFalse(report.production_reads_pass({**value, 'reads': [{**rows[0], **change}, *rows[1:]]}))
+        self.assertFalse(report.production_reads_pass({**value, 'reads': rows[:-8]}))
+        for row in rows:
+            if row['name'] == 'packet':
+                row['ms'] = 1001
+        self.assertFalse(report.production_reads_pass(value))
+
     def test_cold_route_failures_or_missing_warmup_cannot_disappear_from_soak_evidence(self):
         value={'passed':True,'settings':{'count':72000,'rate':30,'httpConcurrency':8},'drained':True,
                'wsPackets':72000,'logs_passed':True,'socketReadiness':{'initialState':True,'unexpectedCloses':0},

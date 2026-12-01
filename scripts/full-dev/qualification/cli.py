@@ -34,7 +34,7 @@ def main() -> int:
     parser.add_argument("--native-only", action="store_true", help="qualify paired native reads separately from fixed-demand stress")
     parser.add_argument("--reuse-prepared", action="store_true", help="reuse an already converged owned soak fixture")
     parser.add_argument("--acceptance-profile", choices=ACCEPTANCE_PROFILES, default="full-stack",
-                        help="mqtt-first requires matched native reads; fixed-demand and mixed-read latency remain advisory")
+                        help="production enforces matched native reads and 1s mixed-read p95; mqtt-first reports mixed latency as advisory")
     args = parser.parse_args()
     if args.native_only and (args.action != "reads" or not args.paired):
         parser.error("--native-only requires reads --paired")
@@ -58,9 +58,9 @@ def main() -> int:
             from common import REPO
             if args.paired and args.source_root:
                 raise ValueError('paired reads select sealed/current sources explicitly')
-            if args.acceptance_profile == 'mqtt-first' and not args.paired:
-                raise ValueError('mqtt-first reads require --paired')
-            result = (reads_pair(run, native_only=args.native_only or args.acceptance_profile == 'mqtt-first') if args.paired else
+            if args.acceptance_profile in ('mqtt-first', 'production') and not args.paired:
+                raise ValueError('selected read profile requires --paired')
+            result = (reads_pair(run, native_only=args.native_only or args.acceptance_profile in ('mqtt-first', 'production')) if args.paired else
                       reads(run, label=args.label, source_root=args.source_root or REPO / "backend/src"))
         elif args.action == "operations":
             from operations import operations,operations_pair

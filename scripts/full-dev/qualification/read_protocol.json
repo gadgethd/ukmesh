@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "pair_order": [
     [
       "A",
@@ -48,6 +48,7 @@
     "1x": 100,
     "10x": 250
   },
+  "first_map_page_10x_ms": 350,
   "collection_budget_seconds": 1440,
   "demand": {
     "rps": 80,
@@ -61,7 +62,8 @@
     "min_dispatch_interval_ms": 10,
     "dispatch_span_tolerance_ms": 100,
     "response_deadline_ms": 30000,
-    "collection_budget_seconds": 960,
+    "first_map_page_10x_ms": 350,
+  "collection_budget_seconds": 960,
     "case_order": [
       "map-page",
       "search-name",
