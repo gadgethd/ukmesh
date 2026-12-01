@@ -27,17 +27,26 @@ test('native helper gives eight slots distinct real peers and survives upstream 
   reader.listen(socket);await once(reader,'listening');
   const get=(index,route='/api/nodes/map')=>new Promise((resolve,reject)=>{
     const request=http.get({socketPath:socket,path:route,headers:{'x-owned-reader-slot':String(index)}},response=>{
-      response.resume();response.once('end',()=>resolve(response.statusCode));response.once('error',reject);
+      response.resume();response.once('end',()=>resolve({status:response.statusCode, reason:response.headers['x-owned-reader-error']}));response.once('error',reject);
     });request.once('error',reject);
   });
   try{
-    assert.deepEqual(await Promise.all(Array.from({length:8},(_,index)=>get(index))),Array(8).fill(200));
+    const initial = await Promise.all(Array.from({length:8}, (_, index) => get(index)));
+    assert.deepEqual(initial.map(result => result.status), Array(8).fill(200));
     assert.equal(peers.size,8);assert.ok(maximum<=8);
-    assert.equal(await get(0,'/api/nodes/map?fail=1'),502);
-    assert.equal(await get(0),200);
-    assert.equal(await get(9),400);
+    const resetRoute = '/api/nodes/map?fail=1';
+    assert.deepEqual(await get(0, resetRoute), {status: 502, reason: 'reset-reused-socket'});
+    assert.deepEqual(await get(0, resetRoute), {status: 502, reason: 'reset-new-socket'});
+    assert.deepEqual(await get(0), {status: 200, reason: undefined});
+    assert.equal((await get(9)).status, 400);
+
+    // Slot zero has no idle connection after this reset, so its next request must connect.
+    assert.deepEqual(await get(0, resetRoute), {status: 502, reason: 'reset-reused-socket'});
+    await new Promise(resolve => { upstream.close(resolve); upstream.closeAllConnections(); });
+    assert.deepEqual(await get(0), {status: 502, reason: 'connection-refused'});
   }finally{
     reader.close();reader.closeAllConnections();await once(reader,'close');
-    upstream.close();upstream.closeAllConnections();await once(upstream,'close');await rm(directory,{recursive:true});
+    if (upstream.listening) await new Promise(resolve => { upstream.close(resolve); upstream.closeAllConnections(); });
+    await rm(directory,{recursive:true});
   }
 });

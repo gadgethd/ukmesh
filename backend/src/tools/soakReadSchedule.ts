@@ -17,6 +17,13 @@ export async function runScheduledReadBursts(
   }
 }
 
+const transportFailures = new Set(['connection', 'timeout', 'connection-refused', 'reset-new-socket', 'reset-reused-socket']);
+const receiptFailures = new Set([...transportFailures, 'http-status', 'invalid-json', 'body-limit', 'incomplete-response']);
+
+export function parseReaderFailure(header: unknown): string | undefined {
+  return typeof header === 'string' && transportFailures.has(header) ? header : undefined;
+}
+
 /** Both the drain receipt and final report use these route-level aggregates. */
 export function summarizeSoakReadLatency(reads: readonly {
   name: string; ms: number; status: number; failureKind: string | null; burstOrdinal: number;
@@ -35,8 +42,7 @@ export function summarizeSoakReadLatency(reads: readonly {
       if (!route.firstFailure) {
         const kind = read.failureKind ?? 'http-status';
         // Preserve correlation across routes without recording messages, URLs or bodies.
-        const categories = ['http-status', 'timeout', 'connection', 'invalid-json', 'body-limit', 'incomplete-response'];
-        route.firstFailure = { burstOrdinal: read.burstOrdinal, status: read.status, kind: categories.includes(kind) ? kind : 'other' };
+        route.firstFailure = { burstOrdinal: read.burstOrdinal, status: read.status, kind: receiptFailures.has(kind) ? kind : 'other' };
       }
     }
   }

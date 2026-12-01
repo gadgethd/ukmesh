@@ -17,7 +17,7 @@ import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
 import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
-import { runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
+import { parseReaderFailure, runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken } from './soakPublication.js';
@@ -72,7 +72,7 @@ async function readHttp(route: string, slot: number): Promise<{status: number; b
       response.once('end', () => {
         const kind = response.headers['x-owned-reader-error'];
         resolve({status: response.statusCode ?? 0, body: Buffer.concat(chunks),
-          upstreamFailure: kind === 'timeout' || kind === 'connection' ? kind : undefined});
+          upstreamFailure: parseReaderFailure(kind)});
       });
       response.once('error', reject);
     });
