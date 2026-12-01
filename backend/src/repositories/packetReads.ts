@@ -84,15 +84,12 @@ export async function getRecentPackets(
              ${includeObservationIds ? 'p.observation_id::text AS _representative_id,' : ''}
              p.time, p.packet_hash, p.packet_uid,
              ${packetIdentityKeySql('p')} AS identity_key,
-             COALESCE(pa_rx.canonical_node_id, upper(btrim(p.rx_node_id))) AS rx_node_id,
-             COALESCE(pa_src.canonical_node_id, upper(btrim(p.src_node_id))) AS src_node_id, p.topic,
+             p.rx_node_id, p.src_node_id, p.topic,
              p.topic_prefix, p.iata, p.packet_type, p.route_type, p.hop_count, p.rssi, p.snr,
              p.payload->>'_summary' AS summary,
              p.advert_count, p.path_hashes, p.path_hash_size_bytes,
              p.network, p.transport_codes, p.region_scope
       FROM mesh.packets p
-      LEFT JOIN core.node_identity_aliases pa_rx ON pa_rx.source_node_id = upper(btrim(p.rx_node_id))
-      LEFT JOIN core.node_identity_aliases pa_src ON pa_src.source_node_id = upper(btrim(p.src_node_id))
       WHERE p.time > ${fiveMinAgo}
         ${buildPacketScopeClause(scope, 'p', network)}
         ${buildPublicPacketPrivacyClause('p')}
@@ -138,7 +135,9 @@ export async function getRecentPackets(
     ),
     ${identityDecryptionCteSql('identity_decryptions', fiveMinAgo, buildPacketScopeClause(scope, 'p', network))}
     SELECT
-      rp.time, rp.packet_hash, rp.rx_node_id, rp.src_node_id,
+      rp.time, rp.packet_hash,
+      COALESCE(pa_rx.canonical_node_id, upper(btrim(rp.rx_node_id))) AS rx_node_id,
+      COALESCE(pa_src.canonical_node_id, upper(btrim(rp.src_node_id))) AS src_node_id,
       rp.packet_type, rp.hop_count, rp.rssi, rp.snr,
       COALESCE(rp.summary, ids.summary) AS summary, rp.advert_count, rp.path_hashes, rp.path_hash_size_bytes,
       ${fields === 'full'
@@ -150,6 +149,8 @@ export async function getRecentPackets(
       ps.observer_node_ids, ps.observer_iatas, ps.rx_count, ps.tx_count,
       mt.tags, mt.confidence AS tag_confidence
     FROM recent_packets rp
+    LEFT JOIN core.node_identity_aliases pa_rx ON pa_rx.source_node_id = upper(btrim(rp.rx_node_id))
+    LEFT JOIN core.node_identity_aliases pa_src ON pa_src.source_node_id = upper(btrim(rp.src_node_id))
     LEFT JOIN packet_stats ps ON ps.identity_key = rp.identity_key
     LEFT JOIN packet_tags mt ON mt.identity_key = rp.identity_key
     LEFT JOIN identity_decryptions ids ON ids.identity_key = rp.identity_key
