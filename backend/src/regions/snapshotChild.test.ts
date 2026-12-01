@@ -48,10 +48,12 @@ test('a deferred exit during deadline or cancellation cannot hide the original f
   t.after(() => rm(directory, { recursive: true, force: true }));
   const script = path.join(directory, 'child.mjs'), pidFile = path.join(directory, 'pid');
   await writeFile(script, `import fs from 'node:fs';
+process.send('scoped-packets');
+process.send('arbitrary child data');
 process.on('SIGTERM', () => process.exit(${REGION_SNAPSHOT_DEFERRED_EXIT_CODE}));
 fs.writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000);`);
   const options = { script: pathToFileURL(script), env: { PID_FILE: pidFile }, timeoutMs: 1_500, killGraceMs: 50 };
-  await assert.rejects(runRegionSnapshotChild(new AbortController().signal, options), /REGION_SNAPSHOT_DEADLINE/);
+  await assert.rejects(runRegionSnapshotChild(new AbortController().signal, options), { message: 'REGION_SNAPSHOT_DEADLINE stage=scoped-packets' });
   async function readPid() { return Number(await readFile(pidFile, 'utf8')); }
   const deadlinePid = await readPid();
   assert.throws(() => process.kill(deadlinePid, 0), { code: 'ESRCH' });

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { REGION_SNAPSHOT_DEFERRED_EXIT_CODE, REGION_SNAPSHOT_TRY_ADMISSION_ARG,
-  type RegionSnapshotChildOutcome } from './snapshotOutcome.js';
+  REGION_SNAPSHOT_STAGES, type RegionSnapshotChildOutcome } from './snapshotOutcome.js';
 
 /** Deadline/abort applies to SQL, decode and publication, including a stuck child. */
 export function runRegionSnapshotChild(signal: AbortSignal, options: {
@@ -16,12 +16,17 @@ export function runRegionSnapshotChild(signal: AbortSignal, options: {
       fileURLToPath(options.script ?? new URL('../tools/rebuildRegionParticipation.js', import.meta.url)),
       REGION_SNAPSHOT_TRY_ADMISSION_ARG], {
       env: { ...process.env, ...options.env, REGION_SCOPE_ALLOW_EMPTY: '1' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     let output = '', timedOut = false, ended = false;
+    let stage: string = 'startup';
+    child.on('message', message => {
+      const known = REGION_SNAPSHOT_STAGES.find(value => value === message);
+      if (known) stage = known;
+    });
     let hardKill: NodeJS.Timeout | undefined;
     const capture = (data: Buffer) => { output = (output + data.toString('utf8')).slice(-8_192); };
-    child.stdout.on('data', capture); child.stderr.on('data', capture);
+    child.stdout!.on('data', capture); child.stderr!.on('data', capture);
     const stop = () => {
       if (ended) return;
       child.kill('SIGTERM');
@@ -38,7 +43,7 @@ export function runRegionSnapshotChild(signal: AbortSignal, options: {
     child.once('close', (code, exitSignal) => {
       cleanup();
       if (signal.aborted) { reject(signal.reason ?? new Error('region snapshot aborted')); return; }
-      if (timedOut) { reject(new Error('REGION_SNAPSHOT_DEADLINE')); return; }
+      if (timedOut) { reject(new Error(`REGION_SNAPSHOT_DEADLINE stage=${stage}`)); return; }
       if (code === REGION_SNAPSHOT_DEFERRED_EXIT_CODE) { resolve('deferred'); return; }
       if (code !== 0) { reject(new Error(`REGION_SNAPSHOT_CHILD_FAILED (${code ?? exitSignal}): ${output}`)); return; }
       resolve('completed');
