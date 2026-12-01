@@ -96,6 +96,7 @@ type NodesRouteDeps = {
 
 // Map pages fetch and encode a full page for each dispatched read.
 const MAP_READ_ADMISSION_MS = 8;
+const MAP_FIRST_PAGE_BATCH_SIZE = 8;
 
 export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => void {
   let closed = false;
@@ -222,7 +223,7 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
             `{"nodes":${fitted.jsonRows},"page":${JSON.stringify(page)}}`, value => structuredClone(value));
           finishEncoding();
           return Object.freeze({ payload, snapshot, complete });
-        });
+        }, cursor === null ? MAP_FIRST_PAGE_BATCH_SIZE : undefined);
         res.setHeader('X-Map-Snapshot', result.snapshot);
         res.setHeader('X-Map-Complete', result.complete ? 'true' : 'false');
         return result.payload;

@@ -157,3 +157,24 @@ test('a configured map window shares only reads admitted before dispatch', async
   map.close();
   usual.close();
 });
+
+test('a full cohort dispatches on the next turn and later arrivals get a new statement', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const batch = createReadBatcher<number>(value => value, 100);
+  t.after(() => batch.close());
+  let calls = 0;
+  const read = () => batch.run('first-page', async () => ++calls, 4);
+  let cursorReads = 0;
+  const cursorPage = Array.from({ length: 8 }, () => batch.run('cursor-page', async () => ++cursorReads));
+  const waiting = [read(), read(), read()];
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(calls, 0);
+  waiting.push(read(), read());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(await Promise.all(waiting), [1, 1, 1, 1, 1]);
+  assert.equal(cursorReads, 0);
+  const next = read();
+  t.mock.timers.tick(100);
+  assert.equal(await next, 2);
+  assert.deepEqual(await Promise.all(cursorPage), Array(8).fill(1));
+});
