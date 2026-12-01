@@ -2,7 +2,20 @@
 
 ## Production decision on 1 December
 
-**Hold production promotion.** The retained 10× map met its accepted latency target. The standalone 1× map exceeded its 100 ms target in one eight-reader trial. The signed workstation recovery rehearsal and hosted CI for the CoreScope revision remain open. [UKMesh integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [CoreScope PR](https://github.com/gadgethd/CoreScope/pull/10)
+**Hold production promotion.** The latest 40-minute run lost delivery to one unfiltered client at reconnect. A PostgreSQL, Redis and WebSocket regression now covers the fix. The full mixed run, 1× history latency, hosted CoreScope CI and the operator’s signed workstation recovery rehearsal remain open. [Integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [Socket regression and fix](https://github.com/gadgethd/ukmesh/pull/369)
+
+### Retained qualification on `599a707d4821`
+
+| Check | Measured result |
+| --- | --- |
+| Public socket | At 30 ACKs per second for 40 minutes, the scoped and unfiltered legacy clients received all 72,000 expected packets in order. The legacy client also received all 160 auxiliary observations. The unfiltered columns-v1 qualification client received 48,000 packets and 108 auxiliary observations. Its deliberate reconnect reached the server, then a database connection timeout during initial state closed the new socket before replay attached. It recorded one unexpected close. The broker drop counter stayed constant. |
+| Storage | The independent audit reconciled 72,120 distinct hashes with zero mismatches. Packet and ledger counts each reached 72,160. The expected 72,000 paths and facts were present. |
+| Mixed HTTP | All 3,840 scheduled requests completed without an HTTP error. The recent-packets feed reached 1,108.1 ms p95 against the 1,000 ms limit. Map and history measured 598.6 and 906.3 ms p95. |
+| Standalone reads | The completed 1× candidate trials covered 2,040 first-page requests. The slowest trials in the two candidate windows measured 72.5 and 71.7 ms p95. A separate eight-reader history trial reached 137.1 ms p95 against 100 ms. |
+| Host | Minimum free disk was 10.59 GiB and observed swap growth was 78.8 MiB. Swap churn exceeded the gate. Thirteen DEV containers reported unlimited kernel swap in all 350 samples despite matching Docker RAM and RAM-plus-swap settings. The broker reloader was unhealthy in five samples and one regional packet snapshot hit its deadline. All 44 original DEV services and data targets were verified after restoration. |
+
+A separate 12-window history experiment compared 4 ms and 8 ms batching on the retained 1× fixture. The wider window reduced physical history queries under concurrency, but single-reader worst-trial history p95 increased from 22.4 to 42.5 ms. One candidate cold window exceeded the map and link targets. The existing window was retained.
+
 
 ### Retained qualification on `7f73ebcc30f0`
 
