@@ -117,8 +117,12 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
       : queryPool<T>(pool, 'oltp', text, params, signal, statement);
   }
 
-  async function withTransaction<T>(work: (transactionQuery: DatabaseQueryFn) => Promise<T>): Promise<T> {
+  async function withTransaction<T>(work: (transactionQuery: DatabaseQueryFn) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     const client = await checkoutDatabaseClient(pool, 'oltp');
+    let discarded = false;
+    const abort = () => { discarded = true; client.release(true); };
+    signal?.addEventListener('abort', abort, {once: true});
     const execute = async <R extends pg.QueryResultRow>(text: string, params?: unknown[], statement?: StatementHint) => {
       const started = process.hrtime.bigint();
       let outcome = 'success';
@@ -137,19 +141,24 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
       _signal?: AbortSignal,
       statement?: StatementHint,
     ) => {
+      signal?.throwIfAborted();
       const result = await execute<R>(text, params, statement);
       return { rows: result.rows };
     };
     try {
+      signal?.throwIfAborted();
       await execute('/* ukmesh:transaction */ BEGIN');
       const result = await work(transactionQuery);
+      signal?.throwIfAborted();
       await execute('/* ukmesh:transaction */ COMMIT');
       return result;
     } catch (error) {
-      await execute('/* ukmesh:transaction */ ROLLBACK').catch(() => undefined);
+      if (!discarded) await execute('/* ukmesh:transaction */ ROLLBACK').catch(() => undefined);
+      signal?.throwIfAborted();
       throw error;
     } finally {
-      client.release();
+      signal?.removeEventListener('abort', abort);
+      if (!discarded) client.release();
     }
   }
 

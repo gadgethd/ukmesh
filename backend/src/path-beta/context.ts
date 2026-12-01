@@ -1,7 +1,7 @@
 import { PATH_CACHE_POLICIES } from './cachePolicies.js';
 import { edgeKey, regionalPrefixGroupKey, regionalPrefixKey, regionalTransitionKey, motifKey } from '../path-shared/priorKeys.js';
 import { readCurrentVisibilityGeneration as getPublicVisibilityGeneration } from '../privacy/authority.js';
-import { query } from '../db/runtime.js';
+import { query, pool, withTransaction } from '../db/runtime.js';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
 import { PATH_CONTEXT_MAX_WEIGHT, pathContextWeight } from './contextWeight.js';
 import { LinkMetricsIndex, type LinkMetricRow } from './linkMetricsIndex.js';
@@ -198,6 +198,38 @@ export type PathContextLoadOptions = {
   signal?: AbortSignal;
 };
 
+async function loadLinks(network: string, signal?: AbortSignal): Promise<LinkMetricsIndex> {
+  // A cursor bounds allocation per fetch. Preserve the original graph query's
+  // whole-read deadline even though the server now sees multiple statements.
+  const timeout = pool.options.statement_timeout;
+  if (typeof timeout === 'number' && timeout > 0) {
+    const deadline = AbortSignal.timeout(timeout);
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  }
+  return withTransaction(async tx => {
+    await tx('SET TRANSACTION READ ONLY');
+    await tx('SET LOCAL cursor_tuple_fraction = 1');
+    await tx(`DECLARE resolver_links NO SCROLL CURSOR FOR SELECT nl.node_a_id, nl.node_b_id, nl.observed_count, nl.multibyte_observed_count,
+              nl.itm_path_loss_db, nl.itm_viable, nl.count_a_to_b, nl.count_b_to_a
+       FROM core.node_links nl
+       JOIN core.nodes a ON a.node_id = nl.node_a_id
+       JOIN core.nodes b ON b.node_id = nl.node_b_id
+       WHERE (nl.itm_viable IS NOT NULL OR nl.force_viable = true)
+         AND (a.name IS NULL OR a.name NOT LIKE '%🚫%')
+         AND (b.name IS NULL OR b.name NOT LIKE '%🚫%')
+         AND ($1::text[] IS NULL OR (a.network = ANY($1) AND b.network = ANY($1)))`, [resolverScope(network)]);
+    async function* batches() {
+      while (true) {
+        signal?.throwIfAborted();
+        const { rows } = await tx<LinkMetricRow>('FETCH FORWARD 4096 FROM resolver_links');
+        yield rows;
+        if (rows.length < 4096) return;
+      }
+    }
+    return LinkMetricsIndex.fromBatches(batches());
+  }, signal);
+}
+
 export async function loadPathContext(
   network: string,
   options?: PathContextLoadOptions,
@@ -219,7 +251,7 @@ export async function loadPathContext(
       pinForBatch: options?.pinForBatch === true,
     })) return cached;
 
-    const [nodeRows, linkRows, learningModel] = await Promise.all([
+    const [nodeRows, linkMetrics, learningModel] = await Promise.all([
       query<MeshNode>(
         `SELECT node_id, name, lat, lon, iata, role, elevation_m, last_seen::text AS last_seen
        FROM core.nodes
@@ -228,19 +260,7 @@ export async function loadPathContext(
         [resolverScope(network)],
         options?.signal,
       ),
-      query<LinkMetricRow>(
-        `SELECT nl.node_a_id, nl.node_b_id, nl.observed_count, nl.multibyte_observed_count,
-              nl.itm_path_loss_db, nl.itm_viable, nl.count_a_to_b, nl.count_b_to_a
-       FROM core.node_links nl
-       JOIN core.nodes a ON a.node_id = nl.node_a_id
-       JOIN core.nodes b ON b.node_id = nl.node_b_id
-       WHERE (nl.itm_viable IS NOT NULL OR nl.force_viable = true)
-         AND (a.name IS NULL OR a.name NOT LIKE '%🚫%')
-         AND (b.name IS NULL OR b.name NOT LIKE '%🚫%')
-         AND ($1::text[] IS NULL OR (a.network = ANY($1) AND b.network = ANY($1)))`,
-        [resolverScope(network)],
-        options?.signal,
-      ),
+      loadLinks(network, options?.signal),
       buildLearningModel(network, options?.signal),
     ]);
     options?.signal?.throwIfAborted();
@@ -248,7 +268,6 @@ export async function loadPathContext(
     const nodesById = new Map<string, MeshNode>();
     for (const row of nodeRows.rows) nodesById.set(row.node_id, row);
 
-    const linkMetrics = new LinkMetricsIndex(linkRows.rows);
     const context: BetaResolveContext = {
       loadedAt: now,
       visibilityGeneration,
