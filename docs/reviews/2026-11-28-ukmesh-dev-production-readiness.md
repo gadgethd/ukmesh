@@ -14,7 +14,7 @@
 | Mixed HTTP | Eight of 3,840 scheduled requests failed, one on each foreground route. Feed p95 was 1,156.7 ms against 1,000 ms. Map p95 was 706.7 ms and history p95 was 846.0 ms. |
 | Host and workers | After reapplying the declared DEV memory and swap limits, the effective limit, swap churn, headroom and container restart checks passed. The broker health check failed in three samples and the region worker logged two scoped-packet deadlines. Twelve healthy probes per implementation measured medians of 719 ms with Python and 4 ms with BusyBox. Both probes rejected an unhealthy response. [Broker health-check PR](https://github.com/gadgethd/ukmesh/pull/372) |
 
-The 1× standalone attempt hit the 10 GiB free-disk reserve during fixture preparation while a disposable integration database was active. That attempt produced no latency result. DEV restored and verified the original 44-service inventory after both the mixed run and the interrupted 1× attempt.
+The 1× standalone attempt hit the 10 GiB free-disk reserve during fixture preparation while a disposable integration database was active. The 10× standalone attempt also stopped at the disk reserve, with 9.92 GiB free. Neither attempt produced a complete latency result. DEV restored and verified the original 44-service inventory after the mixed run and the interrupted 1× attempt.
 
 ### Retained qualification on `599a707d4821`
 
