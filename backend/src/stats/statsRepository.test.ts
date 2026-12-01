@@ -173,8 +173,11 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   });
 
   const result = await repository.fetchChartsData('ukmesh', undefined);
-  assert.equal(calls.filter((sql) => sql.includes('FROM mesh.packet_hourly_stats')).length, 1);
-  const aggregateSql = calls.find((sql) => sql.includes('FROM mesh.packet_hourly_stats'));
+  const aggregateReadCalls = (statements: string[]) => statements.filter(
+    (sql) => sql.includes('FROM mesh.packet_hourly_stats') && sql.includes('rollup_24h'),
+  );
+  assert.equal(aggregateReadCalls(calls).length, 1);
+  const aggregateSql = aggregateReadCalls(calls)[0];
   assert.ok(aggregateSql);
   assert.match(aggregateSql, /p\.time > \$\d+::timestamptz/);
   assert.match(aggregateSql, /p\.time <= \$\d+::timestamptz/);
@@ -364,4 +367,48 @@ test('statistics repository bounds concurrent database queries', async () => {
     if (previous === undefined) delete process.env['STATS_DB_QUERY_CONCURRENCY'];
     else process.env['STATS_DB_QUERY_CONCURRENCY'] = previous;
   }
+});
+
+test('incomplete hourly rollups fall back to the legacy raw chart queries', async () => {
+  const calls: Array<{ text: string; params?: unknown[] }> = [];
+  const query = async <T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    params?: unknown[],
+  ): Promise<{ rows: T[] }> => {
+    calls.push({ text, params });
+    if (text.includes('AS expected_hours')) {
+      return { rows: [{ expected_hours: '168', missing_hours: '3' }] as T[] };
+    }
+    return { rows: [] };
+  };
+  const repository = createStatsRepository({
+    query,
+    networkFilters: () => ({
+      params: ['ukmesh'],
+      packets: 'AND network = $1',
+      packetsAlias: (alias: string) => `AND ${alias}.network = $1`,
+      nodes: 'AND network = $1',
+      nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
+    }),
+    aggregateReadsEnabled: true,
+    aggregateShadowEnabled: false,
+  });
+
+  await repository.fetchChartsData('ukmesh', undefined);
+
+  const coverageCalls = calls.filter((call) => call.text.includes('AS expected_hours'));
+  assert.equal(coverageCalls.length, 1);
+  // The probe covers the same seven-day window the charts use and reuses the
+  // network scope parameters.
+  assert.deepEqual(coverageCalls[0]?.params?.slice(0, 1), ['ukmesh']);
+  assert.equal(
+    calls.filter((call) => call.text.includes('rollup_24h')).length,
+    0,
+    'aggregate reads must be skipped while rollups have gaps',
+  );
+  assert.equal(
+    calls.filter((call) => call.text.includes("time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count")).length,
+    1,
+    'the legacy raw path must provide the chart instead',
+  );
 });

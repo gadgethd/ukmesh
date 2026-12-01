@@ -382,6 +382,67 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
     };
   }
 
+  // Aggregate chart reads take whole hours from packet_hourly_stats and only
+  // the boundary fragments from mesh.packets, so an hour missing from the
+  // rollup reads as zero rather than falling back.  A deployment that turns
+  // reads on before running the backfill would therefore serve silently short
+  // charts.  Check coverage first and use the legacy raw queries (slower, but
+  // exact) whenever a whole hour is missing.
+  const aggregateCoverageCache = new Map<string, { complete: boolean; missingHours: number; checkedAt: number }>();
+  const aggregateCoverageTtlMs = 5 * 60_000;
+
+  async function aggregateRollupCoverage(
+    network: string | undefined,
+    bounds: { fullStart7d: Date; fullEnd: Date },
+    runQuery: QueryFn,
+  ): Promise<{ complete: boolean; missingHours: number }> {
+    const key = `${network ?? 'public'}|${bounds.fullEnd.toISOString()}`;
+    const cached = aggregateCoverageCache.get(key);
+    if (cached && Date.now() - cached.checkedAt < aggregateCoverageTtlMs) {
+      return { complete: cached.complete, missingHours: cached.missingHours };
+    }
+    const scope = aggregateScope(network);
+    const filters = networkFilters(network, undefined);
+    const firstParam = filters.params.length + 1;
+    const secondParam = firstParam + 1;
+    try {
+      const result = await runQuery<{ expected_hours: string; missing_hours: string }>(
+        `WITH expected AS (
+           SELECT generate_series(
+             $${firstParam}::timestamptz,
+             $${secondParam}::timestamptz - INTERVAL '1 hour',
+             INTERVAL '1 hour'
+           ) AS hour
+         ),
+         present AS (
+           SELECT DISTINCT s.hour
+           FROM mesh.packet_hourly_stats s
+           WHERE s.hour >= $${firstParam}::timestamptz
+             AND s.hour < $${secondParam}::timestamptz
+             AND ${scope.clause}
+         )
+         SELECT (SELECT COUNT(*)::text FROM expected) AS expected_hours,
+                (SELECT COUNT(*)::text FROM expected e
+                  WHERE NOT EXISTS (SELECT 1 FROM present p WHERE p.hour = e.hour)) AS missing_hours`,
+        [...filters.params, bounds.fullStart7d.toISOString(), bounds.fullEnd.toISOString()],
+      );
+      const row = result.rows[0];
+      const rawMissing = Number(row?.['missing_hours'] ?? 0);
+      const missingHours = Number.isFinite(rawMissing) ? rawMissing : 0;
+      const complete = missingHours <= 0;
+      if (aggregateCoverageCache.size > 64) aggregateCoverageCache.clear();
+      aggregateCoverageCache.set(key, { complete, missingHours, checkedAt: Date.now() });
+      return { complete, missingHours };
+    } catch (error) {
+      // Fail closed: raw charts are slower, but they are never short.
+      console.warn('[stats-aggregate-coverage] check failed; serving raw charts', {
+        network: network ?? 'public',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { complete: false, missingHours: -1 };
+    }
+  }
+
   async function fetchAggregateChartParts(
     network: string | undefined,
     asOf: Date,
@@ -962,7 +1023,17 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
        ORDER BY b.day`,
       multibyteFactParams,
     );
-    const aggregatePartsPromise = (aggregateReadsEnabled || aggregateShadowEnabled) && !observer
+    const aggregateWanted = (aggregateReadsEnabled || aggregateShadowEnabled) && !observer;
+    const aggregateCoverage = aggregateWanted
+      ? await aggregateRollupCoverage(network, chartWindowBounds(aggregateAsOf), limitedQuery)
+      : { complete: true, missingHours: 0 };
+    if (aggregateWanted && !aggregateCoverage.complete) {
+      console.warn('[stats-aggregate-coverage] rollups incomplete; serving raw charts', {
+        network: network ?? 'public',
+        missingHours: aggregateCoverage.missingHours,
+      });
+    }
+    const aggregatePartsPromise = aggregateWanted && aggregateCoverage.complete
       ? fetchAggregateChartParts(network, aggregateAsOf, chartAbort.signal)
       : null;
     if (aggregatePartsPromise && aggregateReadsEnabled) {

@@ -145,14 +145,30 @@ docker compose exec backend node dist/tools/backfillStatsRollups.js --apply --ho
 ```
 
 The first command is a read-only inventory. The checkpoint and the rollup
-slice commit together, so interruption resumes without double-counting. The
-`STATS_AGGREGATE_READS_ENABLED` and `STATS_AGGREGATE_SHADOW_ENABLED` settings
+slice commit together, so interruption resumes without double-counting.
+The `STATS_AGGREGATE_READS_ENABLED` and `STATS_AGGREGATE_SHADOW_ENABLED` settings
 accept comma-separated network names; `true` retains the all-network mode.
-Start with `STATS_AGGREGATE_SHADOW_ENABLED=ukmesh` while reads remain disabled.
-The bounded aggregate query and its legacy comparison run off the response path
-even in this shadow-only mode. Set `STATS_AGGREGATE_READS_ENABLED=ukmesh` only
-after backfill and a clean parity window. Once the
-aggregate-writing backend is live, reconcile the partial cutover hour:
+Reads are **off by default and must stay off for public scopes until the rollup
+carries the privacy dimension.** `mesh.packet_hourly_stats` is written by the
+ingest path with no `is_private`/`visibility_ok` predicate, while every raw chart
+query filters with `publicPacketPrivacySql`. Roughly 40 % of packets are currently
+private or not `visibility_ok`, so aggregate reads over-count public charts by
+that fraction. Shadow parity is what catches this: a mismatch here is a data
+error, not a tolerance question.
+
+When reads are enabled, the path is self-checking: before any chart is built from
+the rollups the backend counts the whole hours that should exist in the seven-day
+window and compares them with the hours actually present. If any hour is missing —
+a deploy that has not been backfilled, or a rollup gap — the request is served by
+the legacy raw queries and logs
+`[stats-aggregate-coverage] rollups incomplete; serving raw charts` with the
+missing-hour count. A failed coverage probe counts as incomplete, so an inability
+to check never produces a short chart. Coverage says nothing about privacy: only
+shadow parity or `stats:parity-audit` proves the numbers agree.
+
+Start a per-network rollout with `STATS_AGGREGATE_SHADOW_ENABLED=ukmesh`. The
+bounded aggregate query and its legacy comparison run off the response path even
+in this shadow-only mode.
 
 ```bash
 docker compose exec backend node dist/tools/backfillStatsRollups.js \
