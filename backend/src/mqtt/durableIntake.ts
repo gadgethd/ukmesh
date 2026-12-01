@@ -78,7 +78,13 @@ export function installDurableMqttIntake(
       // The processor signals only after an independent packet has entered the
       // writer. The next delivery may prepare while this transaction commits.
       const order = { previous, submitted() { tail.submitted = true; pump(); } };
-      void Promise.resolve().then(() => persist(job.packet, order)).finally(async () => {
+      void Promise.resolve().then(() => {
+        // Unacknowledged QoS 1 work from a failed stream is redelivered by
+        // the broker. Starting its queued writes here could let them commit
+        // before an earlier observation that is still waiting for redelivery.
+        if (job.packet.qos === 1 && failedWrites.has(job.stream)) return;
+        return persist(job.packet, order);
+      }).finally(async () => {
         // Includes early rejection, duplicate detection, and failed writes.
         if (previous) await previous;
       }).then(() => {

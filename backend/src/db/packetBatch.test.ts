@@ -11,6 +11,74 @@ const { configurePacketBatch, enqueuePacket, flush, persistEntriesCore } = await
 if (originalFlushMs === undefined) delete process.env['MQTT_INGEST_FLUSH_MS'];
 else process.env['MQTT_INGEST_FLUSH_MS'] = originalFlushMs;
 
+test('a server statement timeout retries the same writer inputs ahead of later admissions', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const attempts: string[][] = [];
+  const query = async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
+    if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
+    if (!params.length) return { rows: [] };
+    const hashes = params.filter((_, index) => index % 30 === 3).map(String);
+    attempts.push(hashes);
+    if (attempts.length === 1) {
+      entered.resolve();
+      await release.promise;
+      throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+    }
+    return { rows: hashes.map((_, row_id) => ({ row_id, is_private: false, visibility_ok: true, prefix_cache_fresh: true })) };
+  };
+  configurePacketBatch(query, async work => work(query));
+  const submit = (packetHash: string) => enqueuePacket(buildPacketBatchInput({
+    packetHash, rawHex: '00', packetType: 7, topic: 'meshcore/ZZZ/fixture/packets', network: 'ukmesh',
+  }));
+  const first = submit('first');
+  const draining = flush();
+  await entered.promise;
+  const next = submit('second');
+  const final = submit('third');
+  release.resolve();
+  await Promise.all([draining, first, next, final]);
+  assert.deepEqual(attempts, [['first'], ['first'], ['second', 'third']]);
+});
+
+test('explicit PostgreSQL cancellation is returned to the caller', async () => {
+  const { isRetryableDatabaseError } = await import('./packetBatch.js');
+  assert.equal(isRetryableDatabaseError(Object.assign(new Error('canceling statement due to user request'), { code: '57014' })), false);
+});
+
+test('one failed flush reports one diagnostic while later packets are queued', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let statements = 0;
+  const diagnostic = t.mock.method(console, 'error', () => {});
+  const query = async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
+    if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
+    if (!params.length) return { rows: [] };
+    if (++statements === 1) {
+      entered.resolve();
+      await release.promise;
+      throw new Error('fixture write failed');
+    }
+    return { rows: Array.from({ length: params.length / 30 }, (_, row_id) => ({
+      row_id, is_private: false, visibility_ok: true, prefix_cache_fresh: true,
+    })) };
+  };
+  configurePacketBatch(query, async work => work(query));
+  const submit = (n: number) => enqueuePacket(buildPacketBatchInput({
+    packetHash: 'queued-' + n, rawHex: '00', topic: 'meshcore/ZZZ/fixture/packets', network: 'ukmesh',
+  }));
+  const first = Promise.allSettled(Array.from({ length: 50 }, (_, n) => submit(n)));
+  await entered.promise;
+  const later = Promise.all(Array.from({ length: 60 }, (_, n) => submit(n + 50)));
+  release.resolve();
+  assert.equal((await first).filter(v => v.status === 'rejected').length, 50);
+  await new Promise(resolve => setImmediate(resolve));
+  await flush();
+  assert.equal((await later).length, 60);
+  assert.equal(diagnostic.mock.calls.filter(call => call.arguments[0] === '[db] packet batch flush failed').length, 1);
+});
+
 test('common row counts reuse bounded statements and multi-row retries stay unnamed', async () => {
   const hints: (string | undefined)[] = [];
   const query = async (text: string, params: unknown[] = [], _signal?: AbortSignal, hint?: string) => {

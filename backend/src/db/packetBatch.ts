@@ -178,13 +178,18 @@ function refreshPrivatePrefixCache(query: QueryFn): Promise<void> {
   return refresh;
 }
 
+function flushInBackground(): void {
+  if (activeFlush) return;
+  void flush().catch((error: unknown) => {
+    console.error('[db] packet batch flush failed', diagnosticSqlState(error));
+  });
+}
+
 function scheduleFlush(): void {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    void flush().catch((error) => {
-      console.error('[db] packet batch flush failed', diagnosticSqlState(error));
-    });
+    flushInBackground();
   }, FLUSH_INTERVAL_MS);
   timer.unref();
 }
@@ -196,9 +201,7 @@ function scheduleImmediateFlush(): void {
   // Let ready socket reads and their claim promises join the same write.
   setImmediate(() => {
     immediateScheduled = false;
-    void flush().catch((error: unknown) => {
-      console.error('[db] packet batch flush failed', diagnosticSqlState(error));
-    });
+    flushInBackground();
   });
 }
 
@@ -206,6 +209,11 @@ export function isRetryableDatabaseError(error: unknown): boolean {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = (error as { code?: unknown }).code;
     if (typeof code === 'string' && RETRYABLE_DATABASE_CODES.has(code)) return true;
+    // PostgreSQL also uses 57014 for an explicit cancellation. Retry only
+    // the server's statement deadline, before a later batch can enter the ledger.
+    if (code === '57014') {
+      return error instanceof Error && error.message === 'canceling statement due to statement timeout';
+    }
   }
   const message = error instanceof Error ? error.message : String(error);
   return /connection terminated|database system is not yet accepting connections|server closed the connection unexpectedly|connection reset|connection refused|could not connect|PACKET_BATCH_LOCK_BUSY/i.test(message);
@@ -225,14 +233,11 @@ export function enqueuePacket(packet: PacketBatchInput): Promise<PacketBatchResu
     pending.push({ packet, resolve, reject, enqueuedNs: process.hrtime.bigint() });
   });
   packetBatchQueueDepth.set(pending.length);
+  // The active drain takes the next pending batch itself. Subscribing every
+  // enqueue to the same rejected flush would log one failure hundreds of times.
+  if (activeFlush) return result;
   if (FLUSH_INTERVAL_MS === 0) scheduleImmediateFlush();
-  else if (pending.length >= MAX_BATCH_SIZE) {
-    void flush().catch((error: unknown) => {
-      // Individual packet promises carry the error to intake/quarantine. A
-      // detached flush must not also trigger the global rejection shutdown.
-      console.error('[db] packet batch flush failed', diagnosticSqlState(error));
-    });
-  }
+  else if (pending.length >= MAX_BATCH_SIZE) flushInBackground();
   else scheduleFlush();
   return result;
 }
