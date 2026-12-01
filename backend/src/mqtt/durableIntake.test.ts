@@ -7,6 +7,32 @@ import mqttPacket from 'mqtt-packet';
 import { installDurableMqttIntake } from './durableIntake.js';
 import { ramMqttDeliveryKey } from '../db/observationIdentity.js';
 
+test('queued QoS 1 writes wait for ordered redelivery after their stream fails', async () => {
+  const writes: number[] = [], acks: number[] = [];
+  const failures: Error[] = [];
+  const client = { connected: true, stream: {}, _sendPacket: (packet: { messageId: number }) => acks.push(packet.messageId) } as unknown as MqttClient;
+  const failFirst = Promise.withResolvers<void>();
+  const intake = installDurableMqttIntake(client, async packet => {
+    writes.push(packet.messageId!);
+    if (writes.length === 1) await failFirst.promise;
+  }, error => failures.push(error), { concurrency: 1 });
+  const send = (id: number) => {
+    client.handleMessage({ cmd: 'publish', qos: 1, topic: 'owned/packets', payload: Buffer.alloc(0), messageId: id } as never,
+      () => (client as any)._sendPacket({ cmd: 'puback', messageId: id }));
+  };
+  for (const id of [1, 2, 3]) send(id);
+  failFirst.reject(new Error('write failed'));
+  await intake.drain();
+  assert.equal(failures.length, 1);
+  assert.deepEqual(writes, [1]);
+  assert.deepEqual(acks, []);
+  Object.assign(client, { stream: {} });
+  for (const id of [1, 2, 3]) send(id);
+  await intake.drain();
+  assert.deepEqual(writes, [1, 1, 2, 3]);
+  assert.deepEqual(acks, [1, 2, 3]);
+});
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check: () => boolean) {
   const deadline = Date.now() + 5_000;
