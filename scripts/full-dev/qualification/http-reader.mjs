@@ -10,6 +10,15 @@ export function allowedRoute(value) {
     || /^\/api\/nodes\/[a-fA-F0-9]{64}\/(history|links)$/.test(url.pathname)
     || /^\/api\/packets\/[a-fA-F0-9]{64}$/.test(url.pathname));
 }
+function connectionFailure(error, reusedSocket) {
+  switch (error.code) {
+    case 'ECONNRESET': return reusedSocket ? 'reset-reused-socket' : 'reset-new-socket';
+    case 'ECONNREFUSED': return 'connection-refused';
+    case 'ETIMEDOUT': return 'timeout';
+    default: return 'connection';
+  }
+}
+
 export function createReader(upstreamPort = 3000) {
   const agents = Array.from({length: 8}, (_, index) => new http.Agent({keepAlive: true,
     timeout: 5000, maxSockets: 1, localAddress: `127.0.3.${index + 1}`}));
@@ -21,7 +30,7 @@ export function createReader(upstreamPort = 3000) {
       response.writeHead(400); response.end(); return;
     }
     active++;
-    let upstreamFailure = 'connection';
+    let timedOut = false;
     const upstream = http.get({host: '127.0.0.1', port: upstreamPort, path: request.url,
       agent: agents[index], timeout: 15000, headers: {'user-agent': 'UKMesh-owned-soak-reader'}}, received => {
       let bytes = 0;
@@ -30,10 +39,10 @@ export function createReader(upstreamPort = 3000) {
       received.on('error', () => response.destroy());
       received.pipe(response);
     });
-    upstream.on('timeout', () => { upstreamFailure = 'timeout'; upstream.destroy(); });
-    upstream.on('error', () => {
+    upstream.on('timeout', () => { timedOut = true; upstream.destroy(); });
+    upstream.on('error', error => {
       if (response.headersSent) { response.destroy(); return; }
-      response.writeHead(502, {'x-owned-reader-error': upstreamFailure});
+      response.writeHead(502, {'x-owned-reader-error': timedOut ? 'timeout' : connectionFailure(error, upstream.reusedSocket)});
       response.end();
     });
     response.once('close', () => { active--; upstream.destroy(); });

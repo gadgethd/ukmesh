@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
+import { parseReaderFailure, runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
 
 test('overdue bursts retain every ordinal and the original phase of the schedule', async () => {
   let now = 300, active = 0;
@@ -41,4 +41,17 @@ test('later failures increment the count without disclosing diagnostic text', ()
   const [row] = summarizeSoakReadLatency([read, { ...read, burstOrdinal: 18, failureKind: 'timeout' }]);
   assert.equal(row?.failures, 2);
   assert.deepEqual(row?.firstFailure, { burstOrdinal: 17, status: 0, kind: 'other' });
+});
+
+test('propagates only the known transport failure codes into aggregate receipts', () => {
+  for (const kind of ['reset-reused-socket', 'reset-new-socket', 'connection-refused', 'timeout', 'connection']) {
+    const failureKind = parseReaderFailure(kind);
+    assert.strictEqual(failureKind, kind);
+    const [route] = summarizeSoakReadLatency([{name: 'map', ms: 5, status: 502, failureKind: failureKind ?? null, burstOrdinal: 1}]);
+    assert.equal(route?.firstFailure?.kind, kind);
+    assert.equal(route?.failures, 1);
+  }
+  for (const value of [undefined, ['connection'], 'unexpected diagnostic', 'http-status']) {
+    assert.equal(parseReaderFailure(value), undefined);
+  }
 });
