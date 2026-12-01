@@ -13,6 +13,20 @@ REQUIRED = ("backups", "inventory", "work-smoke", "access", "reads", "parity",
 ACCEPTANCE_PROFILES = ("full-stack", "mqtt-first", "production")
 
 
+def production_public_sockets_pass(receipts: object) -> bool:
+    if not isinstance(receipts, list) or len(receipts) != 2:
+        return False
+    if not all(isinstance(row, dict) for row in receipts):
+        return False
+    if sorted(str(row.get('format')) for row in receipts) != ['columns-v1', 'legacy']:
+        return False
+    return all(row.get('received') == 72000 and row.get('snapshots') == 2
+               and row.get('interrupted') is True and row.get('passed') is True
+               and all(type(row.get(key)) is int and row[key] == 0
+                       for key in ('missing', 'duplicates', 'outOfOrder', 'errors', 'unexpectedCloses'))
+               for row in receipts)
+
+
 def production_reads_pass(value: dict) -> bool:
     from math import ceil, isfinite
     routes = ('map', 'search', 'missing-search', 'observer-map', 'history', 'packet', 'feed', 'links')
@@ -72,6 +86,8 @@ def phase_check(name: str, value: dict, *, acceptance_profile: str = "full-stack
                 value.get('wsOutOfOrder') != 0 or value.get('wsDuplicates') != 0 or value.get('wsErrors') != 0
                 or not 0 <= value.get('drainElapsedMs', -1) <= 120000):
             return False, 'ordered public delivery within the drain deadline is required'
+        if acceptance_profile == 'production' and not production_public_sockets_pass(value.get('publicSocketReceipts')):
+            return False, 'both unfiltered WebSocket formats must resume and deliver the complete ordered stream'
         if acceptance_profile == 'production' and not production_reads_pass(value):
             return False, 'production read demand, errors or per-route p95 failed'
         if value.get('acceptance_profile') != acceptance_profile:

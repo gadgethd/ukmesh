@@ -655,6 +655,17 @@ class EvidenceAcceptance(unittest.TestCase):
                     self.assertEqual(cli.main(), 0)
                     self.assertEqual(operation.call_args.kwargs['acceptance_profile'], expected)
 
+    def test_public_socket_receipts_require_both_resumed_formats(self):
+        complete = {'received': 72000, 'snapshots': 2, 'interrupted': True, 'passed': True,
+                    'missing': 0, 'duplicates': 0, 'outOfOrder': 0, 'errors': 0, 'unexpectedCloses': 0}
+        legacy, columns = ({**complete, 'format': fmt} for fmt in ('legacy', 'columns-v1'))
+        self.assertTrue(report.production_public_sockets_pass([legacy, columns]))
+        for invalid in (None, [legacy], [columns, columns], [legacy, None]):
+            self.assertFalse(report.production_public_sockets_pass(invalid))
+        for field, value in (('received', 71999), ('missing', 1), ('duplicates', 1), ('outOfOrder', 1),
+                             ('unexpectedCloses', 1), ('errors', False), ('snapshots', 1), ('interrupted', False)):
+            self.assertFalse(report.production_public_sockets_pass([legacy, {**columns, field: value}]))
+
     def test_production_route_gate_audits_every_scheduled_read(self):
         names = ['map', 'search', 'missing-search', 'observer-map', 'history', 'packet', 'feed', 'links']
         rows = [{'burstOrdinal': burst, 'slot': slot, 'status': 200, 'ms': 1000,

@@ -6,7 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
 import type WebSocket from 'ws';
-import { SoakPacketReceipts, readReplayInput, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { WebSocketServer } from 'ws';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { SoakPacketReceipts, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { SoakPublication } from './soakPublication.js';
 
 const receiver='0102'+'11'.repeat(30);
@@ -132,4 +135,42 @@ test('first observations preserve fixture order across frames and duplicate repl
   }
   assert.equal(receipts.duplicates, 1);
   assert.equal(receipts.outOfOrder, 2);
+});
+
+
+test('public qualification reconnects at the last processed line in each negotiated format', async t => {
+  for (const format of ['legacy', 'columns-v1'] as const) {
+    await t.test(format, async () => {
+      const server = new WebSocketServer({port: 0, host: '127.0.0.1'});
+      await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const starts: Array<string | null> = [];
+      const hashes = new Set(['one', 'two', 'three', 'four', 'five']);
+      const client = resumingPublicSocket(new URL('http://127.0.0.1:' + address.port), hashes, format, 2, undefined, 10);
+      server.on('connection', (ws, request) => {
+        const q = new URL(request.url!, 'http://localhost').searchParams;
+        starts.push(q.get('cursor'));
+        assert.equal(q.get('observer'), null);
+        assert.equal(q.get('initial_state_format') ?? 'legacy', format);
+        const start = Number(q.get('cursor') ?? 0);
+        ws.send(JSON.stringify({type: 'initial_state', cursor: String(start),
+          ...(format === 'legacy' ? {} : {format})}));
+        ws.send([...hashes].slice(start).map((hash, i) => JSON.stringify({
+          type: 'packet', cursor: String(start + i + 1), data: {packetHash: hash},
+        })).join('\n'));
+      });
+      try {
+        await client.connect();
+        const end = Date.now() + 5_000;
+        while (Date.now() < end && client.received < hashes.size) await delay(10);
+        assert.deepEqual(starts, [null, '2']);
+        assert.deepEqual(client.snapshot(), {format, received: 5, missing: 0, duplicates: 0,
+          outOfOrder: 0, snapshots: 2, interrupted: true, errors: 0, unexpectedCloses: 0, passed: true});
+      } finally {
+        client.stop();
+        await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      }
+    });
+  }
 });
