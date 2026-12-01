@@ -68,9 +68,30 @@ test('real bootstrap formats retain rows, byte limits and cached privacy authori
     assert.equal(legacy.value.data.nodes.length, 1);
     assert.ok(Buffer.byteLength(columns.text) <= 16384);
   });
+  await t.test('legacy initial state fits the ranked link seed around every node', async () => {
+    await writer.query(`INSERT INTO core.nodes(node_id, public_key, network, name, role, lat, lon)
+      SELECT lpad(to_hex(n),64,'0'), lpad(to_hex(n),64,'0'), 'ukmesh', 'Format fixture', 2, 54, -1
+      FROM generate_series(2,18) n`);
+    await writer.query(`INSERT INTO core.node_links(node_a_id, node_b_id, itm_viable, last_observed)
+      SELECT lpad(to_hex(a),64,'0'), lpad(to_hex(b),64,'0'), true,
+        now() - (18*a+b) * interval '1 second'
+      FROM generate_series(1,18) a CROSS JOIN generate_series(1,18) b WHERE a < b`);
+    await writer.query('REFRESH MATERIALIZED VIEW core.node_identity_links');
+    await writer.query('UPDATE ops.public_visibility_state SET generation = generation + 1 WHERE singleton');
+    await converge();
+    const legacy = await state();
+    assert.ok(Buffer.byteLength(legacy.text) <= 16384);
+    assert.equal(legacy.value.data.nodes.length, 18);
+    const links = legacy.value.data.viable_links;
+    assert.ok(links.length > 0 && links.length < 153);
+    assert.equal(links[0].node_a_id.toLowerCase(), id(1));
+    assert.equal(links[0].node_b_id.toLowerCase(), id(2));
+    await writer.query('DELETE FROM core.node_links');
+    await writer.query('REFRESH MATERIALIZED VIEW core.node_identity_links');
+  });
   await writer.query(`INSERT INTO core.nodes(node_id, public_key, network, name, role, lat, lon)
     SELECT lpad(to_hex(n),64,'0'), lpad(to_hex(n),64,'0'), 'ukmesh', 'Format fixture', 2, 54, -1
-    FROM generate_series(2,64) n`);
+    FROM generate_series(19,64) n`);
   await writer.query('UPDATE ops.public_visibility_state SET generation = generation + 1 WHERE singleton');
   await converge();
   await t.test('complete compact snapshot fits while oversized legacy remains closed', async () => {
