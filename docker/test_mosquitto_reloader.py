@@ -21,6 +21,19 @@ SPEC.loader.exec_module(reloader)
 
 
 class ReloadAcknowledgementTests(unittest.TestCase):
+    def test_health_preserves_correct_log_mode_and_repairs_changed_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "broker.log"
+            path.touch(mode=0o640)
+            path.chmod(0o640)
+            with mock.patch.object(reloader, "LOG_PATH", str(path)):
+                with mock.patch.object(reloader.os, "chmod", wraps=os.chmod) as chmod:
+                    reloader.ensure_log_permissions()
+                    chmod.assert_not_called()
+                path.chmod(0o600)
+                reloader.ensure_log_permissions()
+                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
     def test_waits_for_marker_appended_after_cursor(self) -> None:
         with tempfile.NamedTemporaryFile() as broker_log:
             broker_log.write(b"old Reloading config.\n")
