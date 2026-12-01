@@ -4,7 +4,7 @@
  * keeping the main event loop free during CPU-heavy path computation.
  */
 import { parentPort } from 'worker_threads';
-import { hasCachedPathContext, loadPathContext } from './context.js';
+import { hasCachedPathContext, loadPathContext, PathContextNeedsPreparation } from './context.js';
 import { createWorkerContextPreparation } from './workerContext.js';
 import { resolveBetaPathForPacketHash, resolveMultiObserverBetaPath, resolveLazyPathForPacketHash } from './resolver.js';
 import { getHeldPath, setHeldPath, type HeldPathEntry } from './resolveCache.js';
@@ -39,17 +39,20 @@ parentPort.on('message', async (msg: WorkerMessage) => {
   await preparation.inProgress(msg.network);
   const stickyMap = msg.stickyMap ? new Map(Object.entries(msg.stickyMap)) : undefined;
   const heldPath = msg.heldPath ?? getHeldPath(msg.packetHash, msg.network);
+  // Observation reads and the authority check can outlive the cache entry
+  // observed at admission. Only preparation may rebuild a graph for optional work.
+  const options = { heldPath, cachedContextOnly: msg.background };
   const run = msg.type === 'resolveLazy'
-    ? resolveLazyPathForPacketHash(msg.packetHash, msg.network)
+    ? resolveLazyPathForPacketHash(msg.packetHash, msg.network, options)
     : msg.type === 'resolveMulti'
-      ? resolveMultiObserverBetaPath(msg.packetHash, msg.network, stickyMap, msg.stickyAgeFraction, { heldPath })
+      ? resolveMultiObserverBetaPath(msg.packetHash, msg.network, stickyMap, msg.stickyAgeFraction, options)
       : resolveBetaPathForPacketHash(
           msg.packetHash,
           msg.network,
           msg.observer,
           stickyMap,
           msg.stickyAgeFraction,
-          { heldPath },
+          options,
         );
 
   run
@@ -68,5 +71,12 @@ parentPort.on('message', async (msg: WorkerMessage) => {
       }
       parentPort!.postMessage({ id: msg.id, ok: true, result: result ?? null });
     })
-    .catch((err: Error) => { parentPort!.postMessage({ id: msg.id, ok: false, error: err.message }); });
+    .catch((err: Error) => {
+      if (msg.background && err instanceof PathContextNeedsPreparation) {
+        preparation.prepare(msg.network, true);
+        parentPort!.postMessage({id: msg.id, ok: true, preparingContext: true});
+        return;
+      }
+      parentPort!.postMessage({id: msg.id, ok: false, error: err.message});
+    });
 });
