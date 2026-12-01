@@ -139,7 +139,6 @@ function queryCounts(text:string,values:unknown[]) {
 const samples: {elapsedMs: number; values: Record<string,number>}[] = [];
 const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null; failureKind: string|null}[] = [];
 const receipts = new SoakPacketReceipts(expected);
-const seen = receipts.seen;
 const auxiliaryObservations = auxiliarySocketObservations(auxiliaryTraffic);
 const publicSockets = productionReads ? [
   resumingPublicSocket(base, expected, 'legacy', Math.floor(count / 3), auxiliaryObservations, recordDelivery),
@@ -160,10 +159,10 @@ function recordPhase(phase: keyof SoakPublication['completedPhases'], details: R
   writeFileSync(path.join(output, `phase-${phase}.json`), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
 }
 function recordDelivery() {
-  if (publication.completedPhases.delivery || seen.size !== count || publicSockets.some(client => !client.complete)) return;
+  if (publication.completedPhases.delivery || receipts.size !== count || publicSockets.some(client => !client.complete)) return;
   const publicSocketReceipts = publicSockets.map(client => client.snapshot());
   recordPhase('delivery', { passed: receipts.duplicates === 0 && (!productionReads || receipts.outOfOrder === 0)
-    && publicSocketReceipts.every(client => client.passed), wsPackets: seen.size, wsDuplicates: receipts.duplicates,
+    && publicSocketReceipts.every(client => client.passed), wsPackets: receipts.size, wsDuplicates: receipts.duplicates,
     wsOutOfOrder: receipts.outOfOrder, expectedPackets: count, publicSocketReceipts });
 }
 try {
@@ -285,7 +284,7 @@ try {
   // The final SQL audit can time out after a failed drain. Retain the live
   // connection and sampled broker counters with the timed drain receipt.
   const drainEvidence = () => ({
-    wsDuplicates: receipts.duplicates, wsPackets: seen.size, wsMissingCount: count - seen.size,
+    wsDuplicates: receipts.duplicates, wsPackets: receipts.size, wsMissingCount: count - receipts.size,
     wsErrors, unexpectedCloses: wsUnexpectedCloses, closeCode: wsCloseCode,
     publicSocketReceipts: publicSockets.map(client => client.snapshot()),
     liveStageSample: Object.fromEntries(Object.entries(samples.at(-1)?.values ?? {})
@@ -314,7 +313,7 @@ try {
     clearInterval(timer);
     timer = undefined;
     ({drained,drainElapsedMs}=await waitForSoakDrain({
-      count, acknowledgedAt: drainStarted, seenCount: () => Math.min(seen.size, ...publicSockets.map(client => client.received)),
+      count, acknowledgedAt: drainStarted, seenCount: () => Math.min(receipts.size, ...publicSockets.map(client => client.received)),
       metrics: async () => { await readWork; return metrics(); },
       verifyCommit: async () => {
         const audit = await auditSoakWorksetParents(queryCounts, workset.hashes, workset.ackHashes,
@@ -396,7 +395,7 @@ try {
   const publicSocketReceipts = publicSockets.map(client => client.snapshot());
   const passed=publicSocketReceipts.every(client => client.passed) && !failure&&drained&&independentAudit.passed&&Object.entries(deltas).every(([key,value])=>value===expectedDeltas[key as keyof typeof expectedDeltas])
     && (!auxiliaryTraffic || (auxiliaryAcknowledgements===auxiliaryTraffic.events.length && brokerDropCheck.unchanged))
-    && failures.length===0 && metricsFailures===0 && wsErrors===0 && receipts.duplicates===0 && wsUnexpectedCloses===0 && wsOpened && seen.size===count
+    && failures.length===0 && metricsFailures===0 && wsErrors===0 && receipts.duplicates===0 && wsUnexpectedCloses===0 && wsOpened && receipts.size===count
     && badOutcomes.length===0 && dropped.length===0 && dedupMaximum<=50_000
     && cacheViolations.length===0 && memoryPassed
     && (!productionReads || (receipts.outOfOrder === 0 && attemptedReads === plannedBursts * 8 && reads.length === attemptedReads))
@@ -414,8 +413,8 @@ try {
     auxiliaryTraffic:auxiliaryTraffic?{seed:auxiliaryTraffic.seed,cycles:auxiliaryTraffic.cycles,
       intervalMs:auxiliaryTraffic.intervalMs,expected:auxiliaryTraffic.expected,auxiliaryAcknowledgements}:null,
     walBytes,walBytesPerPacket:walBytes/count,
-    wsPackets:seen.size,wsMissingCount:count-seen.size,
-    wsMissing:hashes.flatMap((hash,index)=>seen.has(hash)?[]:[{index,hash}]).slice(0,20),
+    wsPackets:receipts.size,wsMissingCount:count-receipts.size,
+    wsMissing:hashes.flatMap((hash,index)=>receipts.has(hash)?[]:[{index,hash}]).slice(0,20),
     wsDuplicates:receipts.duplicates,wsOutOfOrder:receipts.outOfOrder,wsErrors,publicSocketReceipts,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
     metricsFailures,dedupMaximum,cacheViolations,memory,memoryPassed,latency,
     brokerDropCheck, readLatency: { budgetMs, passed: readLatencyPassed, advisory: advisoryLatency },
@@ -423,7 +422,7 @@ try {
     reads,failures,badOutcomes,dropped,
     beforeMetrics:Object.fromEntries(beforeMetrics),afterMetrics:Object.fromEntries(afterMetrics),samples,
     error:failure instanceof Error?failure.message:failure?String(failure):null},null,2)+'\n');
-  console.log(JSON.stringify({passed,elapsedMs,deltas,wsPackets:seen.size,httpFailures:failures.length,output}));
+  console.log(JSON.stringify({passed,elapsedMs,deltas,wsPackets:receipts.size,httpFailures:failures.length,output}));
   if (!passed) throw new Error('mixed lookup/ingest qualification failed; see saved evidence');
 } finally { if(timer)clearInterval(timer);clearTimeout(drainReadTimer);readController.abort();await readWork;for (const client of publicSockets) client.stop();ws?.terminate();await pool.end(); }
 
