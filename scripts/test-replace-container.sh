@@ -286,17 +286,21 @@ run_case() {
   printf 'services: {}\n' >"${test_root}/project/docker-compose.yml"
   printf 'services: {}\n' >"${test_root}/infra/docker-compose.yml"
 
-  local now
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  local now epoch backup_at drill_start
+  epoch="$(date +%s)"
+  now="$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)"
+  backup_at="$(date -u -d "@$((epoch - ${FIXTURE_RPO_SECONDS:-60}))" +%Y-%m-%dT%H:%M:%SZ)"
+  drill_start="$(date -u -d "@$((epoch - ${FIXTURE_RTO_SECONDS:-30}))" +%Y-%m-%dT%H:%M:%SZ)"
   jq -n \
     --arg candidate "${FIXTURE_DRILL_REVISION:-$source_revision}" \
-    --arg now "$now" \
+    --arg now "$now" --arg backup "$backup_at" --arg started "${FIXTURE_RESTORE_START:-$drill_start}" \
     '{
       format:"meshcore-restore-receipt-v1",
       receipt_id:"restore-fixture",
       application_source_revision:$candidate,
       status:"verified",
-      backup_completed_at:$now,
+      backup_completed_at:$backup,
+      restore_started_at:$started,
       restore_verified_at:$now,
       datasets:["analytics","owner_auth","mosquitto","redis","configuration","health_check"]
     }' >"${test_root}/restore-receipt.json"
@@ -355,6 +359,13 @@ run_case() {
     return 0
   fi
 
+  if [ "$expected_status" = "objective_rejected" ] || [ "$expected_status" = "timestamp_rejected" ]; then
+    test "$status" -eq 65
+    grep -Eq 'signed restore drill missed|signed restore evidence has missing or invalid' "${test_root}/stderr.log"
+    if grep -Eq '^compose .* (up|run) ' "${test_root}/docker.log"; then return 1; fi
+    printf '%s passed\n' "$case_name"
+    return 0
+  fi
   if [ -n "${FIXTURE_DRILL_REVISION:-}" ]; then
     test "$status" = 65
     grep -q 'did not verify the proposed application revision' "${test_root}/stderr.log"
@@ -482,3 +493,9 @@ printf 'replace-container rollback, compatibility and Compose adoption drills pa
 bash "${script_dir}/test-check-compose-adoption.sh"
 
 FIXTURE_DRILL_REVISION=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa run_case different_drill_candidate true false stopped 0 public-key
+
+FIXTURE_RPO_SECONDS=86400 FIXTURE_RTO_SECONDS=14400 run_case exact_recovery_objectives true false deployed 1 public-key
+FIXTURE_RPO_SECONDS=86401 run_case missed_recovery_point true false objective_rejected 0 public-key
+FIXTURE_RPO_SECONDS=86400 FIXTURE_RTO_SECONDS=14401 run_case missed_recovery_time true false objective_rejected 0 public-key
+FIXTURE_RTO_SECONDS=61 run_case restore_before_backup true false objective_rejected 0 public-key
+FIXTURE_RESTORE_START=now run_case relative_restore_start true false timestamp_rejected 0 public-key
