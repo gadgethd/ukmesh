@@ -43,6 +43,29 @@ digest references, CoreScope assets and projection data through the rollback
 window. The asset volume name includes the CoreScope revision so open and
 rolled-back origins can serve their corresponding assets.
 
+### Recovering the previous companion image inventory
+
+On the operator workstation, start with the deployment records for the last
+production CoreScope, Beacon server and Beacon web releases. The earlier UKMesh
+inventory covers ten other images. Keep the three actual repository digests and
+the corresponding CoreScope asset revision with the workstation rollback record.
+
+If the original containers are still available in the operator’s production
+Docker context, these read-only commands list the repository digests of the
+image that each container actually started. Repeat for each deployed component.
+
+```bash
+image_id=$(docker container inspect --format '{{.Image}}' "$PREVIOUS_CONTAINER")
+docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_id"
+```
+
+Match the repository to its deployment record and verify its signature with the
+signing identity used for that release. An empty digest list leaves that
+component unresolved. Use its original signed deployment or registry record.
+A current tag lookup can point to a different build. Keep the backup, receipts
+and credentials on the workstation. Record the three verification outcomes and
+the result of restoring the prior origins in the release decision.
+
 For the Beacon role rehearsal, compile the companion's Go test binaries with
 `go test -c` for `./internal/publicsource`, `./cmd/beacon-public` and
 `./internal/publicprojection`. Pass the three executable paths in
