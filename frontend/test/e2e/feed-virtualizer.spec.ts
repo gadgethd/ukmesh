@@ -300,9 +300,15 @@ test('clearing packet filters preserves the chosen region and selection loads it
   await page.locator('.uk-feed-packet-row').first().click();
   await expect.poll(() => pathRequests).toBe(1);
   await expect.poll(() => scripts.some(url => /PacketPathMap/.test(url))).toBe(true);
-  await expect(page.locator('.maplibregl-map')).toHaveCount(1);
+  const supportsWebGL = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return Boolean(gl);
+  });
+  const mapDisplay = supportsWebGL ? page.locator('.maplibregl-map') : page.getByText('Interactive map unavailable.');
+  await expect(mapDisplay).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.maplibregl-map')).toHaveCount(1);
+  await expect(mapDisplay).toHaveCount(1);
   await page.getByRole('button', { name: 'Repeater tree', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Predicted repeater tree', exact: true })).toBeVisible();
   expect(pathRequests).toBe(1);
@@ -314,6 +320,28 @@ test('clearing packet filters preserves the chosen region and selection loads it
   await expect(page.getByRole('dialog', { name: 'Packet details', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(details).toBeFocused();
+});
+
+test('packet details stay readable when WebGL is unavailable and map initialization can be retried', async ({ page }) => {
+  await installQuietFeed(page);
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
+      if (type.includes('webgl')) return null;
+      return Reflect.apply(getContext, this, [type, ...args]);
+    } as typeof getContext;
+  });
+  await page.goto('/feed');
+  await page.locator('.uk-feed-packet-row').first().click();
+  const retry = page.getByRole('button', { name: 'Retry map' });
+  await expect(retry).toBeVisible();
+  const canvasContainer = page.locator('.feed-detail__map-recovery').locator('..').locator(':scope > div').first();
+  await canvasContainer.evaluate(element => element.setAttribute('data-first-attempt', 'true'));
+  await retry.click();
+  await expect(canvasContainer).not.toHaveAttribute('data-first-attempt', 'true');
+  await expect(retry).toBeVisible();
+  await page.getByRole('button', { name: 'Packet details', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Packet details', exact: true })).toBeVisible();
 });
 
 for (const failure of [false, true]) {

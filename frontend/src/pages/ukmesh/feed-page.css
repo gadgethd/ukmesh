@@ -733,6 +733,16 @@
   margin-top: 4px;
 }
 
+.feed-detail__map-recovery {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+}
 .feed-detail__no-map {
   height: 60px;
   display: flex;
