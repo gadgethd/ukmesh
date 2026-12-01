@@ -2,7 +2,18 @@
 
 ## Production decision on 1 December
 
-**Hold production promotion.** All three public socket clients recovered every expected packet in the latest 40-minute run. Each observed the same ordering failure. The recent-packets feed, eight HTTP requests, two regional snapshots, the broker health check and the timed final database audit also missed their gates. The signed production recovery rehearsal belongs on the operator’s workstation. Hosted CI for the CoreScope revision remains open. [Integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [CoreScope PR](https://github.com/gadgethd/CoreScope/pull/10)
+**Hold production promotion.** Three public socket clients each received all 72,000 packets in publication order. The mixed HTTP workload, regional snapshot deadlines and the DEV disk reserve still failed. CoreScope hosted CI and the signed workstation recovery rehearsal remain open. [Integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [CoreScope PR](https://github.com/gadgethd/CoreScope/pull/10)
+
+### Retained qualification on `b72a9756d587`
+
+| Check | Measured result |
+| --- | --- |
+| Public WebSocket | The scoped client, unfiltered legacy client and unfiltered columns client each received 72,000 of 72,000 packets, in order, with zero duplicates. Both unfiltered clients also received all 160 expected auxiliary observations across their deliberate reconnects. The broker drop counter stayed constant and the drain took 10.91 seconds. A separate comparison of source and journal order matched all 72,000 positions. [Ingest ordering fix](https://github.com/gadgethd/ukmesh/pull/371) |
+| Stored observations | After restoring the original DEV services, an independent read-only query reconciled all 72,120 expected hashes in 10.64 seconds, with zero mismatches. It found 72,160 packets and ledger entries each and 72,000 paths and facts each. The native final reconciliation receipt was missing after the disk cutoff. [Large-workset audit](https://github.com/gadgethd/ukmesh/pull/375) |
+| Mixed HTTP | All 3,840 scheduled reads ran. All eight foreground routes saw an upstream connection failure in burst 320 and returned HTTP 502. Feed and links measured 1,203.3 ms and 1,008.2 ms p95 against 1,000 ms. Map and history measured 788.7 ms and 972.4 ms. The server remained healthy in the nearest resource samples. The exact socket error was unavailable. [Burst diagnostics](https://github.com/gadgethd/ukmesh/pull/373) · [Feed query](https://github.com/gadgethd/ukmesh/pull/374) |
+| Host and workers | Across 302 recorded resource samples, no container was reported unhealthy. Peak swap growth after warmup was 85.3 MiB. The regional worker logged three scoped-packet deadlines during the run window. After publication and drain, the fixture controller measured 9.999 GiB free against the 10 GiB reserve and stopped the run. The full native resource and log verdicts were unavailable. DEV restored and verified all 44 original services, their data targets, images, replay and LAN. [Broker health-check fix](https://github.com/gadgethd/ukmesh/pull/372) |
+
+A separate mobile documentation regression appeared in hosted CI. Two Lighthouse trials attributed a 0.404 layout shift to the footer as the article loaded. After reserving the first viewport for the document, the two hosted mobile jobs measured 0.031 and 0.000 against the 0.1 budget. [Documentation repair](https://github.com/gadgethd/ukmesh/pull/376)
 
 ### Retained qualification on `7d71edb0279c`
 
