@@ -17,7 +17,7 @@ import { createLookupRequestFleet } from './lookupHttpRequests.js';
 import { loadLookupHttpWorkload } from './lookupHttpWorkload.js';
 
 const args = process.argv.slice(2);
-const { source, output, samples, concurrency, trials, cache, budgetMs } = lookupBenchmarkOptions(args);
+const { source, output, samples, concurrency, trials, cache, budgetMs, mapPageBudgetMs } = lookupBenchmarkOptions(args);
 const observerReceiptFile = option(args, 'observer-receipt');
 const reuseObserverReceipt = args.includes('--reuse-observer-receipt');
 if (reuseObserverReceipt && !observerReceiptFile) throw new Error('observer receipt required for reuse');
@@ -127,7 +127,11 @@ await withLookupSource(source, async (load, runtime) => {
     await mkdir(output, { recursive: true });
     const sourceIdentityAfter = await lookupSourceIdentity(source, sourceIdentity.revision);
     const sourceStable = JSON.stringify(sourceIdentityAfter) === JSON.stringify(sourceIdentity);
-    const passed = sourceStable && (budgetMs === undefined || report.every(result => result.p95Ms <= budgetMs));
+    const withinBudget = report.every(result => {
+      const limit = result.name === 'map-page' ? mapPageBudgetMs : budgetMs;
+      return limit === undefined || result.p95Ms <= limit;
+    });
+    const passed = sourceStable && withinBudget;
     await writeFile(path.join(output, 'lookups.json'), JSON.stringify({ version: 1,
       at: new Date().toISOString(), snapshot, source, sourceIdentity, sourceIdentityAfter, sourceStable, passed, mapStages,
       commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -143,7 +147,7 @@ await withLookupSource(source, async (load, runtime) => {
       queries: [...captured.values()].map(({ params: _params, ...rest }) => rest), plans,
     }, null, 2) + '\n');
     if (!sourceStable) throw new Error('lookup source changed during the benchmark; see saved evidence');
-    if (budgetMs !== undefined && report.some(result => result.p95Ms > budgetMs)) {
+    if (!withinBudget) {
       throw new Error(`lookup p95 budget ${budgetMs}ms exceeded; see saved evidence`);
     }
   } finally {

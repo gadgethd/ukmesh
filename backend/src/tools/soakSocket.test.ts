@@ -124,3 +124,12 @@ test('counts duplicate cohort packets both within and across batched socket writ
   assert.deepEqual([...receipts.seen], ['first', 'second']);
   assert.equal(receipts.duplicates, 2);
 });
+
+test('first observations preserve fixture order across frames and duplicate replays', () => {
+  const receipts = new SoakPacketReceipts(new Set(['a','b','c']));
+  for (const hash of ['a','a','c','b']) {
+    receipts.receive(Buffer.from(JSON.stringify({type:'packet',data:{packetHash:hash}})));
+  }
+  assert.equal(receipts.duplicates, 1);
+  assert.equal(receipts.outOfOrder, 2);
+});

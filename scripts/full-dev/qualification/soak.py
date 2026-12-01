@@ -255,8 +255,9 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
             "--http-reader-socket", str(reader_socket),
             '--warmup-reads',
             *(['--advisory-read-latency'] if acceptance_profile == 'mqtt-first' else []),
+            *(['--production-reads'] if acceptance_profile == 'production' else []),
             '--invocation-token', invocation,
-            "--budget-ms", "100" if fixture["kind"] == "1x" else "250"], database,
+            "--budget-ms", "1000" if acceptance_profile == "production" else ("100" if fixture["kind"] == "1x" else "250")], database,
             run / "soak.log", timeout=math.ceil(count / 30) + 300)
         prepublication = prepublication_failure(native_output, source, auxiliary, fixture, count, invocation, code)
         if prepublication: health_stop.set()

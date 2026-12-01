@@ -28,6 +28,7 @@ import { createPublicBatch } from '../privacy/publicBatch.js';
 import { trustedClientIp } from '../http/trustedProxy.js';
 import { websocketAdmissionsTotal, websocketClients, publicLiveOutcomesTotal } from '../metrics/websocket.js';
 import { selectInitialViableLinks } from './initialStateLinks.js';
+import { serializeLegacyInitialState } from './initialStateWire.js';
 import { loadInitialMapNodes } from './initialStateNodes.js';
 import { readRecentWithPending } from '../ram/liveRead.js';
 import { parseRegionFilter } from '../regions/filter.js';
@@ -120,47 +121,6 @@ function slimInitialPacket(raw: InitialStateRow): InitialStateRow {
     tags: raw['tags'],
     tag_confidence: raw['tag_confidence'],
   };
-}
-
-function estimatedJsonBytes(value: unknown, stopAfter: number): number {
-  let bytes = 0;
-  const stack: unknown[] = [value];
-  while (stack.length > 0 && bytes <= stopAfter) {
-    const current = stack.pop();
-    if (current == null) {
-      bytes += 4;
-    } else if (typeof current === 'string') {
-      bytes += Buffer.byteLength(current, 'utf8') + 2;
-    } else if (typeof current === 'number') {
-      bytes += String(current).length + 4;
-    } else if (typeof current === 'boolean') {
-      bytes += current ? 4 : 5;
-    } else if (Array.isArray(current)) {
-      bytes += current.length + 2;
-      stack.push(...current);
-    } else if (typeof current === 'object') {
-      const entries = Object.entries(current);
-      bytes += entries.length + 2;
-      for (const [key, entry] of entries) {
-        bytes += Buffer.byteLength(key) + 3;
-        stack.push(entry);
-      }
-    }
-  }
-  return bytes;
-}
-
-function initialStateEstimateExceedsLimit(entry: InitialStateEntry): boolean {
-  return estimatedJsonBytes({
-    type: 'initial_state',
-    data: {
-      nodes: entry.nodes,
-      packets: entry.packets,
-      messages: entry.messages,
-      viable_links: entry.viableLinks,
-    },
-    ts: Date.now(),
-  }, WS_INITIAL_STATE_MAX_BYTES) > WS_INITIAL_STATE_MAX_BYTES;
 }
 
 // Viable links change slowly (based on historical packet accumulation).
@@ -583,18 +543,6 @@ export function initWebSocketServer(
         const entry = await initialStateGate.run(
           () => fetchInitialState(network, observer, region),
         );
-        if (!columnInitialState && initialStateEstimateExceedsLimit(entry)) {
-          console.warn('[ws] initial state estimate exceeds configured limit', {
-            network,
-            observer,
-            nodes: entry.nodes.length,
-            packets: entry.packets.length,
-            messages: entry.messages.length,
-            viableLinks: entry.viableLinks.length,
-          });
-          ws.close(1013, 'initial state is temporarily unavailable');
-          return;
-        }
         const { nodes, packets, messages, viableLinks } = entry;
         for (const node of nodes) {
           const nodeId = String((node as { node_id?: string }).node_id ?? '').toLowerCase();
@@ -611,8 +559,10 @@ export function initWebSocketServer(
           data: { nodes, packets, messages, viable_links: viableLinks },
           ts: Date.now(),
         };
-        const serialized = JSON.stringify({ ...(columnInitialState ? encodeInitialStateColumns(initMsg) : initMsg), cursor: snapshotCursor });
-        if (Buffer.byteLength(serialized) > WS_INITIAL_STATE_MAX_BYTES) {
+        const serialized = columnInitialState
+          ? JSON.stringify({ ...encodeInitialStateColumns(initMsg), cursor: snapshotCursor })
+          : serializeLegacyInitialState(initMsg, snapshotCursor, WS_INITIAL_STATE_MAX_BYTES);
+        if (serialized === null || Buffer.byteLength(serialized) > WS_INITIAL_STATE_MAX_BYTES) {
           ws.close(1013, 'initial state is temporarily unavailable');
           return;
         }
