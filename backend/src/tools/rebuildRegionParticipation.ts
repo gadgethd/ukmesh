@@ -55,13 +55,12 @@ import { createUnattributedClusterer, type LocatedNode } from '../regions/unattr
 import { isPrivateNode } from '../privacy/privateNode.js';
 import { withHeavyWorkAdmission, tryWithHeavyWorkAdmission,
   type HeavyWorkAdmissionOptions, type HeavyWorkAdmissionResult } from '../analysis/heavyWorkAdmission.js';
-import { REGION_SNAPSHOT_DEFERRED_EXIT_CODE, REGION_SNAPSHOT_TRY_ADMISSION_ARG } from '../regions/snapshotOutcome.js';
+import { REGION_SNAPSHOT_DEFERRED_EXIT_CODE, REGION_SNAPSHOT_TRY_ADMISSION_ARG, type RegionSnapshotStage } from '../regions/snapshotOutcome.js';
 
 const { Pool } = pg;
 
 // Documented MeshCore public channel material, not an application credential.
 const DEFAULT_PUBLIC_CHANNEL_KEY = '8b3387e9c5cdea6ac9e5edbaa115cd72';
-const UNRESOLVED_ELEMENT_LOG_LIMIT = 12;
 
 interface NodeMetaRow {
   node_id: string;
@@ -76,6 +75,10 @@ interface UnscopedElementRow {
   c: string;
 }
 
+function reportStage(stage: RegionSnapshotStage): void {
+  process.send?.(stage);
+}
+
 function buildChannelSecrets(): string[] {
   const secrets = [DEFAULT_PUBLIC_CHANNEL_KEY];
   for (const entry of (process.env['MESHCORE_CHANNEL_SECRETS'] ?? '')
@@ -86,13 +89,10 @@ function buildChannelSecrets(): string[] {
   return secrets;
 }
 
-function resolveElement(prefixIndex: Map<string, string[]>, element: string): string | null {
+function resolveElement(prefixIndex: Map<string, string | null>, element: string): string | null {
   const normalized = element.trim().toUpperCase();
   if (!/^[0-9A-F]{2,6}$/.test(normalized)) return null;
-  const candidates = prefixIndex.get(normalized);
-  if (!candidates || candidates.length === 0) return null;
-  const hits = candidates.filter((candidate) => candidate.startsWith(normalized));
-  return hits.length === 1 ? hits[0] : null;
+  return prefixIndex.get(normalized) ?? null;
 }
 
 export async function rebuildRegionParticipation(): Promise<void> {
@@ -138,6 +138,7 @@ async function rebuildWithAdmission(
     const startedAt = Date.now();
     console.log(`[regions] probe list: ${probeNames.length} names; window ${windowDays}d${dryRun ? ' (dry run)' : ''}`);
 
+    reportStage('nodes');
     const { rows: nodeRows } = await pool.query<NodeMetaRow>(
       `SELECT DISTINCT ON (node_id) node_id, role, name, lat, lon
          FROM core.nodes
@@ -147,16 +148,15 @@ async function rebuildWithAdmission(
     );
     if (nodeRows.length > settings.maxNodes) throw new Error('REGION_SCOPE_NODE_CAPACITY');
     const nodeRoles = new Map<string, number | null>();
-    const prefixIndex = new Map<string, string[]>();
+    const prefixIndex = new Map<string, string | null>();
     for (const row of nodeRows) {
       const nodeId = (row.node_id ?? '').trim().toUpperCase();
       if (!/^[0-9A-F]+$/.test(nodeId)) continue;
       nodeRoles.set(nodeId, row.role);
       for (const length of [2, 4, 6]) {
         const key = nodeId.slice(0, length);
-        const list = prefixIndex.get(key);
-        if (list) list.push(nodeId);
-        else prefixIndex.set(key, [nodeId]);
+        // Once ambiguous, a prefix cannot identify a relay during this refresh.
+        prefixIndex.set(key, prefixIndex.has(key) ? null : nodeId);
       }
     }
 
@@ -182,10 +182,10 @@ async function rebuildWithAdmission(
     const scopedByNode = new Map<string, Map<string, number>>();
     const scopedTotal = new Map<string, number>();
     const elementStats = new Map<string, number>();
-    const unresolvedSamples: string[] = [];
     const unattributed = createUnattributedClusterer({ radiusKm: 60, minPackets: 10 });
     let decodedCount = 0;
 
+    reportStage('scoped-packets');
     const scopedPacketCount = await readScopedPackets(pool, settings, row => {
       let region: string | null = null;
       if (row.raw) {
@@ -217,7 +217,6 @@ async function rebuildWithAdmission(
         if (!nodeId) {
           const unresolvedKey = `unresolved_len_${element.length}`;
           elementStats.set(unresolvedKey, (elementStats.get(unresolvedKey) ?? 0) + 1);
-          if (unresolvedSamples.length < UNRESOLVED_ELEMENT_LOG_LIMIT) unresolvedSamples.push(element);
           continue;
         }
         // Overlapping path prefixes can resolve to the same node in one packet.
@@ -259,6 +258,7 @@ async function rebuildWithAdmission(
       `${unattributedClusters.unlocatedPackets} unlocated)`);
     console.log(`[regions] element stats: ${JSON.stringify(Object.fromEntries([...elementStats.entries()].sort()))}`);
 
+    reportStage('unscoped-relays');
     const { rows: unscopedRows } = await pool.query<UnscopedElementRow>(
       `SELECT e, count(DISTINCT p.packet_hash) AS c
          FROM mesh.packets p, unnest(p.path_hashes) AS e
@@ -346,9 +346,6 @@ async function rebuildWithAdmission(
       console.log(`  ${region}: packets=${total} members=${view.memberCount} repeaters=${view.repeaterMemberCount}`);
     }
     console.log(`[regions] classification: green=${greenCount} red=${redCount}`);
-    if (unresolvedSamples.length > 0) {
-      console.log(`[regions] unresolved element samples: ${unresolvedSamples.join(', ')}`);
-    }
 
     if (dryRun) {
       console.log(JSON.stringify({
@@ -364,6 +361,7 @@ async function rebuildWithAdmission(
       return;
     }
 
+    reportStage('publish');
     const client = publisher;
     try {
       await client.query('BEGIN');
