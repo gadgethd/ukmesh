@@ -38,6 +38,15 @@ openssl pkey -in /secure/meshcore-backup-keys/receipt-signing.pem \
 chmod 0600 /secure/meshcore-backup-keys/*
 ```
 
+When enrolling the signing key, record its public-key fingerprint in the
+protected release settings used by the workstation and the deployment host.
+Provision those settings separately from the key and receipts. Retain the
+recorded value for future drills and releases, and update it when rotating the key.
+
+```bash
+openssl pkey -pubin -in /secure/meshcore-backup-keys/receipt-verify.pem -outform DER | sha256sum
+```
+
 Mount an off-host backup target and attest it once:
 
 ```bash
@@ -202,7 +211,7 @@ export RESTORE_RECEIPT_SIGNING_KEY=/secure/meshcore-backup-keys/receipt-signing.
 export RESTORE_RECEIPT_VERIFY_KEY=/secure/meshcore-backup-keys/receipt-verify.pem
 # Out-of-band pin of the verify key. Required: the drill refuses to verify a
 # receipt when the key is absent, unpinned, or co-located with the receipt.
-export RESTORE_RECEIPT_VERIFY_KEY_SHA256="$(openssl pkey -pubin -in "$RESTORE_RECEIPT_VERIFY_KEY" -outform DER | sha256sum | awk '{print $1}')"
+export RESTORE_RECEIPT_VERIFY_KEY_SHA256="${RESTORE_RECEIPT_VERIFY_KEY_SHA256:?load the enrolled fingerprint from protected operator settings}"
 export RESTORE_RECEIPT_DIR=/secure/meshcore-restore-receipts
 
 scripts/restore-drill.sh "$ARCHIVE" "$RECEIPT"
