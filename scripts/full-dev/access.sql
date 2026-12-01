@@ -109,7 +109,7 @@ GRANT SELECT ON
   ops.public_feed_deliveries, ops.link_job_commits, ops.link_rebuild_runs,
   public.ml_learner_state
 TO meshcore_api, meshcore_worker;
-GRANT SELECT ON core.owner_packet_share_destinations TO meshcore_api;
+GRANT SELECT ON core.owner_packet_share_destinations, mesh.socket_packet_retention TO meshcore_api;
 
 -- These business writes run through the existing HTTP executor and still rely
 -- on application actor/scope checks. API never inserts packet observations.

@@ -5,6 +5,7 @@ import test from 'node:test';
 import pg from 'pg';
 import { Redis } from 'ioredis';
 import { WebSocket } from 'ws';
+import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from '../db/fixtures/baseSchema.js';
 
 const databaseURL = process.env['TEST_INGEST_DATABASE_URL'];
@@ -14,12 +15,11 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test('F01 ready WebSocket batches and cached initial state obey current authority', {
   skip: local(databaseURL) && local(redisURL) ? false : 'loopback PG/Redis fixtures required', timeout: 40_000,
-}, async () => {
-  const admin = new pg.Pool({ connectionString: databaseURL, max: 1 });
-  const name = `meshcore_ws_${process.pid}_${Date.now()}`;
-  await admin.query(`CREATE DATABASE "${name}"`);
-  const url = new URL(databaseURL!); url.pathname = `/${name}`;
+}, async t => {
+  const fixture = await createDisposableDatabase(t, databaseURL!, 'ws_public');
+  const url = new URL(fixture.url);
   const pool = new pg.Pool({ connectionString: url.toString(), max: 2, options: POST_MOVE_SEARCH_PATH });
+  fixture.addCleanup(() => pool.end());
   await bootstrapBaseSchemaFixture(pool);
   const observer = 'AA'.repeat(32), source = 'CC'.repeat(32);
   await pool.query(`INSERT INTO nodes(node_id, public_key, network, name) VALUES
@@ -65,6 +65,45 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
       await pub.publish('meshcore:live', packet('ready')); await delay(50);
     }
     assert.ok(seen.includes('ready'), 'prove the subscribed reader can receive before changing policy');
+    // A committed observation must be recoverable without a Redis notification.
+    const { initializePacketPersistence, insertPacket } = await import('../db/packetPersistence.js');
+    initializePacketPersistence();
+    const cursors = new Map<string, string>();
+    client.on('message', raw => {
+      for (const line of raw.toString().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.type === 'packet' && msg.cursor) cursors.set(msg.data.packetHash, msg.cursor);
+      }
+    });
+    const write = async (hash: string, rx: string) => {
+      const live = { id: crypto.randomUUID(), packetHash: hash, topic: 'meshcore/ZZZ/fixture/packets',
+        network: 'teesside', rxNodeId: rx, packetType: 7, ts: Date.now() };
+      await insertPacket({ ...live, rawHex: '', forwarding: { packet: live, upstreamEnvelope: {} } });
+    };
+    const before = '01'.repeat(32), missed = '02'.repeat(32), hidden = '03'.repeat(32);
+    await write(before, source);
+    for (let i = 0; i < 100 && !cursors.has(before); i++) await delay(25);
+    assert.ok(cursors.has(before));
+    // Identical timestamps and reverse-sorted observation UUIDs distinguish
+    // admission order from a timestamp sort or the ledger's UUID dedupe order.
+    const { persistEntriesCore } = await import('../db/packetBatch.js');
+    const { buildPacketBatchInput } = await import('../db/packetInput.js');
+    const { ingestQuery, withIngestTransaction } = await import('../db/runtime.js');
+    const ordered = ['04', '05', '06'].map(prefix => prefix.repeat(32));
+    const time = new Date();
+    const entries = ordered.map((packetHash, index) => {
+      const observationId = `00000000-0000-4000-8000-00000000000${3 - index}`;
+      const live = { id: observationId, packetHash, rxNodeId: source, topic: 'meshcore/ZZZ/fixture/packets',
+        network: 'teesside', packetType: 7, ts: time.getTime() };
+      const input = buildPacketBatchInput({ ...live, rawHex: '', forwarding: { packet: live, upstreamEnvelope: {} } });
+      return { observationId, input: { ...input, time } };
+    });
+    await persistEntriesCore(entries, ingestQuery, true, withIngestTransaction);
+    for (let i = 0; i < 100 && !ordered.every(hash => cursors.has(hash)); i++) await delay(25);
+    assert.deepEqual(seen.filter(hash => ordered.includes(hash)), ordered, 'wire order within a committed batch');
+    const resumeCursor = cursors.get(ordered[2]!)!;
+    await write(missed, source);
+    await write(hidden, observer);
     // Frozen vo=1 and a stale WS private-name index cannot grant permission.
     await pool.query(`INSERT INTO private_node_prefixes(node_id, network, prefix_size_bytes, prefix)
       VALUES ($1, 'teesside', 1, 'AA'), ($2, 'teesside', 2, 'BBBB')`, [observer, 'BB'.repeat(32)]);
@@ -75,6 +114,18 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await pub.publish('meshcore:live', packet('revoked-path', { rxNodeId: source, path: ['BBBB'], pathHashSizeBytes: 2 }));
     await delay(150);
     assert.equal(seen.some((hash) => hash.startsWith('revoked-')), false, 'privacy changes must fence queued/live data');
+    const resumed = new WebSocket(socketURL + '&cursor=' + resumeCursor);
+    clients.push(resumed);
+    const replay: string[] = [];
+    resumed.on('message', raw => {
+      for (const line of raw.toString().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.type === 'packet') replay.push(msg.data.packetHash);
+      }
+    });
+    for (let i = 0; i < 120 && !replay.includes(missed); i++) await delay(25);
+    assert.deepEqual(replay, [missed], 'replay is exclusive and checks current privacy');
+    resumed.terminate();
     const burst = Array.from({ length: 800 }, (_, i) => `burst-${i}`);
     await Promise.all(burst.map((hash) => pub.publish('meshcore:live', packet(hash, { rxNodeId: source }))));
     for (let attempt = 0; attempt < 200 && seen.filter((h) => h.startsWith('burst-')).length < 800; attempt++) await delay(10);
@@ -93,7 +144,6 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await closeWebSocketServer(wss);
     configureRamStore(null);
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await pub.quit(); await closeDb(); await pool.end();
-    await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`); await admin.end();
+    await pub.quit(); await closeDb();
   }
 });

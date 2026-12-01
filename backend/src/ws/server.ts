@@ -4,7 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Server } from 'node:http';
 import type { WSMessage, LivePacket } from '../types/index.js';
-import { getNodes } from '../repositories/nodeReads.js';
+import { getNodePrivacyRows, getNodes } from '../repositories/nodeReads.js';
 import { getRecentPackets, getRecentMessages } from '../repositories/packetReads.js';
 import { getViableLinks } from '../repositories/topologyReads.js';
 import {
@@ -20,6 +20,7 @@ import {
   websocketAdmissionDecision,
 } from './limits.js';
 import { authorizePublicWsMessage } from './privacy.js';
+import { createPacketJournal, packetCursorBounds, validPacketCursor } from './packetJournal.js';
 import { subscribeLive } from './liveBus.js';
 import { createPublicPolicyReader } from '../privacy/policyReader.js';
 import { analyticsQuery, query } from '../db/runtime.js';
@@ -413,6 +414,9 @@ export function initWebSocketServer(
     }
   };
 
+  const journal = createPacketJournal(query, loadCurrentPublicPrivacyPolicy, async () =>
+    (await Promise.all([getNodePrivacyRows('ukmesh'), getNodePrivacyRows('test')])).flat());
+  const starts = new WeakMap<IncomingMessage, { cursor: string; expired: boolean }>();
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/ws',
@@ -472,12 +476,38 @@ export function initWebSocketServer(
         done(false, admission.statusCode, admission.reason, { 'Retry-After': '5' });
         return;
       }
+      const params = new URL(info.req.url ?? '/', 'http://localhost').searchParams;
+      const cursor = params.get('cursor');
+      if (cursor !== null && (!validPacketCursor(cursor) || params.getAll('cursor').length > 1)) {
+        done(false, 400, 'Invalid packet cursor');
+        return;
+      }
       pendingHandshakes += 1;
-      const timer = setTimeout(() => releasePendingHandshake(info.req), 10_000);
+      const timer = setTimeout(() => {
+        releasePendingHandshake(info.req);
+        if (!info.req.socket.destroyed) done(false, 503, 'Packet journal temporarily unavailable');
+      }, 10_000);
       timer.unref();
       pendingHandshakeTimers.set(info.req.socket, timer);
-      websocketAdmissionsTotal.inc({ outcome: 'accepted' });
-      done(true);
+      const accept = () => {
+        websocketAdmissionsTotal.inc({ outcome: 'accepted' });
+        done(true);
+      };
+      if (params.get('control_only') === '1' && params.get('initial_state') === '0') {
+        accept();
+        return;
+      }
+      // Capture the starting position before the upgrade can be observed by a publisher.
+      void packetCursorBounds(query).then(({ head, floor }) => {
+        if (info.req.socket.destroyed || !pendingHandshakeTimers.has(info.req.socket)) return;
+        starts.set(info.req, { cursor: cursor ?? head,
+          expired: cursor !== null && (BigInt(cursor) < BigInt(floor) || BigInt(cursor) > BigInt(head)) });
+        accept();
+      }, () => {
+        if (!pendingHandshakeTimers.has(info.req.socket)) return;
+        releasePendingHandshake(info.req);
+        if (!info.req.socket.destroyed) done(false, 503, 'Packet journal temporarily unavailable');
+      });
     },
   });
 
@@ -489,6 +519,7 @@ export function initWebSocketServer(
   }
 
   const clientScopes = new Map<WebSocket, ClientScope>();
+  const controlOnly = new WeakSet<WebSocket>();
   const disconnectSlowClient = (client: WebSocket, reason: string) => {
     console.warn(`[ws] disconnecting slow client: ${reason}`);
     client.terminate();
@@ -520,6 +551,9 @@ export function initWebSocketServer(
       nodeIds: new Set<string>(),
     };
     clientScopes.set(ws, scope);
+    const start = starts.get(req);
+    if (!start) controlOnly.add(ws);
+    const snapshotCursor = reqUrl.searchParams.get('packet_cursor') === '1' ? start?.cursor : undefined;
 
     // Install cleanup before initial-state work can reject, close the socket,
     // or outlive a client that disconnects during the database read.
@@ -531,6 +565,10 @@ export function initWebSocketServer(
     ws.on('error', (err) => {
       console.error('[ws] client error', err.message);
     });
+    if (start?.expired) {
+      ws.close(4009, 'packet cursor expired; refresh snapshot');
+      return;
+    }
 
     // Synthetic handshake probes explicitly opt out of the expensive initial
     // state. The WebSocket control-frame ping/pong still proves the full HTTP
@@ -573,7 +611,7 @@ export function initWebSocketServer(
           data: { nodes, packets, messages, viable_links: viableLinks },
           ts: Date.now(),
         };
-        const serialized = JSON.stringify(columnInitialState ? encodeInitialStateColumns(initMsg) : initMsg);
+        const serialized = JSON.stringify({ ...(columnInitialState ? encodeInitialStateColumns(initMsg) : initMsg), cursor: snapshotCursor });
         if (Buffer.byteLength(serialized) > WS_INITIAL_STATE_MAX_BYTES) {
           ws.close(1013, 'initial state is temporarily unavailable');
           return;
@@ -593,13 +631,43 @@ export function initWebSocketServer(
     } else {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
-          type: 'initial_state',
+          type: 'initial_state', cursor: snapshotCursor,
           data: { nodes: [], packets: [], messages: [], viable_links: [] },
           ts: Date.now(),
         } satisfies WSMessage));
       }
     }
+    if (ws.readyState === WebSocket.OPEN && start) {
+      const remove = journal.add(start.cursor, messages => {
+        if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > WS_MAX_BUFFERED_BYTES) return false;
+        const lines: string[] = [];
+        let bytes = 0;
+        const send = () => {
+          if (!lines.length) return;
+          const count = lines.length;
+          ws.send(lines.join('\n'), error => {
+            publicLiveOutcomesTotal.inc({ phase: 'socket_packet', outcome: error ? 'write_failed' : 'written' }, count);
+            if (error) ws.terminate();
+          });
+          lines.length = 0;
+          bytes = 0;
+        };
+        for (const message of messages) {
+          if (!shouldSendMessage(message, scope)) continue;
+          trackScopedNodes(message, scope);
+          const line = JSON.stringify(message);
+          const length = Buffer.byteLength(line) + 1;
+          if (bytes + length > WS_MAX_QUEUE_BYTES) send();
+          lines.push(line);
+          bytes += length;
+        }
+        send();
+        return true;
+      }, () => ws.close(4009, 'packet cursor expired; refresh snapshot'));
+      ws.once('close', remove);
+    }
   });
+  wss.once('close', () => { void journal.close(); });
 
   const heartbeatTimer = setInterval(() => {
     for (const client of wss.clients) {
@@ -635,7 +703,7 @@ export function initWebSocketServer(
         }
       }
       for (const client of wss.clients) {
-        if (client.readyState !== WebSocket.OPEN) continue;
+        if (client.readyState !== WebSocket.OPEN || controlOnly.has(client)) continue;
         const scope = clientScopes.get(client);
         const lines: string[] = [];
         let bytes = 0, packets = 0;
@@ -665,6 +733,7 @@ export function initWebSocketServer(
       if (wss.clients.size === 0) return;
       let message: WSMessage;
       try { message = JSON.parse(messageStr) as WSMessage; } catch { return; }
+      if (message.type === 'packet' && (message as WSMessage & { journalled?: boolean }).journalled) return;
       if (message.type === 'packet') publicLiveOutcomesTotal.inc({ phase: 'redis_packet', outcome: 'received' });
       if (LOG_WS_PACKETS && message.type === 'packet') {
         console.log('[ws-sub] received packet:', (message.data as LivePacket)?.packetHash);

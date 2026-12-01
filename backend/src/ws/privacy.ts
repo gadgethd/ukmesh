@@ -1,4 +1,5 @@
 import type { LivePacket, WSMessage } from '../types/index.js';
+import { sanitizePublicPacketPayload } from '../mqtt/channelRegistry.js';
 import { isPrivateNode } from '../privacy/privateNode.js';
 import type { PrivatePrefixCache } from '../privacy/privatePrefixCache.js';
 
@@ -18,6 +19,11 @@ export function authorizePublicWsMessage(message: WSMessage, policy: PrivatePref
     const appData = packet.payload?.['appData'];
     const name = appData && typeof appData === 'object' ? (appData as Record<string, unknown>)['name'] : packet.payload?.['name'];
     if (packet.packetType === 4 && isPrivateNode(typeof name === 'string' ? name : null)) return null;
+    const payload = sanitizePublicPacketPayload(packet.payload ?? null);
+    if (packet.payload && payload !== packet.payload) {
+      const { summary: _summary, ...safe } = packet;
+      return { ...message, data: { ...safe, payload, visibilityOk: true, isPrivate: false } };
+    }
     return { ...message, data: { ...data, visibilityOk: true, isPrivate: false } };
   }
   if (message.type === 'node_upsert') {

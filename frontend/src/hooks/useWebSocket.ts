@@ -15,6 +15,7 @@ type ConnectionOwner = {
   retryDelay: number;
   scope: ApiScope;
   scopeEpoch: number;
+  cursor?: string;
   enabled: boolean;
 };
 
@@ -62,6 +63,8 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const params = new URLSearchParams();
       params.set(INITIAL_STATE_FORMAT_PARAMETER, INITIAL_STATE_COLUMNS_FORMAT);
+      params.set('packet_cursor', '1');
+      if (owner.cursor) params.set('cursor', owner.cursor);
       if (owner.scope.network) params.set('network', owner.scope.network);
       if (owner.scope.observer) params.set('observer', owner.scope.observer);
       if (owner.scope.region) params.set('region', owner.scope.region);
@@ -100,13 +103,18 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
             const msg = { ...(decoded as WSMessage), scopeEpoch: owner.scopeEpoch };
             timestamps.record(Date.now());
             handlerRef.current(msg);
+            const cursor = (parsed as { cursor?: unknown })?.cursor;
+            if ((msg.type === 'packet' || msg.type === 'initial_state') && typeof cursor === 'string'
+              && /^(0|[1-9][0-9]{0,18})$/.test(cursor)) owner.cursor = cursor;
           }
         } catch {
-          // Ignore malformed messages.
+          // Resume from the last application event the handler completed.
+          ws.close(1002, 'invalid live event');
         }
       };
-      ws.onclose = () => {
+      ws.onclose = event => {
         if (!isCurrent()) return;
+        if (event?.code === 4009) delete owner.cursor;
         timestamps.flush();
         timestamps.stop();
         owner.timestamps = null;

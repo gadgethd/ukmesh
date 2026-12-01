@@ -11,7 +11,7 @@ test('F04 shared-subscription N>1 is gated until restart and resize recovery is 
 test('intake queue capacity uses the configured bound before persistence admission', async () => {
   const { loadMqttIntakeConfig } = await import('./ingestConfig.js');
   const { installDurableMqttIntake } = await import('./durableIntake.js');
-  assert.deepEqual(loadMqttIntakeConfig({}), { maxItems: 1_000 });
+  assert.deepEqual(loadMqttIntakeConfig({}), { maxItems: 1_000, concurrency: 20 });
   assert.throws(() => loadMqttIntakeConfig({ MQTT_INGEST_QUEUE_MAX: '0' }), /MQTT_INGEST_QUEUE_MAX/);
   assert.throws(() => loadMqttIntakeConfig({ MQTT_INGEST_QUEUE_MAX: 'NaN' }), /MQTT_INGEST_QUEUE_MAX/);
   const sent: unknown[] = [], failures: string[] = [];

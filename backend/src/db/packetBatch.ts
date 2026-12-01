@@ -466,10 +466,16 @@ export async function persistEntriesCore(
        ),
        claimed AS (
          INSERT INTO mesh.ingest_observation_ledger
-           (observation_id, observed_at, packet_hash, network)
-         SELECT observation_id, time, packet_hash, network
+           (observation_id, observed_at, packet_hash, network, socket_event_id, socket_event_ms)
+         SELECT observation_id, time, packet_hash, network,
+                CASE WHEN path_is_valid AND NOT is_private
+                     THEN forwarding_payload->'packet'->>'id' END,
+                CASE WHEN path_is_valid AND NOT is_private
+                     THEN (forwarding_payload->'packet'->>'ts')::bigint END
          FROM candidate_rows
-         WHERE TRUE
+         -- DISTINCT ON above arbitrates UUID reuse. Assign sequence values in
+         -- writer admission order so socket cursors preserve each topic's FIFO.
+         ORDER BY row_id
          ON CONFLICT (observation_id) DO NOTHING
          RETURNING observation_id
        ),

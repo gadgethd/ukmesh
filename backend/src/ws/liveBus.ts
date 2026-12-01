@@ -49,7 +49,7 @@ export function createLivePublisher() {
   return {
     packet(packet: LivePacket) {
       if (!privacy.packetHasPrivateParticipant(packet)) {
-        publish(LIVE_CHANNEL, JSON.stringify({ type: 'packet', data: packet, ts: Date.now() } satisfies WSMessage), true);
+        publish(LIVE_CHANNEL, JSON.stringify({ type: 'packet', journalled: true, data: packet, ts: Date.now() } satisfies WSMessage & { journalled: true }), true);
       } else publicLiveOutcomesTotal.inc({ phase: 'redis_packet', outcome: 'private' });
     },
     nodeSeen(nodeId: string, meta?: { network?: string; observerId?: string }) {
