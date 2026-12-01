@@ -2,7 +2,19 @@
 
 ## Production decision on 1 December
 
-**Hold production promotion.** The latest 40-minute run lost delivery to one unfiltered client at reconnect. A PostgreSQL, Redis and WebSocket regression now covers the fix. The full mixed run, 1× history latency, hosted CoreScope CI and the operator’s signed workstation recovery rehearsal remain open. [Integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [Socket regression and fix](https://github.com/gadgethd/ukmesh/pull/369)
+**Hold production promotion.** All three public socket clients recovered every expected packet in the latest 40-minute run. Each observed the same ordering failure. The recent-packets feed, eight HTTP requests, two regional snapshots, the broker health check and the timed final database audit also missed their gates. The signed production recovery rehearsal belongs on the operator’s workstation. Hosted CI for the CoreScope revision remains open. [Integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [CoreScope PR](https://github.com/gadgethd/CoreScope/pull/10)
+
+### Retained qualification on `7d71edb0279c`
+
+| Check | Measured result |
+| --- | --- |
+| Public delivery | Each of three clients received all 72,000 expected packets across 40 minutes. Each unfiltered client also recovered all 160 expected auxiliary observations across its deliberate reconnect. No packets were missing or duplicated, no client closed unexpectedly, and the broker drop counter stayed constant. The drain took 16.98 seconds. |
+| Ordering | Each client saw 20 positions out of order. Three observations from one MQTT topic committed after 17 successors during PostgreSQL statement timeouts. A separate comparison of publication order and the durable journal found the same displacement. The ingest fix retains the interrupted batch at the front of the writer. [Ingest ordering PR](https://github.com/gadgethd/ukmesh/pull/371) |
+| Stored observations | The native independent hash audit exceeded its 30-second deadline. A separate read-only run took 37.0 seconds and reconciled all 72,120 expected hashes. There were 72,160 packet observations, 72,160 ledger entries, 72,000 facts and 72,000 paths, with zero mismatches. |
+| Mixed HTTP | Eight of 3,840 scheduled requests failed, one on each foreground route. Feed p95 was 1,156.7 ms against 1,000 ms. Map p95 was 706.7 ms and history p95 was 846.0 ms. |
+| Host and workers | After reapplying the declared DEV memory and swap limits, the effective limit, swap churn, headroom and container restart checks passed. The broker health check failed in three samples and the region worker logged two scoped-packet deadlines. Twelve healthy probes per implementation measured medians of 719 ms with Python and 4 ms with BusyBox. Both probes rejected an unhealthy response. [Broker health-check PR](https://github.com/gadgethd/ukmesh/pull/372) |
+
+The 1× standalone attempt hit the 10 GiB free-disk reserve during fixture preparation while a disposable integration database was active. That attempt produced no latency result. DEV restored and verified the original 44-service inventory after both the mixed run and the interrupted 1× attempt.
 
 ### Retained qualification on `599a707d4821`
 
