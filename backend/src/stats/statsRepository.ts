@@ -10,6 +10,7 @@ import {
   loadStoredChartSnapshot,
   saveStoredChartSnapshot,
 } from './chartSnapshot.js';
+import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
 import { ensureMultibyteFactsCoverWindow } from './multibytePathFacts.js';
 
 type QueryFn = <T extends QueryResultRow = QueryResultRow>(
@@ -388,8 +389,12 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
   // reads on before running the backfill would therefore serve silently short
   // charts.  Check coverage first and use the legacy raw queries (slower, but
   // exact) whenever a whole hour is missing.
-  const aggregateCoverageCache = new Map<string, { complete: boolean; missingHours: number; checkedAt: number }>();
-  const aggregateCoverageTtlMs = 5 * 60_000;
+  const aggregateCoverageCache = new BoundedTtlMap<string, { complete: boolean; missingHours: number }>({
+    name: 'stats-aggregate-coverage',
+    maxEntries: 64,
+    maxWeight: 64 * 1024,
+    ttlMs: 5 * 60_000,
+  });
 
   async function aggregateRollupCoverage(
     network: string | undefined,
@@ -398,9 +403,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
   ): Promise<{ complete: boolean; missingHours: number }> {
     const key = `${network ?? 'public'}|${bounds.fullEnd.toISOString()}`;
     const cached = aggregateCoverageCache.get(key);
-    if (cached && Date.now() - cached.checkedAt < aggregateCoverageTtlMs) {
-      return { complete: cached.complete, missingHours: cached.missingHours };
-    }
+    if (cached) return cached;
     const scope = aggregateScope(network);
     const filters = networkFilters(network, undefined);
     const firstParam = filters.params.length + 1;
@@ -430,8 +433,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       const rawMissing = Number(row?.['missing_hours'] ?? 0);
       const missingHours = Number.isFinite(rawMissing) ? rawMissing : 0;
       const complete = missingHours <= 0;
-      if (aggregateCoverageCache.size > 64) aggregateCoverageCache.clear();
-      aggregateCoverageCache.set(key, { complete, missingHours, checkedAt: Date.now() });
+      aggregateCoverageCache.set(key, { complete, missingHours });
       return { complete, missingHours };
     } catch (error) {
       // Fail closed: raw charts are slower, but they are never short.
