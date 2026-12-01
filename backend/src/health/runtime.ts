@@ -2,7 +2,7 @@ import { createHealthRepository, CORE_CAPACITY_TABLES } from './repository.js';
 import type { WorkerSnapshot, OperationalCheckRow } from './types.js';
 import { createSystemProbe } from './resources.js';
 import { RETENTION_TARGETS, deleteExpiredRows } from './retention.js';
-import { privacyGenerationProblem, databaseVacuumBacklogProblem, privacyRematerializationBacklogProblem, summarizeAuthoritativeHealth, type HealthProblem } from './projections.js';
+import { privacyGenerationProblem, databaseVacuumBacklogProblem, privacyRematerializationBacklogProblem, summarizeAuthoritativeHealth, toPublicHealthOverview, type HealthProblem } from './projections.js';
 import { LINK_V3_KEYS } from '../queue/linkQueueV3.js';
 import { Redis } from 'ioredis';
 import { query as defaultQuery } from '../db/runtime.js';
@@ -335,17 +335,18 @@ export function createHealthRuntime(deps: { execute?: typeof defaultQuery; creat
     return { rows: await operationalChecksInflight! };
   }
 
-  async function getWorkerHealthOverview() {
+  async function collectHealth<T extends { global_last_packet_at: string | null }>(
+    loadIngest: () => Promise<{ rows: T[] }>,
+  ) {
     if (closed) throw new Error('HEALTH_RUNTIME_CLOSED');
     // Compute system stats once — cpuUsagePct() diffs against lastCpuSample,
     // so calling it twice in one request gives a garbage near-zero second reading.
     const sysStats = systemStats();
-    const [workers, history, errors1h, ingest, pathDiagnostics, operationalChecks, databaseMaintenance, databaseRuntime, redisDurability, privacyRemat, privacyGenerations] = await Promise.all([
+    const [workers, history, errors1h, ingest, operationalChecks, databaseMaintenance, databaseRuntime, redisDurability, privacyRemat, privacyGenerations] = await Promise.all([
       currentWorkerStatuses(sysStats),
       repository.loadHistory(),
       repository.loadFrontendErrors(),
-      repository.loadIngest(),
-      repository.loadPathDiagnostics(),
+      loadIngest(),
       getOperationalChecksCached(),
       repository.loadDatabaseMaintenance(),
       repository.loadDatabaseRuntime(),
@@ -355,16 +356,6 @@ export function createHealthRuntime(deps: { execute?: typeof defaultQuery; creat
     ]);
 
     const ingestRow = ingest.rows[0];
-    const staleNodes = Number(ingestRow?.stale_nodes ?? 0);
-    const activeNodes = Number(ingestRow?.active_nodes ?? 0);
-    const maxStaleMinutes = Number(ingestRow?.max_stale_minutes ?? 0);
-    const staleThresholdMinutes = Number(ingestRow?.stale_threshold_minutes ?? 15);
-    const multibyteRow = pathDiagnostics.rows[0];
-    const pathHashStats = {
-      one_byte: Number(multibyteRow?.one_byte ?? 0),
-      two_byte: Number(multibyteRow?.two_byte ?? 0),
-      three_byte: Number(multibyteRow?.three_byte ?? 0),
-    };
     const problems: HealthProblem[] = [];
     const lastPacketAt = ingestRow?.global_last_packet_at ? Date.parse(ingestRow.global_last_packet_at) : Number.NaN;
     const packetAgeMinutes = Number.isFinite(lastPacketAt) ? Math.floor((Date.now() - lastPacketAt) / 60_000) : null;
@@ -453,6 +444,7 @@ export function createHealthRuntime(deps: { execute?: typeof defaultQuery; creat
 
     const healthSummary = summarizeAuthoritativeHealth(problems, frontendErrors);
     return {
+      ingestRow,
       status: healthSummary.status,
       problems,
       maintenance: {
@@ -476,23 +468,47 @@ export function createHealthRuntime(deps: { execute?: typeof defaultQuery; creat
       history: history.rows,
       frontend_errors_1h: healthSummary.frontendErrors,
       ingest: {
-        stale_nodes: staleNodes,
-        active_nodes: activeNodes,
-        max_stale_minutes: staleNodes > 0 ? maxStaleMinutes : 0,
-        stale_threshold_minutes: staleThresholdMinutes,
         global_last_packet_at: ingestRow?.global_last_packet_at ?? null,
         packet_age_minutes: packetAgeMinutes,
-      },
-      path_hashes: {
-        last_24h_hops: pathHashStats,
-        multibyte_packets_24h: Number(multibyteRow?.multibyte_packets_24h ?? 0),
-        latest_multibyte_at: multibyteRow?.latest_multibyte_at ?? null,
       },
     };
   }
 
+  async function getPublicHealthOverview() {
+    return toPublicHealthOverview(await collectHealth(repository.loadLatestPublicIngest));
+  }
+
+  async function getWorkerHealthOverview() {
+    if (closed) throw new Error('HEALTH_RUNTIME_CLOSED');
+    const [{ ingestRow, ...overview }, pathDiagnostics] = await Promise.all([
+      collectHealth(repository.loadIngest),
+      repository.loadPathDiagnostics(),
+    ]);
+    const staleNodes = Number(ingestRow?.stale_nodes ?? 0);
+    const path = pathDiagnostics.rows[0];
+    return {
+      ...overview,
+      ingest: {
+        ...overview.ingest,
+        stale_nodes: staleNodes,
+        active_nodes: Number(ingestRow?.active_nodes ?? 0),
+        max_stale_minutes: staleNodes > 0 ? Number(ingestRow?.max_stale_minutes ?? 0) : 0,
+        stale_threshold_minutes: Number(ingestRow?.stale_threshold_minutes ?? 15),
+      },
+      path_hashes: {
+        last_24h_hops: {
+          one_byte: Number(path?.one_byte ?? 0),
+          two_byte: Number(path?.two_byte ?? 0),
+          three_byte: Number(path?.three_byte ?? 0),
+        },
+        multibyte_packets_24h: Number(path?.multibyte_packets_24h ?? 0),
+        latest_multibyte_at: path?.latest_multibyte_at ?? null,
+      },
+    };
+  }
 
   return {
+    getPublicHealthOverview,
     getWorkerHealthOverview,
     captureWorkerHealthSnapshot,
     startTelemetry() {
