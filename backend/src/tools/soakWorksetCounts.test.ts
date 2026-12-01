@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { auditSoakWorksetHashes,auditSoakWorksetParents,countSoakWorkset,soakWorkset } from './soakWorksetCounts.js';
+import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset,
+  SOAK_HASH_AUDIT_SQL, SOAK_LARGE_HASH_AUDIT_SQL } from './soakWorksetCounts.js';
 
 test('workset retains every ACK and auxiliary canonical hash once with an exact shared digest',()=>{
   const a='A'.repeat(64),b='B'.repeat(64),c='C'.repeat(64);
@@ -32,5 +33,16 @@ test('each exact query retains their deadline and propagate database failures', 
     let calls = 0;
     await assert.rejects(run(async () => { calls++; throw failure; }, () => clock), error => error === failure);
     assert.equal(calls, 1);
+  }
+});
+
+test('the independent audit selects its packet scan at the full workload size', async () => {
+  const hashes = Array.from({ length: 72_000 }, (_, id) => id.toString(16).padStart(64, '0'));
+  for (const [input, expected] of [[hashes.slice(1), SOAK_HASH_AUDIT_SQL], [hashes, SOAK_LARGE_HASH_AUDIT_SQL]] as const) {
+    await auditSoakWorksetHashes(async (sql, params) => {
+      assert.equal(sql, expected);
+      assert.equal(params[0], input);
+      return { rows: [{ packets: 0, paths: 0, facts: 0, ledger: 0, mismatch_count: 0, mismatches: [] }] };
+    }, input, [], []);
   }
 });

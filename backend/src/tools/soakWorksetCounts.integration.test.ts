@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import pg from 'pg';
 import { assertLocalDatabaseUrl } from './sampleData.js';
-import { SOAK_HASH_AUDIT_SQL,SOAK_PARENT_AUDIT_SQL,SOAK_WORKSET_COUNTS_SQL } from './soakWorksetCounts.js';
+import { SOAK_HASH_AUDIT_SQL, SOAK_LARGE_HASH_AUDIT_SQL, SOAK_PARENT_AUDIT_SQL, SOAK_WORKSET_COUNTS_SQL } from './soakWorksetCounts.js';
 
 const endpoint=process.env['TEST_INGEST_DATABASE_URL'];
 const columns='"time" timestamptz,packet_hash text,network text,rx_node_id text,topic text,observation_id uuid';
@@ -70,9 +70,12 @@ test('read-only VALUES prove packet-derived and independent hash counts across d
       }
       // The synthetic ACK uses the multibyte path, auxiliary B has no path.
       const ackHashes = fixture.name.startsWith('missing observation') ? [hash('A'), hash('B')] : [hash('A')];
-      const auditSql = SOAK_HASH_AUDIT_SQL.replaceAll('$2', '$6').replaceAll('$3', '$7');
-      const { mismatch_count, mismatches, ...auditTotals } =
-        (await client.query(native(auditSql), [...params, ackHashes, fixture.dual ?? []])).rows[0];
+      const auditParams = [...params, ackHashes, fixture.dual ?? []];
+      const fixtureAudit = (sql: string) => native(sql.replaceAll('$2', '$6').replaceAll('$3', '$7'));
+      const audited = (await client.query(fixtureAudit(SOAK_HASH_AUDIT_SQL), auditParams)).rows[0];
+      const scanned = (await client.query(fixtureAudit(SOAK_LARGE_HASH_AUDIT_SQL), auditParams)).rows[0];
+      assert.deepEqual(scanned, audited, fixture.name);
+      const { mismatch_count, mismatches, ...auditTotals } = audited;
       assert.deepEqual(auditTotals, independent, fixture.name);
       const expectedMismatches = [...wanted].flatMap(packetHash => {
         const [packets, paths, facts, ledger] = fixture.tables.map(table => table.filter(r => r.packet_hash === packetHash).length);
