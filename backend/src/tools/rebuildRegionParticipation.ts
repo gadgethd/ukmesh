@@ -42,6 +42,7 @@ import pg from 'pg';
 import { pathToFileURL } from 'node:url';
 import { analyticsConnectionOptions } from '../platform/config/database.js';
 import { regionRebuildSettings } from '../regions/rebuildSettings.js';
+import { createRegionDecodeCache } from '../regions/decodeCache.js';
 import { readScopedPackets } from '../regions/scopedPackets.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
@@ -114,7 +115,8 @@ async function rebuildWithAdmission(
   const dryRun = process.env['REGION_SCOPE_DRY_RUN'] === '1';
   const probeNames = regionProbeNamesWithEnv(process.env['MESHCORE_REGION_NAMES']);
   const probeRegion = createRegionProbe(probeNames);
-  const keyStore = MeshCoreDecoder.createKeyStore({ channelSecrets: buildChannelSecrets() });
+  const channelSecrets = buildChannelSecrets();
+  const keyStore = MeshCoreDecoder.createKeyStore({ channelSecrets });
 
   const pool = new Pool({
     ...database,
@@ -186,18 +188,14 @@ async function rebuildWithAdmission(
     let decodedCount = 0;
 
     reportStage('scoped-packets');
+    const decodeCache = createRegionDecodeCache(process.env['REGION_DECODE_CACHE_FILE'], probeNames, channelSecrets, raw => {
+      const compat = decodePacketCompat(raw, keyStore);
+      if (!compat.metadataValid || !compat.transportCodes) return null;
+      return probeRegion(compat.decoded?.payloadType, compat.decoded?.payload?.raw,
+        transportCode0Of(compat.transportCodes));
+    });
     const scopedPacketCount = await readScopedPackets(pool, settings, row => {
-      let region: string | null = null;
-      if (row.raw) {
-        const compat = decodePacketCompat(row.raw, keyStore);
-        if (compat.metadataValid && compat.transportCodes) {
-          region = probeRegion(
-            compat.decoded?.payloadType,
-            compat.decoded?.payload?.raw,
-            transportCode0Of(compat.transportCodes),
-          );
-        }
-      }
+      const region = row.raw ? decodeCache.resolve(row.raw) : null;
       if (region) {
         decodedCount += 1;
         regionTotals.set(region, (regionTotals.get(region) ?? 0) + 1);
@@ -243,7 +241,7 @@ async function rebuildWithAdmission(
         }
         unattributed.add({ hash: row.packet_hash, nodes: locatedNodes, firstSeen: row.t0, lastSeen: row.t1 });
       }
-    });
+    }).finally(() => decodeCache.close());
     nodeInfo.clear();
     console.log(`[regions] scoped packets: ${scopedPacketCount} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
     if (scopedPacketCount === 0 && !settings.allowEmpty) throw new Error('no scoped packets found in window; refusing to wipe tables');
