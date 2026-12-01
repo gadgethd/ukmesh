@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 
+# Include archive authentication and verification in the measured restore time.
+restore_started_epoch="$(date +%s)"
+restore_started_at="$(date -u -d "@$restore_started_epoch" +%Y-%m-%dT%H:%M:%S.000Z)"
+
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 project_dir="$(cd -- "${script_dir}/.." && pwd)"
 archive_path="${1:?usage: restore-drill.sh <archive.cms> <backup-receipt.json>}"
@@ -101,8 +105,6 @@ mosquitto_config_volume="${run_id}-mosquitto-config"
 application_image="${run_id}-application"
 tmp_dir="$(mktemp -d)"
 payload_dir="$tmp_dir/payload"
-restore_started_epoch="$(date +%s)"
-restore_started_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 restore_password="$(openssl rand -hex 24)"
 restore_jwt="$(openssl rand -hex 32)"
 receipt_partial=""
@@ -541,7 +543,7 @@ schema_version="$(
 )"
 
 restore_verified_epoch="$(date +%s)"
-restore_verified_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+restore_verified_at="$(date -u -d "@$restore_verified_epoch" +%Y-%m-%dT%H:%M:%S.000Z)"
 restore_duration_seconds="$((restore_verified_epoch - restore_started_epoch))"
 backup_completed_epoch="$(date -d "$backup_completed_at" +%s)"
 recovery_point_age_seconds="$((restore_verified_epoch - backup_completed_epoch))"
