@@ -22,6 +22,11 @@ const rf = {
     observations: 12, strongObservations: 3, pathLossDb: 130, classification: 'observed_unexpected' }],
 };
 
+const offlineStyle = {
+  version: 8 as const, sources: {},
+  layers: [{ id: 'background', type: 'background' as const, paint: { 'background-color': '#182838' } }],
+};
+
 for (const failure of ['http503', 'timeout'] as const) {
   browserTest(`deployed topology retains graph and RF panel after ${failure}, then retry restores results`, { timeout: 35_000 }, async () => {
     const browser = await chromium.launch(browserLaunchOptions());
@@ -35,7 +40,11 @@ for (const failure of ['http503', 'timeout'] as const) {
         const url = new URL(route.request().url());
         // Only load assets from the authorized local website. All API data,
         // map tiles and telemetry are intercepted; this sends no external calls.
-        if (url.hostname !== '127.0.0.1') { await route.abort(); return; }
+        if (url.hostname !== '127.0.0.1') {
+          if (url.pathname.endsWith('.json')) await route.fulfill({ json: offlineStyle });
+          else await route.abort();
+          return;
+        }
         if (url.pathname === '/api/topology') { await route.fulfill({ json: topology }); return; }
         if (url.pathname === '/api/runtime-config') {
           await route.fulfill({ json: { version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300 } });
@@ -55,13 +64,20 @@ for (const failure of ['http503', 'timeout'] as const) {
         if (url.pathname.startsWith('/api/')) { await route.fulfill({ status: 200, json: {} }); return; }
         await route.continue();
       });
-      await page.goto(`${base}/topology`, { waitUntil: 'domcontentloaded' });
+      await Promise.all([
+        page.waitForResponse(response => response.ok() && response.request().method() === 'GET'
+          && new URL(response.url()).pathname === '/api/topology', { timeout: 14_000 }),
+        page.goto(`${base}/topology`, { waitUntil: 'domcontentloaded' }),
+      ]);
       await expect(page.getByRole('heading', { name: 'Predicted versus observed RF' })).toBeVisible();
-      await expect(page.locator('.topology-page__workspace')).toBeVisible();
-      await expect(page.locator('.topology-page__workspace canvas')).toBeVisible();
       if (failure === 'timeout') await expect(page.getByText('Loading RF validation…')).toBeVisible();
-      await expect(page.getByRole('alert').filter({ hasText: 'RF validation is temporarily unavailable' })).toBeVisible({ timeout: 18_000 });
-      await expect(page.locator('.topology-page__workspace')).toBeVisible();
+      const canvas = page.locator('.topology-page__workspace canvas');
+      await Promise.all([
+        expect(canvas).toBeVisible({ timeout: MAP_INITIAL_LOAD_TIMEOUT_MS }),
+        expect(page.getByRole('alert').filter({ hasText: 'RF validation is temporarily unavailable' }))
+          .toBeVisible({ timeout: 18_000 }),
+      ]);
+      await expect(canvas).toBeVisible();
       await page.getByRole('button', { name: 'Retry RF validation' }).click();
       await expect(page.getByRole('table', { name: 'RF model mismatches' })).toBeVisible();
       await expect(page.getByRole('cell', { name: '130.0 dB', exact: true })).toBeVisible();
@@ -79,11 +95,9 @@ browserTest('topology preserves native layers, selection and controls across rep
     const page = await browser.newPage({ serviceWorkers: 'block' });
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
-    const style = { version: 8 as const, sources: {},
-      layers: [{ id: 'background', type: 'background' as const, paint: { 'background-color': '#182838' } }] };
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
-      if (url.hostname !== '127.0.0.1') return route.fulfill({ json: style });
+      if (url.hostname !== '127.0.0.1') return route.fulfill({ json: offlineStyle });
       if (url.pathname === '/api/topology') return route.fulfill({ json: topology });
       if (url.pathname === '/api/rf-validation') return route.fulfill({ json: rf });
       if (url.pathname === '/api/runtime-config') return route.fulfill({ json: {
@@ -108,7 +122,7 @@ browserTest('topology preserves native layers, selection and controls across rep
     await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('topology-node')) && map.queryRenderedFeatures({ layers: ['topology-node'] }).length), renderBudget).toBe(2);
     await page.getByRole('checkbox', { name: 'Multibyte evidence only' }).check();
     for (let attempt = 0; attempt < 2; attempt++) {
-      await map.evaluate((map, style) => { map.setStyle(style, { diff: false }); }, style);
+      await map.evaluate((map, style) => { map.setStyle(style, { diff: false }); }, offlineStyle);
       await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('topology-links'))
         && map.queryRenderedFeatures({ layers: ['topology-node'] }).length === 2), renderBudget).toBe(true);
       assert.equal(await page.locator('.maplibregl-ctrl-zoom-in').count(), 1);
