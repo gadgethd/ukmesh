@@ -17,6 +17,7 @@ import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
 import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { runScheduledReadBursts } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken } from './soakPublication.js';
@@ -101,6 +102,7 @@ if(auxiliaryTraffic){
       publication:await checksum(fileURLToPath(new URL('./soakPublication'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
       counts:await checksum(fileURLToPath(new URL('./soakWorksetCounts'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
       socket:await checksum(fileURLToPath(new URL('./soakSocket'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
+      readSchedule:await checksum(fileURLToPath(new URL('./soakReadSchedule'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
       replay:await checksum(fileURLToPath(new URL('./replaySampleMqtt'+path.extname(fileURLToPath(import.meta.url)),import.meta.url)))},inputSha256:{
       fixture:await checksum(path.join(directory,'fixture.json')),packets:await checksum(path.join(directory,'packets.csv.gz')),
       raw:await checksum(path.join(directory,'raw_packets.csv.gz')),auxiliary:await checksum(auxiliaryFile!)}};
@@ -144,6 +146,8 @@ const publicSockets = productionReads ? [
   resumingPublicSocket(base, expected, 'columns-v1', Math.floor(2 * count / 3), auxiliaryObservations, recordDelivery),
 ] : [];
 let ws: WebSocket | undefined, readWork: Promise<void> | undefined, timer: ReturnType<typeof setInterval> | undefined;
+const readController = new AbortController();
+let drainReadTimer: ReturnType<typeof setTimeout> | undefined;
 let failure: unknown;
 let started = performance.now();
 // Four small receipts preserve completed work if a later database check fails.
@@ -267,15 +271,10 @@ try {
   }
   started=performance.now();
   if (productionReads) {
-    let lastSlot = -1;
-    const dispatch = () => {
-      const slot = Math.floor((performance.now() - started) / 5000);
-      if (slot >= plannedBursts || slot <= lastSlot) return;
-      lastSlot = slot;
-      if (!readWork) readWork = readBurst(reads, true, slot + 1).finally(() => { readWork = undefined; });
-    };
-    dispatch();
-    timer = setInterval(dispatch, 100);
+    readWork = runScheduledReadBursts(started, 5000, plannedBursts,
+      ordinal => readBurst(reads, true, ordinal), readController.signal).catch(error => {
+      if (!readController.signal.aborted) failure = error;
+    });
   } else {
     timer=setInterval(()=>{ if (!readWork) readWork=readBurst().finally(()=>{readWork=undefined;}); },5000);
   }
@@ -306,6 +305,7 @@ try {
     await Promise.all([auxiliaryWork, ackWork.then(()=>{publication.ackPublished=count;})]);
     drainStarted = performance.now();
     acknowledgedMs=drainStarted-started;
+    if (productionReads) drainReadTimer = setTimeout(() => readController.abort(), 120_000).unref();
     recordPhase('publication', { passed: true, acknowledgedMs, ackPublished: publication.ackPublished,
       auxiliaryPublished: publication.auxiliaryPublished });
     publication.stage='drain';
@@ -326,14 +326,14 @@ try {
     }));
     recordPhase('drain', { passed: drained, drainElapsedMs, ...drainEvidence() });
   } catch (error) {
-    failure=error; auxiliaryController.abort();
+    failure=error; readController.abort(); auxiliaryController.abort();
     if (auxiliaryWork) await auxiliaryWork.catch(() => undefined);
     if (drainStarted !== undefined && !publication.completedPhases.drain) {
       recordPhase('drain', { passed: false, drainElapsedMs: performance.now() - drainStarted,
         ...drainEvidence(), error: { name: error instanceof Error ? error.name : 'Error' } });
     }
   }
-  finally { clearInterval(timer);timer=undefined;await readWork; }
+  finally { clearInterval(timer);timer=undefined;clearTimeout(drainReadTimer);readController.abort();await readWork; }
   publication.stage='final-verification';
   // The packet writer assigns observation time on this VM after publication.
   // The independent audit below still searches all partitions for these hashes.
@@ -425,7 +425,7 @@ try {
     error:failure instanceof Error?failure.message:failure?String(failure):null},null,2)+'\n');
   console.log(JSON.stringify({passed,elapsedMs,deltas,wsPackets:seen.size,httpFailures:failures.length,output}));
   if (!passed) throw new Error('mixed lookup/ingest qualification failed; see saved evidence');
-} finally { if(timer)clearInterval(timer);await readWork;for (const client of publicSockets) client.stop();ws?.terminate();await pool.end(); }
+} finally { if(timer)clearInterval(timer);clearTimeout(drainReadTimer);readController.abort();await readWork;for (const client of publicSockets) client.stop();ws?.terminate();await pool.end(); }
 
 }
 
