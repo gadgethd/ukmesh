@@ -2,6 +2,29 @@
 
 ## Production decision on 1 December
 
+**Hold production promotion.** The retained 10× map met its accepted latency target. The standalone 1× map exceeded its 100 ms target in one eight-reader trial. The signed workstation recovery rehearsal and hosted CI for the CoreScope revision remain open. [UKMesh integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [CoreScope PR](https://github.com/gadgethd/CoreScope/pull/10)
+
+### Retained qualification on `7f73ebcc30f0`
+
+| Check | Result |
+| --- | --- |
+| Standalone 10× map | All six matched windows passed. Across 3,960 candidate first-page requests, the worst trial was 92.4 ms p95 against the accepted 350 ms. |
+| Standalone 1× map | In the second candidate window, the eight-reader cold first-page trials measured 103.5, 46.4 and 42.2 ms p95. The 100 ms limit applies to each trial. The qualifier stopped at the first failing window. |
+| Mixed 40-minute run | The fixture controller stopped the workload at the 10 GiB disk reserve. Its final publication progress entry was 58,000 of 72,000. Final client, HTTP and database receipts were unavailable. Packet loss for this run is unknown. DEV subsequently verified its original 44-service inventory, stores, images, replay and LAN. |
+| Hosted UKMesh CI | All 16 checks passed on the candidate. |
+
+### Previous 40-minute public-socket proof on `ef676d6d4cc8`
+
+Each of three public clients received all 72,000 expected ACK packets with zero missing, duplicate or out-of-order deliveries. The ordinary legacy and browser column-format clients each recovered all 160 expected auxiliary observations across deliberate disconnects. The broker drop counter stayed constant. The drain finished in 13.17 seconds. [Public resume coverage](https://github.com/gadgethd/ukmesh/pull/344)
+
+A separate, read-only verification on the same retained dataset found zero mismatches across 72,120 distinct expected hashes. It counted 72,160 packet observations and ledger entries each and 72,000 path and fact rows each. The native run exceeded its 128 MiB swap-growth limit during final verification, reaching 258.0 MiB. The final HTTP summary was unavailable. The region worker hit five scoped-packet deadlines. DEV restored and verified all 44 original services, their stores, images, replay and LAN. [Audit and early HTTP receipts](https://github.com/gadgethd/ukmesh/pull/361) · [Region cache and CPU scheduling](https://github.com/gadgethd/ukmesh/pull/362)
+
+### Workstation release rehearsal
+
+Run the isolated signed restore on a clean checkout of the final release revision using the operator's normal backup workstation. Verify the signed receipt against the separately pinned key and record the demonstrated recovery point and elapsed recovery time against 24 hours and four hours respectively. Rehearse the previous images against a disposable restored copy. Ten previous UKMesh image digests have signing evidence. The operator confirmed that CoreScope, Beacon Server and Beacon Web were all previously deployed. The prior deployed digest for each must come from the production inventory on the workstation. The deployment preflight verifies the enrolled workstation key fingerprint before using a restore receipt. Keep keys, backup contents and receipts on the workstation. [Verification fix](https://github.com/gadgethd/ukmesh/pull/364) · [Restore procedure](../runbook-backup-restore.md#isolated-restore-drill) · [Rollback rehearsal](../upgrade-2.0.md#rehearsal-order)
+
+## Earlier production checks on 1 December
+
 **Hold production promotion.** The durable journal delivered all 72,000 expected ACK packets to an observer-scoped public WebSocket in the 40-minute 10× run. The database reconciled every expected hash, and the drain took 13.4 seconds. That candidate recorded 22 failed HTTP reads and four CoreScope out-of-memory restarts. [Durable public packet delivery](https://github.com/gadgethd/ukmesh/pull/339)
 
 The subsequent 40-minute qualification attempted to exercise all three public socket clients with the same 72,000-packet target. Its last publication progress message reported 66,000. The run stalled under sustained host I/O pressure and produced no final publication or client reconciliation receipt. The remaining 6,000 are the difference from the planned publication count. The number of missing socket deliveries is unknown. The collector recorded 277 samples over 37.8 minutes. From the first sample after the configured 120-second warmup, swap grew by 162.5 MiB against the 128 MiB limit. The full run failed qualification. [Integrated candidate](https://github.com/gadgethd/ukmesh/pull/342)
