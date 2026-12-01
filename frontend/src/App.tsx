@@ -8,6 +8,7 @@ import { FOCUS_SEARCH_EVENT, PACKET_OBSERVED_EVENT } from './utils/appEvents.js'
 import type { Filters } from './types/filters.js';
 import { PacketFeed } from './components/PacketFeed.js';
 import { DisclaimerModal } from './components/app/DisclaimerModal.js';
+import { PacketHistoryGap } from './components/app/PacketHistoryGap.js';
 import { AppTopBar } from './components/app/AppTopBar.js';
 import { RegionSelector } from './components/app/RegionSelector.js';
 import { useRegionScope } from './hooks/useRegionScope.js';
@@ -642,9 +643,12 @@ export const App: React.FC = () => {
             variant="overlay"
           />
         )}
-        {pollOutcome?.scope === realtimeScopeKey && pollOutcome.failed && <div className="app-data-status" role="alert">
-          <span>Refresh failed. {pollOutcome.at !== null || initialStateLoaded ? 'Showing the last received data.' : 'Waiting for map data.'}</span>
-          <button type="button" disabled={pollRefreshing} onClick={() => setPollAttempt(value => value + 1)}>Retry</button>
+        {(wsConnection.historyGap || (pollOutcome?.scope === realtimeScopeKey && pollOutcome.failed)) && <div className="app-data-status">
+          {wsConnection.historyGap && <PacketHistoryGap gap={wsConnection.historyGap} />}
+          {pollOutcome?.scope === realtimeScopeKey && pollOutcome.failed && <>
+            <span role="alert">Refresh failed. {pollOutcome.at !== null || initialStateLoaded ? 'Showing the last received data.' : 'Waiting for map data.'}</span>
+            <button type="button" disabled={pollRefreshing} onClick={() => setPollAttempt(value => value + 1)}>Retry</button>
+          </>}
         </div>}
         {initialPollLoaded && pollRefreshing && (
           <div className="app-refresh-status">

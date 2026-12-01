@@ -3,6 +3,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { useWebSocket } from '../../src/hooks/useWebSocket.js';
 
+import { PacketHistoryGap } from '../../src/components/app/PacketHistoryGap.js';
+
 const NativeWebSocket = window.WebSocket;
 const sockets: FixtureSocket[] = [];
 let root: Root | undefined;
@@ -17,7 +19,7 @@ class FixtureSocket {
   readyState = FixtureSocket.CONNECTING;
   onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent<string>) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: CloseEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   constructor(readonly url: string, protocols?: string | string[]) {
     if (!new URL(url).searchParams.get('network')?.startsWith('socket-fixture-')) {
@@ -46,6 +48,7 @@ function Probe() {
   }, [scope]);
   return <section aria-label="Socket scope commit fixture">
     <output data-testid="fixture-socket-messages">{messages.join(',')}</output>
+    {connection.historyGap && <PacketHistoryGap gap={connection.historyGap} />}
     <output data-testid="fixture-socket-status">{connection.readyState}</output>
   </section>;
 }
@@ -60,6 +63,16 @@ export function mount() {
   flushSync(() => root!.render(<Probe />));
 }
 export function emitCurrent(data: string) { const socket = sockets.at(-1)!; socket.open(); socket.emit(data); }
+export function closeCurrent(code: number) {
+  const socket = sockets.at(-1)!;
+  socket.readyState = FixtureSocket.CLOSED;
+  socket.onclose?.(new CloseEvent('close', { code }));
+}
+export function applySnapshot(cursor: string) {
+  const socket = sockets.at(-1)!;
+  socket.open();
+  socket.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'initial_state', data: {}, ts: 1, cursor }) }));
+}
 export function commitB() { flushSync(() => select('B')); return closedAtBoundary; }
 export function snapshot() { return sockets.map(socket => ({ url: socket.url, readyState: socket.readyState })); }
 export function unmount() {
