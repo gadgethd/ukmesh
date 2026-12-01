@@ -8,8 +8,9 @@ export function createWorkerContextPreparation(
   let active: {network: string; promise: Promise<void>} | undefined;
   let retryAfter: {network: string; time: number} | undefined;
   return {
-    prepare(network: string) {
-      if (cached(network)) return false;
+    prepare(network: string, verifiedMiss = false) {
+      if (active?.network === network) return true;
+      if (!verifiedMiss && cached(network)) return false;
       if (retryAfter?.network === network && Date.now() < retryAfter.time) return true;
       if (!active) {
         const promise = load(network).then(() => {

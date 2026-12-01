@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildOneBytePrefixProbabilities, canReusePathContext, loadPathContext } from './context.js';
+import { buildOneBytePrefixProbabilities, canReusePathContext, hasCachedPathContext, loadPathContext, PathContextNeedsPreparation } from './context.js';
 import { mockRuntimeQuery } from '../db/fixtures/mockRuntimeQuery.js';
 import { pathingConfig } from '../platform/config/pathing.js';
 
@@ -86,6 +86,23 @@ test('context loading owns cache reuse, visibility fences and cancellation', asy
     now += pathingConfig.contextTtlMs + 1;
     const refreshed = await loadPathContext('context-expiry');
     assert.notEqual(refreshed, first);
+    assert.equal(nodeLoads, before + 1);
+  });
+
+  await t.test('speculative work defers a verified cache miss without starting any graph reads', async () => {
+    const network = 'context-speculative';
+    const warm = await loadPathContext(network);
+    assert.equal(await loadPathContext(network, { cachedOnly: true }), warm);
+    const before = nodeLoads;
+    assert.equal(hasCachedPathContext(network), true);
+    generation++;
+    await assert.rejects(loadPathContext(network, { cachedOnly: true }), PathContextNeedsPreparation);
+    assert.equal(nodeLoads, before);
+    const refreshed = await loadPathContext(network);
+    assert.equal(refreshed.visibilityGeneration, generation);
+    assert.equal(hasCachedPathContext(network), true);
+    now += pathingConfig.contextTtlMs + 1;
+    await assert.rejects(loadPathContext(network, { cachedOnly: true }), PathContextNeedsPreparation);
     assert.equal(nodeLoads, before + 1);
   });
 
