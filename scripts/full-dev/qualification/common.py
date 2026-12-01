@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import grp
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import tempfile
@@ -45,13 +47,46 @@ def command(args: list[str], *, data: bytes | None = None,
         raise ValueError("invalid child environment or attempted target lease override")
     inherited,descriptors=child_context()
     environment={**clean_environment(),**overrides,**inherited}
-    return subprocess.run(args, input=data, stdin=input_stream,
-                          stdout=output_stream if output_stream is not None else subprocess.PIPE,
-                          stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE, env=environment, pass_fds=descriptors,
-                          cwd=REPO, timeout=timeout, check=check)
+    options = {
+        "stdout": output_stream if output_stream is not None else subprocess.PIPE,
+        "stderr": subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+        "env": environment, "pass_fds": descriptors, "cwd": REPO,
+    }
+    if args[:3] == ["sg", "docker", "-c"]:
+        if data is not None and input_stream is not None:
+            raise ValueError("stdin and input arguments may not both be used")
+        return _run_group_wrapper(args, data=data, timeout=timeout, check=check,
+                                  stdin=subprocess.PIPE if data is not None else input_stream, **options)
+    return subprocess.run(args, input=data, stdin=input_stream, timeout=timeout, check=check, **options)
+
+
+def _run_group_wrapper(args, *, data, timeout, check, **options):
+    # sg forks a shell. Killing only sg can leave that shell and the Docker CLI
+    # holding a target lease after the controller has returned from a timeout.
+    with subprocess.Popen(args, start_new_session=True, **options) as child:
+        try:
+            stdout, stderr = child.communicate(data, timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait()
+            raise
+        result = subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+        if check:
+            result.check_returncode()
+        return result
 
 
 def docker_group_command(args: list[str]) -> list[str]:
+    try:
+        docker_gid = grp.getgrnam("docker").gr_gid
+    except KeyError:
+        pass
+    else:
+        if docker_gid in {os.getegid(), *os.getgroups()}:
+            return args
     # sg receives shell code. Quote each argument for that shell.
     return ["sg", "docker", "-c", shlex.join(args)]
 
