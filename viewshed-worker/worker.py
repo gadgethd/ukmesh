@@ -1501,6 +1501,13 @@ def compute_planned_links(db, lat: float, lon: float, elevation_m: float,
                 terrain_candidates.append((dist_km, peer_id, peer))
             except PermanentOutOfScope as exc:
                 log.info(f'Planned link {peer_id[:8]}… is outside terrain scope: {exc}')
+            except InvalidTerrainRequest as exc:
+                # The tile count is a deterministic property of the pair, so
+                # this candidate can never succeed on a retry. Skip it and keep
+                # the other planned links instead of failing the whole job.
+                log.warning(
+                    f'Planned link {peer_id[:8]}… exceeds terrain limits and was skipped: {exc}'
+                )
         timings['planned_tile_acquisition'] = round(
             time.monotonic() - tile_started,
             6,
@@ -1716,9 +1723,19 @@ def process_physical_link_job(db, r_client, job: dict):
     if not a or not b:
         return
 
-    obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs = ensure_physical_link_metrics(
-        db, node_a_id, a, node_b_id, b,
-    )
+    try:
+        obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs = ensure_physical_link_metrics(
+            db, node_a_id, a, node_b_id, b,
+        )
+    except InvalidTerrainRequest as exc:
+        # This job exists only for this pair, and its geometry is
+        # deterministic: an over-cap bounding box can never succeed on retry.
+        # Report it and finish without metrics instead of burning every
+        # attempt and dead-lettering the queue.
+        log.error(
+            f'Physical link {node_a_id[:8]}…↔{node_b_id[:8]}… cannot be computed: {exc}'
+        )
+        return
     if itm_viable:
         physical_pairs.add(link_pair_key(node_a_id, node_b_id))
     publish_link_update(r_client, node_a_id, node_b_id, obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs)
@@ -1856,9 +1873,18 @@ def process_observation_link_job(db, r_client, job: dict):
         multibyte_obs = row[6] if row else 1
 
         if itm_viable is None:
-            obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs = ensure_physical_link_metrics(
-                db, a_id, a, b_id, b,
-            )
+            try:
+                obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs = ensure_physical_link_metrics(
+                    db, a_id, a, b_id, b,
+                )
+            except InvalidTerrainRequest as exc:
+                # One hop whose bounding box exceeds the per-link terrain cap
+                # must not discard the whole multi-hop observation: its counts
+                # are already persisted above. Leave this pair's ITM columns
+                # NULL (visible in the database) and continue with the rest.
+                log.warning(
+                    f'Link {a_id[:8]}…↔{b_id[:8]}… skipped ITM metrics: {exc}'
+                )
         if itm_viable:
             physical_pairs.add(link_pair_key(a_id, b_id))
         publish_link_update(r_client, a_id, b_id, obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs)
@@ -2714,6 +2740,8 @@ def compute_pair_diagnostics(a: dict, b: dict) -> dict:
     elev_b = float(b.get('elevation_m') or 0.0)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
+        # Operator-invoked diagnostic for one explicit pair (--test-pairs):
+        # an unprocessable request must fail loudly rather than be skipped.
         ensure_tiles_for_link(
             SRTM_DIR,
             float(a['lat']),

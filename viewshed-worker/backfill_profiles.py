@@ -15,6 +15,7 @@ import psycopg2
 # Add the worker source to path
 sys.path.insert(0, os.path.dirname(__file__))
 from rf.terrain import (
+    InvalidTerrainRequest,
     PermanentOutOfScope,
     RetryableTerrainError,
     build_link_vrt,
@@ -78,6 +79,13 @@ def main():
         except PermanentOutOfScope as exc:
             db.rollback()
             log.info(f'Skipping out-of-scope link {a_id[:8]}↔{b_id[:8]}: {exc}')
+            skip += 1
+        except InvalidTerrainRequest as exc:
+            # Per-link backfill: a pair whose bounding box exceeds the tile
+            # cap is unprocessable, not transient. Skip it explicitly (the
+            # generic handler below would also catch it) and keep going.
+            db.rollback()
+            log.warning(f'Skipping unprocessable link {a_id[:8]}↔{b_id[:8]}: {exc}')
             skip += 1
         except RetryableTerrainError as exc:
             db.rollback()
