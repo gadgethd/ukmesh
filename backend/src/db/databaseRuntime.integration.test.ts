@@ -107,3 +107,21 @@ test('database telemetry separates pool wait, execution, failure and cancellatio
   assert.equal(runtime.pool.waitingCount, 0);
   assert.equal(runtime.pool.totalCount, runtime.pool.idleCount);
 });
+
+test('aborting a graph transaction discards the cursor connection and leaves the pool usable', {
+  skip: endpoint ? false : 'owned PostgreSQL fixture required', timeout: 10_000,
+}, async t => {
+  const fixture = await createDisposableDatabase(t, endpoint!, 'graph_cancel');
+  const runtime = createDatabaseRuntime({DATABASE_URL: fixture.url, DATABASE_POOL_MAX: '1', DATABASE_STATEMENT_TIMEOUT_MS: '400'});
+  fixture.addCleanup(() => runtime.close());
+  const controller = new AbortController();
+  let pid: number | undefined;
+  const reason = new Error('cancelled graph');
+  await assert.rejects(runtime.withTransaction(async tx => {
+    pid = (await tx<{pid: number}>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+    const timer = setTimeout(() => controller.abort(reason), 20);
+    try { await tx('SELECT pg_sleep(5)'); } finally { clearTimeout(timer); }
+  }, controller.signal), error => error === reason);
+  const next = (await runtime.query<{pid: number}>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+  assert.ok(pid && next !== pid);
+});
