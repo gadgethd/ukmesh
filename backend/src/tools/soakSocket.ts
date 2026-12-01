@@ -15,6 +15,12 @@ function soakObserver(receiver: string | undefined, network: string | undefined,
   return normalized;
 }
 
+export function indexReplayHashes(hashes: readonly string[]): ReadonlyMap<string, number> {
+  const ordinals = new Map<string, number>();
+  for (let i = 0; i < hashes.length; i++) ordinals.set(hashes[i]!, i);
+  return ordinals;
+}
+
 /** Validate the whole ACK cohort before publication and retain only its hashes and scope. */
 export async function readReplayInput(directory: string, count: number, paired: boolean) {
   if (!Number.isSafeInteger(count) || count < 1) throw new Error('ACK socket scope requires a positive row count');
@@ -29,7 +35,7 @@ export async function readReplayInput(directory: string, count: number, paired: 
     const table = await readGzipCsv(path.join(directory, 'packets.csv.gz'));
     for (const row of table.rows) hashes.push(rowObject(table.headers, row)['packet_hash']!);
   }
-  const expected = new Set(hashes);
+  const expected = indexReplayHashes(hashes);
   if (hashes.length !== count || expected.size !== count) throw new Error('fixture must contain exactly the requested distinct hashes');
   const socketScope: SoakSocketScope = { network: 'ukmesh', observer, ackRows: count };
   return { hashes, expected, socketScope };
@@ -37,14 +43,18 @@ export async function readReplayInput(directory: string, count: number, paired: 
 
 /** The public wire may carry several logical events in one WebSocket message. */
 export class SoakPacketReceipts {
-  readonly seen = new Set<string>();
+  private readonly received: Uint8Array;
+  size = 0;
   duplicates = 0;
-
   outOfOrder = 0;
-  private readonly sequence: Iterator<string>;
 
-  constructor(private readonly expected: ReadonlySet<string>) {
-    this.sequence = expected.values();
+  constructor(private readonly expected: ReadonlyMap<string, number>) {
+    this.received = new Uint8Array(expected.size);
+  }
+
+  has(hash: string): boolean {
+    const ordinal = this.expected.get(hash);
+    return ordinal !== undefined && this.received[ordinal] === 1;
   }
 
   receive(bytes: RawData): void {
@@ -55,12 +65,13 @@ export class SoakPacketReceipts {
   }
 
   receiveHash(hash: unknown): void {
-    if (typeof hash !== 'string' || !this.expected.has(hash)) return;
-    if (this.seen.has(hash)) this.duplicates++;
-    else {
-      if (this.sequence.next().value !== hash) this.outOfOrder++;
-      this.seen.add(hash);
-    }
+    if (typeof hash !== 'string') return;
+    const ordinal = this.expected.get(hash);
+    if (ordinal === undefined) return;
+    if (this.received[ordinal]) { this.duplicates++; return; }
+    if (ordinal !== this.size) this.outOfOrder++;
+    this.received[ordinal] = 1;
+    this.size++;
   }
 }
 
@@ -127,14 +138,14 @@ export type PublicSocketFormat = 'legacy' | typeof INITIAL_STATE_COLUMNS_FORMAT;
 /** Exercise the network-wide subscription through a real transport break. The
  * cursor advances after processing each event, including inside NDJSON frames. */
 export function resumingPublicSocket(
-  base: URL, expected: ReadonlySet<string>, format: PublicSocketFormat, interruptAfter: number,
+  base: URL, expected: ReadonlyMap<string, number>, format: PublicSocketFormat, interruptAfter: number,
   auxiliary: ReadonlyMap<string, ReadonlySet<string>>, onComplete?: () => void, offlineMs = 1500,
 ) {
   const receipts = new SoakPacketReceipts(expected);
   const auxiliaryExpected = [...auxiliary.values()].reduce((total, receivers) => total + receivers.size, 0);
   const seenAuxiliary = new Set<string>();
   let auxiliaryDuplicates = 0;
-  const complete = () => receipts.seen.size === expected.size && seenAuxiliary.size === auxiliaryExpected;
+  const complete = () => receipts.size === expected.size && seenAuxiliary.size === auxiliaryExpected;
   let active: WebSocket | undefined;
   let retry: NodeJS.Timeout | undefined;
   let stopped = false, interrupted = false;
@@ -184,7 +195,7 @@ export function resumingPublicSocket(
             if (complete()) onComplete?.();
           }
           cursor = event.cursor;
-          if (!interrupted && receipts.seen.size >= interruptAfter) {
+          if (!interrupted && receipts.size >= interruptAfter) {
             interrupted = intentionalClose = true;
             client.terminate();
             return;
@@ -197,10 +208,10 @@ export function resumingPublicSocket(
 
   return {
     connect,
-    get received() { return receipts.seen.size; },
+    get received() { return receipts.size; },
     get complete() { return complete(); },
     snapshot() {
-      const received = receipts.seen.size, missing = expected.size - received;
+      const received = receipts.size, missing = expected.size - received;
       return { format, received, missing, duplicates: receipts.duplicates, outOfOrder: receipts.outOfOrder,
         auxiliaryExpected, auxiliaryReceived: seenAuxiliary.size, auxiliaryDuplicates,
         snapshots, interrupted, errors, unexpectedCloses,

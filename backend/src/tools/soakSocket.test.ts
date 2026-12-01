@@ -9,7 +9,7 @@ import type WebSocket from 'ws';
 import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, auxiliarySocketObservations, indexReplayHashes, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { SoakPublication } from './soakPublication.js';
 
 const receiver='0102'+'11'.repeat(30);
@@ -34,7 +34,7 @@ test('full-stack input validates paired ACK rows and preserves their identities 
   await writeInput(directory,packets,raw);
   const { hashes, expected, socketScope }=await readReplayInput(directory,2,true);
   assert.deepEqual(hashes,['a','b']);
-  assert.deepEqual(expected,new Set(hashes));
+  assert.deepEqual([...expected], hashes.map((hash, i) => [hash, i]));
   assert.deepEqual(socketScope,{network:'ukmesh',observer:caseReceiver.toLowerCase(),ackRows:2});
   const socket=soakSocketUrl(new URL('http://127.0.0.1:3100/'),socketScope);
   assert.equal(socket.href,'ws://127.0.0.1:3100/ws?network=ukmesh&observer='+caseReceiver.toLowerCase());
@@ -120,16 +120,18 @@ test('the actual pre-initial wire close code and bounded reason survive the fail
 });
 
 test('counts duplicate cohort packets both within and across batched socket writes', () => {
-  const receipts = new SoakPacketReceipts(new Set(['first', 'second']));
+  const receipts = new SoakPacketReceipts(indexReplayHashes(['first', 'second']));
   const packet = (packetHash: string) => JSON.stringify({ type: 'packet', data: { packetHash } });
   receipts.receive(Buffer.from([packet('first'), packet('first'), packet('auxiliary')].join('\n')));
   receipts.receive(Buffer.from([packet('second'), packet('first')].join('\n')));
-  assert.deepEqual([...receipts.seen], ['first', 'second']);
+  assert.equal(receipts.size, 2);
+  assert.ok(receipts.has('first') && receipts.has('second'));
+  assert.equal(receipts.has('auxiliary'), false);
   assert.equal(receipts.duplicates, 2);
 });
 
 test('first observations preserve fixture order across frames and duplicate replays', () => {
-  const receipts = new SoakPacketReceipts(new Set(['a','b','c']));
+  const receipts = new SoakPacketReceipts(indexReplayHashes(['a','b','c']));
   for (const hash of ['a','a','c','b']) {
     receipts.receive(Buffer.from(JSON.stringify({type:'packet',data:{packetHash:hash}})));
   }
@@ -146,9 +148,9 @@ test('public qualification reconnects at the last processed line in each negotia
       const address = server.address();
       assert.ok(address && typeof address !== 'string');
       const starts: Array<string | null> = [];
-      const hashes = new Set(['one', 'two', 'three', 'four', 'five']);
+      const hashes = ['one', 'two', 'three', 'four', 'five'];
       const auxiliary = auxiliarySocketObservations({ukmeshHashes: ['channel'], channelHashes: ['channel'], observerIds: ['AA', 'BB']});
-      const client = resumingPublicSocket(new URL('http://127.0.0.1:' + address.port), hashes, format, 2, auxiliary, undefined, 10);
+      const client = resumingPublicSocket(new URL('http://127.0.0.1:' + address.port), indexReplayHashes(hashes), format, 2, auxiliary, undefined, 10);
       server.on('connection', (ws, request) => {
         const q = new URL(request.url!, 'http://localhost').searchParams;
         starts.push(q.get('cursor'));
