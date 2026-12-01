@@ -1140,7 +1140,7 @@ services:
     environment:
       DATA_SOURCE_NAME: ${POSTGRES_EXPORTER_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}?sslmode=disable}
     healthcheck:
-      test: ["CMD", "/bin/postgres_exporter", "--version"]
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -1149,7 +1149,7 @@ services:
     image: oliver006/redis_exporter@sha256:4c8000eb3525e0f6ed1327499861e272fcce358a9e7a87dd9db74c44607e6d8e
     restart: always
     logging: *service-journal
-    mem_limit: &redis-exporter-memory "${REDIS_EXPORTER_MEMORY_LIMIT:-32m}"
+    mem_limit: &redis-exporter-memory "${REDIS_EXPORTER_MEMORY_LIMIT:-48m}"
     memswap_limit: *redis-exporter-memory
     read_only: true
     cap_drop:
@@ -1186,7 +1186,7 @@ services:
     volumes:
       - /:/host:ro,rslave
     healthcheck:
-      test: ["CMD", "/bin/node_exporter", "--version"]
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -1207,7 +1207,7 @@ services:
     volumes:
       - ./logging/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
     healthcheck:
-      test: ["CMD", "/bin/blackbox_exporter", "--version"]
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9115/-/healthy"]
       interval: 30s
       timeout: 5s
       retries: 5
