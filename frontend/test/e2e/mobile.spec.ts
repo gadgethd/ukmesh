@@ -106,6 +106,24 @@ const routedViews = [
   ['test site home', `${devOrigin}/`],
 ] as const;
 
+test('the documentation footer stays below the first viewport while the article loads', async ({ page }) => {
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => /\/docs(?:-[\w-]+)?\.html$/.test(url.pathname), async route => {
+    if (route.request().resourceType() === 'fetch') await hold;
+    await route.continue();
+  });
+  try {
+    await page.goto(`${publicOrigin}/docs`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('status').filter({ hasText: 'Loading' })).toBeVisible();
+    await expect(page.getByRole('contentinfo')).not.toBeInViewport();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', { name: 'Radio settings & profile' })).toBeVisible();
+  await expect(page.getByRole('contentinfo')).not.toBeInViewport();
+});
+
 for (const [name, url] of routedViews) {
   test(`${name} fits a phone viewport`, async ({ page }) => {
     await page.setViewportSize(PHONE);

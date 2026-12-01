@@ -483,3 +483,7 @@
   .site-prose { padding: 24px 16px 56px; }
   .site-prose--wide { max-width: 100%; }
   .prose-section--muted { padding: 20px; } }
+.site-static-document {
+  /* The article arrives after its heading. Keep the footer below the first viewport while it loads. */
+  min-block-size: 100svh;
+}
