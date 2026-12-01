@@ -19,6 +19,13 @@ export const workerHeartbeatAgeSeconds = new Gauge({
   },
 });
 
+export const pathResolveBackground = new Counter({
+  name: 'meshcore_path_resolve_background_total',
+  help: 'Best-effort path resolution completions, capacity refusals and failures.',
+  labelNames: ['outcome'] as const,
+  registers: [metricsRegistry],
+});
+
 export const workerOutcomesTotal = new Counter({
   name: 'meshcore_worker_outcomes_total',
   help: 'Worker task outcomes by bounded worker role and phase.',
