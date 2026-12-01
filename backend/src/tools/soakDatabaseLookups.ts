@@ -17,7 +17,7 @@ import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
 import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
-import { runScheduledReadBursts } from './soakReadSchedule.js';
+import { runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken } from './soakPublication.js';
@@ -281,9 +281,11 @@ try {
   const auxiliaryController = new AbortController();
   let auxiliaryWork: Promise<void> | undefined;
   let drainStarted: number | undefined;
+  const readDemand = () => ({ scheduled: plannedBursts * 8, attempted: attemptedReads, completed: reads.length });
   // The final SQL audit can time out after a failed drain. Retain the live
   // connection and sampled broker counters with the timed drain receipt.
   const drainEvidence = () => ({
+    ...(productionReads ? { readDemand: readDemand(), latency: summarizeSoakReadLatency(reads) } : {}),
     wsDuplicates: receipts.duplicates, wsPackets: receipts.size, wsMissingCount: count - receipts.size,
     wsErrors, unexpectedCloses: wsUnexpectedCloses, closeCode: wsCloseCode,
     publicSocketReceipts: publicSockets.map(client => client.snapshot()),
@@ -349,11 +351,7 @@ try {
   const walBytes=Number((await pool.query('SELECT pg_wal_lsn_diff(pg_current_wal_lsn(),$1)::text bytes',[walBefore])).rows[0].bytes);
   const deltas=Object.fromEntries(Object.entries(after).map(([key,value])=>[key,value-before[key as keyof typeof before]]));
   const failures=reads.filter(row=>row.status!==200 || row.failureKind !== null);
-  const latency=[...new Set(reads.map(row=>row.name))].map(name=>{
-    const rows=reads.filter(row=>row.name===name);
-    return {name,requests:rows.length,failures:rows.filter(row=>row.status!==200 || row.failureKind !== null).length,
-      p50Ms:percentile(rows.map(row=>row.ms),.5),p95Ms:percentile(rows.map(row=>row.ms),.95),p99Ms:percentile(rows.map(row=>row.ms),.99)};
-  });
+  const latency = summarizeSoakReadLatency(reads);
   const badOutcomes=[...afterMetrics].filter(([key,value])=>/mqtt_ingest_outcomes_total/.test(key)
     && /failure|quarantined|invalid|rejected/.test(key) && value>(beforeMetrics.get(key)??0));
   const dropped=[...afterMetrics].filter(([key,value])=>/post_persist_dropped_total/.test(key) && value>(beforeMetrics.get(key)??0));
@@ -418,7 +416,7 @@ try {
     wsDuplicates:receipts.duplicates,wsOutOfOrder:receipts.outOfOrder,wsErrors,publicSocketReceipts,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
     metricsFailures,dedupMaximum,cacheViolations,memory,memoryPassed,latency,
     brokerDropCheck, readLatency: { budgetMs, passed: readLatencyPassed, advisory: advisoryLatency },
-    ...(productionReads ? {readDemand: {scheduled: plannedBursts * 8, attempted: attemptedReads, completed: reads.length}} : {}),
+    ...(productionReads ? { readDemand: readDemand() } : {}),
     reads,failures,badOutcomes,dropped,
     beforeMetrics:Object.fromEntries(beforeMetrics),afterMetrics:Object.fromEntries(afterMetrics),samples,
     error:failure instanceof Error?failure.message:failure?String(failure):null},null,2)+'\n');

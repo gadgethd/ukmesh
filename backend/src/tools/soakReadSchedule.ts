@@ -16,3 +16,25 @@ export async function runScheduledReadBursts(
     await read(slot + 1);
   }
 }
+
+/** Both the drain receipt and final report use these route-level aggregates. */
+export function summarizeSoakReadLatency(reads: readonly {
+  name: string; ms: number; status: number; failureKind: string | null;
+}[]) {
+  const routes = new Map<string, { times: number[]; failures: number }>();
+  for (const read of reads) {
+    let route = routes.get(read.name);
+    if (!route) {
+      route = { times: [], failures: 0 };
+      routes.set(read.name, route);
+    }
+    route.times.push(read.ms);
+    if (read.status !== 200 || read.failureKind !== null) route.failures++;
+  }
+  return Array.from(routes, ([name, { times, failures }]) => {
+    times.sort((a, b) => a - b);
+    const percentile = (fraction: number) => times[Math.ceil(times.length * fraction) - 1]!;
+    return { name, requests: times.length, failures, p50Ms: percentile(.5),
+      p95Ms: percentile(.95), p99Ms: percentile(.99) };
+  });
+}
