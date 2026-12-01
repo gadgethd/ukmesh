@@ -13,6 +13,7 @@
     "db:migrate": "node dist/tools/migrate.js",
     "stats:backfill-rollups": "node dist/tools/backfillStatsRollups.js",
     "stats:backfill-multibyte": "node dist/tools/backfillMultibytePathFacts.js",
+    "stats:parity-audit": "node dist/tools/statsParityAudit.js",
     "stats:seed-chart-snapshot": "node dist/tools/seedStatsChartSnapshot.js",
     "db:lifecycle": "node dist/tools/dataLifecycle.js",
     "privacy:converge": "node dist/tools/convergePacketVisibility.js",

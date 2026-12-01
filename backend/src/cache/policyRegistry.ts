@@ -21,6 +21,14 @@ export type CachePolicyRecord = Readonly<{
  */
 export const CACHE_POLICY_REGISTRY: readonly CachePolicyRecord[] = Object.freeze([
   {
+    source: 'src/stats/statsRepository.ts#aggregateCoverageCache',
+    disposition: 'bounded-cache', maxEntries: 64, maxBytes: 64 << 10, ttlMs: 5 * 60_000,
+    scope: 'chart scope (network) + hour boundary; rollup coverage probe only',
+    invalidation: 'event-time expiry + LRU eviction; lost on process restart',
+    negativeCaching: 'an incomplete probe is cached for the same TTL so a gap does not re-query every request',
+    singleFlight: 'none — one cheap indexed query per scope per five minutes',
+  },
+  {
     source: 'src/tools/benchmarkBoundedCacheAudit.ts#cache',
     disposition: 'request-local-exclusion',
     scope: 'one benchmark repetition', invalidation: 'cleared and shut down after each repetition',
