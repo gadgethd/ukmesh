@@ -59,3 +59,15 @@ test('complete deterministic graph matches the former loader', () => {
   assert.equal(actual.size, expected.size);
   for (const [key, value] of expected) assert.deepEqual(actual.get(key), value);
 });
+
+
+test('streamed pages retain reverse lookups and nullable evidence across fetch boundaries', async () => {
+  const rows = Array.from({length: 8203}, (_, i) => ({...row(String(i), 'relay', i),
+    neighbor_report_count: i % 11 ? undefined : i, neighbor_best_snr_db: i % 7 ? undefined : null}));
+  async function* batches() { for (let i = 0; i < rows.length; i += 4096) yield rows.slice(i, i + 4096); }
+  const actual = await LinkMetricsIndex.fromBatches(batches()), expected = reference(rows);
+  assert.equal(actual.size, expected.size);
+  for (const [key, value] of expected) assert.deepEqual(actual.get(key), value);
+  async function* interrupted() { yield rows.slice(0, 4096); throw new Error('interrupted graph read'); }
+  await assert.rejects(LinkMetricsIndex.fromBatches(interrupted()), /interrupted graph read/);
+});

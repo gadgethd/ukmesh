@@ -54,8 +54,7 @@ test('packed graphs account for all backing stores and remain subject to the sam
   }));
   const empty = fixture(), packed: BetaResolveContext = { ...empty, linkMetrics: new LinkMetricsIndex(rows) };
   const weight = pathContextWeight('ukmesh', packed) - pathContextWeight('ukmesh', empty);
-  const buffers = (packed.linkMetrics as LinkMetricsIndex).retainedReferences()
-    .filter(ArrayBuffer.isView).reduce((sum, view) => sum + view.byteLength, 0);
+  const buffers = rows.length * (5 * Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT);
   assert.ok(weight > buffers + 20_000 * 48, 'includes numeric storage and Map entries');
   const cache = new BoundedTtlMap<string, BetaResolveContext>({ maxEntries: 16, maxWeight: weight - 1, ttlMs: 900_000, weightOf: pathContextWeight });
   try {
