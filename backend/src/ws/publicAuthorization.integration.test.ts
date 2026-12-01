@@ -7,6 +7,7 @@ import { Redis } from 'ioredis';
 import { WebSocket } from 'ws';
 import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from '../db/fixtures/baseSchema.js';
+import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER } from '../contracts/initialStateColumns.generated.js';
 
 const databaseURL = process.env['TEST_INGEST_DATABASE_URL'];
 const redisURL = process.env['TEST_REDIS_URL'];
@@ -31,7 +32,7 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
   process.env['WARMUP_NETWORKS'] = '';
   process.env['MQTT_INGEST_MODE'] = 'ram';
   const { initWebSocketServer, closeWebSocketServer } = await import('./server.js');
-  const { closeDb } = await import('../db/runtime.js');
+  const { closeDb, analyticsPool } = await import('../db/runtime.js');
   const { configureRamStore } = await import('../ram/liveStore.js');
   const pub = new Redis(redisURL!);
   await pub.ping();
@@ -114,17 +115,30 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await pub.publish('meshcore:live', packet('revoked-path', { rxNodeId: source, path: ['BBBB'], pathHashSizeBytes: 2 }));
     await delay(150);
     assert.equal(seen.some((hash) => hash.startsWith('revoked-')), false, 'privacy changes must fence queued/live data');
-    const resumed = new WebSocket(socketURL + '&cursor=' + resumeCursor);
+    let failedCheckouts = 0;
+    t.mock.method(analyticsPool, 'connect', async () => {
+      failedCheckouts++;
+      throw new Error('Connection terminated due to connection timeout');
+    }, { times: 1 });
+    const reconnectURL = new URL(socketURL);
+    reconnectURL.searchParams.set('cursor', resumeCursor);
+    reconnectURL.searchParams.set('packet_cursor', '1');
+    reconnectURL.searchParams.set(INITIAL_STATE_FORMAT_PARAMETER, INITIAL_STATE_COLUMNS_FORMAT);
+    const resumed = new WebSocket(reconnectURL);
     clients.push(resumed);
     const replay: string[] = [];
+    const snapshots: Array<[string, string]> = [];
     resumed.on('message', raw => {
       for (const line of raw.toString().split('\n')) {
         const msg = JSON.parse(line);
+        if (msg.type === 'initial_state') snapshots.push([msg.format, msg.cursor]);
         if (msg.type === 'packet') replay.push(msg.data.packetHash);
       }
     });
     for (let i = 0; i < 120 && !replay.includes(missed); i++) await delay(25);
-    assert.deepEqual(replay, [missed], 'replay is exclusive and checks current privacy');
+    assert.equal(failedCheckouts, 1);
+    assert.deepEqual(snapshots, [[INITIAL_STATE_COLUMNS_FORMAT, resumeCursor]]);
+    assert.deepEqual(replay, [missed], 'one same-socket recovery resumes exclusively under current privacy');
     resumed.terminate();
     const burst = Array.from({ length: 800 }, (_, i) => `burst-${i}`);
     await Promise.all(burst.map((hash) => pub.publish('meshcore:live', packet(hash, { rxNodeId: source }))));

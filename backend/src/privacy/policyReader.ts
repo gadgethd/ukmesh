@@ -7,7 +7,8 @@ export type PublicPolicyQuery = <T extends QueryResultRow = QueryResultRow>(
 
 /** Load one authoritative policy snapshot for an entire public read batch. */
 export function createPublicPolicyReader(query: PublicPolicyQuery) {
-  return async (): Promise<PrivatePrefixCache | null> => {
+  return async (signal?: AbortSignal): Promise<PrivatePrefixCache | null> => {
+    const deadline = AbortSignal.timeout(30_000);
     const { rows } = await query<{
       generation: string;
       materialized_generation: string;
@@ -32,7 +33,7 @@ export function createPublicPolicyReader(query: PublicPolicyQuery) {
         LEFT JOIN core.private_node_prefixes prefix ON TRUE
        WHERE visibility.singleton = TRUE
        GROUP BY visibility.generation, materialized.visibility_generation
-    `, [], AbortSignal.timeout(30_000));
+    `, [], signal ? AbortSignal.any([signal, deadline]) : deadline);
     const state = rows[0];
     const generation = Number(state?.generation);
     if (!state || !Number.isSafeInteger(generation) || generation < 1
