@@ -289,6 +289,7 @@ function maskResolvedPayload(
 }
 
 export type PathResolutionOptions = {
+  cachedContextOnly?: boolean;
   touchPredictedOnline?: boolean;
   log?: boolean;
   pinContextForBatch?: boolean;
@@ -408,6 +409,7 @@ export async function resolveBetaPathForPacketHash(
   if (packetResult.rows.length === 0) return null;
 
   const context = await loadPathContext(network, {
+    cachedOnly: options?.cachedContextOnly,
     pinForBatch: options?.pinContextForBatch,
     requiredVisibilityGeneration: options?.requiredVisibilityGeneration,
     signal: options?.signal,
@@ -671,6 +673,7 @@ async function loadMultiObserverInputs(
   if (allResult.rows.length > PATH_MULTI_MAX_SCAN_ROWS) throw new Error('PATH_HISTORY_LIMIT');
 
   const context = await loadPathContext(network, {
+    cachedOnly: options?.cachedContextOnly,
     pinForBatch: options?.pinContextForBatch,
     requiredVisibilityGeneration: options?.requiredVisibilityGeneration,
     signal: options?.signal,

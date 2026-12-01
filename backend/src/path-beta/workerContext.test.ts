@@ -29,3 +29,20 @@ test('one cold load survives repeated speculative admissions and retries after f
   const other = work.inProgress('test'); finish(); await other;
   assert.deepEqual(calls, ['ukmesh', 'ukmesh', 'test']);
 });
+
+test('a verified miss refreshes a stale readiness hint outside packet deadlines', async () => {
+  let loads = 0;
+  let finish!: () => void;
+  const work = createWorkerContextPreparation(() => true, () => {
+    loads++;
+    return new Promise<void>(resolve => { finish = resolve; });
+  }, error => { throw error; });
+  assert.equal(work.prepare('ukmesh'), false);
+  assert.equal(work.prepare('ukmesh', true), true);
+  assert.equal(work.prepare('ukmesh'), true);
+  assert.equal(loads, 1);
+  const pending = work.inProgress('ukmesh');
+  finish();
+  await pending;
+  assert.equal(work.prepare('ukmesh'), false);
+});

@@ -197,7 +197,12 @@ export function canReusePathContext(input: {
     && (input.pinForBatch || input.ageMs < pathingConfig.contextTtlMs);
 }
 
+export class PathContextNeedsPreparation extends Error {
+  constructor() { super('PATH_CONTEXT_NEEDS_PREPARATION'); }
+}
+
 export type PathContextLoadOptions = {
+  cachedOnly?: boolean;
   pinForBatch?: boolean;
   requiredVisibilityGeneration?: number;
   currentVisibilityGeneration?: number;
@@ -256,6 +261,7 @@ export async function loadPathContext(
       ageMs: now - cached.loadedAt,
       pinForBatch: options?.pinForBatch === true,
     })) return cached;
+    if (options?.cachedOnly) throw new PathContextNeedsPreparation();
 
     const [nodeRows, linkMetrics, learningModel] = await Promise.all([
       query<MeshNode>(
