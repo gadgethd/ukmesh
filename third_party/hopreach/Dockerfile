@@ -50,14 +50,14 @@ LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="${SOURCE_REPOSITORY}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="AGPL-3.0-only WITH Commons-Clause"
+ARG USE_AZURE_UBUNTU_MIRROR=false
+RUN if [ "$USE_AZURE_UBUNTU_MIRROR" = true ]; then \
+      sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources; \
+    fi
 # Ubuntu's minimal runtime installs its own CA bundle in this step. The build
 # stage supplies trusted roots for the first HTTPS update and package downloads.
-ARG USE_AZURE_UBUNTU_MIRROR=false
 RUN --mount=type=bind,from=wasmbuild,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/build-ca.crt \
-    if [ "$USE_AZURE_UBUNTU_MIRROR" = true ]; then \
-      sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources; \
-    fi \
-  && apt-get -o Acquire::https::CaInfo=/tmp/build-ca.crt -o APT::Update::Error-Mode=any update \
+    apt-get -o Acquire::https::CaInfo=/tmp/build-ca.crt -o APT::Update::Error-Mode=any update \
   && apt-get -o Acquire::https::CaInfo=/tmp/build-ca.crt install -y --no-install-recommends \
        nginx cron curl libvulkan1 mesa-vulkan-drivers ca-certificates \
   && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/default
