@@ -1,7 +1,7 @@
 /** Concrete native probes; this driver only touches the selected owned fixture. */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {readFile,writeFile} from 'node:fs/promises';
+import {access,readFile,writeFile} from 'node:fs/promises';
 import {setTimeout as wait} from 'node:timers/promises';
 import {buildFullStackTraffic,publishFullStackTraffic,readFullStackTraffic} from '../../../backend/src/tools/fullStackTraffic.ts';
 import {assertOwnedLeanFixture} from '../../../backend/src/tools/ownedLookupFixture.ts';
@@ -55,6 +55,29 @@ try {
         origin_id:observer,timestamp:new Date(Date.now()-90000).toISOString()}),{qos:1});
     } finally {await publisher.endAsync(true);}
     result = {passed:true,duplicateDeliveries:1,delayedNewObserver:observer,delaySeconds:90};
+  } else if (input.action === 'sqlite-contention') {
+    const plan = buildFullStackTraffic(input.seed,new Date().toISOString(),1,1000);
+    await writeFile(input.manifest,JSON.stringify(plan),{flag:'wx',mode:0o600});
+    await writeFile(input.manifest+'.ready','',{flag:'wx',mode:0o600});
+    const deadline=performance.now()+20000;
+    while (true) {
+      try {await access(input.manifest+'.locked');break;}
+      catch (error) {if(error.code!=='ENOENT')throw error;}
+      assert.ok(performance.now()<deadline,'SQLite writer did not signal its reservation');
+      await wait(20);
+    }
+    const brokerAcknowledgements=await publishFullStackTraffic(plan,'ws://127.0.0.1:9002');
+    // Query only this fresh publication while the competing SQLite writer is held.
+    // The full three-store reconciliation runs after release.
+    const until=performance.now()+2500;
+    let ukmeshCommitted=false;
+    do {
+      const row=await client.query(`SELECT EXISTS(SELECT 1 FROM mesh.packets
+        WHERE time >= $1 AND packet_hash=ANY($2::text[])) AS present`,[plan.at,plan.ukmeshHashes]);
+      ukmeshCommitted=row.rows[0].present;
+      if(!ukmeshCommitted)await wait(25);
+    } while(!ukmeshCommitted && performance.now()<until);
+    result={passed:ukmeshCommitted && brokerAcknowledgements===plan.events.length,ukmeshCommitted,brokerAcknowledgements};
   } else if (input.action === 'coalescing') {
     // Respect both owning applications' existing wall-clock bucket contracts.
     let seconds=Date.now()/1000;
