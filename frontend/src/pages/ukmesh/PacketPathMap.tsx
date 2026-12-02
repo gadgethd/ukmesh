@@ -102,6 +102,8 @@ export const PathMap: React.FC<{
     [results, lazyPaths, pathScopeId],
   );
   const aerialPathsRef = useRef(aerialPaths);
+  const [mapFailed, setMapFailed] = useState(false);
+  const [mapAttempt, setMapAttempt] = useState(0);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   nodeMapRef.current = nodeMap;
   observerPositionsRef.current = observerPositions;
@@ -150,6 +152,7 @@ export const PathMap: React.FC<{
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
+    setMapFailed(false);
     let cancelled = false;
     let nextMap: maplibregl.Map | null = null;
     void Promise.all([
@@ -174,6 +177,8 @@ export const PathMap: React.FC<{
         applyData(nextMap, true);
         setMap(nextMap);
       });
+    }).catch(() => {
+      if (!cancelled) setMapFailed(true);
     });
     return () => {
       cancelled = true;
@@ -183,7 +188,7 @@ export const PathMap: React.FC<{
       mapRef.current = null;
       nextMap?.remove();
     };
-  }, [applyData]);
+  }, [applyData, mapAttempt]);
 
   const previousPathKeyRef = useRef('');
   const previousLoadingRef = useRef(isLoading);
@@ -214,10 +219,14 @@ export const PathMap: React.FC<{
 
   return (
     <div style={{ position: 'relative', height: '100%', width: '100%' }}>
-      <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
+      <div key={mapAttempt} ref={containerRef} style={{ height: '100%', width: '100%' }} />
       <AnimatedPathOverlay map={map} paths={aerialPaths} active={!isLoading} onNodeClick={handleNodeClick} />
       {isLoading && <LoadingIndicator label="Resolving path..." variant="overlay" className="path-map-loading-overlay" />}
-      {!hasData && !isLoading && (
+      {mapFailed && <div className="feed-detail__map-recovery">
+        <span role="status">Interactive map unavailable.</span>
+        <button type="button" className="site-btn site-btn--ghost" onClick={() => setMapAttempt(value => value + 1)}>Retry map</button>
+      </div>}
+      {!mapFailed && !hasData && !isLoading && (
         <div className="feed-detail__no-map" style={{ position: 'absolute', inset: 0 }}>Path could not be resolved</div>
       )}
     </div>
