@@ -29,7 +29,7 @@ const HOURLY_ROLLUP_INSERT_SQL = `
       COALESCE(p.route_type, -1) AS route_type,
       COALESCE(NULLIF(TRIM(p.transport_codes), ''), '') AS transport_code,
       COALESCE(NULLIF(TRIM(p.region_scope), ''), '') AS region_scope,
-      p.is_private IS NOT TRUE AS is_private,
+      p.is_private IS TRUE AS is_private,
       p.visibility_ok IS TRUE AS visibility_ok,
       current_visibility.generation AS visibility_generation,
       COUNT(*)::bigint AS packet_count,
