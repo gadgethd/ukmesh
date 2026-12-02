@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CHART_SNAPSHOT_SCHEMA_VERSION } from './chartSnapshot.js';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
 import { computeRegionHealth, createStatsService } from './statsService.js';
 import type { StatsRepository } from './statsRepository.js';
@@ -150,7 +151,7 @@ test('a fresh durable chart snapshot serves a cold process without analytical qu
   const repository = {
     loadChartSnapshot: async () => ({
       scope_key: 'ukmesh',
-      schema_version: 2,
+      schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
       visibility_generation: '1',
       generated_at: generatedAt,
       payload: durable,
@@ -207,7 +208,7 @@ test('live observer presence is independent of historical charts and fenced by s
   assert.equal(calls, 4);
 });
 
-test('a complete older-generation snapshot is served while one scope refresh runs', async () => {
+test('concurrent callers wait for one current snapshot after a visibility change', async () => {
   const generatedAt = new Date(Date.now() - 60_000).toISOString();
   const oldPayload = {
     snapshot: {
@@ -226,7 +227,7 @@ test('a complete older-generation snapshot is served while one scope refresh run
   const repository = {
     loadChartSnapshot: async () => ({
       scope_key: 'ukmesh',
-      schema_version: 2,
+      schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
       visibility_generation: '1',
       generated_at: generatedAt,
       payload: oldPayload,
@@ -250,16 +251,17 @@ test('a complete older-generation snapshot is served while one scope refresh run
     maskDecodedPathNodes: () => [],
   });
 
-  const first = await service.getCharts('ukmesh', undefined) as {
-    snapshot: { visibilityGeneration: number };
-    marker?: string;
-  };
-  const second = await service.getCharts('ukmesh', undefined) as typeof first;
+  const first = service.getCharts('ukmesh', undefined);
+  const second = service.getCharts('ukmesh', undefined);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(chartCalls, 1);
-  assert.equal(first.snapshot.visibilityGeneration, 1);
-  assert.equal(first.marker, 'old-generation');
-  assert.deepEqual(second, first);
   resolveRefresh(emptyChartsData());
+  const [left, right] = await Promise.all([first, second]) as Array<{
+    snapshot: { visibilityGeneration: number }; marker?: string;
+  }>;
+  assert.equal(left?.snapshot.visibilityGeneration, 2);
+  assert.equal(left?.marker, undefined);
+  assert.strictEqual(left, right);
 });
 
 test('a detached chart refresh reports its actual failure while retaining the old snapshot', async () => {
@@ -271,7 +273,7 @@ test('a detached chart refresh reports its actual failure while retaining the ol
     const repository = {
       loadChartSnapshot: async () => ({
         scope_key: 'ukmesh',
-        schema_version: 2,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
         visibility_generation: '1',
         generated_at: generatedAt,
         payload: {
@@ -285,11 +287,11 @@ test('a detached chart refresh reports its actual failure while retaining the ol
       statsCache: new Map(),
       statsCacheTtlMs: 60_000,
       chartsCache: new Map(),
-      chartsCacheTtlMs: 30 * 60_000,
+      chartsCacheTtlMs: 1_000,
       chartsSnapshotStaleTtlMs: 6 * 60 * 60_000,
       chartsInflight: new Map(),
       repository,
-      getPublicVisibilityGeneration: async () => 2,
+      getPublicVisibilityGeneration: async () => 1,
       maskDecodedPathNodes: () => [],
     });
 
@@ -349,7 +351,7 @@ test('expired persisted canonical charts are served while one refresh runs in th
   const repository = {
     loadChartSnapshot: async () => ({
       scope_key: 'ukmesh',
-      schema_version: 2,
+      schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
       visibility_generation: '1',
       generated_at: generatedAt,
       payload: stale,

@@ -7,6 +7,7 @@ import {
   loadStoredChartSnapshot,
   saveStoredChartSnapshot,
   validateChartSnapshotPayload,
+  validateChartSnapshotImport,
 } from './chartSnapshot.js';
 
 const NOW = Date.parse('2026-07-30T12:00:00Z');
@@ -46,6 +47,19 @@ test('chart snapshot validation requires a complete, current, matching bounded p
   assert.ok(validateChartSnapshotPayload(payload(), 'ukmesh', 6 * 60 * 60_000, NOW, 7));
 });
 
+test('import accepts the current network projection and its original policy generation', () => {
+  const original = payload();
+  const full = { ...original, snapshot: { ...original.snapshot, schemaVersion: CHART_SNAPSHOT_SCHEMA_VERSION, scopeKind: 'network' } };
+  const check = (data: unknown, changed = NOW - 120_000) => validateChartSnapshotImport(data, 'ukmesh', 3600_000, 7, changed, NOW);
+  assert.ok(check(full));
+  assert.equal(check(original), null);
+  assert.equal(check({ ...full, representation: { sections: ['signal'] } }), null);
+  assert.equal(check(full, NOW), null);
+  for (const change of [{ visibilityGeneration: 6 }, { schemaVersion: 2 }, { scopeKind: 'observer' }]) {
+    assert.equal(check({ ...full, snapshot: { ...full.snapshot, ...change } }), null);
+  }
+});
+
 test('chart snapshot store pins the schema version and refuses older overwrites', async () => {
   const calls: Array<{ text: string; params?: unknown[] }> = [];
   const query = async <T extends QueryResultRow = QueryResultRow>(
@@ -72,8 +86,8 @@ test('chart snapshot store pins the schema version and refuses older overwrites'
 
   const loaded = await loadStoredChartSnapshot(query, 'ukmesh', 7);
   assert.equal(loaded?.schema_version, CHART_SNAPSHOT_SCHEMA_VERSION);
-  assert.deepEqual(calls[0]?.params, ['ukmesh', CHART_SNAPSHOT_SCHEMA_VERSION]);
-  assert.doesNotMatch(calls[0]?.text ?? '', /visibility_generation = \$3/);
+  assert.deepEqual(calls[0]?.params, ['ukmesh', CHART_SNAPSHOT_SCHEMA_VERSION, 7]);
+  assert.match(calls[0]?.text ?? '', /visibility_generation = \$3/);
 
   assert.equal(
     await saveStoredChartSnapshot(query, 'ukmesh', payload(), 7, 6 * 60 * 60_000, NOW),

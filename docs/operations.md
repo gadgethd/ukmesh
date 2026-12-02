@@ -265,34 +265,30 @@ an output-size guard. It does not measure rows scanned inside PostgreSQL, so
 keep reviewing query plans and database scan telemetry before enabling reads on
 additional networks.
 
-Production aggregate reads combine maintained full-hour rows with raw boundary
-fragments, preserving the legacy exact rolling 24-hour/seven-day windows while
-keeping raw work bounded to partial hours.
+Public chart routes compute counts from visibility-filtered packet rows. The
+hourly rollup is available to diagnostic and shadow comparisons.
 
-Canonical chart responses are also stored in `stats_chart_snapshots` after
-completeness, scope, age, privacy-generation, and 2 MiB payload checks. Schema
-version 2 snapshots survive a backend restart: a fresh snapshot is returned
-directly, and a stale snapshot remains available for up to six hours while one
-refresh runs in the background. Newer snapshots cannot be overwritten by an
-older concurrent refresh. A public/private visibility change immediately
-invalidates both memory and durable entries, and a generation publication fence
-prevents an in-flight old computation from being cached. Observer-filtered chart
-responses are never persisted.
+Canonical snapshots survive process restarts in
+`analytics.stats_chart_snapshots`. The current schema is version 4. A fresh
+snapshot serves immediately. An older snapshot from the same visibility
+generation can serve while one refresh runs. Publishing checks the generation
+again and preserves the newer snapshot when refreshes overlap. A policy change
+invalidates both memory and durable entries. Observer-specific results stay
+outside this shared store.
 
-For the first migration to durable snapshots, capture a current successful
-canonical response from the still-running release and pipe it to the candidate
-backend tool after migration 031 has been applied:
+To restore a chart snapshot, capture a complete canonical network response from
+a release using the same chart schema and visibility generation. Run the import
+tool against the migrated database:
 
 ```bash
 npm run stats:seed-chart-snapshot -- --network ukmesh < verified-ukmesh-charts.json
 ```
 
-The tool reads JSON only from stdin and rejects incomplete, cross-scope,
-future-dated, more-than-six-hour-old, oversized, or pre-visibility-change input.
-It binds the response to the current generation and fails if that generation
-changes during publication. Verify the stored `scope_key`, schema version,
-visibility generation, `generated_at`, and payload byte count before restarting
-the serving backend. Do not seed an observer-filtered response.
+The tool accepts a network-wide response generated after the current policy
+change, within six hours. It checks the original schema and generation and
+rejects observer or section projections. After a schema or generation change,
+generate a fresh canonical response on the candidate. Verify its schema version,
+generation and timestamp before directing traffic to the new instance.
 
 ## HopReach RF coverage
 
