@@ -185,15 +185,14 @@ export function createOwnerService(deps: OwnerServiceDeps) {
       .sort((a, b) => a.bucket.localeCompare(b.bucket));
   }
 
-  function mergeLastHopPoints(existing: LastHopStrengthPoint[], recent: LastHopStrengthPoint[], windowDays: number): LastHopStrengthPoint[] {
-    const merged = new Map<string, LastHopStrengthPoint>();
-    for (const point of existing) {
-      merged.set(`${point.bucket}|${point.lastHopNodeId ?? ''}|${point.lastHopName}|${point.resolution}`, point);
-    }
-    for (const point of recent) {
-      merged.set(`${point.bucket}|${point.lastHopNodeId ?? ''}|${point.lastHopName}|${point.resolution}`, point);
-    }
-    return trimLastHopPoints(Array.from(merged.values()), windowDays);
+  function lastHopCacheKey(nodeId: string, ownedNodeIds: string[], windowDays: number): string {
+    // Direct-peer classification excludes every node in this ownership scope.
+    return `${windowDays}d:${JSON.stringify([...new Set(ownedNodeIds)].sort())}:${nodeId}`;
+  }
+
+  function mergeLastHopPoints(existing: LastHopStrengthPoint[], recent: LastHopStrengthPoint[], since: string, windowDays: number): LastHopStrengthPoint[] {
+    // The query recomputes the entire interval, including groups that disappeared.
+    return trimLastHopPoints([...existing.filter(point => point.bucket < since), ...recent], windowDays);
   }
 
   function latestBucketOf(points: LastHopStrengthPoint[]): string | null {
@@ -515,9 +514,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
       throw new Error('NODE_NOT_OWNED');
     }
 
-    // Window is part of the cache key: the 7d and 30d series build and merge
-    // independently instead of trimming each other's points.
-    const cacheKey = `${windowDays}d:${selectedNodeId}`;
+    const cacheKey = lastHopCacheKey(selectedNodeId, ownedNodeIds, windowDays);
     const cacheEntry = ownerLastHopCache.get(cacheKey);
     if (cacheEntry && Date.now() - cacheEntry.ts < ownerLastHopCacheTtlMs) {
       return cacheEntry.data;
@@ -529,7 +526,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     } else {
       const recent = await buildOwnerLastHopResponse(selectedNodeId, ownedNodeIds, cacheEntry.latestBucket, windowDays);
       responseData = {
-        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, windowDays),
+        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, cacheEntry.latestBucket, windowDays),
       };
     }
 
@@ -549,7 +546,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     if (!ownedNodeIds.includes(nodeId)) {
       throw new Error('NODE_NOT_OWNED');
     }
-    const cacheKey = `${windowDays}d:${nodeId}`;
+    const cacheKey = lastHopCacheKey(nodeId, ownedNodeIds, windowDays);
     const cacheEntry = ownerLastHopCache.get(cacheKey);
     if (cacheEntry && minAgeMs > 0 && Date.now() - cacheEntry.ts < minAgeMs) {
       return false;
@@ -559,7 +556,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     if (cacheEntry && cacheEntry.latestBucket) {
       const recent = await buildOwnerLastHopResponse(nodeId, ownedNodeIds, cacheEntry.latestBucket, windowDays);
       responseData = {
-        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, windowDays),
+        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, cacheEntry.latestBucket, windowDays),
       };
     } else {
       responseData = await buildOwnerLastHopResponse(nodeId, ownedNodeIds, undefined, windowDays);
