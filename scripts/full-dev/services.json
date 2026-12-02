@@ -359,10 +359,9 @@
       "required": true,
       "work": [
         {
-          "kind": "http",
-          "url": "http://127.0.0.1:9090/api/v1/query?query=sum(up)",
-          "json_path": "data.result.0.value.1",
-          "equals": "16"
+          "kind": "prometheus_targets",
+          "url": "http://127.0.0.1:9090/api/v1/query?query=up",
+          "description": "Every declared DEV scrape target has a successful sample."
         }
       ]
     },
