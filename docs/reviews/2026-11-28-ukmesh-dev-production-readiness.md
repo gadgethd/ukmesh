@@ -1,6 +1,29 @@
 # UKMesh production readiness audit
 
-## Production decision on 2 December
+## Retained production qualification on 2 December
+
+**Hold production promotion for `bcc34b4ecfdd`.** All 16 hosted UKMesh checks passed. The mixed rehearsal stopped at 29 minutes and 11 seconds when whole-host swap grew by 155.8 MiB against the 128 MiB limit. The run stopped during publication. It produced no final delivery or reconciliation receipt for this commit. The controller restored and verified all 44 original DEV services. [Integrated release PR](https://github.com/gadgethd/ukmesh/pull/342)
+
+| Check on this revision | Measured outcome |
+| --- | --- |
+| Retained 10× lookups | All three baseline/candidate pairs completed. Across 12 candidate modes, the highest first-map p95 was 125.27 ms (350 ms budget), the next-page maximum was 67.19 ms (250 ms), and the slowest remaining case reached 124.31 ms (250 ms). |
+| Retained 1× lookups | The first batch stopped on warm node history at 101.74 ms p95 for eight readers. In the independent repeat the first candidate window passed. The next candidate window stopped on a map continuation page at 149.10 ms p95 for eight readers. Each limit was 100 ms. The next two trials of that continuation page measured 46.06 and 42.24 ms. |
+| Public feed | Ten alternating measurements returned identical ordered rows. Median database time fell from 138.95 ms to 120.07 ms. |
+| Resource guard | Eleven of 14 checks passed. Duration, swap growth and swap churn failed. No container restarted. The minimum free disk space was 10.69 GiB. |
+| Public chart and summary | Two policy-current chart snapshots were prepared and read back before traffic. The UKMesh snapshot took 153 seconds including 125 seconds waiting for the database lock. During the mixed run the public longest-hop query reached its database deadline and eight background chart refresh attempts exceeded their time budget. |
+| Browser coverage | Hosted mobile Chromium and Firefox/WebKit passed on the same frontend tree. Checks cover the mobile navigation, map controls, feed, owner scope and basemap recovery. |
+
+On the retained database, regional charts were the costliest measured chart query, averaging 26.38 seconds across 50 completed executions. The cumulative statistics span multiple rehearsals. The public longest-hop lookup averaged 16.93 seconds across five completed executions. The follow-up changes add an index for that lookup and back off failed refreshes when a complete same-policy chart is available. [Longest-hop index](https://github.com/gadgethd/ukmesh/pull/403) · [Chart refresh retries](https://github.com/gadgethd/ukmesh/pull/404)
+
+Ingest also logged 21 timeouts acquiring a database connection for historic path evidence. The ingest configuration defaults to two runtime connections. A follow-up limits these background lookups to one connection and drains accepted hints on shutdown. [Ingest pool fix](https://github.com/gadgethd/ukmesh/pull/405)
+
+In a separate read-only comparison on the retained 10× fixture, region chart SQL fell from 19.54 to 9.82 seconds, path hash aggregation from 707 to 399 ms, and multibyte fact aggregation from 1.60 to 1.39 seconds. These are median database execution times across two samples per version. Each of the 12 measured queries returned matching chart section values. [Chart query changes and measurements](https://github.com/gadgethd/ukmesh/pull/406)
+
+The release workflow now has a PR to test all three companion source pins. A real Beacon Web test still expected the region client to receive only the region ID. The fix verifies that the route also passes its cancellation signal. Beacon Web merged the fix after its hosted build passed. The three companion jobs subsequently passed on the updated parent PR. [Parent source checks](https://github.com/gadgethd/ukmesh/pull/407) · [Beacon Web regression](https://github.com/gadgethd/beacon-web/pull/2)
+
+The most recent complete packet-delivery proof belongs to the earlier revision below. CoreScope still needs hosted CI and the production rollback still requires the signed workstation restore. [Mobile Chromium](https://github.com/gadgethd/ukmesh/actions/runs/46871529642/job/143426671269) · [Firefox and WebKit](https://github.com/gadgethd/ukmesh/actions/runs/46871529642/job/143426670473) · [CoreScope CI](https://github.com/gadgethd/CoreScope/pull/10)
+
+## Previous integrated candidate on 2 December
 
 **Hold production promotion.** The 40-minute rehearsal on commit `beeb2b95d9a4` met the public WebSocket delivery requirement. Charts failed during the same workload, and scheduled foreground response times exceeded the one-second limit. The operator’s signed production restore and rollback rehearsal is still outstanding. [Integrated release PR](https://github.com/gadgethd/ukmesh/pull/342)
 
