@@ -7,6 +7,7 @@ readonly NODE_A='A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A
 readonly NODE_B='B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2'
 readonly NODE_C="$(printf 'C3%.0s' {1..32})"
 
+unset OWNER_DATABASE_URL OWNER_BASELINE_CONTAINER OWNER_BASELINE_EXPORT_DIR OWNER_BASELINE_NETWORK OWNER_BASELINE_MOSQUITTO
 test_root="$(mktemp -d)"
 cleanup() {
   local status=$?
@@ -28,6 +29,16 @@ if [[ ${1:-} == inspect ]]; then
     printf 'true\n'
   elif [[ $* == *State.Status* ]]; then
     printf 'running\n'
+  elif [[ $# == 2 ]]; then
+    printf '[{"Config":{"Env":["%s"]}}]\n' "$(cat "$NEWUSER_REPO_DIR/active-map")"
+  elif [[ $* == *Config.Image* ]]; then
+    echo fixture-image
+  elif [[ $* == *NetworkSettings.Networks* ]]; then
+    echo fixture-network
+  elif [[ $* == *'/owner-auth-inventory'* ]]; then
+    echo "$NEWUSER_REPO_DIR/inventory"
+  elif [[ $* == *'/mosquitto/config'* ]]; then
+    echo "$NEWUSER_REPO_DIR/mosquitto"
   else
     printf 'healthy\n'
   fi
@@ -38,8 +49,59 @@ if [[ ${1:-} == compose ]]; then
   case "$*" in
     *'ps -q mosquitto') printf 'infra-mosquitto-id\n' ;;
     *'ps -q timescaledb') printf 'infra-timescaledb-id\n' ;;
-    *' up -d --no-deps backend') printf 'COMPOSE_BACKEND\n' >>"$FAKE_DOCKER_LOG" ;;
+    *' config --format json backend')
+      [[ ${FAKE_FAIL_STAGE:-} != compose-preflight ]]
+      url=${OWNER_DATABASE_URL:-$(sed -n 's/^OWNER_DATABASE_URL=//p' .env)}
+      printf '{"services":{"backend":{"environment":{"OWNER_DATABASE_URL":"%s"}}}}\n' "$url"
+      ;;
+    *' up -d --no-build --no-deps backend')
+      grep -Eq '^OWNER_AUTH_INVENTORY_BASELINE_PATH=.*/owner-grants-.*-rebaseline.json$' .env
+      echo BASELINE_RECREATE >>"$FAKE_DOCKER_LOG"
+      [[ ${FAKE_FAIL_STAGE:-} != baseline-recreate ]]
+      ;;
+    *' up -d --no-deps backend')
+      echo COMPOSE_BACKEND >>"$FAKE_DOCKER_LOG"
+      grep '^OWNER_MQTT_USERNAME_MAP=' .env > active-map
+      if [[ -s $FAKE_DB_STATE_FILE ]]; then
+        username="$(cat "$FAKE_DB_STATE_FILE")"
+        mapping="$(sed 's/^OWNER_MQTT_USERNAME_MAP=//' active-map | tr ',' '\n' | grep -F "$username=")"
+        key="${mapping#*=}"
+        [[ $key =~ ^[A-F0-9]{64}$ ]]
+        if [[ ! -f grant ]]; then
+          echo "GRANT_WRITE $username $key" >>"$FAKE_DOCKER_LOG"
+          echo "$username=$key" > grant
+        fi
+        printf 'user %s\n' "$username" > acl
+        for suffix in packets status neighbors neighbours; do
+          printf 'topic write meshcore/+/%s/%s\n' "$key" "$suffix" >> acl
+        done
+      else
+        rm -f acl grant
+      fi
+      ;;
     *) printf 'unexpected docker compose invocation: %s\n' "$*" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+
+if [[ ${1:-} == run ]]; then
+  # The real helper passes its snapshot of the *running* backend environment.
+  while [[ $1 != --env-file ]]; do shift; done
+  cmp "$2" "$NEWUSER_REPO_DIR/active-map"
+  case ${!#} in
+    --export=*)
+      [[ -s $NEWUSER_REPO_DIR/grant && -s $NEWUSER_REPO_DIR/acl ]]
+      echo BASELINE_EXPORT >>"$FAKE_DOCKER_LOG"
+      echo '{}' >"$NEWUSER_REPO_DIR/inventory/$(basename -- "${!#}")"
+      echo '{}'
+      ;;
+    --baseline=*)
+      [[ -f $NEWUSER_REPO_DIR/inventory/$(basename -- "${!#}") ]]
+      echo BASELINE_VALIDATE >>"$FAKE_DOCKER_LOG"
+      if [[ ${FAKE_FAIL_STAGE:-} == baseline-validate ]]; then echo '{}'
+      else echo '{"baselineValidation":{"ok":true}}'; fi
+      ;;
+    *) exit 2 ;;
   esac
   exit 0
 fi
@@ -56,6 +118,12 @@ if [[ ${1:-} == logs ]]; then
 fi
 
 [[ ${1:-} == exec ]] || { printf 'unexpected docker invocation: %s\n' "$*" >&2; exit 1; }
+
+if [[ $* == *'http://127.0.0.1:3000/'* ]]; then
+  echo "HTTP ${!#}" >>"$FAKE_DOCKER_LOG"
+  if [[ ${!#} == */readyz ]]; then grep -qx BASELINE_RECREATE "$FAKE_DOCKER_LOG"; fi
+  exit 0
+fi
 
 # Never put the generated broker password into test logs.
 if [[ $* == *'NEWUSER_MQTT_PASSWORD='* ]]; then
@@ -89,6 +157,11 @@ fi
 if [[ $* == *'/mosquitto/config/acl'* ]]; then
   if [[ $* == *'node_id='* ]]; then
     printf 'ACL_READBACK\n' >>"$FAKE_DOCKER_LOG"
+    if [[ -s $FAKE_DB_STATE_FILE ]]; then
+      while [[ $1 != awk ]]; do shift; done
+      set -- "${@:1:$#-1}" "$NEWUSER_REPO_DIR/acl"
+      "$@"
+    fi
     [[ ${FAKE_FAIL_STAGE:-} != acl ]]
     exit $?
   fi
@@ -103,33 +176,50 @@ if [[ " $* " == *' -i '* ]]; then
 fi
 
 mqtt_username=''
+node_ids=''
 for argument in "$@"; do
   case $argument in
     mqtt_username=*) mqtt_username=${argument#*=} ;;
+    node_ids=*) node_ids=${argument#*=} ;;
   esac
 done
 
 if [[ $* == *' psql '* ]]; then
-  if [[ $sql == *'SELECT COALESCE('* ]]; then
-    if [[ ",${FAKE_EXISTING_DB_USERS:-}," == *",${mqtt_username},"* ]]; then
+  while [[ $1 != -d ]]; do shift; done
+  if [[ $sql != *'core.node_identity_nodes'* ]]; then
+    echo "OWNER_DSN $2" >>"$FAKE_DOCKER_LOG"
+    [[ $2 == "${FAKE_EXPECTED_DSN:-postgresql:///meshcore}" ]]
+    [[ ${PGPASSWORD:-} == "${FAKE_EXPECTED_PASSWORD:-}" ]]
+  fi
+  if [[ $sql == *'SELECT COALESCE('*'FROM core.owner_accounts'* ]]; then
+    if [[ ",${FAKE_EXISTING_DB_USERS:-}," == *",${mqtt_username},"* ]] ||
+       { [[ -s $FAKE_DB_STATE_FILE ]] && grep -Fxq "$mqtt_username" "$FAKE_DB_STATE_FILE"; }; then
       printf 'active\n'
     else
       printf 'missing\n'
     fi
-  elif [[ $sql == *'SELECT COUNT(*)'*'JOIN owner_accounts'* ]]; then
+  elif [[ $sql == *'SELECT COUNT(*)'*'JOIN core.owner_accounts'* ]]; then
+    if [[ -s $FAKE_DB_STATE_FILE ]]; then grep -Fxq "$mqtt_username=$node_ids" "$NEWUSER_REPO_DIR/grant"; fi
     if [[ ${FAKE_FAIL_STAGE:-} == database-readback ]]; then printf '0\n'; else printf '1\n'; fi
-  elif [[ $sql == *'SELECT COUNT(*) FROM owner_account_nodes'* ]]; then
+  elif [[ $sql == *'SELECT COUNT(*) FROM core.owner_account_nodes'* ]]; then
     printf '0\n'
-  elif [[ $sql == *'INSERT INTO owner_account_nodes'* ]]; then
+  elif [[ $sql == "INSERT INTO core.owner_accounts (mqtt_username) VALUES (:'mqtt_username');" ]]; then
+    [[ ${FAKE_FAIL_STAGE:-} != concurrent-insert && ! -e $FAKE_DB_STATE_FILE ]]
+    printf '%s\n' "$mqtt_username" >"$FAKE_DB_STATE_FILE"
+    echo "ACCOUNT_CREATE $mqtt_username" >>"$FAKE_DOCKER_LOG"
+  elif [[ $sql == *'INSERT INTO core.owner_account_nodes'* ]]; then
     printf 'DB_WRITE %s\n' "$mqtt_username" >>"$FAKE_DOCKER_LOG"
     [[ ${FAKE_FAIL_STAGE:-} != environment ]] || exit 1
     : >"$FAKE_DB_STATE_FILE"
     [[ ${FAKE_FAIL_STAGE:-} != db ]] || exit 1
   elif [[ $sql == *'node_identity_nodes'* ]]; then
     printf '0\n'
-  elif [[ $sql == *'DELETE FROM owner_accounts'* || $sql == *'DELETE FROM owner_account_nodes'* ]]; then
+  elif [[ $sql == *'DELETE FROM core.owner_accounts'* || $sql == *'DELETE FROM core.owner_account_nodes'* ]]; then
     printf 'DB_ROLLBACK %s\n' "$mqtt_username" >>"$FAKE_DOCKER_LOG"
     rm -f -- "$FAKE_DB_STATE_FILE"
+  else
+    echo 'unexpected SQL in newuser test' >&2
+    exit 2
   fi
   exit 0
 fi
@@ -211,7 +301,7 @@ expected_map="OWNER_MQTT_USERNAME_MAP=alice=${NODE_A},bob=${NODE_C},alice=${NODE
 assert_file_contains "$SANDBOX/output.log" 'Password: unchanged (existing credential)'
 assert_file_contains "$SANDBOX/output.log" 'set mqtt.1.topic.root meshcore/{IATA}/{PUBLIC_KEY}/packets'
 assert_file_contains "$SANDBOX/output.log" 'The default root "meshcore" is denied'
-assert_file_contains "$SANDBOX/docker.log" 'INSERT INTO owner_account_nodes'
+assert_file_contains "$SANDBOX/docker.log" 'INSERT INTO core.owner_account_nodes'
 assert_file_contains "$SANDBOX/docker.log" 'COMPOSE_BACKEND'
 if grep -Fq 'CREDENTIAL_CREATE alice' "$SANDBOX/docker.log"; then
   printf 'link flow unexpectedly changed the existing credential\n' >&2
@@ -277,4 +367,87 @@ for stage in credential environment db acl; do
   fi
 done
 
-printf 'newuser explicit confirmation, passive discovery, concurrency and rollback regression tests passed\n'
+# Exercise the supplied baseline script in a fixture stack. Only Docker is fake.
+init_owner_sandbox() {
+  init_sandbox "$1" "alice=${NODE_A}"
+  mkdir -p "$SANDBOX/repo"/{scripts,mosquitto,inventory}
+  cp "$SCRIPT_DIR/refresh-owner-baseline.sh" "$SANDBOX/repo/scripts/"
+  touch "$SANDBOX/repo"/{docker-compose.yml,docker-compose.live.yml}
+  printf 'OWNER_AUTH_INVENTORY_BASELINE_PATH=/owner-auth-inventory/original.json\n' >>"$SANDBOX/repo/.env"
+  if [[ -n ${fixture_dsn:-} ]]; then printf 'OWNER_DATABASE_URL=%s\n' "$fixture_dsn" >>"$SANDBOX/repo/.env"; fi
+  cp "$SANDBOX/repo/.env" "$SANDBOX/original.env"
+}
+
+create_owner() {
+  local fail_stage=$1
+  shift
+  run_newuser "$SANDBOX" "$SANDBOX/output.log" "${existing_credential-gallie}" "${existing_owner-}" "$fail_stage" \
+    --create-owner "$@"
+}
+
+init_owner_sandbox promote
+# This DSN uses a different database and sets an explicit libpq search_path.
+# Match the backend's core-qualified SQL even if public contains shadow tables.
+fixture_dsn='postgresql://role:fake%40phrase@fixture:5433/alternate?options=-c%20search_path%3Dpublic%2Ccore'
+printf 'OWNER_DATABASE_URL=%s\n' "$fixture_dsn" >>"$SANDBOX/repo/.env"
+export FAKE_EXPECTED_DSN='postgresql://role@fixture:5433/alternate?options=-c%20search_path%3Dpublic%2Ccore'
+export FAKE_EXPECTED_PASSWORD='fake@phrase'
+create_owner '' --confirm-owner-grant "$NODE_B" gallie "$NODE_B,${NODE_B,,}"
+assert_file_contains "$SANDBOX/output.log" 'Password: unchanged (existing credential)'
+grep -Fxq "OWNER_MQTT_USERNAME_MAP=alice=${NODE_A},gallie=${NODE_B}" "$SANDBOX/repo/.env"
+grep -Fxq "gallie=${NODE_B}" "$SANDBOX/repo/grant"
+# A retry must stop at the map precheck, without another configuration or grant write.
+if create_owner '' --confirm-owner-grant "$NODE_B" gallie; then exit 1; fi
+assert_file_contains "$SANDBOX/output.log" 'already exists in OWNER_MQTT_USERNAME_MAP'
+expected_events="$(cat <<EOF
+ACCOUNT_CREATE gallie
+COMPOSE_BACKEND
+GRANT_WRITE gallie $NODE_B
+HTTP http://127.0.0.1:3000/healthz
+ACL_READBACK
+BASELINE_EXPORT
+BASELINE_VALIDATE
+BASELINE_RECREATE
+HTTP http://127.0.0.1:3000/readyz
+EOF
+)"
+actual_events="$(grep -E '^(ACCOUNT_CREATE|COMPOSE_BACKEND|GRANT_WRITE|HTTP |ACL_READBACK|BASELINE_|DB_WRITE|CREDENTIAL_)' "$SANDBOX/docker.log")"
+[[ $actual_events == "$expected_events" ]] || { echo "unexpected promotion events: $actual_events" >&2; exit 1; }
+if grep -Eq 'fake(%40|@)phrase' "$SANDBOX/docker.log" "$SANDBOX/output.log"; then exit 1; fi
+
+# Compose shell overrides win over the stack .env, including on rollback.
+export OWNER_DATABASE_URL='postgresql://override@fixture/other'
+export FAKE_EXPECTED_DSN=$OWNER_DATABASE_URL
+unset FAKE_EXPECTED_PASSWORD
+for stage in existing-db missing-passwd missing-confirmation mismatch missing-helper missing-baseline compose-preflight concurrent-insert; do
+  init_owner_sandbox "$stage"
+  args=(--confirm-owner-grant "$NODE_B" gallie)
+  case $stage in
+    existing-db) existing_owner=gallie ;;
+    missing-passwd) existing_credential='' ;;
+    missing-confirmation) args=(gallie "$NODE_B") ;;
+    mismatch) args+=("$NODE_C") ;;
+    missing-helper) rm "$SANDBOX/repo/scripts/refresh-owner-baseline.sh" ;;
+    missing-baseline) sed -i '/^OWNER_AUTH_INVENTORY_BASELINE_PATH=/d' "$SANDBOX/repo/.env" ;;
+  esac
+  cp "$SANDBOX/repo/.env" "$SANDBOX/original.env"
+  if create_owner "$stage" "${args[@]}"; then echo "unexpected success: $stage" >&2; exit 1; fi
+  if [[ $stage == existing-db ]]; then assert_file_contains "$SANDBOX/output.log" 'already exists in owner database'; fi
+  cmp "$SANDBOX"/{original.env,repo/.env}
+  [[ ! -e $SANDBOX/db-state ]]
+  if grep -Eq '^(ACCOUNT_CREATE|DB_WRITE|DB_ROLLBACK|COMPOSE_BACKEND|CREDENTIAL_|GRANT_WRITE|BASELINE_)' "$SANDBOX/docker.log"; then
+    echo "unexpected mutation: $stage" >&2; exit 1
+  fi
+  unset existing_owner existing_credential
+done
+
+for stage in acl database-readback baseline-validate baseline-recreate; do
+  init_owner_sandbox "$stage"
+  if create_owner "$stage" --confirm-owner-grant "$NODE_B" gallie; then echo "unexpected success: $stage" >&2; exit 1; fi
+  cmp "$SANDBOX"/{original.env,repo/.env}
+  [[ ! -e $SANDBOX/db-state && ! -e $SANDBOX/repo/grant && ! -e $SANDBOX/repo/acl ]]
+  assert_file_contains "$SANDBOX/docker.log" 'DB_ROLLBACK gallie'
+  if grep -Eq '^(CREDENTIAL_CREATE|CREDENTIAL_DELETE)' "$SANDBOX/docker.log"; then exit 1; fi
+done
+
+printf 'newuser confirmation, discovery, concurrency, create-owner, database routing, baseline and rollback tests passed\n'
