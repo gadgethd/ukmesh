@@ -45,6 +45,44 @@ from test_role_evidence import database_identity, role_context
 MIB = resources.MIB
 
 
+class RecoveryWriterWindowTests(unittest.TestCase):
+    def test_competing_sqlite_writer_is_released_before_full_reconciliation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=1) as other:
+            directory = Path(tmp)
+            database = directory / 'analyzer.db'
+            with sqlite3.connect(database) as db:
+                db.execute('CREATE TABLE transmissions(hash TEXT PRIMARY KEY)')
+            attempting = threading.Event()
+            def insert():
+                with sqlite3.connect(database, timeout=3) as db:
+                    attempting.set()
+                    db.execute("INSERT INTO transmissions VALUES ('owned')")
+            def publish(workdir, fixture, action, *, manifest):
+                self.assertEqual(action, 'sqlite-contention')
+                manifest.write_text(json.dumps({'radioHashes':['owned']}))
+                manifest.with_suffix('.json.ready').touch()
+                until = time.monotonic()+3
+                while not manifest.with_suffix('.json.locked').exists():
+                    self.assertLess(time.monotonic(), until)
+                    time.sleep(.01)
+                other.submit(insert)
+                self.assertTrue(attempting.wait(1))
+                return {'passed':True}, manifest
+            def verify(plan, fixture):
+                other.shutdown(wait=True)
+                with sqlite3.connect(database) as db:
+                    return {'passed':db.execute('SELECT count(*) FROM transmissions').fetchone()[0]==1}
+            with patch.object(recovery,'driver',side_effect=publish), patch.object(recovery,'verify_typed',side_effect=verify):
+                result=recovery.sqlite_contention(directory,{'corescope_data_dir':tmp})
+            self.assertTrue(result['passed'])
+            self.assertTrue(result['sqlite_blocked'])
+            self.assertGreaterEqual(result['held_write_lock_seconds'],1)
+            self.assertLess(result['held_write_lock_seconds'],3)
+
+
 def resource_rows(*, seconds=2400, interval=5) -> list[dict]:
     return [{"host": {"monotonic": index, "mem_available_bytes": 800 * MIB,
                        "swap_used_bytes": 1000 * MIB, "swap_in_bytes_total": 0,
