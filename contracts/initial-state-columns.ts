@@ -42,6 +42,12 @@ export function encodeInitialStateColumns(value: InitialState): ColumnState {
   return { type: 'initial_state', format: INITIAL_STATE_COLUMNS_FORMAT, data, ts: value.ts };
 }
 
+/** Decimal position in the PostgreSQL bigint packet journal. */
+export function validPacketCursor(value: unknown): value is string {
+  return typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value)
+    && BigInt(value) <= 9223372036854775807n;
+}
+
 function invalid(): never { throw new TypeError('Invalid initial-state column payload'); }
 function object(value: unknown): value is Row {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -60,7 +66,7 @@ function keys(value: unknown, expected: readonly string[]): value is Row {
  * column structure here; assemble own properties so __proto__ remains data. */
 export function decodeInitialStateColumns(value: unknown): InitialState {
   const hasCursor = object(value) && Object.prototype.hasOwnProperty.call(value, 'cursor');
-  if (hasCursor && (typeof value['cursor'] !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(value['cursor']))) invalid();
+  if (hasCursor && !validPacketCursor(value['cursor'])) invalid();
   if (!keys(value, hasCursor ? ['type', 'format', 'data', 'ts', 'cursor'] : ['type', 'format', 'data', 'ts']) || value['type'] !== 'initial_state'
     || value['format'] !== INITIAL_STATE_COLUMNS_FORMAT || typeof value['ts'] !== 'number'
     || !Number.isSafeInteger(value['ts']) || value['ts'] < 0 || !keys(value['data'], collections)) invalid();

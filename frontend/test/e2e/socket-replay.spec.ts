@@ -2,19 +2,22 @@ import { expect, test } from '@playwright/test';
 import { once } from 'node:events';
 import { WebSocketServer } from 'ws';
 
-for (const malformed of ['invalid JSON', 'invalid compact snapshot']) {
+const packet = (cursor: string, data: string) => JSON.stringify({ type: 'packet', cursor, ts: 1, data });
+const invalidFrames = {
+  'invalid JSON': '{',
+  'invalid compact snapshot': JSON.stringify({ type: 'initial_state', format: 'columns-v1', ts: 1, cursor: '11', data: {} }),
+  'an out-of-range packet cursor': packet('9223372036854775808', 'invalid checkpoint'),
+};
+
+for (const [malformed, bad] of Object.entries(invalidFrames)) {
   test(`the browser resumes after ${malformed} from its last applied packet`, async ({ page }) => {
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0, path: '/ws' });
     await once(server, 'listening');
     const port = (server.address() as { port: number }).port;
     const cursors: Array<string | null> = [];
     const closeCodes: number[] = [];
-    const packet = (cursor: string, data: string) => JSON.stringify({ type: 'packet', cursor, ts: 1, data });
     const snapshot = (cursor: string) => JSON.stringify({ type: 'initial_state', cursor, ts: 1,
       data: { nodes: [], packets: [], messages: [], viable_links: [] } });
-    const bad = malformed === 'invalid JSON' ? '{' : JSON.stringify({
-      type: 'initial_state', format: 'columns-v1', ts: 1, cursor: '11', data: {},
-    });
     server.on('connection', (socket, request) => {
       cursors.push(new URL(request.url!, 'http://localhost').searchParams.get('cursor'));
       socket.on('close', code => closeCodes.push(code));

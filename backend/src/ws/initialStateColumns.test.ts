@@ -71,7 +71,8 @@ test('a negotiated compact snapshot carries its exclusive reconnect cursor', () 
   assert.equal(decodeInitialStateColumns(encoded).cursor, undefined);
   const cursor = '9007199254740993';
   assert.equal(decodeInitialStateColumns({ ...encoded, cursor }).cursor, cursor);
-  for (const invalid of [1, '-1', '01', null]) {
+  assert.equal(decodeInitialStateColumns({ ...encoded, cursor: '9223372036854775807' }).cursor, '9223372036854775807');
+  for (const invalid of [1, '-1', '01', null, '9223372036854775808']) {
     assert.throws(() => decodeInitialStateColumns({ ...encoded, cursor: invalid }), /Invalid initial-state/);
   }
 });
