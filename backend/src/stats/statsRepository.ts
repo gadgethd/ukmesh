@@ -1066,26 +1066,30 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       observer_diversity: QueryResultRow;
       signal_summary: QueryResultRow;
     }>(
-      `WITH scoped AS MATERIALIZED (
-         SELECT p.time,
-                p.packet_hash,
-                COALESCE(NULLIF(TRIM(UPPER(p.iata)), ''), 'UNK') AS iata,
-                p.rx_node_id AS rx_raw,
-                COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(p.rx_node_id))) AS rx_id,
-                p.rssi,
-                p.snr
+      `WITH packets AS MATERIALIZED (
+         SELECT p.time, p.packet_hash, p.rx_node_id, p.rssi, p.snr,
+                COALESCE(NULLIF(TRIM(UPPER(p.iata)), ''), 'UNK') AS iata
          FROM mesh.packets p
-         LEFT JOIN core.node_identity_aliases rx_alias
-           ON rx_alias.source_node_id = UPPER(BTRIM(p.rx_node_id))
          WHERE p.time > NOW() - INTERVAL '7 days'
            ${filters.packetsAlias('p')}
        ),
+       receivers AS MATERIALIZED (
+         SELECT r.rx_node_id,
+                r.rx_node_id ~ '^[0-9A-Fa-f]{64}$' AS valid_observer,
+                DENSE_RANK() OVER (
+                  ORDER BY COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(r.rx_node_id)))
+                ) AS observer_id
+         FROM (SELECT DISTINCT rx_node_id FROM packets WHERE rx_node_id IS NOT NULL) r
+         LEFT JOIN core.node_identity_aliases rx_alias
+           ON rx_alias.source_node_id = UPPER(BTRIM(r.rx_node_id))
+       ),
+       scoped AS MATERIALIZED (
+         SELECT p.time, p.packet_hash, p.iata, p.rssi, p.snr,
+                r.valid_observer, r.observer_id AS rx_id
+         FROM packets p LEFT JOIN receivers r USING (rx_node_id)
+       ),
        observations AS (
-         SELECT iata, packet_hash, rx_id AS observer_id, time
-         FROM scoped
-         WHERE rx_raw IS NOT NULL
-           AND rx_raw <> ''
-           AND rx_raw ~ '^[0-9A-Fa-f]{64}$'
+         SELECT iata, packet_hash, rx_id AS observer_id, time FROM scoped WHERE valid_observer
        ),
        region_activity AS (
          SELECT iata, packet_hash, observer_id, GROUPING(packet_hash) AS observer_group, MAX(time) AS last_seen
@@ -1113,7 +1117,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          FROM scoped
          WHERE time > NOW() - INTERVAL '24 hours'
            AND packet_hash IS NOT NULL
-           AND rx_raw IS NOT NULL
+           AND rx_id IS NOT NULL
          GROUP BY packet_hash
        ),
        diversity AS (
