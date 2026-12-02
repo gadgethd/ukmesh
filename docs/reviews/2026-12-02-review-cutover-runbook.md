@@ -21,3 +21,13 @@
 - A successful repair with work publishes a **new** equal pair (T8 950/950). Require a fresh event with `healthy: true`, a valid generation triple and inactive queue, plus zero mismatches in the repair report. The event derives applied from equality and a queue EXISTS check. It cannot prove data-plane recovery. Carry forward C5's known-nonempty public packet control, WS check, advancing packet timestamps/rate and draining backlog. A 200 with an empty body or a green dependency readiness probe missed the T8 incident. See `backend/src/privacy/generationHealth.ts:16–61`.
 - Historical evidence comes from the T8 execution record (`~/.review-notes/ukmesh-audit-remediation/evidence/cutover-t8-20261106.md`) and the C2/C3/C5 gates and rollback ladder (`~/.hermes/plans/2026-11-06_ukmesh-production-cutover.md`). These are dated observations. Future capacity and duration need fresh evidence.
 - Verification used the candidate Git tree and existing offline tests in an archived copy with DATABASE_URL unset. From its backend directory, `tsx --test src/privacy/{convergence,generationHealth}.test.ts` passed 9/9. These tests cover parser, validation and health evaluation, with no live timing or restore rehearsal.
+
+```
+LANE: review-cutover-runbook
+STATUS: DONE (runbook verdict NEEDS WORK)
+BRANCH: review/cutover-20261202 @ bbea7d237 (review commit)
+TESTS: 9 passed / 0 failed (tsx --test src/privacy/{convergence,generationHealth}.test.ts)
+EVIDENCE: T8 execution timeline, C2/C3 writer-fence design, migration 134, convergence transaction, generation-health query and 074 rollback SQL
+REMAINING: Runbook owner to correct sequencing, outage and timeout assumptions, rollback boundaries and release checks before operational use.
+LIVE-APPLY: none
+```
