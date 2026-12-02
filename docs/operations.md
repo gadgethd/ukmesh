@@ -148,23 +148,39 @@ The first command is a read-only inventory. The checkpoint and the rollup
 slice commit together, so interruption resumes without double-counting.
 The `STATS_AGGREGATE_READS_ENABLED` and `STATS_AGGREGATE_SHADOW_ENABLED` settings
 accept comma-separated network names; `true` retains the all-network mode.
-Reads are **off by default and must stay off for public scopes until the rollup
-carries the privacy dimension.** `mesh.packet_hourly_stats` is written by the
-ingest path with no `is_private`/`visibility_ok` predicate, while every raw chart
-query filters with `publicPacketPrivacySql`. Roughly 40 % of packets are currently
-private or not `visibility_ok`, so aggregate reads over-count public charts by
-that fraction. Shadow parity is what catches this: a mismatch here is a data
-error, not a tolerance question.
+Reads are **off by default**.
+
+Rollup rows carry the same privacy dimension the raw path filters on: `is_private`
+and `visibility_ok` are part of the row key, and `visibility_generation` records
+the `ops.public_visibility_state` generation the row was accumulated under. The
+read path applies exactly the raw predicate — `visibility_ok IS TRUE AND
+is_private IS NOT TRUE` at the current generation — and refuses rollups entirely
+while a privacy rematerialisation is pending, processing or failed, because the
+raw predicate excludes packets per node and a pre-aggregated row cannot.
+
+Rows written before migration 138 carry the defaults (`is_private=false`,
+`visibility_ok=true`, `visibility_generation=0`), which read as public and are
+wrong until rebuilt. After the migration, rebuild the affected hours:
+
+```bash
+docker compose exec backend node dist/tools/backfillStatsRollups.js \
+  --apply --rebuild-hours 24
+```
+
+The rebuild takes the writer lock one hour at a time, is idempotent per hour and
+ignores the one-shot historical checkpoint; raise `--rebuild-hours` to cover the
+whole retained window before enabling reads.
 
 When reads are enabled, the path is self-checking: before any chart is built from
 the rollups the backend counts the whole hours that should exist in the seven-day
-window and compares them with the hours actually present. If any hour is missing —
-a deploy that has not been backfilled, or a rollup gap — the request is served by
-the legacy raw queries and logs
+window at the current generation and compares them with the hours actually
+present and current. If any hour is missing or stale — a deploy that has not been
+backfilled, a rollup gap, or a generation bump after convergence — the request is
+served by the legacy raw queries and logs
 `[stats-aggregate-coverage] rollups incomplete; serving raw charts` with the
 missing-hour count. A failed coverage probe counts as incomplete, so an inability
-to check never produces a short chart. Coverage says nothing about privacy: only
-shadow parity or `stats:parity-audit` proves the numbers agree.
+to check never produces a short chart. `stats:parity-audit` compares the rollup
+against filtered raw and is the gate before reads are enabled.
 
 Start a per-network rollout with `STATS_AGGREGATE_SHADOW_ENABLED=ukmesh`. The
 bounded aggregate query and its legacy comparison run off the response path even

@@ -389,6 +389,23 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
   // reads on before running the backfill would therefore serve silently short
   // charts.  Check coverage first and use the legacy raw queries (slower, but
   // exact) whenever a whole hour is missing.
+  // Rollup rows carry the privacy dimension the raw read path filters on, plus
+  // the visibility generation they were accumulated under. A row is only
+  // trustworthy when it is public, visibility-ok, at the current generation,
+  // and no privacy rematerialisation is in flight (the raw predicate excludes
+  // packets per node, which a pre-aggregated row cannot do; while a
+  // rematerialisation is queued we serve raw instead).
+  const AGGREGATE_ROLLUP_PRIVACY_SQL = `
+           s.visibility_ok IS TRUE
+           AND s.is_private IS NOT TRUE
+           AND s.visibility_generation = (
+             SELECT generation FROM ops.public_visibility_state WHERE singleton = TRUE
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM ops.privacy_rematerialization_queue
+              WHERE status IN ('pending', 'processing', 'failed')
+           )`;
+
   const aggregateCoverageCache = new BoundedTtlMap<string, { complete: boolean; missingHours: number }>({
     name: 'stats-aggregate-coverage',
     maxEntries: 64,
@@ -423,6 +440,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
            WHERE s.hour >= $${firstParam}::timestamptz
              AND s.hour < $${secondParam}::timestamptz
              AND ${scope.clause}
+             AND ${AGGREGATE_ROLLUP_PRIVACY_SQL}
          )
          SELECT (SELECT COUNT(*)::text FROM expected) AS expected_hours,
                 (SELECT COUNT(*)::text FROM expected e
@@ -476,6 +494,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          WHERE s.hour >= ${fullStart24hParam}::timestamptz
            AND s.hour < ${fullEndParam}::timestamptz
            AND ${scope.clause}
+           AND ${AGGREGATE_ROLLUP_PRIVACY_SQL}
        ),
        raw_24h_packets AS MATERIALIZED (
          SELECT
@@ -520,6 +539,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          WHERE s.hour >= ${fullStart7dParam}::timestamptz
            AND s.hour < ${fullEndParam}::timestamptz
            AND ${scope.clause}
+           AND ${AGGREGATE_ROLLUP_PRIVACY_SQL}
        ),
        raw_7d_packets AS MATERIALIZED (
          SELECT

@@ -633,7 +633,8 @@ export async function persistEntriesCore(
        hourly_updates AS (
          INSERT INTO mesh.packet_hourly_stats (
            network, hour, packet_type, hop_count, route_type,
-           transport_code, region_scope, packet_count,
+           transport_code, region_scope, is_private, visibility_ok,
+           visibility_generation, packet_count,
            rssi_sum, rssi_count, snr_sum, snr_count, updated_at
          )
          SELECT
@@ -644,6 +645,9 @@ export async function persistEntriesCore(
            COALESCE(route_type, -1),
            COALESCE(NULLIF(TRIM(transport_codes), ''), ''),
            COALESCE(NULLIF(TRIM(region_scope), ''), ''),
+           is_private,
+           path_is_valid AND NOT is_private,
+           (SELECT generation FROM current_visibility),
            COUNT(*)::bigint,
            COALESCE(SUM(rssi), 0)::double precision,
            COUNT(rssi)::bigint,
@@ -659,16 +663,19 @@ export async function persistEntriesCore(
            COALESCE(hop_count, -1),
            COALESCE(route_type, -1),
            COALESCE(NULLIF(TRIM(transport_codes), ''), ''),
-           COALESCE(NULLIF(TRIM(region_scope), ''), '')
+           COALESCE(NULLIF(TRIM(region_scope), ''), ''),
+           is_private,
+           path_is_valid AND NOT is_private
          ON CONFLICT (
            network, hour, packet_type, hop_count, route_type,
-           transport_code, region_scope
+           transport_code, region_scope, is_private, visibility_ok
          ) DO UPDATE SET
            packet_count = mesh.packet_hourly_stats.packet_count + EXCLUDED.packet_count,
            rssi_sum = mesh.packet_hourly_stats.rssi_sum + EXCLUDED.rssi_sum,
            rssi_count = mesh.packet_hourly_stats.rssi_count + EXCLUDED.rssi_count,
            snr_sum = mesh.packet_hourly_stats.snr_sum + EXCLUDED.snr_sum,
            snr_count = mesh.packet_hourly_stats.snr_count + EXCLUDED.snr_count,
+           visibility_generation = EXCLUDED.visibility_generation,
            updated_at = NOW()
          RETURNING 1
        ),

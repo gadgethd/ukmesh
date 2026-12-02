@@ -48,6 +48,22 @@ It matches global batch admission (`loadCurrentPublicPrivacyPolicy`); individual
 SQL packet reads additionally have node-scoped queue filtering. Pending work
 can therefore make this signal unhealthy while unaffected SQL rows remain readable.
 
+### Rollup rebuild after convergence
+
+`mesh.packet_hourly_stats` stores the generation each row was accumulated under,
+and the aggregate read path ignores rows below the current generation. A
+convergence that bumps the generation therefore leaves every rollup row stale, and
+charts fall back to raw until the affected hours are rebuilt:
+
+```bash
+docker compose exec backend node dist/tools/backfillStatsRollups.js \
+  --apply --rebuild-hours 48
+```
+
+Size the window from the convergence point to now. Until the rebuild runs, charts
+are correct but slower: the coverage probe treats stale generations as missing
+hours and serves raw.
+
 `meshcore_privacy_generation_healthy` is a single unlabelled boolean gauge:
 `1` means all three reported generations agree and the queue is inactive;
 `0` means divergence, missing/invalid state, active work, or a failed/timed-out

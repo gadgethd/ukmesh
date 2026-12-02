@@ -112,12 +112,27 @@ async function main(): Promise<void> {
   const rollupScope = network
     ? (network === 'ukmesh' ? 's.network = ANY($1)' : 's.network = $1')
     : `s.network IS DISTINCT FROM 'test'`;
+  // Same predicate the aggregate read path applies. Comparing an unfiltered
+  // rollup against filtered raw is the comparison that hid the 85 % over-count
+  // for three days, so "include private" has to be asked for explicitly.
+  const rollupPrivacy = includePrivate
+    ? ''
+    : `AND s.visibility_ok IS TRUE
+       AND s.is_private IS NOT TRUE
+       AND s.visibility_generation = (
+         SELECT generation FROM ops.public_visibility_state WHERE singleton = TRUE
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM ops.privacy_rematerialization_queue
+          WHERE status IN ('pending', 'processing', 'failed')
+       )`;
   const aggregate = await query<HourRow>(
     `SELECT s.hour AS hour, SUM(s.packet_count)::text AS count
      FROM mesh.packet_hourly_stats s
      WHERE s.hour >= ${timestamptz(startParam)}
        AND s.hour < ${timestamptz(endParam)}
        AND ${rollupScope}
+       ${rollupPrivacy}
      GROUP BY 1`,
     params,
   );
