@@ -522,6 +522,8 @@ jobs:
             --build-arg SOURCE_REVISION="$SOURCE_REVISION" \
             --build-arg VITE_APP_HOSTNAME=app.ukmesh.com \
             -f Dockerfile -t meshcore-combined:test .
+          # A private checkout must still produce a readable non-root reloader.
+          chmod 0600 docker/mosquitto-reloader.py
           python scripts/ci-retry.py build docker compose -f docker-compose.yml -f docker-compose.ci.yml \
             --project-name "$project" \
             --profile dev \
