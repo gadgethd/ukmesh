@@ -122,19 +122,7 @@ const uidBytes = (seed: string) => Buffer.from(seed.repeat(64 / seed.length), 'h
 test('getRecentPackets resolves decryptions from a sibling observation of the same UID', {
   skip: isLoopback(databaseUrl) ? false : SKIP_REASON,
 }, async (t) => {
-  const admin = new pg.Pool({ connectionString: databaseUrl, max: 1 });
-  const name = `meshcore_identity_audit_${process.pid}_${Date.now()}`;
-  await admin.query(`CREATE DATABASE "${name}"`);
-  const owned = new URL(databaseUrl!);
-  owned.pathname = `/${name}`;
-  const pool = new pg.Pool({ connectionString: owned.toString(), max: 2 });
-  t.after(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-    await admin.end();
-  });
-
-  await pool.query(FIXTURE_SCHEMA);
+  const pool = await disposableFixture(t);
 
   const uid = uidBytes('a1');           // one wire content, two observations
   const representative = hashes('c1');  // newest, no decryption of its own
@@ -246,19 +234,81 @@ test('recent readers join packet_decryptions on the packet identity key', async 
   }
 });
 
+function watchPool(pool: pg.Pool, role: string, name: string, errors: Error[]): void {
+  pool.on('error', (cause) => {
+    const error = new Error(`${role} pool error for ${name}`, { cause });
+    errors.push(error);
+    console.error(error);
+  });
+}
+
+test('an idle pool error retains its cause and identifies the scratch database', async (t) => {
+  const pool = new pg.Pool();
+  const errors: Error[] = [];
+  const log = t.mock.method(console, 'error', () => {});
+  watchPool(pool, 'admin', 'fixture_db', errors);
+  const cause = new Error('terminating connection due to administrator command');
+  pool.emit('error', cause);
+  await pool.end();
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].cause, cause);
+  assert.match(errors[0].message, /admin pool error for fixture_db/);
+  assert.deepEqual(log.mock.calls[0].arguments, [errors[0]]);
+});
+
 /** A disposable database carrying only the reader-shaped fixture schema. */
 async function disposableFixture(t: TestContext): Promise<pg.Pool> {
   assert.ok(isLoopback(databaseUrl), SKIP_REASON);
-  const admin = new pg.Pool({ connectionString: databaseUrl, max: 1 });
   const name = `meshcore_identity_readers_${process.pid}_${Date.now()}`;
-  await admin.query(`CREATE DATABASE "${name}"`);
+  const errors: Error[] = [];
+  const admin = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+  watchPool(admin, 'admin', name, errors);
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+  } catch (cause) {
+    await admin.end();
+    throw new Error(`Could not create ${name}`, { cause });
+  }
   const owned = new URL(databaseUrl!);
   owned.pathname = `/${name}`;
   const pool = new pg.Pool({ connectionString: owned.toString(), max: 2 });
+  watchPool(pool, 'fixture', name, errors);
   t.after(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-    await admin.end();
+    let activity: QueryResultRow[] | undefined;
+    let dropped = false;
+    try {
+      await pool.end();
+      activity = (await admin.query(
+        'SELECT pid, state, backend_start, query FROM pg_stat_activity WHERE datname = $1',
+        [name],
+      )).rows;
+      if (activity.length) {
+        // A normal DROP gives disconnecting backends PostgreSQL's bounded grace period.
+        await admin.query(`DROP DATABASE "${name}"`);
+        dropped = true;
+      }
+    } catch (cause) {
+      errors.push(new Error(`Pre-drop cleanup failed for ${name}`, { cause }));
+    }
+    try {
+      if (!dropped) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    } catch (cause) {
+      errors.push(new Error(`Forced drop failed for ${name}`, { cause }));
+    }
+    try {
+      await admin.end();
+    } catch (cause) {
+      errors.push(new Error(`Admin pool shutdown failed for ${name}`, { cause }));
+    }
+    if (!t.passed || errors.length || activity?.length) {
+      console.error(`Pre-drop pg_stat_activity for ${name}`, activity ?? 'snapshot unavailable');
+    }
+    if (errors.length) {
+      // TAP renders only the aggregate message. Keep individual PostgreSQL causes visible.
+      const failure = new AggregateError(errors, `Fixture failed for ${name}`);
+      console.error(failure);
+      throw failure;
+    }
   });
   await pool.query(FIXTURE_SCHEMA);
   return pool;
