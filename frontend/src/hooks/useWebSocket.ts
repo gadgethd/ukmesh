@@ -95,14 +95,7 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
           for (const line of lines) {
             if (!isCurrent()) return;
             const parsed: unknown = JSON.parse(line);
-            let decoded: unknown;
-            try { decoded = decodeInitialStateMessage(parsed); }
-            catch {
-              // A malformed declared bootstrap cannot initialize the coordinator.
-              // Reconnect instead of retaining live events behind it indefinitely.
-              ws.close(1002, 'invalid initial state');
-              return;
-            }
+            const decoded = decodeInitialStateMessage(parsed);
             const msg = { ...(decoded as WSMessage), scopeEpoch: owner.scopeEpoch };
             timestamps.record(Date.now());
             handlerRef.current(msg);
@@ -119,8 +112,10 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
             }
           }
         } catch {
-          // Resume from the last application event the handler completed.
-          ws.close(1002, 'invalid live event');
+          // Discard queued frames until reconnect can replay the failed event.
+          // Browser scripts must use an application close code for errors.
+          ws.onmessage = null;
+          ws.close(4002, 'invalid live event');
         }
       };
       ws.onclose = event => {
