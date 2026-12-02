@@ -47,7 +47,7 @@ test('cutover reconciliation closes the completed-checkpoint gap in bounded lock
   );
   assert.match(rollupSql, /p\.time >= \$1::timestamptz/);
   assert.match(rollupSql, /p\.time < \$2::timestamptz/);
-  assert.match(rollupSql, /p\.is_private IS NOT TRUE AS is_private/);
+  assert.match(rollupSql, /p\.is_private IS TRUE AS is_private/);
   assert.match(rollupSql, /p\.visibility_ok IS TRUE AS visibility_ok/);
   assert.match(rollupSql, /current_visibility\.generation AS visibility_generation/);
 });
