@@ -647,6 +647,23 @@ class ResourceAcceptance(unittest.TestCase):
 
 
 class EvidenceAcceptance(unittest.TestCase):
+    def test_prometheus_probe_requires_each_configured_target_to_be_scraped(self):
+        config = {"scrape_configs": [{"job_name": "workers", "static_configs": [
+            {"targets": ["first", "second"]}]}]}
+
+        def measure(*samples):
+            values = [{"metric": {"job": "workers", "instance": name}, "value": [1, status]}
+                      for name, status in samples]
+            return probes.prometheus_target_counts(config, {"status": "success",
+                "data": {"resultType": "vector", "result": values}})
+
+        self.assertTrue(measure(("second", "1"), ("first", "1"))["passed"])
+        replaced = measure(("first", "1"), ("unexpected", "1"))
+        self.assertFalse(replaced["passed"])
+        self.assertEqual((replaced["missing"], replaced["unexpected"]), (1, 1))
+        self.assertFalse(measure(("first", "1"), ("second", "0"))["passed"])
+        self.assertFalse(measure(("first", "1"), ("first", "1"), ("second", "1"))["passed"])
+
     def test_cli_selects_profile_explicitly_without_changing_the_full_stack_default(self):
         with patch.object(cli, 'owned_run', return_value=Path('/unused-owned-run')), \
                 patch.object(soak, 'soak', return_value={'passed': True}) as operation, patch('builtins.print'):
