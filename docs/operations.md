@@ -225,10 +225,13 @@ slice commit together, so interruption resumes without double-counting. The
 `STATS_AGGREGATE_READS_ENABLED` and `STATS_AGGREGATE_SHADOW_ENABLED` settings
 accept comma-separated network names; `true` retains the all-network mode.
 Start with `STATS_AGGREGATE_SHADOW_ENABLED=ukmesh` while reads remain disabled.
-The bounded aggregate query and its legacy comparison run off the response path
-even in this shadow-only mode. Set `STATS_AGGREGATE_READS_ENABLED=ukmesh` only
-after backfill and a clean parity window. Once the
-aggregate-writing backend is live, reconcile the partial cutover hour:
+Public chart responses and stored snapshots always use the visibility-filtered
+packet source. Snapshot version 3 expires previous results that may have
+included private counts. The hourly rollup combines public and private packets
+in the same buckets. Use the read switch for isolated repository benchmarks
+and the shadow switch to compare counts in a running service.
+
+Once the aggregate-writing backend is live, reconcile the partial cutover hour:
 
 ```bash
 docker compose exec backend node dist/tools/backfillStatsRollups.js \

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { QueryResultRow } from 'pg';
+import { networkFilters } from '../platform/query/networkFilters.js';
 import {
   bindChartSnapshot,
   compareAggregateShadowRows,
   createStatsRepository,
+  createPublicStatsRepository,
 } from './statsRepository.js';
 
 test('pins repeated chart NOW expressions to one timestamp and parameter', () => {
@@ -375,7 +377,7 @@ test('Compose aggregate switch accepts a comma-separated network value', async (
       calls.push(text);
       return { rows: [] };
     };
-    const repository = createStatsRepository({
+    const deps = {
       query,
       networkFilters: () => ({
         params: ['ukmesh'],
@@ -384,13 +386,20 @@ test('Compose aggregate switch accepts a comma-separated network value', async (
         nodes: 'AND network = $1',
         nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
       }),
-    });
+    };
+    const repository = createStatsRepository(deps);
     await repository.fetchChartsData('ukmesh', undefined);
     assert.ok(calls.some((sql) => sql.includes('FROM mesh.packet_hourly_stats')));
 
     calls.length = 0;
     await repository.fetchChartsData('test', undefined);
     assert.equal(calls.some((sql) => sql.includes('FROM mesh.packet_hourly_stats')), false);
+
+    calls.length = 0;
+    await createPublicStatsRepository({ query, networkFilters }).fetchChartsData('ukmesh', undefined);
+    assert.ok(calls.some(sql => sql.includes('FROM mesh.packets') && sql.includes('is_private') && sql.includes('visibility_ok')));
+    assert.ok(calls.every(sql => !sql.includes('FROM mesh.packet_hourly_stats')),
+      'an enabled diagnostic rollup cannot supply public counts');
   } finally {
     if (previousReads === undefined) delete process.env['STATS_AGGREGATE_READS_ENABLED'];
     else process.env['STATS_AGGREGATE_READS_ENABLED'] = previousReads;
