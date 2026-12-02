@@ -253,6 +253,11 @@ before the first migration on a new database; the CI overlay mounts them into
 the same init hook so the empty-volume smoke exercises the real grant path
 instead of skipping it.
 
+On a fresh split-role install, apply the named main-database runtime grants after
+the last migration and before starting the application processes. The grant
+script is safe to repeat in a transaction. The upgrade guide gives the command
+and role requirements. [Upgrade procedure](upgrade-2.0.md#owner-authorization-and-configuration)
+
 Existing production services keep `DATABASE_SKIP_SCHEMA_INIT=true`, so they do
 not repeat base-schema DDL during ordinary startup. For a manual migration run,
 use `docker compose run --rm db-migrate` and inspect its output before starting
