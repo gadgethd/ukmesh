@@ -131,7 +131,6 @@ for (const malformed of ['invalid JSON', 'invalid compact snapshot']) {
         socket.send([snapshot('10'), packet('11', 'second'), packet('12', 'third')].join('\n'));
       }
     });
-    const harness = '/test/e2e/socketScopeHarness.tsx';
     try {
       // Keep browser transport and close-code validation. Route only this probe
       // to the test server so Vite's own socket keeps its original destination.
@@ -147,8 +146,7 @@ for (const malformed of ['invalid JSON', 'invalid compact snapshot']) {
           }
         };
       }, port);
-      await page.goto('/test/e2e/owner-scope.html');
-      await page.evaluate(async path => (await import(/* @vite-ignore */ path)).mount('browser'), harness);
+      await page.goto('/test/e2e/socket-replay.html');
       await expect(page.getByTestId('fixture-socket-messages')).toHaveText(
         'A:1:snapshot,A:1:first,A:1:snapshot,A:1:second,A:1:third', { timeout: 12_000 });
       expect(cursors).toEqual([null, '10']);
