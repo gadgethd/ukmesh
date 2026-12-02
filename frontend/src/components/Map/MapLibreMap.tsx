@@ -446,12 +446,6 @@ export function MapLibreMap({
         if (mapRef.current !== map) return;
         if (basemapModeRef.current === 'fallback') return;
         if (basemapPhaseRef.current === 'healthy') return;
-        // A style with no OpenFreeMap vector source (Regions/custom styles) has
-        // no remote basemap to heal.
-        if (hasLoadedStyleRef.current && !map.getSource(BASEMAP_VECTOR_SOURCE_ID)) {
-          publishBasemapPhase('healthy');
-          return;
-        }
         recoverBasemap(`no basemap source data within ${timeoutMs}ms`);
       }, timeoutMs);
     }
@@ -459,8 +453,7 @@ export function MapLibreMap({
     function recoverBasemap(reason: string) {
       const decision = decideBasemapAction(basemapHealthRef.current, Date.now());
       if (decision === 'none') {
-        // A timer may fire just before the wall-clock deadline, or style.load
-        // may have advanced it. Keep checking the remaining absolute budget.
+        // A timer can fire just before the attempt's deadline.
         const remaining = basemapWatchdogDelay(basemapHealthRef.current, Date.now());
         if (remaining !== null) armBasemapWatchdog(remaining);
         return;
@@ -491,10 +484,7 @@ export function MapLibreMap({
       fallbackMarkersCleanupRef.current = null;
       basemapNonceRef.current += 1;
       const now = Date.now();
-      basemapHealthRef.current = noteRetryStarted(
-        { ...createBasemapHealth(), styleLoadedAt: now },
-        now,
-      );
+      basemapHealthRef.current = noteRetryStarted(createBasemapHealth(), now);
       publishBasemapPhase('retrying');
       try {
         styleUrlRef.current = remoteStyleUrl();
@@ -558,7 +548,7 @@ export function MapLibreMap({
 
     // Start the basemap clock immediately: a style that never loads is also a
     // dead basemap, and `style.load` would never fire to arm this.
-    basemapHealthRef.current = { ...createBasemapHealth(), styleLoadedAt: Date.now() };
+    basemapHealthRef.current = noteStyleLoaded(createBasemapHealth(), Date.now());
     armBasemapWatchdog(BASEMAP_SOURCE_LOAD_TIMEOUT_MS);
 
     const handleStyleLoad = () => {
@@ -596,9 +586,8 @@ export function MapLibreMap({
         return;
       }
       publishBasemapPhase(basemapPhaseRef.current === 'retrying' ? 'retrying' : 'loading');
-      armBasemapWatchdog(
-        basemapPhaseRef.current === 'retrying' ? BASEMAP_RETRY_TIMEOUT_MS : BASEMAP_SOURCE_LOAD_TIMEOUT_MS,
-      );
+      const remaining = basemapWatchdogDelay(basemapHealthRef.current, Date.now());
+      if (remaining !== null) armBasemapWatchdog(remaining);
     };
 
     function installInteractionHandlers() {
