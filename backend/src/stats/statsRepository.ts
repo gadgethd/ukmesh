@@ -1067,7 +1067,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       observer_diversity: QueryResultRow;
       signal_summary: QueryResultRow;
     }>(
-      `WITH packets AS MATERIALIZED (
+      `WITH chart_observations AS MATERIALIZED (
          SELECT p.time, p.packet_hash, p.rx_node_id, p.rssi, p.snr,
                 COALESCE(NULLIF(TRIM(UPPER(p.iata)), ''), 'UNK') AS iata
          FROM mesh.packets p
@@ -1080,14 +1080,14 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
                 DENSE_RANK() OVER (
                   ORDER BY COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(r.rx_node_id)))
                 ) AS observer_id
-         FROM (SELECT DISTINCT rx_node_id FROM packets WHERE rx_node_id IS NOT NULL) r
+         FROM (SELECT DISTINCT rx_node_id FROM chart_observations WHERE rx_node_id IS NOT NULL) r
          LEFT JOIN core.node_identity_aliases rx_alias
            ON rx_alias.source_node_id = UPPER(BTRIM(r.rx_node_id))
        ),
        scoped AS MATERIALIZED (
          SELECT p.time, p.packet_hash, p.iata, p.rssi, p.snr,
                 r.valid_observer, r.observer_id AS rx_id
-         FROM packets p LEFT JOIN receivers r USING (rx_node_id)
+         FROM chart_observations p LEFT JOIN receivers r USING (rx_node_id)
        ),
        observations AS (
          SELECT iata, packet_hash, rx_id AS observer_id, time FROM scoped WHERE valid_observer
