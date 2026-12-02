@@ -215,7 +215,8 @@ class NativeContracts(unittest.TestCase):
             self.assertNotRegex('component=ingest msg="packet received"',pattern)
             self.assertIn('CONTAINER_ID_FULL='+container,run.call_args.args[0])
             self.assertEqual(run.call_args.args[1],deadline)
-            self.assertEqual(run.call_args.kwargs['limit_seconds'],5)
+            self.assertEqual(run.call_args_list[0].kwargs['limit_seconds'],5)
+            self.assertEqual(run.call_args.kwargs['limit_seconds'],r.SECONDS)
             self.assertTrue(r._beacon_events(raw,item,{'started_at':'2026-11-15T10:00:04Z'},{'mqtt1'}))
             run.return_value=subprocess.CompletedProcess([],0,records('b'*64),b'')
             with self.assertRaisesRegex(ValueError,'event malformed'):
