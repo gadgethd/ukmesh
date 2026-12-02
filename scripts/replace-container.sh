@@ -60,7 +60,7 @@ fi
 export MESHCORE_INFRA_PROJECT_DIR="$infra_project_dir"
 export MESHCORE_INFRA_COMPOSE_FILE="$infra_compose_file"
 source "$script_dir/lib/infra-compose.sh"
-release_dir="${RELEASE_STATUS_DIR:-/home/ben/meshcore-releases}"
+release_dir="${RELEASE_STATUS_DIR:-${HOME}/meshcore-releases}"
 cosign_key="${COSIGN_PUBLIC_KEY:-}"
 cosign_identity_regexp="${COSIGN_CERTIFICATE_IDENTITY_REGEXP:-}"
 cosign_oidc_issuer="${COSIGN_CERTIFICATE_OIDC_ISSUER:-}"
