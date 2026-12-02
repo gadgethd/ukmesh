@@ -4,7 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Server } from 'node:http';
 import type { WSMessage, LivePacket } from '../types/index.js';
-import { getNodePrivacyRows, getNodes } from '../repositories/nodeReads.js';
+import { getWsPrivateParticipantRows, getNodes } from '../repositories/nodeReads.js';
 import { getRecentPackets, getRecentMessages } from '../repositories/packetReads.js';
 import { getViableLinks } from '../repositories/topologyReads.js';
 import {
@@ -381,8 +381,7 @@ export function initWebSocketServer(
     }
   };
 
-  const journal = createPacketJournal(query, loadCurrentPublicPrivacyPolicy, async () =>
-    (await Promise.all([getNodePrivacyRows('ukmesh'), getNodePrivacyRows('test')])).flat());
+  const journal = createPacketJournal(query, loadCurrentPublicPrivacyPolicy, getWsPrivateParticipantRows);
   const starts = new WeakMap<IncomingMessage, { cursor: string; expired: boolean }>();
   const wss = new WebSocketServer({
     server: httpServer,

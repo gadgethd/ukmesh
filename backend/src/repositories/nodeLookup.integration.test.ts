@@ -16,7 +16,8 @@ import { createDatabaseRuntime } from '../db/databaseRuntime.js';
 import { mockRuntimeQuery } from '../db/fixtures/mockRuntimeQuery.js';
 import { getPacketDetail } from './packetReads.js';
 import { getViableLinks } from './topologyReads.js';
-import { getNodes, getNodePrivacyRows } from './nodeReads.js';
+import { isPrivateNode } from '../privacy/privateNode.js';
+import { getWsPrivateParticipantRows } from './nodeReads.js';
 import { buildScopePlaceholders, buildNodeScopeClause } from '../db/readScope.js';
 import { PublicWsPrivacyIndex } from '../ws/privacy.js';
 
@@ -173,7 +174,7 @@ test('indexed node projections and search retain canonical view results for alia
       client.release();
     }
   });
-  await t.test('WebSocket privacy refresh retains complete scoped identity names', async inner => {
+  await t.test('WebSocket participant refresh returns exactly the canonical opt-outs from both live scopes', async inner => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -198,27 +199,27 @@ test('indexed node projections and search retain canonical view results for alia
       mockRuntimeQuery(inner, (sql, params) => client.query(sql, params));
       const order = (rows: Array<{node_id: string; name: string | null}>) =>
         rows.map(({node_id,name}) => ({node_id,name})).sort((a,b) => a.node_id.localeCompare(b.node_id));
-      for (const network of [undefined,'ukmesh','northeast','test','othernet','missing']) {
-        const scope = buildScopePlaceholders(1,network);
-        const reference = (await client.query(`SELECT n.node_id,n.name FROM core.node_identity_nodes n
-          WHERE 1=1${buildNodeScopeClause(scope,'n')}`,scope.params)).rows;
-        const actual = order(await getNodePrivacyRows(network));
-        assert.deepEqual(actual,order(await getNodes(network)),`previous full privacy read for ${network}`);
-        assert.deepEqual(actual,order(reference),`complete privacy identities for ${network}`);
-        const index = new PublicWsPrivacyIndex(); index.replace(actual);
-        const expected = new PublicWsPrivacyIndex(); expected.replace(reference);
-        for (const row of original.concat(reference)) {
-          assert.equal(index.hasNode(row.node_id),expected.hasNode(row.node_id));
-          for (const width of [1,2,3]) {
-            const packet = {path:[row.node_id.slice(0,width*2)],pathHashSizeBytes:width,visibilityOk:true};
-            assert.equal(index.packetHasPrivateParticipant(packet),expected.packetHasPrivateParticipant(packet));
-          }
-        }
-        if (network === 'ukmesh') {
-          for (const id of [key('D'),key('F'),key('c')]) assert.equal(index.hasNode(id),true,id);
-          for (const id of [key('1'),key('5'),key('E')]) assert.equal(index.hasNode(id),false,id);
+      const reference: Array<{node_id: string; name: string | null}> = [];
+      for (const network of ['ukmesh', 'test']) {
+        const scope = buildScopePlaceholders(1, network);
+        const {rows} = await client.query(`SELECT n.node_id,n.name FROM core.node_identity_nodes n
+          WHERE 1=1${buildNodeScopeClause(scope, 'n')}`, scope.params);
+        reference.push(...rows);
+      }
+      const actual = await getWsPrivateParticipantRows();
+      const unique = new Map(reference.filter(row => isPrivateNode(row.name)).map(row => [row.node_id, row]));
+      assert.deepEqual(order(actual), order([...unique.values()]));
+      const index = new PublicWsPrivacyIndex(); index.replace(actual);
+      const expected = new PublicWsPrivacyIndex(); expected.replace(reference);
+      for (const row of original.concat(reference)) {
+        assert.equal(index.hasNode(row.node_id), expected.hasNode(row.node_id));
+        for (const width of [1,2,3]) {
+          const packet = {path:[row.node_id.slice(0,width*2)],pathHashSizeBytes:width,visibilityOk:true};
+          assert.equal(index.packetHasPrivateParticipant(packet), expected.packetHasPrivateParticipant(packet));
         }
       }
+      for (const id of [key('D'),key('E'),key('F'),key('c')]) assert.equal(index.hasNode(id),true,id);
+      for (const id of [key('1'),key('5')]) assert.equal(index.hasNode(id),false,id);
     } finally {
       await client.query('ROLLBACK');
       client.release();
