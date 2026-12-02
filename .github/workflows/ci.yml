@@ -120,6 +120,8 @@ jobs:
         # unrelated suite.
         run: timeout 300s npm run test:migration-integration
       - run: npm run test:ingest-integration
+      - name: Verify owner last-hop history refresh against PostgreSQL
+        run: TEST_OWNER_LAST_HOP_DATABASE_URL="$TEST_INGEST_DATABASE_URL" npm run test:owner-last-hop-integration
       - name: Verify observer replay timestamps
         run: node --import tsx --test src/db/statusSampleTime.integration.test.ts src/mqtt/statusTelemetry.integration.test.ts
       - run: timeout 330s npm run test:privacy-integration
