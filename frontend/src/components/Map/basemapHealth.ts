@@ -23,8 +23,8 @@ export type BasemapPhase = 'loading' | 'healthy' | 'retrying' | 'fallback';
 
 export type BasemapHealth = {
   phase: BasemapPhase;
-  /** When the current style finished loading (or the retry started). */
-  styleLoadedAt: number | null;
+  /** When the current viewport or style began waiting for vector tiles. */
+  attemptStartedAt: number | null;
   /** Cache-busted retries already attempted in this session. */
   retries: number;
   /** Timestamps of recent tile errors, pruned to the window. */
@@ -58,20 +58,21 @@ export function isSuccessfulBasemapTile(event: {
 export function createBasemapHealth(): BasemapHealth {
   return {
     phase: 'loading',
-    styleLoadedAt: null,
+    attemptStartedAt: null,
     retries: 0,
     tileErrors: [],
     lastError: null,
   };
 }
 
-/** A style finished loading; restart the clock for source-data arrival. */
+/** Keep the current attempt deadline when style metadata arrives before its tiles. */
 export function noteStyleLoaded(health: BasemapHealth, now: number): BasemapHealth {
-  if (health.phase === 'fallback') return health;
+  if (health.phase === 'fallback' || health.phase === 'retrying') return health;
+  if (health.phase === 'loading' && health.attemptStartedAt != null) return health;
   return {
     ...health,
-    phase: health.phase === 'retrying' ? 'retrying' : 'loading',
-    styleLoadedAt: now,
+    phase: 'loading',
+    attemptStartedAt: now,
     tileErrors: [],
   };
 }
@@ -116,11 +117,11 @@ export function decideBasemapAction(
   options: { timeoutMs?: number; tileErrorThreshold?: number } = {},
 ): BasemapDecision {
   if (health.phase === 'healthy' || health.phase === 'fallback') return 'none';
-  if (health.styleLoadedAt == null) return 'none';
+  if (health.attemptStartedAt == null) return 'none';
 
   const timeoutMs = options.timeoutMs
     ?? (health.phase === 'retrying' ? BASEMAP_RETRY_TIMEOUT_MS : BASEMAP_SOURCE_LOAD_TIMEOUT_MS);
-  const timedOut = now - health.styleLoadedAt >= timeoutMs;
+  const timedOut = now - health.attemptStartedAt >= timeoutMs;
   const errorStorm = health.tileErrors.length >= (options.tileErrorThreshold ?? BASEMAP_TILE_ERROR_THRESHOLD);
   if (!timedOut && !errorStorm) return 'none';
 
@@ -133,7 +134,7 @@ export function noteRetryStarted(health: BasemapHealth, now: number): BasemapHea
     ...health,
     phase: 'retrying',
     retries: health.retries + 1,
-    styleLoadedAt: now,
+    attemptStartedAt: now,
     tileErrors: [],
   };
 }
@@ -150,7 +151,7 @@ export function noteFallback(health: BasemapHealth, reason: string | null = null
 
 /** Remaining absolute attempt budget, including an early timer firing. */
 export function basemapWatchdogDelay(health: BasemapHealth, now: number): number | null {
-  if (health.phase === 'healthy' || health.phase === 'fallback' || health.styleLoadedAt == null) return null;
+  if (health.phase === 'healthy' || health.phase === 'fallback' || health.attemptStartedAt == null) return null;
   const timeout = health.phase === 'retrying' ? BASEMAP_RETRY_TIMEOUT_MS : BASEMAP_SOURCE_LOAD_TIMEOUT_MS;
-  return Math.max(1, timeout - (now - health.styleLoadedAt));
+  return Math.max(1, timeout - (now - health.attemptStartedAt));
 }
