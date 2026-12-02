@@ -103,13 +103,43 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
       FROM (VALUES
         ('26 hours', $1::text, 'meshcore/LHR/a/packets', $3::text, 'lhr'),
         ('1 second', $1, 'meshcore/LHR/b/packets', $4, ' LHR '),
+        ('2 minutes', $1, 'meshcore/LHR/a/packets', $3, 'LHR'),
         ('2 days', $2::text, 'meshcore/LHR/f/packets', $5::text, 'LHR'),
         ('3 minutes', $2, 'meshcore/unknown/a/packets', $3, NULL),
         ('1 second', repeat('6', 64), 'meshcore/LHR/invalid/packets', 'invalid', 'LHR'),
         ('1 second', repeat('7', 64), 'meshcore-test/LHR/a/packets', $3, 'LHR')
       ) AS fixture(age, packet_hash, topic, observer, iata)`,
     [key('1'), key('2'), key('A'), key('B'), key('F')]);
+    await client.query(`UPDATE mesh.packets SET path_hash_size_bytes = 1, path_hashes = ARRAY['1a','1A','1A']
+      WHERE topic = 'meshcore/LHR/b/packets'`);
+    await client.query(`INSERT INTO mesh.multibyte_path_facts
+      (observation_id, observed_at, packet_hash, network, topic, topic_prefix, path_hashes,
+       path_hash_size_bytes, visibility_ok, is_private, visibility_generation, fully_decoded,
+       decoded_hops, decoded_path, decoded_node_ids)
+      SELECT id::uuid, NOW() - age::interval, packet_hash, 'ukmesh', 'meshcore/LHR/a/packets',
+             'meshcore', ARRAY['1A1A', '2B2B'], 2, TRUE, FALSE, 1, hops IS NOT NULL,
+             hops, decoded_path, CASE WHEN hops IS NOT NULL THEN ARRAY[$1::text,$2::text] END
+      FROM (VALUES
+        ('00000000-0000-4000-8000-000000000001', '5 minutes', 'longest', 4, 'longer path'),
+        ('00000000-0000-4000-8000-000000000002', '2 minutes', 'latest-decoded', 2, 'shorter path'),
+        ('00000000-0000-4000-8000-000000000003', '1 minute', 'latest-observation', NULL, NULL)
+      ) f(id, age, packet_hash, hops, decoded_path)`, [key('A'), key('F')]);
     const chart = await repository.fetchChartsData('ukmesh', undefined);
+    const facts = chart.multibyteSummaryResult.rows[0];
+    assert.equal(facts?.multibyte_packets_24h, '3');
+    assert.equal(facts?.fully_decoded_multibyte_24h, '2');
+    assert.equal(facts?.latest_multibyte_hash, 'latest-observation');
+    assert.equal(facts?.latest_fully_decoded_hash, 'latest-decoded');
+    assert.equal(facts?.latest_fully_decoded_path, 'shorter path');
+    assert.equal(facts?.longest_fully_decoded_hash, 'longest');
+    assert.equal(facts?.longest_fully_decoded_path, 'longer path');
+    assert.deepEqual(chart.pcResult.rows, [{ prefix: '1A', repeats: 3 }]);
+    assert.deepEqual(new Map(chart.pathHashWidthsResult.rows.map(row => [row.hash_hex_len, row.hop_count])),
+      new Map([['2', '3']]));
+    const diversity = chart.observerDiversityResult.rows[0];
+    assert.equal(diversity?.total_packets, '3');
+    assert.equal(diversity?.single_observer_packets, '3');
+    assert.equal(diversity?.max_observers, '1');
     const times = (await client.query(`SELECT (NOW() - INTERVAL '1 second')::text AS lhr,
       (NOW() - INTERVAL '3 minutes')::text AS unknown`)).rows[0];
     assert.deepEqual(chart.orSummaryResult.rows, [
