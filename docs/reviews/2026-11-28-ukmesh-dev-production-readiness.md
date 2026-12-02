@@ -1,5 +1,21 @@
 # UKMesh production readiness audit
 
+## Production decision on 2 December
+
+**Hold production promotion.** The 40-minute rehearsal on commit `beeb2b95d9a4` met the public WebSocket delivery requirement. Charts failed during the same workload, and scheduled foreground response times exceeded the one-second limit. The operator’s signed production restore and rollback rehearsal is still outstanding. [Integrated release PR](https://github.com/gadgethd/ukmesh/pull/342)
+
+| Retained DEV check | Result |
+| --- | --- |
+| Public WebSocket | Each of three clients received 72,000 of 72,000 packets in order, with zero gaps or duplicates. Both unfiltered formats recovered all 160 eligible auxiliary events across a deliberate disconnect. Drain took 11.77 seconds and the broker drop counter did not increase. |
+| Independent reconciliation | The verifier matched 72,160 packet rows, 72,160 ledger rows, 72,000 paths and 72,000 facts with zero mismatches. |
+| Mixed HTTP | All 3,800 foreground reads returned HTTP 200. Of 40 background chart reads, 16 timed out and eight returned HTTP 500. All 16 reads after the first successful chart refresh returned HTTP 200. Scheduled foreground p95 ranged from 6.16 to 6.78 seconds. |
+| Standalone lookups | All three matched pairs passed at both scales. The highest candidate first-map-page p95 was 87.54 ms at 1× and 279.82 ms at 10×. The corresponding limits were 100 and 350 ms. The worst 10× next-page p95 was 60.22 ms against 250 ms. |
+| Host and services | All 14 resource checks and all 23 companion commit checks passed. Four of 38 steady-state service log checks failed. The controller restored and verified all 44 original DEV services. |
+
+The homepage, mobile node sheet, public feed and basemap fallback were exercised across Chromium, Firefox and WebKit. The hosted browser jobs checked out the same frontend tree as this candidate. [Mobile Chromium](https://github.com/gadgethd/ukmesh/actions/runs/46833651718/job/143296636754) · [Firefox and WebKit](https://github.com/gadgethd/ukmesh/actions/runs/46833651718/job/143296637161)
+
+The next qualification covers snapshot generation, pre-traffic chart publication, longest-hop visibility and feed enrichment against the same retained dataset. CoreScope also needs a hosted result on its development branch. The production backup, verification identity and prior production image digests remain on the operator’s workstation. [Chart generation](https://github.com/gadgethd/ukmesh/pull/396) · [Longest-hop visibility](https://github.com/gadgethd/ukmesh/pull/397) · [Chart preparation](https://github.com/gadgethd/ukmesh/pull/398) · [Public feed](https://github.com/gadgethd/ukmesh/pull/399) · [CoreScope CI](https://github.com/gadgethd/CoreScope/pull/10)
+
 ## Production decision on 1 December
 
 **Hold production promotion.** Three public socket clients each received all 72,000 packets in publication order. The mixed HTTP workload, regional snapshot deadlines and the DEV disk reserve still failed. CoreScope hosted CI and the signed workstation recovery rehearsal remain open. [Integration PR](https://github.com/gadgethd/ukmesh/pull/342) · [CoreScope PR](https://github.com/gadgethd/CoreScope/pull/10)
