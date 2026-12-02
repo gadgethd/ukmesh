@@ -1,3 +1,5 @@
+import { renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { socketFailureDetails } from './soakSocket.js';
 
@@ -8,6 +10,32 @@ export function soakInvocationToken(value: string | undefined): string {
     throw new Error('--invocation-token must be a UUID');
   }
   return token;
+}
+
+type SocketProgress = {
+  format: string;
+  received: number;
+  duplicates: number;
+  outOfOrder: number;
+  errors: number;
+  unexpectedCloses: number;
+  auxiliaryReceived?: number;
+  auxiliaryDuplicates?: number;
+};
+
+/** The final phase receipts are the release gates. A killed run keeps the last
+ * observed counters without treating packets still in transit as missing. */
+export function writeSoakSocketProgress(directory: string, invocationToken: string, planned: number,
+  acknowledged: number, publishErrors: number, sockets: readonly SocketProgress[]): void {
+  const file = path.join(directory, 'socket-progress.json');
+  const receipt = { version: 1, phase: 'publication-progress', at: new Date().toISOString(),
+    invocationToken, planned, acknowledged, publishErrors, sockets: sockets.map(socket => ({
+      format: socket.format, received: socket.received, duplicates: socket.duplicates,
+      outOfOrder: socket.outOfOrder, errors: socket.errors, unexpectedCloses: socket.unexpectedCloses,
+      auxiliaryReceived: socket.auxiliaryReceived, auxiliaryDuplicates: socket.auxiliaryDuplicates,
+    })) };
+  writeFileSync(file + '.tmp', JSON.stringify(receipt) + '\n', { mode: 0o600 });
+  renameSync(file + '.tmp', file);
 }
 
 /** A zero ACK count is not proof of no publication. Latch before either call. */

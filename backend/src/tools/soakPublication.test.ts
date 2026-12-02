@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { SoakPublication, soakInvocationToken } from './soakPublication.js';
+import { SoakPublication, soakInvocationToken, writeSoakSocketProgress } from './soakPublication.js';
 
 test('standalone calls retain compatibility while supplied invocation identities stay exact',()=>{
   const token='a'.repeat(32);assert.equal(soakInvocationToken(token),token);
@@ -50,4 +53,29 @@ test('later SQL failure preserves completed publication, delivery and drain with
   assert.equal(receipt.completedPhases.drain?.drainElapsedMs, 4500);
   assert.equal(receipt.completedPhases.reconciliation, undefined);
   assert.throws(() => phase.complete('drain', { passed: true }), /already recorded/);
+});
+
+test('an interrupted socket rehearsal retains the latest confirmed counts without a final delivery verdict', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'socket-progress-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const token = soakInvocationToken(undefined);
+  const socket = { format: 'legacy', received: 1998, duplicates: 0, outOfOrder: 0, errors: 0,
+    unexpectedCloses: 0, auxiliaryReceived: 3, auxiliaryDuplicates: 0,
+    missing: 52002, passed: false, cursor: 'private-fixture-value' };
+  writeSoakSocketProgress(dir, token, 54000, 2000, 0, [socket]);
+  const file = path.join(dir, 'socket-progress.json');
+  const read = async () => JSON.parse(await readFile(file, 'utf8'));
+  assert.equal((await read()).acknowledged, 2000);
+  writeSoakSocketProgress(dir, token, 54000, 3999, 1, [{ ...socket, received: 3997 }]);
+  const latest = await read();
+  assert.equal(latest.invocationToken, token);
+  assert.equal(latest.phase, 'publication-progress');
+  assert.equal(latest.acknowledged, 3999);
+  assert.equal(latest.publishErrors, 1);
+  assert.equal(latest.planned, 54000);
+  assert.ok(!('passed' in latest));
+  assert.deepEqual(latest.sockets, [{ format: 'legacy', received: 3997, duplicates: 0, outOfOrder: 0,
+    errors: 0, unexpectedCloses: 0, auxiliaryReceived: 3, auxiliaryDuplicates: 0 }]);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(dir), ['socket-progress.json']);
 });
