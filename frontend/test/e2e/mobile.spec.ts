@@ -254,7 +254,8 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
 test('map controls and disclaimer leave the map usable on a phone', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
-  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.mobile-controls')).toBeVisible();
 
   await page.getByRole('button', { name: /Layers/ }).click();
   const lineOfSight = page.getByRole('button', { name: 'Line of sight' });
@@ -278,7 +279,8 @@ test('map controls and disclaimer leave the map usable on a phone', async ({ pag
 test('mobile map menu floats over the map; feed hides behind the Live chip', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
-  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'networkidle' });
+  await page.goto(`${dashboardOrigin}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.mobile-controls')).toBeVisible();
 
   // Default state: compact floating bar, packet feed hidden.
   const controlsBox = await page.locator('.mobile-controls').boundingBox();
