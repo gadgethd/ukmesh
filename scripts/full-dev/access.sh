@@ -25,9 +25,12 @@ for target in "$database" "$owner_database"; do
     [[ $marker == "ukmesh-owned-fixture:$fixture_token" ]] || { echo 'Fixture database ownership marker differs' >&2; exit 1; }
   fi
 done
-"${docker[@]}" exec -i ukmesh-sample-db psql -U meshcore -d "$database" \
-  -v ON_ERROR_STOP=1 -v "ukmesh_database=$database" -v "owner_database=$owner_database" \
-  < "$repo/scripts/full-dev/access.sql"
+# psql runs in the database container. Stream the same ordered files as the
+# host-side access.sql entry point so revocation and re-grant stay atomic.
+cat "$repo/scripts/full-dev/access-main.sql" "$repo/scripts/bootstrap-main-runtime-grants.sql" \
+    "$repo/scripts/full-dev/access-owner.sql" | \
+  "${docker[@]}" exec -i ukmesh-sample-db psql -X -U meshcore -d "$database" \
+    -v ON_ERROR_STOP=1 -v "ukmesh_database=$database" -v "owner_database=$owner_database"
 if [[ -n $fixture_token ]]; then
   "${docker[@]}" exec -i ukmesh-sample-db psql -X -U meshcore -d "$database" -v ON_ERROR_STOP=1 \
     < "$repo/scripts/full-dev/corescope-reader.sql"

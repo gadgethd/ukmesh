@@ -106,6 +106,22 @@ for every role that process opens. Main Compose constructs container DSNs
 explicitly, so separate credentials also need reviewed environment wiring.
 Use `scripts/bootstrap-backend-roles.sql` and
 `scripts/bootstrap-reader-roles.sql` before the applicable grant migrations.
+After migrating a fresh analytics database, apply the standard runtime privileges
+using the operator account that manages the database, application roles and
+objects, before starting the API, ingest and worker services. Use a
+libpq service entry for that database so credentials stay out of the command.
+
+```bash
+PGSERVICE=ukmesh-analytics-bootstrap psql -X --single-transaction -v ON_ERROR_STOP=1 \
+  -f scripts/bootstrap-main-runtime-grants.sql
+```
+
+For an existing installation with custom role grants, review this named policy
+against the active privileges before applying it. The owner-auth database retains
+its separate bootstrap. DEV adds its fixture isolation around the same main
+database policy. The production command grants access to named application
+objects, sets each runtime role’s search path for this database and gives the
+worker temporary table access. The operator retains control of role credentials.
 Review `.env.example`, broker ACL paths, the public-feed opt-in state and any
 external forwarding destinations. Never copy production `.env` or owner grants
 into a local benchmark fixture. Node-based contributor tooling now follows
