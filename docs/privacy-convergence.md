@@ -30,6 +30,62 @@ It operates on **all retained rows in both `packets` and `packet_paths`**, inclu
 compressed history. It does not alter privacy choices, delete rows, migrate the
 database, manage services, or refresh derived chart/path snapshots.
 
+## Cutover: migration 134 pre-fence step
+
+At the 2026-11-06 T8 production cutover,
+`134_reassert_prefix_visibility_fence.sql` advanced the desired generation
+from 948 to 949. The materialized certificate stayed at 948 and public packet
+reads failed closed. The node-scoped rematerialization worker cannot recertify
+all packet history when its queue is empty or contains only `done` rows.
+
+**After 134 has been applied, complete convergence before stopping writers for
+the cutover.** Review the timing and ingest impact with Ben first. Apply takes
+write-conflicting locks even while writer processes are running. If the repair
+must take place during the writer stop, budget a **3–4 hour window**.
+
+From the reviewed build in `backend/`, inventory the intended database:
+
+```sh
+npm run privacy:converge -- --dry-run --statement-timeout-ms=3600000
+```
+
+Review `before.generation`, `before.materializedGeneration`, queue counts,
+both tables' mismatch counts and the current prefix policy. If
+`before.needsConvergence` is true, use the approved repair window and replace
+`<reviewed>` below with the exact positive decimal `before.generation` from
+that inventory. If the generation changes, take a fresh inventory and review it.
+
+```text
+npm run privacy:converge -- --apply --statement-timeout-ms=3600000 --expected-generation=<reviewed>
+```
+
+T8 reclassified the full retained history in one transaction. The timings below
+are elapsed observations. The total includes inventory and verification work
+beyond the two UPDATEs.
+
+| T8 measurement | Elapsed |
+| --- | ---: |
+| UPDATE over ~3.7 million rows in `mesh.packets` | ~13 min |
+| UPDATE over ~5.3 million rows in `mesh.packet_paths` | ~21 min |
+| Post-update verification | ~55 min |
+| Full convergence, 17:11–19:13 UTC | ~2 h 02 min |
+| Write pause, including blocked ingest (approved budget 20 min) | 2 h 19 min |
+
+A 30-minute statement cap is too short at this volume. A timeout during
+verification rolls back the transaction, losing roughly 90 minutes of work.
+The CLI defaults to 30 seconds for inventory and 15 minutes for apply.
+The explicit 3600000 ms limit applies to each statement individually.
+
+**Post-deploy gate.** Inspect a fresh `privacy_generation_health` event.
+Require a non-null `desiredGeneration`, exact equality with both
+`materializedGeneration` and `appliedGeneration`, and `queueActive: false`.
+The queue contributes status counts to this gate. Pending, processing and
+failed counts must all be zero. After repair, also confirm the apply report's
+`after.needsConvergence` is false and both mismatch counts are zero.
+At T8, `/readyz` reported ready while public packet reads were fenced.
+Check ingest separately by confirming new packets continue to arrive. MQTT
+runtime status can stay `error` after lock-induced reconnects while ingest flows.
+
 ## Generation health
 
 The read-only generation reconciler observes a single database snapshot:
