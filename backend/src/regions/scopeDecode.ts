@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, createSecretKey, type KeyObject } from 'node:crypto';
 import { calcRegionKey, hexToBytes } from '@michaelhart/meshcore-decoder';
 
 /**
@@ -42,7 +42,7 @@ export function createRegionProbe(probeNames: readonly string[]): (
   payloadRawHex: string | null | undefined,
   transportCode0: number | null,
 ) => string | null {
-  const probes: Array<{ name: string; key?: Uint8Array }> = probeNames.map(name => ({ name }));
+  const probes: Array<{ name: string; key?: KeyObject }> = probeNames.map(name => ({ name }));
   return (payloadType, payloadRawHex, transportCode0) => {
     if (transportCode0 == null || payloadType == null || !payloadRawHex || probes.length === 0) return null;
     const payload = hexToBytes(payloadRawHex);
@@ -50,8 +50,11 @@ export function createRegionProbe(probeNames: readonly string[]): (
     message[0] = payloadType & 0xff;
     message.set(payload, 1);
     for (const probe of probes) {
-      const key = probe.key ??= calcRegionKey(probe.name);
-      let code = createHmac('sha256', key).update(message).digest().readUInt16LE(0);
+      const key = probe.key ??= createSecretKey(calcRegionKey(probe.name));
+      // Only the first two digest bytes are compared. A one-byte string
+      // avoids allocating a Node Buffer for each candidate region.
+      const digest = createHmac('sha256', key).update(message).digest('latin1');
+      let code = digest.charCodeAt(0) | (digest.charCodeAt(1) << 8);
       // Firmware reserves both values; apply the same nudges as the decoder.
       if (code === 0) code = 1;
       else if (code === 0xffff) code = 0xfffe;
