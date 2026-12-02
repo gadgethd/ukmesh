@@ -86,6 +86,12 @@ test('real bootstrap formats retain rows, byte limits and cached privacy authori
     assert.ok(links.length > 0 && links.length < 153);
     assert.equal(links[0].node_a_id.toLowerCase(), id(1));
     assert.equal(links[0].node_b_id.toLowerCase(), id(2));
+    const compact = await state(INITIAL_STATE_COLUMNS_FORMAT);
+    const restored = decodeInitialStateColumns(compact.value);
+    assert.ok(Buffer.byteLength(compact.text) <= 16384);
+    assert.deepEqual(restored.data.nodes, legacy.value.data.nodes);
+    assert.ok(restored.data.viable_links.length > 0 && restored.data.viable_links.length < 153);
+    assert.deepEqual(restored.data.viable_links[0], links[0]);
     await writer.query('DELETE FROM core.node_links');
     await writer.query('REFRESH MATERIALIZED VIEW core.node_identity_links');
   });
