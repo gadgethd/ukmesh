@@ -183,6 +183,15 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   assert.match(aggregateSql, /p\.time <= \$\d+::timestamptz/);
   assert.doesNotMatch(aggregateSql, /p\.time < .* OR p\.time >=/);
   assert.match(aggregateSql, /SELECT \* FROM rollup_24h\s+UNION ALL\s+SELECT \* FROM raw_24h/);
+  // The rollup must be read with the same privacy predicate the raw path uses,
+  // and only at the visibility generation the rows were accumulated under.
+  assert.match(aggregateSql, /s\.visibility_ok IS TRUE/);
+  assert.match(aggregateSql, /s\.is_private IS NOT TRUE/);
+  assert.match(aggregateSql, /s\.visibility_generation = \(\s*SELECT generation FROM ops\.public_visibility_state/);
+  assert.match(aggregateSql, /FROM ops\.privacy_rematerialization_queue/);
+  const coverageSql = calls.find((sql) => sql.includes('expected_hours'));
+  assert.ok(coverageSql, 'the coverage probe must run before a rollup read');
+  assert.match(coverageSql!, /s\.visibility_generation = \(/);
   assert.equal(
     calls.filter((sql) =>
       sql.includes("time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count")).length,

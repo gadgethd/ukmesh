@@ -184,6 +184,11 @@ test('F02 refuses a contended writer before any mutation and gates the hourly pr
   assert.match(statements[0]!, /pg_try_advisory_xact_lock/);
   assert.doesNotMatch(statements[1]!, /locked AS MATERIALIZED/);
   assert.match(statements[1]!, /WHERE \(network = 'test'\s+OR topic_prefix <> 'meshcore-test'\)/);
+  // The hourly rollup carries the privacy dimension and the visibility
+  // generation, and the upsert conflict target matches the new key.
+  assert.match(statements[1]!, /transport_code, region_scope, is_private, visibility_ok,\s+visibility_generation, packet_count/);
+  assert.match(statements[1]!, /path_is_valid AND NOT is_private,\s+\(SELECT generation FROM current_visibility\)/);
+  assert.match(statements[1]!, /transport_code, region_scope, is_private, visibility_ok\s+\) DO UPDATE SET/);
 });
 
 test('an immediate flush failure rejects its packet without an unhandled process failure', async () => {
