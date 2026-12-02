@@ -3,13 +3,15 @@ import test from 'node:test';
 import { chromium, expect, type Page } from '@playwright/test';
 import type { Map } from 'maplibre-gl';
 
-// Run against an isolated local Vite server; never change the deployed site.
+// Start Vite with VITE_BUILD_TARGET=public-website so /regions mounts the public page.
 const browserTest = process.env['REGIONS_BROWSER_TESTS'] === '1' ? test : test.skip;
-const origin = process.env['REGIONS_TEST_ORIGIN'] ?? 'http://127.0.0.1:4204';
+const origin = process.env['REGIONS_TEST_ORIGIN'] ?? 'http://127.0.0.1:4205';
 const style = {
   version: 8 as const, sources: {},
   layers: [{ id: 'background', type: 'background' as const, paint: { 'background-color': '#182838' } }],
 };
+const pixel = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwCav4DwADxgICzPyR1wAAAABJRU5ErkJggg==', 'base64');
 const members = [
   { nodeId: 'A', name: 'Alpha', role: 2, lat: 54.4, lon: -2.5, packets: 40 },
   { nodeId: 'B', name: 'Bravo', role: 2, lat: 54.8, lon: -2.1, packets: 40 },
@@ -17,6 +19,8 @@ const members = [
 ];
 
 async function mockApi(page: Page): Promise<void> {
+  // Automatic basemap fallback can request community raster tiles before manual retry.
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: pixel }));
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     const json = path === '/api/regions/summary'
@@ -33,6 +37,12 @@ async function mockApi(page: Page): Promise<void> {
           : {};
     await route.fulfill({ json });
   });
+}
+
+async function openRegions(page: Page): Promise<void> {
+  await page.goto(`${origin}/regions`);
+  await expect(page.getByRole('heading', { name: 'MeshCore regions', exact: true }),
+    'Start the local Vite server with VITE_BUILD_TARGET=public-website').toBeVisible({ timeout: 30_000 });
 }
 
 async function mapHandle(page: Page) {
@@ -62,7 +72,7 @@ browserTest('regions survive repeated style loads with current filters and visib
     page.on('pageerror', error => errors.push(error.message));
     await mockApi(page);
     await page.route('https://tiles.openfreemap.org/**', route => route.fulfill({ json: style }));
-    await page.goto(`${origin}/regions`);
+    await openRegions(page);
     await page.locator('.regions-page__map canvas').waitFor({ timeout: 60_000 });
     const map = await mapHandle(page);
     await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('region-repeater'))
@@ -93,13 +103,14 @@ browserTest('a stalled sprite shows a visible failure and retry restores the map
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith('.png')) {
         if (stalled) return; // Real pending image request, not a synthetic error event.
-        await route.fulfill({ contentType: 'image/png', body: Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') });
+        await route.fulfill({ contentType: 'image/png', body: pixel });
       } else {
-        await route.fulfill({ json: path.endsWith('.json') ? {} : { ...style, sprite: 'https://tiles.openfreemap.org/test/sprite' } });
+        await route.fulfill({ json: path.endsWith('.json')
+          ? { marker: { x: 0, y: 0, width: 1, height: 1, pixelRatio: 1 } }
+          : { ...style, sprite: 'https://tiles.openfreemap.org/test/sprite' } });
       }
     });
-    await page.goto(`${origin}/regions`);
+    await openRegions(page);
     await page.locator('.regions-page__map canvas').waitFor({ timeout: 60_000 });
     await expect(page.locator('.regions-page__map').getByRole('alert')).toBeVisible({ timeout: 20_000 });
     stalled = false;
@@ -107,7 +118,7 @@ browserTest('a stalled sprite shows a visible failure and retry restores the map
     await expect(page.locator('.regions-page__map').getByRole('alert')).toHaveCount(0);
     await expect.poll(async () => {
       const map = await mapHandle(page);
-      try { return await map.evaluate(map => Boolean(map.getLayer('region-repeater')) && map.loaded()); }
+      try { return await map.evaluate(map => Boolean(map.getLayer('region-repeater')) && map.hasImage('marker') && map.loaded()); }
       finally { await map.dispose(); }
     }, { timeout: 30_000 }).toBe(true);
   } finally { await browser.close(); }
@@ -132,7 +143,7 @@ for (const failure of ['style-http-error', 'webgl-unavailable'] as const) {
         };
         window.restoreWebGL = () => { HTMLCanvasElement.prototype.getContext = originalGetContext; };
       })();` });
-      await page.goto(`${origin}/regions`);
+      await openRegions(page);
       await expect(page.locator('.regions-page__map').getByRole('alert')).toBeVisible({ timeout: 60_000 });
       failed = false;
       if (failure === 'webgl-unavailable') await page.evaluate(() => {
