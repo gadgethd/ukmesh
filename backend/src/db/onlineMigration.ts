@@ -8,6 +8,7 @@ const staged = new Map([
   ['153_node_lookup_heap_locality.sql', '6406d4aeb5d7490b622385eb3c8bb89c73d6dbcf410538d3a99f29758cc7ace5'],
   ['155_index_public_map_candidates.sql', '6786b372c993c3911f1af80c533997f4dc0ed18197994197df1f74c47ac57b03'],
   ['156_index_message_window.sql', '6862bd9df071c45a8d38382ca177ce94f91dcd6cae53e5b7abe3481a2cede391'],
+  ['164_index_visible_hop_ranking.sql', '5ec51add2c054a925fa70a8396854530185f36b57c540b62f5eb7aa5024dc22d'],
 ]);
 
 async function buildIndex(client: pg.PoolClient, table: string, name: string, keys: string, where = '') {
@@ -82,6 +83,11 @@ export async function runOnlineMigration(client: pg.PoolClient, migration: Migra
           'USING gin (core.node_literal_search_text(name, node_id, iata) public.gin_trgm_ops)');
         break;
       }
+      case '164_index_visible_hop_ranking.sql':
+        await buildIndex(client, 'mesh.packets', 'packets_public_hop_rank_idx',
+          '(network, hop_count DESC NULLS LAST, time DESC)',
+          ' WHERE hop_count IS NOT NULL AND visibility_ok IS TRUE AND is_private IS NOT TRUE');
+        break;
       case '156_index_message_window.sql':
         await buildIndex(client, 'mesh.packets', 'idx_packets_message_time', '(network, time DESC)', ' WHERE packet_type = 5');
         break;

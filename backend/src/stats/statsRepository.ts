@@ -4,6 +4,7 @@ import {
   publicMapBasePredicate,
   publicMapFreshPredicate,
 } from '../nodes/publicMap.js';
+import { UKMESH_NETWORKS } from '../networks.js';
 import { nodeEffectiveLastSeenSql } from '../nodes/presence.js';
 import { publicIdentityNodeSourceSql } from '../nodes/identitySource.js';
 import {
@@ -1492,13 +1493,24 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
     // The daily winner can be revoked after intake. Rank the currently visible
     // observations and preserve the canonical calendar window and observer window.
     const hopWindow = observer ? "NOW() - INTERVAL '30 days'" : 'CURRENT_DATE - 30';
-    const longestHopResult = () => query(`SELECT p.hop_count AS count, p.packet_hash AS hash
+    // Rank each historic UKMesh label with the same index as a single-network
+    // lookup. Comparing those visible winners preserves the global hop/time order.
+    const rankAcrossLabels = network === 'ukmesh';
+    const rankedHops = `SELECT p.hop_count AS count, p.packet_hash AS hash, p.time
          FROM mesh.packets p
          WHERE p.hop_count IS NOT NULL
            AND p.time ${observer ? '>' : '>='} ${hopWindow}
+           ${rankAcrossLabels ? 'AND p.network = label.network' : ''}
            ${filters.packetsAlias('p')}
          ORDER BY p.hop_count DESC NULLS LAST, p.time DESC
-         LIMIT 1`, filters.params);
+         LIMIT 1`;
+    const longestHopResult = () => rankAcrossLabels
+      ? query(`SELECT winner.count, winner.hash
+               FROM unnest($${filters.params.length + 1}::text[]) AS label(network)
+               CROSS JOIN LATERAL (${rankedHops}) winner
+               ORDER BY winner.count DESC NULLS LAST, winner.time DESC
+               LIMIT 1`, [...filters.params, UKMESH_NETWORKS])
+      : query(`SELECT winner.count, winner.hash FROM (${rankedHops}) winner`, filters.params);
 
     const [mqttCount, packetCount, nodeSummary, longestHopCount, nodesDayCount] = await Promise.all([
       network != null
