@@ -52,7 +52,8 @@ export RESTORE_RECEIPT_PATH=/secure/receipts/latest.json
 export RESTORE_RECEIPT_VERIFY_KEY=/secure/restore-receipt-trust/verify.pem
 export RESTORE_RECEIPT_VERIFY_KEY_SHA256="${RESTORE_RECEIPT_VERIFY_KEY_SHA256:?load the enrolled fingerprint from protected operator settings}"
 export RELEASE_RECEIPT_SIGNING_KEY=/secure/release/receipt-signing.pem
-export MESHCORE_INFRA_DIR=/home/ben/ukmesh/meshcore-infra
+# The default infrastructure checkout is meshcore-infra alongside this repository.
+export RELEASE_STATUS_DIR="${HOME}/meshcore-releases"
 export MESHCORE_INFRA_PROJECT_NAME=meshcore-infra
 
 scripts/replace-container.sh backend \
@@ -143,7 +144,7 @@ For a manual rollback, use the prior digests from the release receipt:
 
 ```bash
 jq '{service,prior_image,prior_backend_image,schema_version,status}' \
-  /home/ben/meshcore-releases/RELEASE_RECEIPT.json
+  "${RELEASE_STATUS_DIR:-${HOME}/meshcore-releases}/RELEASE_RECEIPT.json"
 
 export BACKEND_IMAGE='REGISTRY/backend@sha256:PRIOR_DIGEST'
 docker compose pull backend

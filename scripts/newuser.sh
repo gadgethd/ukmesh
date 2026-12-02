@@ -4,7 +4,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly REPO_DIR="${NEWUSER_REPO_DIR:-/home/ben/ukmesh/meshcore-analytics}"
+readonly REPO_DIR="${NEWUSER_REPO_DIR:-$(cd -- "${SCRIPT_DIR}/.." && pwd)}"
 if [ -n "${MESHCORE_INFRA_COMPOSE_FILE:-}" ]; then
   infra_compose_file="$MESHCORE_INFRA_COMPOSE_FILE"
   infra_project_dir="${MESHCORE_INFRA_PROJECT_DIR:-${MESHCORE_INFRA_DIR:-$(dirname -- "$infra_compose_file")}}"

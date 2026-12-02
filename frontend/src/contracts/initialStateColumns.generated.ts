@@ -15,6 +15,14 @@ type ColumnRows = { shapes: string[][]; rows: unknown[][] };
 type ColumnState = { type: 'initial_state'; format: typeof INITIAL_STATE_COLUMNS_FORMAT;
   data: Record<Collection, ColumnRows>; ts: number };
 
+/** Positional fields must follow JSON object omission rules. */
+export function initialStateColumnKeys(row: Row): string[] {
+  return Object.keys(row).filter(key => {
+    const field = row[key];
+    return field !== undefined && typeof field !== 'function' && typeof field !== 'symbol';
+  });
+}
+
 /** Trusted producer only: own-data records, native Dates and parsed JSON values.
  * PostgreSQL DTOs have no accessors or custom JSON hooks. Keep references until
  * the final wire stringify, which owns Date, nested JSON and nonfinite semantics.
@@ -24,10 +32,7 @@ export function encodeInitialStateColumns(value: InitialState): ColumnState {
     const shapes: string[][] = [], rows: unknown[][] = [];
     const indices = new Map<string, number>();
     for (const row of value.data[name]) {
-      const shape = Object.keys(row).filter(key => {
-        const field = row[key];
-        return field !== undefined && typeof field !== 'function' && typeof field !== 'symbol';
-      });
+      const shape = initialStateColumnKeys(row);
       const signature = JSON.stringify(shape);
       let index = indices.get(signature);
       if (index === undefined) { index = shapes.length; indices.set(signature, index); shapes.push(shape); }

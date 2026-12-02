@@ -4,7 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import type { Server } from 'node:http';
 import type { WSMessage, LivePacket } from '../types/index.js';
-import { getNodePrivacyRows, getNodes } from '../repositories/nodeReads.js';
+import { getWsPrivateParticipantRows, getNodes } from '../repositories/nodeReads.js';
 import { getRecentPackets, getRecentMessages } from '../repositories/packetReads.js';
 import { getViableLinks } from '../repositories/topologyReads.js';
 import {
@@ -29,14 +29,14 @@ import { createPublicBatch } from '../privacy/publicBatch.js';
 import { trustedClientIp } from '../http/trustedProxy.js';
 import { websocketAdmissionsTotal, websocketClients, publicLiveOutcomesTotal } from '../metrics/websocket.js';
 import { publicInitialViableLinks, selectInitialViableLinks } from './initialStateLinks.js';
-import { serializeLegacyInitialState } from './initialStateWire.js';
+import { serializeColumnInitialState, serializeLegacyInitialState } from './initialStateWire.js';
 import { readSnapshotWithRetry } from './snapshotRead.js';
 import { loadInitialMapNodes } from './initialStateNodes.js';
 import { readRecentWithPending } from '../ram/liveRead.js';
 import { parseRegionFilter } from '../regions/filter.js';
 import { ApiInputError } from '../platform/apiInputError.js';
 import { measureSnapshotWeight } from './cacheWeight.js';
-import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, encodeInitialStateColumns } from '../contracts/initialStateColumns.generated.js';
+import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER } from '../contracts/initialStateColumns.generated.js';
 
 const loadCurrentPublicPrivacyPolicy = createPublicPolicyReader(query);
 
@@ -381,8 +381,7 @@ export function initWebSocketServer(
     }
   };
 
-  const journal = createPacketJournal(query, loadCurrentPublicPrivacyPolicy, async () =>
-    (await Promise.all([getNodePrivacyRows('ukmesh'), getNodePrivacyRows('test')])).flat());
+  const journal = createPacketJournal(query, loadCurrentPublicPrivacyPolicy, getWsPrivateParticipantRows);
   const starts = new WeakMap<IncomingMessage, { cursor: string; expired: boolean }>();
   const wss = new WebSocketServer({
     server: httpServer,
@@ -574,9 +573,9 @@ export function initWebSocketServer(
           ts: Date.now(),
         };
         const serialized = columnInitialState
-          ? JSON.stringify({ ...encodeInitialStateColumns(initMsg), cursor: snapshotCursor })
+          ? await serializeColumnInitialState(initMsg, snapshotCursor, WS_INITIAL_STATE_MAX_BYTES, budget)
           : serializeLegacyInitialState(initMsg, snapshotCursor, WS_INITIAL_STATE_MAX_BYTES);
-        if (serialized === null || Buffer.byteLength(serialized) > WS_INITIAL_STATE_MAX_BYTES) {
+        if (serialized === null) {
           ws.close(1013, 'initial state is temporarily unavailable');
           return;
         }
