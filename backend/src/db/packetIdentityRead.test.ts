@@ -29,15 +29,11 @@ test('recent readers switch identity authority without changing the public hash 
   try {
     process.env['PACKET_IDENTITY_READ_AUTHORITY'] = 'uid';
     await getRecentPackets(3, 'ukmesh');
-    assert.match(
-      calls.at(-1)!,
-      /DISTINCT ON \(UPPER\(COALESCE\(encode\(p\.packet_uid, 'hex'\), p\.packet_hash\)\)\)/,
-    );
-    assert.match(
-      calls.at(-1)!,
-      /ORDER BY UPPER\(COALESCE\(encode\(p\.packet_uid, 'hex'\), p\.packet_hash\)\),/,
-    );
-    assert.match(calls.at(-1)!, /p\.packet_hash/);
+    const packets = calls.at(-1)!;
+    assert.match(packets, /UPPER\(COALESCE\(encode\(p\.packet_uid, 'hex'\), p\.packet_hash\)\) AS identity_key/);
+    assert.match(packets, /SELECT DISTINCT ON \(p\.identity_key\)/);
+    assert.match(packets, /ORDER BY p\.identity_key,/);
+    assert.match(packets, /SELECT\s+rp\.time, rp\.packet_hash,/);
 
     await getRecentMessages(3, 'ukmesh');
     assert.match(
@@ -47,7 +43,7 @@ test('recent readers switch identity authority without changing the public hash 
 
     process.env['PACKET_IDENTITY_READ_AUTHORITY'] = 'hash';
     await getRecentPackets(3, 'ukmesh');
-    assert.match(calls.at(-1)!, /DISTINCT ON \(p\.packet_hash\)/);
+    assert.match(calls.at(-1)!, /p\.packet_hash AS identity_key/);
     assert.doesNotMatch(calls.at(-1)!, /encode\(p\.packet_uid/);
   } finally {
     if (previous === undefined) delete process.env['PACKET_IDENTITY_READ_AUTHORITY'];
