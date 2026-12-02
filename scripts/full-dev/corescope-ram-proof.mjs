@@ -124,6 +124,10 @@ try {
   assert.ok(values.every(entry => entry.value.d.rxNodeId === receivers[0] && entry.value.vo === 1 && entry.value.ip === 0));
   const ids = values.map(entry => entry.value.o);
   assert.equal(new Set(ids).size, 80);
+  const publicHashes = values.map(entry => entry.value.d.packetHash);
+  const expectedHashes = new Set(hashes.slice(0, 80));
+  assert.equal(new Set(publicHashes).size, 80);
+  assert.ok(publicHashes.every(hash => expectedHashes.has(hash)), 'RAM page must contain the generated public packets');
   const lastPublic = values.at(-1).id;
   const [lastMs, lastSequence] = lastPublic.split('-').map(BigInt);
   const [nextMs, nextSequence] = published.nextCursor.split('-').map(BigInt);
@@ -141,9 +145,18 @@ try {
     'all RAM packets commit after lock release', 120_000);
   assert.equal((await pool.query('SELECT count(*)::int n FROM mesh.packets WHERE packet_hash=ANY($1::text[]) AND is_private IS TRUE AND visibility_ok IS FALSE',
     [hashes.slice(80)])).rows[0].n, 20);
-  const {rows: [ledger]} = await pool.query('SELECT max(seq)::text seq FROM mesh.ingest_observation_ledger WHERE packet_hash=ANY($1::text[])', [hashes.slice(0, 80)]);
+  const {rows: [ledger]} = await pool.query(`SELECT count(*)::int AS rows,
+      count(DISTINCT expected.packet_hash)::int AS matched, max(l.seq)::text AS seq
+    FROM mesh.ingest_observation_ledger l
+    LEFT JOIN unnest($1::text[], $2::uuid[]) expected(packet_hash, observation_id)
+      ON expected.packet_hash=l.packet_hash AND expected.observation_id=l.observation_id
+    WHERE l.packet_hash=ANY($1::text[])`, [publicHashes, ids]);
+  assert.equal(ledger.rows, 80, 'committed public ledger row count');
+  assert.equal(ledger.matched, 80, 'committed ledger must preserve every RAM packet and observation identity');
+  const handoffStart = performance.now();
   await until(() => checkpointReached(ledger.seq),
     'committed ledger overlap cursor', 60_000);
+  const cursorWaitMs = Math.round(performance.now() - handoffStart);
   assert.equal(countCopies(ids), 80);
   const privateCopies = readProjection(settings.data_dir,
     'SELECT count(*) n FROM public_projection_journal WHERE json_extract(record,\'$.rxNodeId\')=?', [receivers[1]])[0].n;
@@ -151,7 +164,8 @@ try {
   const duplicateIdentities = readProjection(settings.data_dir,
     'SELECT count(*) n FROM (SELECT upstream_observation_id FROM observations WHERE upstream_observation_id IS NOT NULL GROUP BY upstream_observation_id HAVING count(*)>1)')[0].n;
   assert.equal(duplicateIdentities, 0);
-  record('postgresql-handoff-deduplicates-and-excludes-private', {committed: 100, publicCopies: 80, privateCopies, duplicateIdentities});
+  record('postgresql-handoff-deduplicates-and-excludes-private', {committed: 100, matchedLedgerIdentities: ledger.matched,
+    publicCopies: 80, privateCopies, duplicateIdentities, cursorWaitMs});
 } catch (error) {
   checks.push({name: 'native-ram-proof', passed: false, error: error.message});
   process.exitCode = 1;
