@@ -32,6 +32,18 @@ jobs:
     name: CoreScope source tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres@sha256:a49f7438ba03589f9b1ca062f2da82e899b48ea1dc50d2449fa09a70be83ebca # 16-bookworm
+        env:
+          POSTGRES_PASSWORD: corescope-test-password
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,6 +58,8 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Test the Go modules in the pinned checkout
+        env:
+          TEST_CORE_DATABASE_URL: postgresql://postgres:corescope-test-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
         working-directory: third_party/corescope
         shell: bash
         run: |
