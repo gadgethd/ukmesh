@@ -265,19 +265,16 @@ an output-size guard. It does not measure rows scanned inside PostgreSQL, so
 keep reviewing query plans and database scan telemetry before enabling reads on
 additional networks.
 
-Production aggregate reads combine maintained full-hour rows with raw boundary
-fragments, preserving the legacy exact rolling 24-hour/seven-day windows while
-keeping raw work bounded to partial hours.
+Public chart routes compute counts from visibility-filtered packet rows. The
+hourly rollup is available to diagnostic and shadow comparisons.
 
-Canonical chart responses are also stored in `stats_chart_snapshots` after
-completeness, scope, age, privacy-generation, and 2 MiB payload checks. Schema
-version 2 snapshots survive a backend restart: a fresh snapshot is returned
-directly, and a stale snapshot remains available for up to six hours while one
-refresh runs in the background. Newer snapshots cannot be overwritten by an
-older concurrent refresh. A public/private visibility change immediately
-invalidates both memory and durable entries, and a generation publication fence
-prevents an in-flight old computation from being cached. Observer-filtered chart
-responses are never persisted.
+Canonical snapshots survive process restarts in
+`analytics.stats_chart_snapshots`. The current schema is version 4. A fresh
+snapshot serves immediately. An older snapshot from the same visibility
+generation can serve while one refresh runs. Publishing checks the generation
+again and preserves the newer snapshot when refreshes overlap. A policy change
+invalidates both memory and durable entries. Observer-specific results stay
+outside this shared store.
 
 To restore a chart snapshot, capture a complete canonical network response from
 a release using the same chart schema and visibility generation. Run the import
