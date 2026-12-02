@@ -26,7 +26,7 @@
  *   MESHCORE_CHANNEL_SECRETS     extra channel secrets for the decoder keyStore
  *   REGION_SCOPE_DRY_RUN=1       compute + log but do not write
  *   REGION_SCOPE_ALLOW_EMPTY=1   publish a complete empty corpus (worker sets it)
- *   REGION_SCOPE_MAX_PACKETS     distinct scoped packet cap (default 500000)
+ *   REGION_SCOPE_MAX_PACKETS     distinct scoped packet cap (default 550000)
  *   REGION_SCOPE_MAX_NODES       node cap (default 100000)
  *   REGION_SCOPE_STATEMENT_TIMEOUT_MS SQL deadline (default 120000)
  *   REGION_SCOPE_WORK_MEM_KB     per-operation PostgreSQL scratch memory (default 16384)
