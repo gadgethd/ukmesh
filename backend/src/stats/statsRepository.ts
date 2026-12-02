@@ -1046,7 +1046,8 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
   }
 
   // Region summary/series, observer diversity and signal quality share one
-  // 7-day scan with the receiver identity alias join (1:1 by primary key).
+  // 7-day scan. Resolve aliases once per distinct input and use the resulting
+  // ordinal for receiver equality in the packet and region aggregates.
   // region_summary replicates fetchObserverRegionSummary's exact expressions,
   // ordering and text casts; the standalone function remains for other callers.
   async function fetchRegionReceptionParts(
