@@ -34,8 +34,10 @@ class FixtureSocket {
 function Probe() {
   const [scope, setScope] = useState('A');
   const [messages, setMessages] = useState<string[]>([]);
-  const connection = useWebSocket(message => setMessages(previous => [...previous, `${scope}:${message.scopeEpoch}:${message.data}`]),
-    { network: `socket-fixture-${scope}` }, scope === 'A' ? 1 : 2);
+  const connection = useWebSocket(message => {
+    const label = message.type === 'initial_state' ? 'snapshot' : message.data;
+    setMessages(previous => [...previous, `${scope}:${message.scopeEpoch}:${label}`]);
+  }, { network: `socket-fixture-${scope}` }, scope === 'A' ? 1 : 2);
   useLayoutEffect(() => { select = setScope; }, []);
   useLayoutEffect(() => {
     if (scope !== 'B') return;
@@ -52,10 +54,10 @@ function Probe() {
     <output data-testid="fixture-socket-status">{connection.readyState}</output>
   </section>;
 }
-export function mount() {
+export function mount(transport: 'fixture' | 'browser' = 'fixture') {
   sockets.length = 0;
   closedAtBoundary = false;
-  window.WebSocket = FixtureSocket as unknown as typeof WebSocket;
+  if (transport === 'fixture') window.WebSocket = FixtureSocket as unknown as typeof WebSocket;
   container = document.createElement('div');
   container.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:white;color:black;overflow:auto';
   document.body.append(container);
