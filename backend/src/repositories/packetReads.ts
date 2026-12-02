@@ -5,7 +5,7 @@ import { channelHashesForName } from '../mqtt/channelRegistry.js';
 import { isPublicChannelName } from '../mqtt/channelRegistry.js';
 import { sanitizePublicPacketPayload } from '../mqtt/channelRegistry.js';
 import { getRamIngestMode } from '../ram/protocol.js';
-import { packetDecryptionJoinSql, packetIdentityKeySql, packetIdentityReadAuthority } from '../db/packetIdentityRead.js';
+import { packetDecryptionJoinSql, packetIdentityKeySql } from '../db/packetIdentityRead.js';
 import { buildScopePlaceholders } from '../db/readScope.js';
 import { buildPacketScopeClause } from '../db/readScope.js';
 import { buildPublicPacketPrivacyClause } from '../db/readScope.js';
@@ -31,31 +31,35 @@ function recentPageSql(candidateCte: 'packet_candidates' | 'recent_msgs', overla
   };
 }
 
-/** Resolve sibling decryptions within the reader's time window and scope.
- * Hash authority keeps per-observation summaries; UID authority shares them
- * across observations of the same packet. The final join only enriches the
- * representatives admitted by the reader's privacy-filtered candidate scan.
- */
-function identityDecryptionCteSql(cteName: string, windowSql: string, scopeClause: string): string {
-  // Resolve decryptions set-based over the same bounded window the reader
-  // already uses. An earlier attempt expanded each identity through
-  // mesh.packets.packet_uid, but with no predicate on the packets side the
-  // planner hash-joined the entire hypertable: 3.67M rows and ~3.7 GiB of
-  // buffers per call, 4.3 s p50 against 10 ms for the old exact-hash join.
-  // Reading only the window keeps the packets_time_idx path (~25 ms p50) and
-  // still attributes a sibling observation's decryption to the identity.
-  const authority = packetIdentityReadAuthority();
-  const key = packetIdentityKeySql('p', authority);
-  return `${cteName} AS (
-      SELECT DISTINCT ON (identity_key) identity_key, summary
-        FROM (
-          SELECT ${key} AS identity_key, pd.summary, pd.created_at, pd.packet_hash
-            FROM mesh.packets p
-            JOIN mesh.packet_decryptions pd ON pd.packet_hash = p.packet_hash
-           WHERE p.time > ${windowSql}
-             ${scopeClause}
-        ) decryption_candidates
-       ORDER BY identity_key, created_at DESC, packet_hash
+/** All enrichment reads the same in-scope public observations as the counts. */
+function observationMetadataSql(includeObservationIds: boolean): string {
+  return `observation_stats AS (
+      SELECT p.identity_key,
+             ${includeObservationIds ? `ARRAY_AGG(DISTINCT p.observation_id::text)
+               FILTER (WHERE p.observation_id IS NOT NULL) AS _observation_ids,` : ''}
+             ARRAY_AGG(DISTINCT COALESCE(a.canonical_node_id, upper(btrim(p.rx_node_id)))
+                       ORDER BY COALESCE(a.canonical_node_id, upper(btrim(p.rx_node_id))))
+               FILTER (WHERE p.rx_node_id IS NOT NULL) AS observer_node_ids,
+             ARRAY_AGG(DISTINCT p.iata ORDER BY p.iata)
+               FILTER (WHERE NULLIF(TRIM(p.iata), '') IS NOT NULL) AS observer_iatas,
+             COUNT(*) FILTER (WHERE p.direction <> 'tx')::int AS rx_count,
+             COUNT(*) FILTER (WHERE p.direction = 'tx')::int AS tx_count
+        FROM selected_observations p
+        LEFT JOIN core.node_identity_aliases a ON a.source_node_id = upper(btrim(p.rx_node_id))
+       GROUP BY p.identity_key
+    ),
+    observation_tags AS (
+      SELECT DISTINCT ON (p.identity_key) p.identity_key, mt.tags, mt.confidence
+        FROM selected_observations p
+        JOIN mesh.message_tags mt ON mt.packet_hash = p.packet_hash
+       WHERE mt.tags IS NOT NULL
+       ORDER BY p.identity_key, mt.tagged_at DESC, mt.packet_hash
+    ),
+    observation_decryptions AS (
+      SELECT DISTINCT ON (p.identity_key) p.identity_key, pd.summary
+        FROM selected_observations p
+        JOIN mesh.packet_decryptions pd ON pd.packet_hash = p.packet_hash
+       ORDER BY p.identity_key, pd.created_at DESC, pd.packet_hash
     )`;
 }
 
@@ -73,67 +77,45 @@ export async function getRecentPackets(
   const scope = buildScopePlaceholders(2, network, observer, region);
   const overlapParam = includeObservationIds && overlapHashes.length > 0 ? `$${2 + scope.params.length}` : null;
   const page = recentPageSql('packet_candidates', overlapParam);
-  const fiveMinAgo = 'NOW() - INTERVAL \'5 minutes\'';
   const res = await readQuery(
-    `WITH packet_candidates AS (
-      SELECT DISTINCT ON (${packetIdentityKeySql('p')})
-             ${includeObservationIds ? `(CASE WHEN p.payload ? 'appData' THEN 16 ELSE 0 END
+    `WITH visible_observations AS MATERIALIZED (
+      SELECT p.time, p.packet_hash, ${packetIdentityKeySql('p')} AS identity_key,
+             p.observation_id, p.rx_node_id, p.src_node_id,
+             p.iata, p.packet_type, p.hop_count, p.rssi, p.snr,
+             p.payload->>'_summary' AS summary,
+             p.payload ? 'appData' AS has_app_data,
+             COALESCE(p.payload->>'direction', 'rx') AS direction,
+             p.advert_count, p.path_hashes, p.path_hash_size_bytes, p.network
+             ${fields === 'full' ? ', p.topic, p.topic_prefix, p.route_type, p.transport_codes, p.region_scope' : ''}
+        FROM mesh.packets p
+       WHERE p.time > NOW() - INTERVAL '5 minutes'
+         ${buildPacketScopeClause(scope, 'p', network)}
+         ${buildPublicPacketPrivacyClause('p')}
+    ),
+    packet_candidates AS (
+      SELECT DISTINCT ON (p.identity_key) p.*
+             ${includeObservationIds ? `, (CASE WHEN p.has_app_data THEN 16 ELSE 0 END
                + CASE WHEN p.src_node_id IS NOT NULL THEN 8 ELSE 0 END
                + CASE WHEN p.advert_count IS NOT NULL THEN 4 ELSE 0 END
-               + CASE WHEN p.packet_type = 4 THEN 2 ELSE 0 END) AS _representative_rank,` : ''}
-             ${includeObservationIds ? 'p.observation_id::text AS _representative_id,' : ''}
-             p.time, p.packet_hash, p.packet_uid,
-             ${packetIdentityKeySql('p')} AS identity_key,
-             p.rx_node_id, p.src_node_id, p.topic,
-             p.topic_prefix, p.iata, p.packet_type, p.route_type, p.hop_count, p.rssi, p.snr,
-             p.payload->>'_summary' AS summary,
-             p.advert_count, p.path_hashes, p.path_hash_size_bytes,
-             p.network, p.transport_codes, p.region_scope
-      FROM mesh.packets p
-      WHERE p.time > ${fiveMinAgo}
-        ${buildPacketScopeClause(scope, 'p', network)}
-        ${buildPublicPacketPrivacyClause('p')}
-      ORDER BY ${packetIdentityKeySql('p')},
-               CASE WHEN p.payload ? 'appData' THEN 1 ELSE 0 END DESC,
-               CASE WHEN p.src_node_id IS NOT NULL THEN 1 ELSE 0 END DESC,
-               CASE WHEN p.advert_count IS NOT NULL THEN 1 ELSE 0 END DESC,
-               CASE WHEN p.packet_type = 4 THEN 1 ELSE 0 END DESC,
-               p.time DESC, p.observation_id DESC NULLS LAST
+               + CASE WHEN p.packet_type = 4 THEN 2 ELSE 0 END) AS _representative_rank,
+               p.observation_id::text AS _representative_id` : ''}
+        FROM visible_observations p
+       ORDER BY p.identity_key,
+                CASE WHEN p.has_app_data THEN 1 ELSE 0 END DESC,
+                CASE WHEN p.src_node_id IS NOT NULL THEN 1 ELSE 0 END DESC,
+                CASE WHEN p.advert_count IS NOT NULL THEN 1 ELSE 0 END DESC,
+                CASE WHEN p.packet_type = 4 THEN 1 ELSE 0 END DESC,
+                p.time DESC, p.observation_id DESC NULLS LAST
     ),
     recent_packets AS MATERIALIZED (
       ${page.selection}
     ),
-    packet_stats AS (
-      SELECT
-        ${packetIdentityKeySql('packets')} AS identity_key,
-        ${includeObservationIds ? `ARRAY_AGG(DISTINCT packets.observation_id::text)
-          FILTER (WHERE packets.observation_id IS NOT NULL) AS _observation_ids,` : ''}
-        ARRAY_AGG(DISTINCT COALESCE(pa2.canonical_node_id, upper(btrim(packets.rx_node_id)))
-                  ORDER BY COALESCE(pa2.canonical_node_id, upper(btrim(packets.rx_node_id))))
-          FILTER (WHERE packets.rx_node_id IS NOT NULL) AS observer_node_ids,
-        ARRAY_AGG(DISTINCT iata ORDER BY iata) FILTER (WHERE NULLIF(TRIM(iata), '') IS NOT NULL) AS observer_iatas,
-        COUNT(*) FILTER (WHERE COALESCE(payload->>'direction', 'rx') <> 'tx')::int AS rx_count,
-        COUNT(*) FILTER (WHERE COALESCE(payload->>'direction', 'rx') = 'tx')::int AS tx_count
-      FROM mesh.packets
-      LEFT JOIN core.node_identity_aliases pa2 ON pa2.source_node_id = upper(btrim(packets.rx_node_id))
-      WHERE ${packetIdentityKeySql('packets')} = ANY(SELECT identity_key FROM recent_packets)
-        AND time > ${fiveMinAgo}
-        ${buildPacketScopeClause(scope, '', network)}
-        ${buildPublicPacketPrivacyClause('packets')}
-      GROUP BY ${packetIdentityKeySql('packets')}
+    selected_observations AS MATERIALIZED (
+      SELECT p.identity_key, p.packet_hash, p.observation_id, p.rx_node_id, p.iata, p.direction
+        FROM visible_observations p
+       WHERE p.identity_key IN (SELECT identity_key FROM recent_packets)
     ),
-    packet_tags AS (
-      SELECT DISTINCT ON (${packetIdentityKeySql('p2')})
-             ${packetIdentityKeySql('p2')} AS identity_key,
-             mt2.tags, mt2.confidence
-        FROM mesh.packets p2
-        JOIN mesh.message_tags mt2 ON mt2.packet_hash = p2.packet_hash
-       WHERE p2.time > ${fiveMinAgo}
-         AND ${packetIdentityKeySql('p2')} = ANY(SELECT identity_key FROM recent_packets)
-         AND mt2.tags IS NOT NULL
-       ORDER BY ${packetIdentityKeySql('p2')}, mt2.tagged_at DESC
-    ),
-    ${identityDecryptionCteSql('identity_decryptions', fiveMinAgo, buildPacketScopeClause(scope, 'p', network))}
+    ${observationMetadataSql(includeObservationIds)}
     SELECT
       rp.time, rp.packet_hash,
       COALESCE(pa_rx.canonical_node_id, upper(btrim(rp.rx_node_id))) AS rx_node_id,
@@ -151,9 +133,9 @@ export async function getRecentPackets(
     FROM recent_packets rp
     LEFT JOIN core.node_identity_aliases pa_rx ON pa_rx.source_node_id = upper(btrim(rp.rx_node_id))
     LEFT JOIN core.node_identity_aliases pa_src ON pa_src.source_node_id = upper(btrim(rp.src_node_id))
-    LEFT JOIN packet_stats ps ON ps.identity_key = rp.identity_key
-    LEFT JOIN packet_tags mt ON mt.identity_key = rp.identity_key
-    LEFT JOIN identity_decryptions ids ON ids.identity_key = rp.identity_key
+    LEFT JOIN observation_stats ps ON ps.identity_key = rp.identity_key
+    LEFT JOIN observation_tags mt ON mt.identity_key = rp.identity_key
+    LEFT JOIN observation_decryptions ids ON ids.identity_key = rp.identity_key
     ORDER BY rp.time DESC, rp.packet_hash
     LIMIT ${page.limit}`,
     [limit, ...scope.params, ...(overlapParam ? [overlapHashes] : [])],
@@ -208,37 +190,16 @@ export async function getRecentMessages(
     selected_msgs AS MATERIALIZED (
       ${page.selection}
     ),
-    msg_stats AS (
-      SELECT
-        ${packetIdentityKeySql('packets')} AS identity_key,
-        ${includeObservationIds ? `ARRAY_AGG(DISTINCT packets.observation_id::text)
-          FILTER (WHERE packets.observation_id IS NOT NULL) AS _observation_ids,` : ''}
-        ARRAY_AGG(DISTINCT COALESCE(pa2.canonical_node_id, upper(btrim(packets.rx_node_id)))
-                  ORDER BY COALESCE(pa2.canonical_node_id, upper(btrim(packets.rx_node_id))))
-          FILTER (WHERE packets.rx_node_id IS NOT NULL) AS observer_node_ids,
-        ARRAY_AGG(DISTINCT iata ORDER BY iata) FILTER (WHERE NULLIF(TRIM(iata), '') IS NOT NULL) AS observer_iatas,
-        COUNT(*) FILTER (WHERE COALESCE(payload->>'direction', 'rx') <> 'tx')::int AS rx_count,
-        COUNT(*) FILTER (WHERE COALESCE(payload->>'direction', 'rx') = 'tx')::int AS tx_count
-      FROM mesh.packets
-      LEFT JOIN core.node_identity_aliases pa2 ON pa2.source_node_id = upper(btrim(packets.rx_node_id))
-      WHERE ${packetIdentityKeySql('packets')} = ANY(SELECT identity_key FROM selected_msgs)
-        AND time > NOW() - INTERVAL '24 hours'
-        ${buildPacketScopeClause(scope, '', network)}
-        ${buildPublicPacketPrivacyClause('packets')}
-      GROUP BY ${packetIdentityKeySql('packets')}
+    selected_observations AS MATERIALIZED (
+      SELECT ${packetIdentityKeySql('p')} AS identity_key, p.packet_hash, p.observation_id,
+             p.rx_node_id, p.iata, COALESCE(p.payload->>'direction', 'rx') AS direction
+        FROM mesh.packets p
+       WHERE p.time > NOW() - INTERVAL '24 hours'
+         AND ${packetIdentityKeySql('p')} IN (SELECT identity_key FROM selected_msgs)
+         ${buildPacketScopeClause(scope, 'p', network)}
+         ${buildPublicPacketPrivacyClause('p')}
     ),
-    msg_tags AS (
-      SELECT DISTINCT ON (${packetIdentityKeySql('p2')})
-             ${packetIdentityKeySql('p2')} AS identity_key,
-             mt2.tags, mt2.confidence
-        FROM mesh.packets p2
-        JOIN mesh.message_tags mt2 ON mt2.packet_hash = p2.packet_hash
-       WHERE p2.time > NOW() - INTERVAL '24 hours'
-         AND ${packetIdentityKeySql('p2')} = ANY(SELECT identity_key FROM selected_msgs)
-         AND mt2.tags IS NOT NULL
-       ORDER BY ${packetIdentityKeySql('p2')}, mt2.tagged_at DESC
-    ),
-    ${identityDecryptionCteSql('message_decryptions', "NOW() - INTERVAL '24 hours'", buildPacketScopeClause(scope, 'p', network))}
+    ${observationMetadataSql(includeObservationIds)}
     SELECT
       m.time, m.packet_hash, m.rx_node_id, m.src_node_id, m.topic, m.iata,
       m.packet_type, m.hop_count, m.rssi, m.snr, m.payload,
@@ -249,9 +210,9 @@ export async function getRecentMessages(
       ms.observer_node_ids, ms.observer_iatas, ms.rx_count, ms.tx_count,
       mt.tags, mt.confidence AS tag_confidence
     FROM selected_msgs m
-    LEFT JOIN msg_stats ms ON ms.identity_key = m.identity_key
-    LEFT JOIN msg_tags mt ON mt.identity_key = m.identity_key
-    LEFT JOIN message_decryptions md ON md.identity_key = m.identity_key
+    LEFT JOIN observation_stats ms ON ms.identity_key = m.identity_key
+    LEFT JOIN observation_tags mt ON mt.identity_key = m.identity_key
+    LEFT JOIN observation_decryptions md ON md.identity_key = m.identity_key
     ${page.overlapWhere('m')}
     ORDER BY m.time DESC, m.packet_hash
     LIMIT ${page.limit}`,

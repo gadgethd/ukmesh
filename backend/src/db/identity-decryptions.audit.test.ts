@@ -213,7 +213,7 @@ test('recent readers join packet_decryptions on the packet identity key', async 
     assert.match(packetsSql, /mesh\.packet_decryptions/, 'recent packets still read durable decryptions');
     assert.match(packetsSql, /JOIN mesh\.packet_decryptions pd ON pd\.packet_hash = p\.packet_hash/,
       'decryptions are resolved over the bounded window, not one representative row');
-    assert.match(packetsSql, /DISTINCT ON \(identity_key\) identity_key, summary/,
+    assert.match(packetsSql, /DISTINCT ON \(p\.identity_key\) p\.identity_key, pd\.summary/,
       'decryptions must be keyed by the packet identity');
     assert.doesNotMatch(packetsSql, /pd\.packet_hash = rp\.packet_hash/,
       'joining the decryption to the representative row reintroduces the NULL-summary defect');
@@ -222,7 +222,7 @@ test('recent readers join packet_decryptions on the packet identity key', async 
     const messagesSql = captured.at(-1)!;
     assert.match(messagesSql, /mesh\.packet_decryptions/);
     assert.match(messagesSql, /JOIN mesh\.packet_decryptions pd ON pd\.packet_hash = p\.packet_hash/);
-    assert.match(messagesSql, /DISTINCT ON \(identity_key\) identity_key, summary/);
+    assert.match(messagesSql, /DISTINCT ON \(p\.identity_key\) p\.identity_key, pd\.summary/);
     assert.doesNotMatch(messagesSql, /pd\.packet_hash = m\.packet_hash/);
 
     // Rollback authority keeps the pre-P2-10 one-observation-per-identity shape.
@@ -231,7 +231,7 @@ test('recent readers join packet_decryptions on the packet identity key', async 
     const rollbackSql = captured.at(-1)!;
     assert.doesNotMatch(rollbackSql, /dp\.packet_uid/,
       'hash authority must not expand observations by UID');
-    assert.match(rollbackSql, /SELECT p\.packet_hash AS identity_key/,
+    assert.match(rollbackSql, /p\.packet_hash AS identity_key/,
       'hash authority resolves decryptions against the exact stored hash only');
   } finally {
     if (previous === undefined) delete process.env['PACKET_IDENTITY_READ_AUTHORITY'];
@@ -263,6 +263,43 @@ async function insertChannelPacket(
     [row.time, row.hash, row.uid, 'AB'.repeat(32), 'meshcore/ukmesh/AB/packets', JSON.stringify(row.payload)],
   );
 }
+
+test('recent packet and message enrichment follows each observation’s public scope', {
+  skip: isLoopback(databaseUrl) ? false : SKIP_REASON,
+}, async t => {
+  const pool = await disposableFixture(t);
+  const uid = uidBytes('a3');
+  const observer = 'AB'.repeat(32);
+  const eligible = hashes('b0');
+  await insertChannelPacket(pool, { time: new Date(), hash: eligible, uid, payload: {} });
+  const excluded = [
+    { hash: hashes('b1'), update: 'is_private = true' },
+    { hash: hashes('b2'), update: 'visibility_ok = false' },
+    { hash: hashes('b3'), update: "network = 'test'" },
+    { hash: hashes('b4'), update: "region_scope = '#elsewhere'" },
+    { hash: hashes('b5'), update: "rx_node_id = repeat('CD',32)" },
+  ];
+  for (const { hash, update } of excluded) {
+    await insertChannelPacket(pool, { time: new Date(Date.now() - 30_000), hash, uid, payload: {} });
+    await pool.query(`UPDATE mesh.packets SET ${update} WHERE packet_hash = $1`, [hash]);
+    await pool.query(`INSERT INTO mesh.packet_decryptions (packet_hash, decrypted, summary)
+      VALUES ($1, '{}', 'excluded')`, [hash]);
+    await pool.query(`INSERT INTO mesh.message_tags (packet_hash, packet_time, tags)
+      VALUES ($1, NOW(), '["excluded"]')`, [hash]);
+  }
+  const read: QueryFn = (sql, params) => pool.query(sql, params);
+  for (const rows of [
+    await getRecentPackets(10, 'ukmesh', observer, 'slim', undefined, read, [], 'uk'),
+    await getRecentMessages(10, 'ukmesh', observer, undefined, read, [], 'uk'),
+  ]) {
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.packet_hash, eligible);
+    assert.equal(rows[0]?.rx_count, 1);
+    assert.equal(rows[0]?.summary, null);
+    assert.equal(rows[0]?.tags, null);
+    assert.equal(rows[0]?.tag_confidence, null);
+  }
+});
 
 /**
  * Channel history used to join `mesh.packet_decryptions` on the exact
