@@ -11,7 +11,6 @@ test('development renderer and worker load through queried TypeScript modules',a
 });
 
 test('an interrupted owner render cannot replace committed request callbacks or mutation ownership', async ({ page }) => {
-  await fixtures(page); await vectorRoutes(page, () => false);
   const first = 'A'.repeat(64), second = 'B'.repeat(64);
   let csrf: import('@playwright/test').Route | undefined;
   let write: import('@playwright/test').Route | undefined;
@@ -31,8 +30,7 @@ test('an interrupted owner render cannot replace committed request callbacks or 
     return route.fulfill({ json: {} });
   });
   const harness = '/test/e2e/ownerScopeHarness.tsx';
-  await page.goto('/');
-  await page.evaluate(async path => { const module = await import(/* @vite-ignore */ path); module.mount(); }, harness);
+  await page.goto('/test/e2e/owner-scope.html');
   try {
     await expect(page.getByTestId('fixture-owner')).toHaveText(first);
     await page.getByRole('button', { name: 'Enable fixture sharing' }).click();
