@@ -11,10 +11,19 @@ import {
 
 import type { MaskDecodedPathNodesFn } from './maskDecodedPathNodes.js';
 
+type ChartCacheEntry = {
+  ts: number;
+  data: unknown;
+  retry?: { delayMs: number; after: number };
+};
+
+const FIRST_CHART_RETRY_MS = 60_000;
+const MAX_CHART_RETRY_MS = 5 * 60_000;
+
 type StatsServiceDeps = {
   statsCache: Map<string, { ts: number; data: unknown }>;
   statsCacheTtlMs: number;
-  chartsCache: Map<string, { ts: number; data: unknown }>;
+  chartsCache: Map<string, ChartCacheEntry>;
   chartsCacheTtlMs: number;
   chartsSnapshotStaleTtlMs?: number;
   chartsInflight: Map<string, Promise<unknown>>;
@@ -445,7 +454,7 @@ export function createStatsService(deps: StatsServiceDeps) {
     };
   }
 
-  function getCachedCharts(key: string, visibilityGeneration: number): { ts: number; data: unknown } | undefined {
+  function getCachedCharts(key: string, visibilityGeneration: number): ChartCacheEntry | undefined {
     const cached = chartsCache.get(key);
     if (!cached) return undefined;
     const ageMs = Date.now() - cached.ts;
@@ -573,6 +582,14 @@ export function createStatsService(deps: StatsServiceDeps) {
         return validated.payload;
       });
     })().catch((error: unknown) => {
+      if (!closed && refreshGeneration !== undefined) {
+        const key = `${scope}:v${refreshGeneration}`;
+        const cached = getCachedCharts(key, refreshGeneration);
+        if (cached) {
+          const delayMs = cached.retry ? Math.min(cached.retry.delayMs * 2, MAX_CHART_RETRY_MS) : FIRST_CHART_RETRY_MS;
+          chartsCache.set(key, { ...cached, retry: { delayMs, after: Date.now() + delayMs } });
+        }
+      }
       console.warn(
         `[stats] chart refresh failed scope=${scope} visibilityGeneration=${refreshGeneration ?? 'unavailable'} durationMs=${Date.now() - refreshStartedAt}:`,
         error instanceof Error ? error.message : 'unknown error',
@@ -617,6 +634,8 @@ export function createStatsService(deps: StatsServiceDeps) {
       if (!closed) chartsCache.set(key, { ts: cached.ts, data: refreshed });
       return refreshed;
     }
+
+    if (cached?.retry && Date.now() < cached.retry.after) return refreshCachedRegionHealth(cached.data);
 
     let promise: Promise<unknown>;
     try {
