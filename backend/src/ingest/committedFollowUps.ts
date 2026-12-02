@@ -18,7 +18,7 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
   observePath?: (observation: PathObservation) => void;
   emitNodeUpsert: IngestEvents['emitNodeUpsert'];
 }) {
-  const active = new Set<Promise<void>>();
+  let active: Promise<void> | undefined;
   const maxInFlight = 64;
   type Hint = { hashes: Set<string>; sizeBytes: number; network: string; seenAt: number; count: number };
   const pending = new Map<string, Hint>();
@@ -26,26 +26,34 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
   let inFlight = 0;
   let closed = false;
 
-  function dispatch(): void {
-    if (immediate) clearImmediate(immediate);
-    immediate = undefined;
-    for (const hint of pending.values()) {
-      const work = reactivateHistoricPathNodes(query, {
-        pathHashes: [...hint.hashes], sizeBytes: hint.sizeBytes, seenAt: new Date(hint.seenAt),
-        // Flood and TransportFlood both provide observed relay evidence.
-        routeType: 0, network: hint.network,
-      }).then(nodes => {
+  // Historic hints share the ingest connection pool with packet writes.
+  // Keep one lookup in the pool and coalesce queued hints in memory.
+  async function drain(): Promise<void> {
+    for (const [key, hint] of pending) {
+      pending.delete(key);
+      try {
+        const nodes = await reactivateHistoricPathNodes(query, {
+          pathHashes: [...hint.hashes], sizeBytes: hint.sizeBytes, seenAt: new Date(hint.seenAt),
+          // Flood and TransportFlood both provide observed relay evidence.
+          routeType: 0, network: hint.network,
+        });
         for (const node of nodes) emitNodeUpsert({ ...node });
-      }).catch((error: unknown) => {
+      } catch (error) {
         console.error('[mqtt] path evidence error:', (error as Error).message);
-      }).finally(() => {
-        active.delete(work);
+      } finally {
         inFlight -= hint.count;
         postPersistInFlightGauge.set(inFlight);
-      });
-      active.add(work);
+      }
     }
-    pending.clear();
+  }
+
+  function dispatch(): void {
+    immediate = undefined;
+    if (active || !pending.size) return;
+    active = drain().finally(() => {
+      active = undefined;
+      if (pending.size && !closed) immediate ??= setImmediate(dispatch);
+    });
   }
 
   function schedule(args: PostPersistFollowUpArgs): void {
@@ -78,15 +86,18 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
     for (const hash of path) hint.hashes.add(hash);
     hint.count++;
     postPersistInFlightGauge.set(++inFlight);
-    immediate ??= setImmediate(dispatch);
+    if (!active) immediate ??= setImmediate(dispatch);
   }
 
   return {
     schedule,
     async close() {
       closed = true;
-      dispatch();
-      await Promise.allSettled([...active]);
+      if (immediate) clearImmediate(immediate);
+      do {
+        dispatch();
+        await active;
+      } while (pending.size);
     },
   };
 }

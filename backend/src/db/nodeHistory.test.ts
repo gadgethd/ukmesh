@@ -13,9 +13,10 @@ test('history retains its DTO, indexed alias predicates, time cap and fail-close
     calls += 1;
     assert.match(sql, /WHERE p.rx_node_id = requested.node_id/);
     assert.match(sql, /WHERE p.src_node_id = requested.node_id/);
-    assert.match(sql, /FROM unnest\(ARRAY\(/);
+    assert.equal(sql.match(/WITH requested_identity AS MATERIALIZED/g)?.length, 1);
+    assert.match(sql, /FROM requested_aliases a\s+CROSS JOIN LATERAL unnest\(a\.ids\)/);
     assert.match(sql, /UNION ALL/);
-    assert.match(sql, /NOT COALESCE\(p.rx_node_id = ANY\(ARRAY\(/);
+    assert.match(sql, /NOT COALESCE\(p\.rx_node_id = ANY\(a\.ids\), FALSE\)/);
     assert.doesNotMatch(sql, /(?:UPPER|BTRIM)\(p\.(?:rx|src)_node_id\)\s*=\s*ANY/);
     assert.match(sql, /canonical_node_id = alias.canonical_node_id/);
     assert.match(sql, /p.time > NOW\(\) - INTERVAL '1 hour' \* \$2/);

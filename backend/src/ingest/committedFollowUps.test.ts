@@ -66,3 +66,38 @@ test('relay hints share only matching times, networks and widths while retaining
     { network: 'ukmesh', hashes: ['AABB'], time: new Date(now).toISOString() },
   ]);
 });
+
+test('queued relay updates use one pool slot and drain arrivals during an active lookup', async t => {
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => now);
+  let release!: () => void;
+  const firstLookup = new Promise<void>(resolve => { release = resolve; });
+  const calls: unknown[] = [];
+  let concurrent = 0;
+  let maximum = 0;
+  const followUps = createCommittedFollowUps({
+    query: async (_sql, params) => {
+      calls.push(params?.[0]);
+      maximum = Math.max(maximum, ++concurrent);
+      try {
+        if (calls.length === 1) await firstLookup;
+        return { rows: [] };
+      } finally { concurrent--; }
+    },
+    emitNodeUpsert: () => undefined,
+  });
+  t.after(async () => { release(); await followUps.close(); });
+  followUps.schedule({ ...input, path: ['AAAA'] });
+  now++;
+  followUps.schedule({ ...input, path: ['BBBB'] });
+  await setImmediate();
+  followUps.schedule({ ...input, path: ['CCCC'] });
+  const closing = followUps.close();
+  await setImmediate();
+  assert.deepEqual(calls, [['AAAA']]);
+  release();
+  await closing;
+  assert.equal(maximum, 1);
+  assert.deepEqual(calls, [['AAAA'], ['BBBB', 'CCCC']]);
+  assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, 0);
+});

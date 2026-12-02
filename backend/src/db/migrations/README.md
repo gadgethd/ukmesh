@@ -60,7 +60,7 @@ paths against a real database.
 
 ### Retained index builds
 
-The runner stages pending migrations 143, 153, 155 and 156 by their original
+The runner stages pending migrations 143, 153, 155, 156 and 164 by their original
 filename and checksum. Existing ledger entries are preserved. Ordinary tables
 use concurrent index builds. Timescale hypertables use one transaction per
 chunk, which can block writes on the chunk being indexed. Measure concurrent

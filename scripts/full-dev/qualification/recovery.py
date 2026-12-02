@@ -169,6 +169,40 @@ def commit_check(directory: Path, fixture: dict, action: str='publish') -> tuple
     return {'passed':True,'native':native,'commits':result,'queue_drain':drain},plan,path
 
 
+def sqlite_contention(directory: Path, fixture: dict) -> dict:
+    manifest=directory/'sqlite-contention-traffic.json'
+    file=Path(fixture['corescope_data_dir'])/'analyzer.db'
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        work=executor.submit(driver,directory,fixture,'sqlite-contention',manifest=manifest)
+        ready=manifest.with_suffix('.json.ready')
+        deadline=time.monotonic()+15
+        while not ready.exists():
+            if work.done():
+                work.result()
+                raise RuntimeError('SQLite probe exited before it was ready')
+            if time.monotonic()>=deadline:
+                raise TimeoutError('SQLite probe did not become ready')
+            time.sleep(.02)
+        plan=read_json(manifest)
+        with sqlite3.connect(file,timeout=5) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            started=time.monotonic()
+            try:
+                manifest.with_suffix('.json.locked').touch(exist_ok=False)
+                native,_=work.result(timeout=3.5)
+                time.sleep(max(0,1-(time.monotonic()-started)))
+                placeholders=','.join('?' for _ in plan['radioHashes'])
+                blocked=not writer.execute(
+                    f'SELECT EXISTS(SELECT 1 FROM transmissions WHERE hash IN ({placeholders}))',
+                    plan['radioHashes']).fetchone()[0]
+            finally:
+                writer.rollback()
+                held=time.monotonic()-started
+    proof=verify_typed(plan,fixture)
+    return {'passed':blocked and 1<=held<5 and native['passed'] and proof['passed'],
+            'held_write_lock_seconds':held,'sqlite_blocked':blocked,'native':native,'commits':proof}
+
+
 from target_safety import managed_publisher
 
 @managed_publisher
@@ -190,6 +224,15 @@ def recovery(run: Path) -> dict:
         provider()
         committed,plan,path=commit_check(directory,fixture)
         checks.append({'name':'three-application-native-commits-before-faults',**committed})
+        # These two fresh publications exercise the short RF duplicate window.
+        def redelivery():
+            native,_=driver(directory,fixture,'redeliver',manifest=path)
+            adjusted=json.loads(json.dumps(plan))
+            for application,key in (('ukmesh','packets'),('ukmesh','ledger'),('corescope','observations'),('beacon','observations')):
+                adjusted['expected'][application][key]+=1
+            proof=verify_typed(adjusted,fixture)
+            return {'passed':native['passed'] and proof['passed'],'native':native,'commits':proof}
+        record('duplicate-and-delayed-observer-delivery',redelivery)
         def lost_sessions():
             json.loads(http_get('http://127.0.0.1:3100/api/nodes/map?network=ukmesh')[0])
             native,_=driver(directory,fixture,'lost-connections')
@@ -224,28 +267,7 @@ def recovery(run: Path) -> dict:
             return {'passed':passed,'native':native,'elapsed_seconds':elapsed,
                     'commits':proof,'core_replaced_with_latest':latest,'beacon_retained_first_and_processed_latest':retained}
         record('native-same-observer-telemetry-coalescing',telemetry_coalescing)
-        def sqlite_contention():
-            file=Path(fixture['corescope_data_dir'])/'analyzer.db'
-            with sqlite3.connect(file,timeout=5) as writer, ThreadPoolExecutor(max_workers=1) as executor:
-                writer.execute('BEGIN IMMEDIATE')
-                work=executor.submit(driver,directory,fixture,'publish')
-                native,path=work.result(timeout=45)
-                time.sleep(1)
-                blocked=typed_counts(read_json(path),fixture)
-                held=blocked['corescope']['observations']==0 and blocked['ukmesh']['packets']>0
-                writer.rollback()
-            plan=read_json(path)
-            proof=verify_typed(plan,fixture)
-            return {'passed':held and native['passed'] and proof['passed'],'held_write_lock_seconds':1,'commits':proof}
-        record('owned-sqlite-write-contention',sqlite_contention)
-        def redelivery():
-            native,_=driver(directory,fixture,'redeliver',manifest=path)
-            adjusted=json.loads(json.dumps(plan))
-            for application,key in (('ukmesh','packets'),('ukmesh','ledger'),('corescope','observations'),('beacon','observations')):
-                adjusted['expected'][application][key]+=1
-            proof=verify_typed(adjusted,fixture)
-            return {'passed':native['passed'] and proof['passed'],'native':native,'commits':proof}
-        record('duplicate-and-delayed-observer-delivery',redelivery)
+        record('owned-sqlite-write-contention',lambda:sqlite_contention(directory,fixture))
         def slow_tagger():
             main=next(row for row in fixture['databases'] if row['label']=='ukmesh')
             provider(status=429)

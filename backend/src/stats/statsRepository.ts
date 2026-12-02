@@ -4,6 +4,7 @@ import {
   publicMapBasePredicate,
   publicMapFreshPredicate,
 } from '../nodes/publicMap.js';
+import { UKMESH_NETWORKS } from '../networks.js';
 import { nodeEffectiveLastSeenSql } from '../nodes/presence.js';
 import { publicIdentityNodeSourceSql } from '../nodes/identitySource.js';
 import {
@@ -995,7 +996,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       hash_widths: QueryResultRow[];
     }>(
       `WITH hashes AS MATERIALIZED (
-         SELECT h
+         SELECT h, COUNT(*) AS occurrences
          FROM (
            SELECT p.path_hashes
            FROM mesh.packets p
@@ -1004,16 +1005,17 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
              ${filters.packetsAlias('p')}
          ) p
          CROSS JOIN LATERAL unnest(p.path_hashes) AS h
+         GROUP BY h
        ),
        prefix_counts AS (
-         SELECT UPPER(h) AS prefix, COUNT(*)::int AS node_count
+         SELECT UPPER(h) AS prefix, SUM(occurrences)::int AS node_count
          FROM hashes
          WHERE NULLIF(TRIM(h), '') IS NOT NULL
          GROUP BY 1
-         HAVING COUNT(*) > 1
+         HAVING SUM(occurrences) > 1
        ),
        widths AS (
-         SELECT length(h)::text AS hash_hex_len, COUNT(*)::text AS hop_count
+         SELECT length(h)::text AS hash_hex_len, SUM(occurrences)::text AS hop_count
          FROM hashes
          GROUP BY 1
        )
@@ -1045,7 +1047,8 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
   }
 
   // Region summary/series, observer diversity and signal quality share one
-  // 7-day scan with the receiver identity alias join (1:1 by primary key).
+  // 7-day scan. Resolve aliases once per distinct input and use the resulting
+  // ordinal for receiver equality in the packet and region aggregates.
   // region_summary replicates fetchObserverRegionSummary's exact expressions,
   // ordering and text casts; the standalone function remains for other callers.
   async function fetchRegionReceptionParts(
@@ -1065,26 +1068,30 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       observer_diversity: QueryResultRow;
       signal_summary: QueryResultRow;
     }>(
-      `WITH scoped AS MATERIALIZED (
-         SELECT p.time,
-                p.packet_hash,
-                COALESCE(NULLIF(TRIM(UPPER(p.iata)), ''), 'UNK') AS iata,
-                p.rx_node_id AS rx_raw,
-                COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(p.rx_node_id))) AS rx_id,
-                p.rssi,
-                p.snr
+      `WITH chart_observations AS MATERIALIZED (
+         SELECT p.time, p.packet_hash, p.rx_node_id, p.rssi, p.snr,
+                COALESCE(NULLIF(TRIM(UPPER(p.iata)), ''), 'UNK') AS iata
          FROM mesh.packets p
-         LEFT JOIN core.node_identity_aliases rx_alias
-           ON rx_alias.source_node_id = UPPER(BTRIM(p.rx_node_id))
          WHERE p.time > NOW() - INTERVAL '7 days'
            ${filters.packetsAlias('p')}
        ),
+       receivers AS MATERIALIZED (
+         SELECT r.rx_node_id,
+                r.rx_node_id ~ '^[0-9A-Fa-f]{64}$' AS valid_observer,
+                DENSE_RANK() OVER (
+                  ORDER BY COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(r.rx_node_id)))
+                ) AS observer_id
+         FROM (SELECT DISTINCT rx_node_id FROM chart_observations WHERE rx_node_id IS NOT NULL) r
+         LEFT JOIN core.node_identity_aliases rx_alias
+           ON rx_alias.source_node_id = UPPER(BTRIM(r.rx_node_id))
+       ),
+       scoped AS MATERIALIZED (
+         SELECT p.time, p.packet_hash, p.iata, p.rssi, p.snr,
+                r.valid_observer, r.observer_id AS rx_id
+         FROM chart_observations p LEFT JOIN receivers r USING (rx_node_id)
+       ),
        observations AS (
-         SELECT iata, packet_hash, rx_id AS observer_id, time
-         FROM scoped
-         WHERE rx_raw IS NOT NULL
-           AND rx_raw <> ''
-           AND rx_raw ~ '^[0-9A-Fa-f]{64}$'
+         SELECT iata, packet_hash, rx_id AS observer_id, time FROM scoped WHERE valid_observer
        ),
        region_activity AS (
          SELECT iata, packet_hash, observer_id, GROUPING(packet_hash) AS observer_group, MAX(time) AS last_seen
@@ -1112,7 +1119,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          FROM scoped
          WHERE time > NOW() - INTERVAL '24 hours'
            AND packet_hash IS NOT NULL
-           AND rx_raw IS NOT NULL
+           AND rx_id IS NOT NULL
          GROUP BY packet_hash
        ),
        diversity AS (
@@ -1291,30 +1298,39 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       longest_fully_decoded_nodes: Array<{ ord: number; node_id: string; name: string | null; lat: number | null; lon: number | null; last_seen: string | null; }> | null;
     }>(
       `WITH multibyte AS MATERIALIZED (
-         SELECT f.*
+         SELECT f.observation_id, f.packet_hash, f.observed_at, f.fully_decoded, f.decoded_hops
          FROM mesh.multibyte_path_facts f
          WHERE f.observed_at > ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '24 hours'
            AND f.observed_at <= ${multibyteCutoffPlaceholder}::timestamptz
            AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
            ${filters.packetsAlias('f')}
        ),
+       latest_observation AS (
+         SELECT packet_hash, observed_at FROM multibyte
+         ORDER BY observed_at DESC, packet_hash DESC LIMIT 1
+       ),
        latest_fully_decoded AS (
-         SELECT * FROM multibyte
-         WHERE fully_decoded IS TRUE
-         ORDER BY observed_at DESC, packet_hash DESC, observation_id DESC
-         LIMIT 1
+         SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
+         FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
+               ORDER BY observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
+         JOIN mesh.multibyte_path_facts f USING (observation_id)
        ),
        longest_fully_decoded AS (
-         SELECT * FROM multibyte
-         WHERE fully_decoded IS TRUE
-         ORDER BY decoded_hops DESC, observed_at DESC, packet_hash DESC, observation_id DESC
-         LIMIT 1
+         SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
+         FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
+               ORDER BY decoded_hops DESC, observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
+         JOIN mesh.multibyte_path_facts f USING (observation_id)
+       ),
+       counts AS (
+         SELECT COUNT(*)::text AS total,
+                (COUNT(*) FILTER (WHERE fully_decoded IS TRUE))::text AS decoded
+         FROM multibyte
        )
        SELECT
-         (SELECT MAX(observed_at)::text FROM multibyte) AS latest_multibyte_at,
-         (SELECT packet_hash FROM multibyte ORDER BY observed_at DESC, packet_hash DESC LIMIT 1) AS latest_multibyte_hash,
-         (SELECT COUNT(*)::text FROM multibyte) AS multibyte_packets_24h,
-         (SELECT COUNT(*)::text FROM multibyte WHERE fully_decoded IS TRUE) AS fully_decoded_multibyte_24h,
+         (SELECT observed_at::text FROM latest_observation) AS latest_multibyte_at,
+         (SELECT packet_hash FROM latest_observation) AS latest_multibyte_hash,
+         counts.total AS multibyte_packets_24h,
+         counts.decoded AS fully_decoded_multibyte_24h,
          (SELECT observed_at::text FROM latest_fully_decoded) AS latest_fully_decoded_at,
          (SELECT packet_hash FROM latest_fully_decoded) AS latest_fully_decoded_hash,
          (SELECT decoded_hops::text FROM latest_fully_decoded) AS latest_fully_decoded_hops,
@@ -1350,7 +1366,8 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
            CROSS JOIN LATERAL unnest(longest.decoded_node_ids)
              WITH ORDINALITY decoded(node_id, ord)
            LEFT JOIN core.node_identity_nodes node ON node.node_id = decoded.node_id
-         ) AS longest_fully_decoded_nodes`,
+         ) AS longest_fully_decoded_nodes
+       FROM counts`,
       multibyteFactParams,
     );
 
@@ -1492,13 +1509,24 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
     // The daily winner can be revoked after intake. Rank the currently visible
     // observations and preserve the canonical calendar window and observer window.
     const hopWindow = observer ? "NOW() - INTERVAL '30 days'" : 'CURRENT_DATE - 30';
-    const longestHopResult = () => query(`SELECT p.hop_count AS count, p.packet_hash AS hash
+    // Rank each historic UKMesh label with the same index as a single-network
+    // lookup. Comparing those visible winners preserves the global hop/time order.
+    const rankAcrossLabels = network === 'ukmesh';
+    const rankedHops = `SELECT p.hop_count AS count, p.packet_hash AS hash, p.time
          FROM mesh.packets p
          WHERE p.hop_count IS NOT NULL
            AND p.time ${observer ? '>' : '>='} ${hopWindow}
+           ${rankAcrossLabels ? 'AND p.network = label.network' : ''}
            ${filters.packetsAlias('p')}
          ORDER BY p.hop_count DESC NULLS LAST, p.time DESC
-         LIMIT 1`, filters.params);
+         LIMIT 1`;
+    const longestHopResult = () => rankAcrossLabels
+      ? query(`SELECT winner.count, winner.hash
+               FROM unnest($${filters.params.length + 1}::text[]) AS label(network)
+               CROSS JOIN LATERAL (${rankedHops}) winner
+               ORDER BY winner.count DESC NULLS LAST, winner.time DESC
+               LIMIT 1`, [...filters.params, UKMESH_NETWORKS])
+      : query(`SELECT winner.count, winner.hash FROM (${rankedHops}) winner`, filters.params);
 
     const [mqttCount, packetCount, nodeSummary, longestHopCount, nodesDayCount] = await Promise.all([
       network != null

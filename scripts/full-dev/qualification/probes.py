@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import time
 
+import yaml
+
 from common import REPO, command, docker, safe_error, service_manifest, sql, utc_now, write_json
 from context import phase_context
 from fixtures import current_targets
@@ -83,6 +85,32 @@ def numeric_check(value: float, spec: dict) -> dict:
             "passed": value >= minimum and (maximum is None or value <= maximum)}
 
 
+def prometheus_target_counts(config: dict, response: dict) -> dict:
+    # DEV wiring includes its local broker endpoint in the rendered configuration.
+    expected = set()
+    for job in config["scrape_configs"]:
+        for group in job["static_configs"]:
+            labels = group.get("labels", {})
+            for target in group["targets"]:
+                identity = (labels.get("job", job["job_name"]), labels.get("instance", target))
+                if identity in expected:
+                    raise ValueError("duplicate job and instance in scrape configuration")
+                expected.add(identity)
+    if not expected or response.get("status") != "success" or response["data"]["resultType"] != "vector":
+        raise ValueError("configured scrape targets and a successful up vector are required")
+
+    observed = set()
+    unhealthy = duplicates = 0
+    for sample in response["data"]["result"]:
+        identity = (sample["metric"]["job"], sample["metric"]["instance"])
+        duplicates += identity in observed
+        observed.add(identity)
+        unhealthy += float(sample["value"][1]) != 1
+    return {"expected": len(expected), "observed": len(observed), "unhealthy": unhealthy,
+            "missing": len(expected - observed), "unexpected": len(observed - expected), "duplicates": duplicates,
+            "passed": observed == expected and unhealthy == 0 and duplicates == 0}
+
+
 def work_probe(spec: dict) -> dict:
     kind = spec["kind"]
     result = {"kind": kind, "description": spec.get("description", ""), "passed": False}
@@ -101,9 +129,12 @@ def work_probe(spec: dict) -> dict:
                     "BEGIN READ ONLY; SET LOCAL statement_timeout='15s'; " + query + "; COMMIT;", timeout=20)
         result.update(numeric_check(float(value.splitlines()[-1]), spec))
         result["query_sha256"] = hashlib.sha256(query.encode()).hexdigest()
-    elif kind in ("http", "metric"):
+    elif kind in ("http", "metric", "prometheus_targets"):
         body, content_type = http_get(spec["url"])
-        if kind == "metric":
+        if kind == "prometheus_targets":
+            config = yaml.safe_load((REPO / "plans/lean-runtime/runtime/prometheus.yml").read_text())
+            result.update(prometheus_target_counts(config, json.loads(body)))
+        elif kind == "metric":
             pattern = re.compile(spec["pattern"], re.MULTILINE)
             matched = pattern.search(body.decode())
             if not matched or not matched.lastindex:

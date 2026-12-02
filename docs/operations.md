@@ -265,6 +265,11 @@ an output-size guard. It does not measure rows scanned inside PostgreSQL, so
 keep reviewing query plans and database scan telemetry before enabling reads on
 additional networks.
 
+When a refresh fails, public requests can reuse the last complete snapshot for
+the same network and privacy generation. The next request can retry after one
+minute. Consecutive failures double that interval up to five minutes. A new
+privacy generation or a backend release preflight can refresh immediately.
+
 Public chart routes compute counts from visibility-filtered packet rows. The
 hourly rollup is available to diagnostic and shadow comparisons.
 
