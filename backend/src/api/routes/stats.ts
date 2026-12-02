@@ -32,7 +32,7 @@ type StatsRouteDeps = {
   runHeavyWork: <T>(workload: string, task: () => Promise<T>) => Promise<T>;
 };
 
-export function registerStatsRoutes(router: Router, deps: StatsRouteDeps) {
+export function createPublicStatsService(deps: Omit<StatsRouteDeps, 'expensiveLimiter' | 'statsChartsLimiter'>) {
   const repository = createPublicStatsRepository({
     networkFilters: deps.networkFilters,
     query: deps.query,
@@ -42,7 +42,7 @@ export function registerStatsRoutes(router: Router, deps: StatsRouteDeps) {
     query: deps.analyticsQuery,
   });
 
-  const service = createStatsService({
+  return createStatsService({
     statsCache: deps.statsCache,
     statsCacheTtlMs: deps.statsCacheTtlMs,
     chartsCache: deps.chartsCache,
@@ -58,7 +58,10 @@ export function registerStatsRoutes(router: Router, deps: StatsRouteDeps) {
     maskDecodedPathNodes: deps.maskDecodedPathNodes,
     runHeavyWork: deps.runHeavyWork,
   });
+}
 
+export function registerStatsRoutes(router: Router, deps: StatsRouteDeps) {
+  const service = createPublicStatsService(deps);
 
   router.get('/stats/observers/live', async (req, res) => {
     try {

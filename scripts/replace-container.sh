@@ -339,6 +339,15 @@ schema_version="$(
     "SELECT COALESCE(MAX(((regexp_match(name, '^([0-9]+)_'))[1])::int), 0) FROM schema_migrations"
 )"
 
+if [[ $service == backend ]]; then
+  echo "Preparing the signed candidate's public chart snapshots before switching traffic..."
+  if ! BACKEND_IMAGE="$backend_image" docker compose --project-name "$project_name" run --rm --no-deps -T \
+      backend node dist/tools/prepareChartSnapshots.js; then
+    write_release_status stopped "current public chart snapshots could not be prepared" "$schema_version"
+    exit 1
+  fi
+fi
+
 compat_name="${project_name}-compat-${source_revision:0:12}-$$"
 compat_env="$(mktemp)"
 compat_cleanup() {

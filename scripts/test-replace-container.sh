@@ -103,7 +103,12 @@ case "$command_name" in
           exit 0
           ;;
         run)
-          test "${*: -1}" = "db-migrate"
+          if [[ ${*: -1} == dist/tools/prepareChartSnapshots.js ]]; then
+            [[ "$*" == *"--no-deps -T backend node dist/tools/prepareChartSnapshots.js" ]] || exit 2
+            [[ ${MOCK_CHART_PREP_FAIL:-false} != true ]] || exit 1
+          else
+            [[ ${*: -1} == db-migrate ]] || exit 1
+          fi
           exit 0
           ;;
         exec)
@@ -344,6 +349,7 @@ run_case() {
     MOCK_PROJECT_DIR="${test_root}/project" \
     MOCK_ADOPTION_MODE="$adoption_mode" \
     MOCK_ADOPTION_SERVICE="$adoption_service" \
+    MOCK_CHART_PREP_FAIL="${MOCK_CHART_PREP_FAIL:-false}" \
     MOCK_DESIRED_IMAGE="$desired_image" \
     MOCK_PRIOR_IMAGE="$prior_image" \
     MOCK_COMPAT_READY="$compat_ready" \
@@ -462,9 +468,14 @@ run_case() {
     grep -Eq '^compose .* exec -T mqtt-ingest .*9091/metrics$' "${test_root}/docker.log"
     ! grep -Eq '^compose .* up .* backend$' "${test_root}/docker.log"
   fi
-  grep -Eq -- \
-    '^run .* --volumes-from current-backend:ro( |$)' \
-    "${test_root}/docker.log"
+  if [[ $case_name == chart_preparation_stops_before_replacement ]]; then
+    grep -qF 'backend node dist/tools/prepareChartSnapshots.js' "${test_root}/docker.log"
+    ! grep -qF -- '--volumes-from current-backend:ro' "${test_root}/docker.log"
+  else
+    grep -Eq -- \
+      '^run .* --volumes-from current-backend:ro( |$)' \
+      "${test_root}/docker.log"
+  fi
   if grep -qF 'ps -q timescaledb' "${test_root}/docker.log"; then
     local resolver_line migration_line
     resolver_line="$(grep -nF 'ps -q timescaledb' "${test_root}/docker.log" | head -1 | cut -d: -f1)"
@@ -507,6 +518,7 @@ for adoption_mode in empty missing_config wrong_directory wrong_project wrong_se
   run_case "adoption_${adoption_mode}_stops_before_mutation" true false stopped 0 public-key "$adoption_mode"
 done
 
+MOCK_CHART_PREP_FAIL=true run_case chart_preparation_stops_before_replacement true false stopped 0 keyless
 run_case overlay_labels_remain_adoptable false false stopped 0 keyless overlay
 run_case long_service_list_remains_adoptable false false stopped 0 keyless long_service_list
 run_case invalid_frontend_stops_before_mutation true false stopped 0 public-key empty app-ukmesh
