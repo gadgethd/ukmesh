@@ -18,6 +18,17 @@ APT_FAILURE = 'process "/bin/sh -c apt-get update && apt-get install -y curl" di
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_registry_connection_closes_during_an_image_transfer(self):
+        for verb, ending in (("Get", "EOF"), ("Head", "unexpected EOF")):
+            failure = f'failed to do request: {verb} "https://registry.example/v2/blob": {ending}'
+            with self.subTest(verb=verb, ending=ending):
+                self.assertTrue(RETRY.retryable("pull", "failed to copy: " + failure))
+                self.assertTrue(RETRY.retryable("build", "ERROR: failed to solve: " + failure))
+                self.assertFalse(RETRY.retryable("pull", failure + "\nmanifest unknown"))
+                self.assertFalse(RETRY.retryable("apt", failure))
+                self.assertFalse(RETRY.retryable("build", failure + '\nERROR: process "/bin/sh -c npm test" failed'))
+        self.assertFalse(RETRY.retryable("pull", "could not parse local configuration: unexpected EOF"))
+
     def test_registry_transients(self):
         for message in (
             "received unexpected HTTP status: 500 Internal Server Error",

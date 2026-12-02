@@ -64,7 +64,7 @@ The script rejects a target on the application filesystem unless
 export BACKUP_OUTPUT_DIR=/mnt/offsite/meshcore
 export BACKUP_ENCRYPTION_CERT=/secure/meshcore-backup-keys/encrypt.pem
 export BACKUP_RECEIPT_SIGNING_KEY=/secure/meshcore-backup-keys/receipt-signing.pem
-export MESHCORE_INFRA_DIR=/home/ben/ukmesh/meshcore-infra
+# The default infrastructure checkout is meshcore-infra alongside this repository.
 export MESHCORE_INFRA_PROJECT_NAME=meshcore-infra
 scripts/backup.sh
 ```
@@ -91,12 +91,12 @@ Copy the receipt, signature, and public verification key alongside the
 encrypted archive. Alert if any required dataset lacks a verified receipt or
 the newest receipt is older than 24 hours.
 
-If backup creation stages under `/home/ben/ukmesh/backups`, publish the newest
+If backup creation stages under the operator’s home directory, publish the newest
 complete set to a separately mounted and attested filesystem with atomic names
 and an independently checked checksum manifest:
 
 ```bash
-export BACKUP_SOURCE_DIR=/home/ben/ukmesh/backups
+export BACKUP_SOURCE_DIR="${HOME}/ukmesh/backups"
 export BACKUP_SYNC_TARGET_DIR=/mnt/offsite/meshcore
 export BACKUP_RECEIPT_VERIFY_KEY=/secure/meshcore-backup-keys/receipt-verify.pem
 scripts/sync-latest.sh
@@ -112,18 +112,19 @@ Before the backup, export every active grant (including database-only and
 legacy/null-method rows) without changing operator configuration:
 
 ```bash
-install -d -m 0700 /home/ben/ukmesh/backups
+export OWNER_AUTH_INVENTORY_HOST_DIR="${HOME}/ukmesh/backups"
+install -d -m 0700 "$OWNER_AUTH_INVENTORY_HOST_DIR"
 cd backend && npm run build
 node --env-file=../.env dist/tools/inventoryOwnerAuthorization.js \
-  --export=/home/ben/ukmesh/backups/owner-grants-YYYY-MM-DDTHHMMSSZ.json
+  --export="$OWNER_AUTH_INVENTORY_HOST_DIR/owner-grants-YYYY-MM-DDTHHMMSSZ.json"
 ```
 
 The export is secret, mode 0600, checksum-bearing, and must never be committed.
-The legacy disposition is explicit preservation pending Ben's promote/revoke
+The legacy disposition is explicit preservation pending the operator's promote/revoke
 decision. Restore `owner-auth.dump`, mount the export read-only, and set:
 
 ```dotenv
-OWNER_AUTH_INVENTORY_HOST_DIR=/home/ben/ukmesh/backups
+OWNER_AUTH_INVENTORY_HOST_DIR=${HOME}/ukmesh/backups
 OWNER_AUTH_INVENTORY_BASELINE_PATH=/owner-auth-inventory/owner-grants-YYYY-MM-DDTHHMMSSZ.json
 ```
 

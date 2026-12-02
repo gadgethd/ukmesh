@@ -1,5 +1,5 @@
 import { Redis } from 'ioredis';
-import { getNodePrivacyRows } from '../repositories/nodeReads.js';
+import { getWsPrivateParticipantRows } from '../repositories/nodeReads.js';
 import { getRedisPublisherOptions, getRedisUrl } from '../platform/config/redis.js';
 import { RedisPublicationGate, RedisPublicationUnavailableError } from '../queue/publicationGate.js';
 import { publicLiveOutcomesTotal } from '../metrics/websocket.js';
@@ -21,8 +21,8 @@ export function createLivePublisher() {
   let refreshing: Promise<void> | undefined;
   function refresh() {
     if (refreshing) return;
-    refreshing = Promise.all([getNodePrivacyRows('ukmesh'), getNodePrivacyRows('test')])
-      .then(([production, test]) => { privacy.replace([...production, ...test]); })
+    refreshing = getWsPrivateParticipantRows()
+      .then(rows => { privacy.replace(rows); })
       .catch((error: unknown) => console.error('[redis/live-publisher] privacy refresh failed:', (error as Error).message))
       .finally(() => { refreshing = undefined; });
   }

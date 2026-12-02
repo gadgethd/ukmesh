@@ -159,7 +159,7 @@ test('compact bootstrap hydrates the actual map and malformed compact state clos
   await page.evaluate(text => (window as unknown as { dashboardFixtureRaw(text: string): void })
     .dashboardFixtureRaw(text), JSON.stringify({ type: 'initial_state', format: INITIAL_STATE_COLUMNS_FORMAT, ts: Date.now(), data: {} }));
   await expect.poll(async () => page.evaluate(() =>
-    (window.WebSocket as typeof WebSocket & { closedCodes: number[] }).closedCodes.includes(1002))).toBe(true);
+    (window.WebSocket as typeof WebSocket & { closedCodes: number[] }).closedCodes.includes(4002))).toBe(true);
 });
 
 test('map search and realtime load no nodes without valid privacy authority', async ({ page }, testInfo) => {
