@@ -34,13 +34,17 @@ DO $$
 DECLARE
   pk_privacy_columns integer;
 BEGIN
+  -- Count key columns (not merely existing attributes) so a re-run after a
+  -- partial application still performs the swap, and a completed swap is a
+  -- no-op.
   SELECT COUNT(*)::integer
     INTO pk_privacy_columns
-    FROM pg_attribute attribute
-    JOIN pg_index index_state
-      ON index_state.indrelid = attribute.attrelid
+    FROM pg_index index_state
+    JOIN pg_attribute attribute
+      ON attribute.attrelid = index_state.indrelid
+     AND attribute.attnum = ANY (index_state.indkey)
+   WHERE index_state.indrelid = 'mesh.packet_hourly_stats'::regclass
      AND index_state.indisprimary
-   WHERE attribute.attrelid = 'mesh.packet_hourly_stats'::regclass
      AND attribute.attname IN ('is_private', 'visibility_ok');
 
   IF pk_privacy_columns < 2 THEN
