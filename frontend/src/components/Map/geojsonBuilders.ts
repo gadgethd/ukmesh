@@ -109,8 +109,8 @@ export function buildNodeGeoJSON(
   pathNodeIds: Set<string> | null,
   replayNodeIds: Set<string> | null = null,
   staleCutoffMs = Date.now(),
-): GeoJSON.FeatureCollection {
-  const features: GeoJSON.Feature[] = [];
+): GeoJSON.FeatureCollection<GeoJSON.Point, NodeFeatureProps> {
+  const features: NodeMarker[] = [];
 
   const addNode = (node: MeshNode) => {
     if (!hasCoords(node)) return;
@@ -172,6 +172,41 @@ export function buildNodeGeoJSON(
   for (const node of nodes.values()) addNode(node);
 
   return { type: 'FeatureCollection', features };
+}
+
+type NodeMarker = GeoJSON.Feature<GeoJSON.Point, NodeFeatureProps>;
+
+/** Collapse co-located public markers within one map scope. A lone stale
+ * marker has no evidence of stacking and stays visible. */
+export function collapseAllStaleCells(markers: readonly NodeMarker[]): NodeMarker[] {
+  const cells = new Map<string, NodeMarker>();
+  const removed = new Set<NodeMarker>();
+  for (const marker of markers) {
+    const props = marker.properties;
+    if (!props.visible || props.is_prohibited) continue;
+    const [lon, lat] = marker.geometry.coordinates;
+    const cell = `${Math.round(lat * 1e6)},${Math.round(lon * 1e6)}`;
+    const previous = cells.get(cell);
+    if (!previous) {
+      cells.set(cell, marker);
+      continue;
+    }
+
+    if (previous.properties.is_stale && props.is_stale) {
+      removed.add(previous);
+      removed.add(marker);
+      continue;
+    }
+    const seen = Date.parse(props.last_seen);
+    const previousSeen = Date.parse(previous.properties.last_seen);
+    if (seen > previousSeen || (seen === previousSeen && props.node_id < previous.properties.node_id)) {
+      removed.add(previous);
+      cells.set(cell, marker);
+    } else {
+      removed.add(marker);
+    }
+  }
+  return markers.filter((marker) => !removed.has(marker));
 }
 
 export function buildPrivacyRingsGeoJSON(
