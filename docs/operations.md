@@ -279,20 +279,19 @@ invalidates both memory and durable entries, and a generation publication fence
 prevents an in-flight old computation from being cached. Observer-filtered chart
 responses are never persisted.
 
-For the first migration to durable snapshots, capture a current successful
-canonical response from the still-running release and pipe it to the candidate
-backend tool after migration 031 has been applied:
+To restore a chart snapshot, capture a complete canonical network response from
+a release using the same chart schema and visibility generation. Run the import
+tool against the migrated database:
 
 ```bash
 npm run stats:seed-chart-snapshot -- --network ukmesh < verified-ukmesh-charts.json
 ```
 
-The tool reads JSON only from stdin and rejects incomplete, cross-scope,
-future-dated, more-than-six-hour-old, oversized, or pre-visibility-change input.
-It binds the response to the current generation and fails if that generation
-changes during publication. Verify the stored `scope_key`, schema version,
-visibility generation, `generated_at`, and payload byte count before restarting
-the serving backend. Do not seed an observer-filtered response.
+The tool accepts a network-wide response generated after the current policy
+change, within six hours. It checks the original schema and generation and
+rejects observer or section projections. After a schema or generation change,
+generate a fresh canonical response on the candidate. Verify its schema version,
+generation and timestamp before directing traffic to the new instance.
 
 ## HopReach RF coverage
 

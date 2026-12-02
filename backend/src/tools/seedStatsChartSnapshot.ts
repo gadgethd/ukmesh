@@ -2,7 +2,7 @@ import { pool, query } from '../db/runtime.js';
 import {
   CHART_SNAPSHOT_MAX_BYTES,
   saveStoredChartSnapshot,
-  validateChartSnapshotPayload,
+  validateChartSnapshotImport,
 } from '../stats/chartSnapshot.js';
 
 const DEFAULT_MAX_AGE_MS = 6 * 60 * 60_000;
@@ -37,10 +37,6 @@ async function main(): Promise<void> {
   } catch {
     throw new Error('snapshot input is not valid JSON');
   }
-  const source = validateChartSnapshotPayload(payload, scope, DEFAULT_MAX_AGE_MS);
-  if (!source) {
-    throw new Error('snapshot is incomplete, stale, future-dated, oversized, or for another scope');
-  }
   const visibilityResult = await query<{ generation: string; updated_at: string }>(
     `SELECT generation::text, updated_at::text
        FROM ops.public_visibility_state
@@ -48,27 +44,10 @@ async function main(): Promise<void> {
   );
   const visibilityGeneration = Number(visibilityResult.rows[0]?.generation);
   const visibilityUpdatedAtMs = Date.parse(visibilityResult.rows[0]?.updated_at ?? '');
-  if (
-    !Number.isSafeInteger(visibilityGeneration)
-    || visibilityGeneration < 1
-    || !Number.isFinite(visibilityUpdatedAtMs)
-    || source.generatedAtMs < visibilityUpdatedAtMs
-  ) {
-    throw new Error('snapshot predates the current public visibility generation');
-  }
-  const snapshot = source.payload['snapshot'] as Record<string, unknown>;
-  const versionedPayload = {
-    ...source.payload,
-    snapshot: { ...snapshot, visibilityGeneration },
-  };
-  const validated = validateChartSnapshotPayload(
-    versionedPayload,
-    scope,
-    DEFAULT_MAX_AGE_MS,
-    Date.now(),
-    visibilityGeneration,
+  const validated = validateChartSnapshotImport(
+    payload, scope, DEFAULT_MAX_AGE_MS, visibilityGeneration, visibilityUpdatedAtMs,
   );
-  if (!validated) throw new Error('snapshot failed visibility-generation binding');
+  if (!validated) throw new Error('a current, complete canonical snapshot for this scope and privacy generation is required');
   const published = await saveStoredChartSnapshot(
     query,
     scope,

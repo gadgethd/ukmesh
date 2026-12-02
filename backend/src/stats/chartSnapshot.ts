@@ -1,7 +1,7 @@
 import type { QueryResultRow } from 'pg';
 
-// Older snapshots may contain counts from the unfiltered hourly rollup.
-export const CHART_SNAPSHOT_SCHEMA_VERSION = 3;
+// Earlier imports could stamp another policy generation onto the saved payload.
+export const CHART_SNAPSHOT_SCHEMA_VERSION = 4;
 export const CHART_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS = 60_000;
 
@@ -81,6 +81,19 @@ export function validateChartSnapshotPayload(
   return { generatedAtMs, payload: record };
 }
 
+/** A portable snapshot must identify the same public projection that created it. */
+export function validateChartSnapshotImport(
+  payload: unknown, scope: string, maxAgeMs: number, visibilityGeneration: number,
+  visibilityChangedAtMs: number, nowMs = Date.now(),
+): ValidChartSnapshot | null {
+  const validated = validateChartSnapshotPayload(payload, scope, maxAgeMs, nowMs, visibilityGeneration);
+  if (!validated || !Number.isFinite(visibilityChangedAtMs) || validated.generatedAtMs < visibilityChangedAtMs) return null;
+  const metadata = validated.payload['snapshot'] as Record<string, unknown>;
+  if (metadata['schemaVersion'] !== CHART_SNAPSHOT_SCHEMA_VERSION || metadata['scopeKind'] !== 'network'
+    || Object.hasOwn(validated.payload, 'representation')) return null;
+  return validated;
+}
+
 export async function loadStoredChartSnapshot(
   query: ChartSnapshotQuery,
   scope: string,
@@ -95,8 +108,9 @@ export async function loadStoredChartSnapshot(
       FROM analytics.stats_chart_snapshots
       WHERE scope_key = $1
         AND schema_version = $2
+        AND visibility_generation = $3
       LIMIT 1`,
-    [scope, CHART_SNAPSHOT_SCHEMA_VERSION],
+    [scope, CHART_SNAPSHOT_SCHEMA_VERSION, visibilityGeneration],
   );
   return result.rows[0] ?? null;
 }

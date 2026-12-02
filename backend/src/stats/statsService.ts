@@ -5,6 +5,7 @@ import { statsRecomputeDuration, statsRecomputeTotal } from '../metrics/stats.js
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
 import {
   CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS,
+  CHART_SNAPSHOT_SCHEMA_VERSION,
   validateChartSnapshotPayload,
 } from './chartSnapshot.js';
 
@@ -348,6 +349,8 @@ export function createStatsService(deps: StatsServiceDeps) {
     return {
       snapshot: {
         status: 'complete',
+        schemaVersion: CHART_SNAPSHOT_SCHEMA_VERSION,
+        scopeKind: observer ? 'observer' : 'network',
         generatedAt: new Date().toISOString(),
         scope: network ?? 'ukmesh',
         visibilityGeneration,
@@ -442,12 +445,13 @@ export function createStatsService(deps: StatsServiceDeps) {
     };
   }
 
-  function getCachedCharts(key: string): { ts: number; data: unknown } | undefined {
+  function getCachedCharts(key: string, visibilityGeneration: number): { ts: number; data: unknown } | undefined {
     const cached = chartsCache.get(key);
     if (!cached) return undefined;
     const ageMs = Date.now() - cached.ts;
     if (
-      !Number.isFinite(cached.ts)
+      (cached.data as { snapshot?: { visibilityGeneration?: number } } | null)?.snapshot?.visibilityGeneration !== visibilityGeneration
+      || !Number.isFinite(cached.ts)
       || ageMs < -CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS
     ) {
       chartsCache.delete(key);
@@ -469,6 +473,7 @@ export function createStatsService(deps: StatsServiceDeps) {
         if (
           !row
           || row.scope_key !== scope
+          || Number(row.visibility_generation) !== visibilityGeneration
         ) {
           return undefined;
         }
@@ -477,7 +482,7 @@ export function createStatsService(deps: StatsServiceDeps) {
           scope,
           chartsSnapshotStaleTtlMs,
           Date.now(),
-          undefined,
+          visibilityGeneration,
           { allowExpired: true },
         );
         const storedGeneratedAtMs = new Date(row.generated_at).getTime();
@@ -598,22 +603,14 @@ export function createStatsService(deps: StatsServiceDeps) {
     const scope = `${network ?? 'ukmesh'}`;
     const visibilityGeneration = await readInitialVisibilityGeneration(getPublicVisibilityGeneration, initialGeneration);
     const key = `${scope}:v${visibilityGeneration}`;
-    let cached = getCachedCharts(key);
+    let cached = getCachedCharts(key, visibilityGeneration);
     if (!cached) {
       // Durable complete snapshots are loaded before any analytical query. A
       // cold process can therefore answer immediately and refresh in the
       // background, while observer-scoped data never crosses this boundary.
       cached = await loadPersistedCharts(scope, key, visibilityGeneration);
     }
-    const cachedVisibilityGeneration = Number(
-      (cached?.data as { snapshot?: { visibilityGeneration?: unknown } } | undefined)
-        ?.snapshot?.visibilityGeneration,
-    );
-    if (
-      cached
-      && cachedVisibilityGeneration === visibilityGeneration
-      && Date.now() - cached.ts <= chartsCacheTtlMs
-    ) {
+    if (cached && Date.now() - cached.ts <= chartsCacheTtlMs) {
       // The normal cadence governs regeneration. The longer durable lifetime
       // permits an immediate stale response while one background refresh runs.
       const refreshed = refreshCachedRegionHealth(cached.data);
@@ -629,12 +626,17 @@ export function createStatsService(deps: StatsServiceDeps) {
       throw error;
     }
     if (cached) {
-      // Even an expired canonical snapshot is complete and privacy-filtered.
+      // Age-based refresh can serve the last complete snapshot for this generation.
       // Serve it while one refresh runs, and retain it if that refresh fails.
       void promise.catch(() => { /* retain the last successful value */ });
       return refreshCachedRegionHealth(cached.data);
     }
-    return promise;
+    const result = await promise;
+    const generation = (result as { snapshot?: { visibilityGeneration?: number } } | null)?.snapshot?.visibilityGeneration;
+    if (generation !== await getPublicVisibilityGeneration()) {
+      throw new Error('chart privacy generation changed before delivery');
+    }
+    return result;
   }
 
   function startSummaryWarmup(): void {
