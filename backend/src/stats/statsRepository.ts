@@ -995,7 +995,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       hash_widths: QueryResultRow[];
     }>(
       `WITH hashes AS MATERIALIZED (
-         SELECT h
+         SELECT h, COUNT(*) AS occurrences
          FROM (
            SELECT p.path_hashes
            FROM mesh.packets p
@@ -1004,16 +1004,17 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
              ${filters.packetsAlias('p')}
          ) p
          CROSS JOIN LATERAL unnest(p.path_hashes) AS h
+         GROUP BY h
        ),
        prefix_counts AS (
-         SELECT UPPER(h) AS prefix, COUNT(*)::int AS node_count
+         SELECT UPPER(h) AS prefix, SUM(occurrences)::int AS node_count
          FROM hashes
          WHERE NULLIF(TRIM(h), '') IS NOT NULL
          GROUP BY 1
-         HAVING COUNT(*) > 1
+         HAVING SUM(occurrences) > 1
        ),
        widths AS (
-         SELECT length(h)::text AS hash_hex_len, COUNT(*)::text AS hop_count
+         SELECT length(h)::text AS hash_hex_len, SUM(occurrences)::text AS hop_count
          FROM hashes
          GROUP BY 1
        )
@@ -1291,30 +1292,39 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       longest_fully_decoded_nodes: Array<{ ord: number; node_id: string; name: string | null; lat: number | null; lon: number | null; last_seen: string | null; }> | null;
     }>(
       `WITH multibyte AS MATERIALIZED (
-         SELECT f.*
+         SELECT f.observation_id, f.packet_hash, f.observed_at, f.fully_decoded, f.decoded_hops
          FROM mesh.multibyte_path_facts f
          WHERE f.observed_at > ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '24 hours'
            AND f.observed_at <= ${multibyteCutoffPlaceholder}::timestamptz
            AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
            ${filters.packetsAlias('f')}
        ),
+       latest_observation AS (
+         SELECT packet_hash, observed_at FROM multibyte
+         ORDER BY observed_at DESC, packet_hash DESC LIMIT 1
+       ),
        latest_fully_decoded AS (
-         SELECT * FROM multibyte
-         WHERE fully_decoded IS TRUE
-         ORDER BY observed_at DESC, packet_hash DESC, observation_id DESC
-         LIMIT 1
+         SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
+         FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
+               ORDER BY observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
+         JOIN mesh.multibyte_path_facts f USING (observation_id)
        ),
        longest_fully_decoded AS (
-         SELECT * FROM multibyte
-         WHERE fully_decoded IS TRUE
-         ORDER BY decoded_hops DESC, observed_at DESC, packet_hash DESC, observation_id DESC
-         LIMIT 1
+         SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
+         FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
+               ORDER BY decoded_hops DESC, observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
+         JOIN mesh.multibyte_path_facts f USING (observation_id)
+       ),
+       counts AS (
+         SELECT COUNT(*)::text AS total,
+                (COUNT(*) FILTER (WHERE fully_decoded IS TRUE))::text AS decoded
+         FROM multibyte
        )
        SELECT
-         (SELECT MAX(observed_at)::text FROM multibyte) AS latest_multibyte_at,
-         (SELECT packet_hash FROM multibyte ORDER BY observed_at DESC, packet_hash DESC LIMIT 1) AS latest_multibyte_hash,
-         (SELECT COUNT(*)::text FROM multibyte) AS multibyte_packets_24h,
-         (SELECT COUNT(*)::text FROM multibyte WHERE fully_decoded IS TRUE) AS fully_decoded_multibyte_24h,
+         (SELECT observed_at::text FROM latest_observation) AS latest_multibyte_at,
+         (SELECT packet_hash FROM latest_observation) AS latest_multibyte_hash,
+         counts.total AS multibyte_packets_24h,
+         counts.decoded AS fully_decoded_multibyte_24h,
          (SELECT observed_at::text FROM latest_fully_decoded) AS latest_fully_decoded_at,
          (SELECT packet_hash FROM latest_fully_decoded) AS latest_fully_decoded_hash,
          (SELECT decoded_hops::text FROM latest_fully_decoded) AS latest_fully_decoded_hops,
@@ -1350,7 +1360,8 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
            CROSS JOIN LATERAL unnest(longest.decoded_node_ids)
              WITH ORDINALITY decoded(node_id, ord)
            LEFT JOIN core.node_identity_nodes node ON node.node_id = decoded.node_id
-         ) AS longest_fully_decoded_nodes`,
+         ) AS longest_fully_decoded_nodes
+       FROM counts`,
       multibyteFactParams,
     );
 
