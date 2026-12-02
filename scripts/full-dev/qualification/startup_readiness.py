@@ -110,19 +110,21 @@ def _beacon_logs(item,deadline,execute,*,broker_started=None):
     start=int(timestamp(started))
     epoch=max(start,int(timestamp(broker_started))) if broker_started else start
     prefix=['journalctl','--no-pager','--quiet','--output=json','--output-fields=MESSAGE,CONTAINER_ID_FULL']
-    def events(since,pattern,extra=()):
+    def events(since,pattern,extra=(),*,limit_seconds):
         result=_run([*prefix,'--since',f'@{since}',*extra,'--grep',pattern,
-                     f'CONTAINER_ID_FULL={container}'],deadline,limit_seconds=5)
+                     f'CONTAINER_ID_FULL={container}'],deadline,limit_seconds=limit_seconds)
         if result.returncode and (result.returncode!=1 or result.stdout):
             raise RuntimeError('native Beacon journal read failed')
         if not result.stdout:raise Unavailable('native Beacon journal events unavailable')
         return result.stdout.splitlines()
-    marker=events(start,'beacon starting',('--until',f'@{start+SECONDS}','-n','1'))
+    marker=events(start,'beacon starting',('--until',f'@{start+SECONDS}','-n','1'),limit_seconds=5)
     # Include every event that _beacon_events interprets, in either slog format.
     # Parsing below still checks the exact component, broker, timestamp and level.
     lifecycle=r'(?i)^(?=.*(?:component=ingest|"component"\s*:\s*"ingest"))(?=.*(?:connected|subscribe|connection lost|stopped|level=(?:error|fatal)|"level"\s*:\s*"(?:error|fatal)")).*$'
     rows=[]
-    for line in [*marker,*events(epoch,lifecycle)]:
+    # A long-lived broker can have hours of packet logs between lifecycle events.
+    # Scan once within the shared deadline instead of repeatedly scanning its prefix.
+    for line in [*marker,*events(epoch,lifecycle,limit_seconds=SECONDS)]:
         row=json.loads(line);message=row.get('MESSAGE');sampled=row.get('__REALTIME_TIMESTAMP')
         if row.get('CONTAINER_ID_FULL')!=container or not isinstance(message,str) or '\n' in message \
                 or not isinstance(sampled,str) or not sampled.isascii() or not sampled.isdigit():
