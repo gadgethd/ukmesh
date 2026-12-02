@@ -1,7 +1,7 @@
 import { publicJson } from '../../http/publicJson.js';
 import type { Router } from 'express';
 import { resolvePublicNetworkScope } from '../../http/requestScope.js';
-import { createStatsRepository } from '../../stats/statsRepository.js';
+import { createPublicStatsRepository } from '../../stats/statsRepository.js';
 import { createStatsService, StatsWorkOverloadedError } from '../../stats/statsService.js';
 import type { NetworkFilters } from '../../platform/query/networkFilters.js';
 import { normalizeObserverQuery } from '../utils/observer.js';
@@ -33,11 +33,11 @@ type StatsRouteDeps = {
 };
 
 export function registerStatsRoutes(router: Router, deps: StatsRouteDeps) {
-  const repository = createStatsRepository({
+  const repository = createPublicStatsRepository({
     networkFilters: deps.networkFilters,
     query: deps.query,
   });
-  const chartRepository = createStatsRepository({
+  const chartRepository = createPublicStatsRepository({
     networkFilters: deps.networkFilters,
     query: deps.analyticsQuery,
   });

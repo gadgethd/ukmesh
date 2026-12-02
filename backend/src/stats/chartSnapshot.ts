@@ -1,6 +1,7 @@
 import type { QueryResultRow } from 'pg';
 
-export const CHART_SNAPSHOT_SCHEMA_VERSION = 2;
+// Older snapshots may contain counts from the unfiltered hourly rollup.
+export const CHART_SNAPSHOT_SCHEMA_VERSION = 3;
 export const CHART_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS = 60_000;
 

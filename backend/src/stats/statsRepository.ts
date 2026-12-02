@@ -143,6 +143,11 @@ export function compareAggregateShadowRows(
   return { matched: true, maxAbsoluteDifference };
 }
 
+/** Public chart responses require the packet visibility predicate on every count. */
+export function createPublicStatsRepository(deps: Pick<StatsRepositoryDeps, 'query' | 'networkFilters'>) {
+  return createStatsRepository({ ...deps, aggregateReadsEnabled: false });
+}
+
 export function createStatsRepository(deps: StatsRepositoryDeps) {
   const { networkFilters } = deps;
   const chartLimits = {
