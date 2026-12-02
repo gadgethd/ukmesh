@@ -12,7 +12,11 @@ const service = createPublicStatsService({
   chartsSnapshotStaleTtlMs: CHARTS_CACHE_STALE_TTL_MS, chartsInflight: new Map(),
   networkFilters, query, analyticsQuery, maskDecodedPathNodes,
   getPublicVisibilityGeneration: readReadyVisibilityGeneration,
-  runHeavyWork: (workload, task) => withHeavyWorkAdmission({ pool, workload, task }),
+  // Give an already-running refresh time to finish without holding a rollout
+  // indefinitely when another process retains the analytical lock.
+  runHeavyWork: (workload, task) => withHeavyWorkAdmission({
+    pool, workload, task, signal: AbortSignal.timeout(10 * 60_000),
+  }),
 });
 
 try {
