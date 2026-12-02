@@ -4,7 +4,8 @@ import { nodeAliasArraySql } from '../platform/query/networkFilters.js';
 import { nodeEffectiveLastSeenSql } from '../nodes/presence.js';
 import { nodeEffectiveOnlineSql } from '../nodes/presence.js';
 import { regionNodeSourceSql } from '../regions/nodeSource.js';
-import { publicIdentityNodeSourceSql } from '../nodes/identitySource.js';
+import { UKMESH_NETWORKS } from '../networks.js';
+import { candidateIdentityNodeSourceSql, publicIdentityNodeSourceSql } from '../nodes/identitySource.js';
 import { mapVisiblePredicate } from '../nodes/publicMap.js';
 import { publicMapBasePredicate } from '../nodes/publicMap.js';
 import { buildScopePlaceholders } from '../db/readScope.js';
@@ -87,14 +88,19 @@ export async function getNodes(
   return res.rows;
 }
 
-/** Privacy refresh needs every scoped identity, including nodes excluded from maps. */
-export async function getNodePrivacyRows(network?: string) {
-  const scope = buildScopePlaceholders(1, network);
-  const res = await query<{ node_id: string; name: string | null }>(
-    `SELECT n.node_id, n.name
-     FROM ${publicIdentityNodeSourceSql()} n
-     WHERE 1=1${buildNodeScopeClause(scope, 'n')}`,
-    scope.params,
+/** The two live streams share a private-participant index. A marked alias is
+ * only a candidate: the canonical representative decides the public name,
+ * and the established node scope still includes recent network sightings. */
+export async function getWsPrivateParticipantRows() {
+  const candidates = `SELECT COALESCE(a.canonical_node_id, UPPER(BTRIM(raw.node_id))) AS node_id
+    FROM core.nodes raw LEFT JOIN core.node_identity_aliases a
+      ON a.source_node_id = UPPER(BTRIM(raw.node_id))
+    WHERE raw.name LIKE '%🚫%'`;
+  const scope = buildScopePlaceholders(1, 'ukmesh');
+  const res = await query<{ node_id: string; name: string }>(
+    `SELECT n.node_id, n.name FROM ${candidateIdentityNodeSourceSql(candidates)} n
+     WHERE n.name LIKE '%🚫%'${buildNodeScopeClause(scope, 'n')}`,
+    [[...UKMESH_NETWORKS, 'test']],
   );
   return res.rows;
 }
