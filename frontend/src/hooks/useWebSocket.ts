@@ -4,7 +4,7 @@ import type { ApiScope } from '../utils/api.js';
 import { createMessageTimestampPublisher } from '../utils/messageTimestamp.js';
 import { POLLING } from '../config/polling.js';
 import { useCommittedRef } from './useCommittedRef.js';
-import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, decodeInitialStateMessage } from '../contracts/initialStateColumns.generated.js';
+import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, decodeInitialStateMessage, validPacketCursor } from '../contracts/initialStateColumns.generated.js';
 
 type MessageHandler = (msg: WSMessage) => void;
 type ConnectionOwner = {
@@ -95,20 +95,14 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
           for (const line of lines) {
             if (!isCurrent()) return;
             const parsed: unknown = JSON.parse(line);
-            let decoded: unknown;
-            try { decoded = decodeInitialStateMessage(parsed); }
-            catch {
-              // A malformed declared bootstrap cannot initialize the coordinator.
-              // Reconnect instead of retaining live events behind it indefinitely.
-              ws.close(1002, 'invalid initial state');
-              return;
-            }
+            const decoded = decodeInitialStateMessage(parsed);
             const msg = { ...(decoded as WSMessage), scopeEpoch: owner.scopeEpoch };
+            const carriesCursor = msg.type === 'packet' || msg.type === 'initial_state';
+            const cursor = carriesCursor ? (parsed as { cursor?: unknown }).cursor : undefined;
+            if (cursor !== undefined && !validPacketCursor(cursor)) throw new TypeError('Invalid packet cursor');
             timestamps.record(Date.now());
             handlerRef.current(msg);
-            const cursor = (parsed as { cursor?: unknown })?.cursor;
-            if ((msg.type === 'packet' || msg.type === 'initial_state') && typeof cursor === 'string'
-              && /^(0|[1-9][0-9]{0,18})$/.test(cursor)) {
+            if (typeof cursor === 'string') {
               owner.cursor = cursor;
               owner.cursorAppliedAt = Date.now();
               if (msg.type === 'initial_state') {
@@ -119,8 +113,10 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
             }
           }
         } catch {
-          // Resume from the last application event the handler completed.
-          ws.close(1002, 'invalid live event');
+          // Discard queued frames until reconnect can replay the failed event.
+          // Browser scripts must use an application close code for errors.
+          ws.onmessage = null;
+          ws.close(4002, 'invalid live event');
         }
       };
       ws.onclose = event => {
