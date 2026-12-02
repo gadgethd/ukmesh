@@ -21,3 +21,10 @@ export function readProjection(directory, query, args = []) {
   const db = new DatabaseSync(path.join(directory, 'analyzer.db'), {readOnly: true});
   try { return db.prepare(query).all(...args); } finally { db.close(); }
 }
+
+export function publicCursorReached(checkpoint, generation, sequence) {
+  return Number.isSafeInteger(checkpoint.policyGeneration) && checkpoint.policyGeneration > 0
+    && Number.isSafeInteger(checkpoint.lastSeq) && checkpoint.lastSeq >= 0
+    && BigInt(checkpoint.policyGeneration) === BigInt(generation)
+    && BigInt(checkpoint.lastSeq) >= BigInt(sequence);
+}
