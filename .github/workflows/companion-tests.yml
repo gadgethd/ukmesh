@@ -8,6 +8,10 @@ on:
       - 'third_party/corescope'
       - 'third_party/beacon-server'
       - 'third_party/beacon-web'
+      - 'scripts/companion-dev/build.sh'
+      - 'scripts/companion-dev/build-corescope.sh'
+      - 'scripts/companion-dev/compose.yml'
+      - 'scripts/companion-dev/source-hash.py'
       - 'Dockerfile.corescope'
       - 'Dockerfile.beacon-server'
       - 'Dockerfile.beacon-web'
@@ -58,6 +62,37 @@ jobs:
         run: |
           npm ci
           sh test-all.sh
+
+  corescope-build:
+    name: CoreScope qualification binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check out and build the pinned CoreScope source
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 -- third_party/corescope
+          pin=$(git rev-parse HEAD:third_party/corescope)
+          test "$pin" = "$(git -C third_party/corescope rev-parse HEAD)"
+          out=plans/companion-dev/runtime/bin
+          mkdir -p "$out" plans/companion-dev/{go-mod,go-cache}
+          export COMPANION_UID="$(id -u)" COMPANION_GID="$(id -g)"
+          export COMPANION_CORESCOPE_COMMIT="$(git -C third_party/corescope rev-parse --short HEAD)"
+          docker compose --env-file /dev/null -f scripts/companion-dev/compose.yml run --rm --no-deps -T build corescope
+          test -x "$out/corescope-server" && test -x "$out/corescope-ingestor"
+          python3 scripts/companion-dev/source-hash.py corescope > "$out/source"
+          echo "$pin" > "$out/commit"
+          (cd "$out" && sha256sum corescope-server corescope-ingestor > SHA256SUMS)
+      - name: Retain the source-bound Linux qualification build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: corescope-qualification-linux-amd64
+          path: plans/companion-dev/runtime/bin/
+          if-no-files-found: error
+          retention-days: 3
 
   beacon-server:
     name: Beacon Server source tests
