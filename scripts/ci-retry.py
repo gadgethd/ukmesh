@@ -18,6 +18,7 @@ TRANSIENT = re.compile(
     r"|Hash Sum mismatch|File has unexpected size[^\n]*|Mirror sync in progress",
     re.IGNORECASE,
 )
+REGISTRY_EOF = re.compile(r'\b(?:Get|Head) "https?://[^"\s]+": (?:unexpected )?EOF\s*$', re.IGNORECASE | re.MULTILINE)
 PERMANENT = re.compile(
     r"unauthorized|authentication required|denied|manifest unknown|not found"
     r"|no matching manifest|certificate (?:has expired|signed by unknown authority)"
@@ -52,6 +53,7 @@ def apt_only_layer(failure):
 
 def retryable(kind, output):
     apt_package_fetch = kind == "apt"
+    image_transfer = kind == "pull"
     if kind == "build":
         # BuildKit repeats the causal failure in its final ERROR line. Ignore
         # earlier network warnings from stages that succeeded or were cancelled.
@@ -70,11 +72,13 @@ def retryable(kind, output):
             evidence = output
         else:
             evidence = failure
+            image_transfer = True
     else:
         evidence = output
     if apt_package_fetch and APT_PACKAGE_404.search(evidence):
         return not PERMANENT.search(APT_PACKAGE_404.sub("", evidence))
-    return bool(TRANSIENT.search(evidence)) and not PERMANENT.search(evidence)
+    transient = TRANSIENT.search(evidence) or (image_transfer and REGISTRY_EOF.search(evidence))
+    return bool(transient) and not PERMANENT.search(evidence)
 
 
 def run(kind, command, sleep=time.sleep):
