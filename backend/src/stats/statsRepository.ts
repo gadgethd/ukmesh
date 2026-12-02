@@ -1,6 +1,5 @@
 import type { QueryResultRow } from 'pg';
 import type { NetworkFilters } from '../platform/query/networkFilters.js';
-import { UKMESH_NETWORKS } from '../networks.js';
 import {
   publicMapBasePredicate,
   publicMapFreshPredicate,
@@ -1490,33 +1489,16 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
 
   async function fetchStatsSummary(network: string | undefined, observer: string | undefined) {
     const filters = networkFilters(network, observer);
-    const longestHopResult = () => {
-      if (observer) {
-        return query(`SELECT hop_count AS count, packet_hash AS hash
-             FROM mesh.packets
-             WHERE hop_count IS NOT NULL
-               AND time > NOW() - INTERVAL '30 days'
-               ${filters.packets}
-             ORDER BY hop_count DESC, time DESC
-             LIMIT 1`, filters.params);
-      }
-      const params: unknown[] = [];
-      let networkClause = `network IS DISTINCT FROM 'test'`;
-      if (network === 'ukmesh') {
-        params.push(UKMESH_NETWORKS);
-        networkClause = 'network = ANY($1)';
-      } else if (network) {
-        params.push(network);
-        networkClause = 'network = $1';
-      }
-      return query(`SELECT max_hop_count AS count, max_hop_hash AS hash
-           FROM mesh.packet_daily_stats
-           WHERE day >= CURRENT_DATE - 30
-             AND max_hop_count IS NOT NULL
-             AND ${networkClause}
-           ORDER BY max_hop_count DESC, max_hop_seen_at DESC NULLS LAST
-           LIMIT 1`, params);
-    };
+    // The daily winner can be revoked after intake. Rank the currently visible
+    // observations and preserve the canonical calendar window and observer window.
+    const hopWindow = observer ? "NOW() - INTERVAL '30 days'" : 'CURRENT_DATE - 30';
+    const longestHopResult = () => query(`SELECT p.hop_count AS count, p.packet_hash AS hash
+         FROM mesh.packets p
+         WHERE p.hop_count IS NOT NULL
+           AND p.time ${observer ? '>' : '>='} ${hopWindow}
+           ${filters.packetsAlias('p')}
+         ORDER BY p.hop_count DESC NULLS LAST, p.time DESC
+         LIMIT 1`, filters.params);
 
     const [mqttCount, packetCount, nodeSummary, longestHopCount, nodesDayCount] = await Promise.all([
       network != null
