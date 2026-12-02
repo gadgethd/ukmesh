@@ -101,13 +101,13 @@ export async function getNodePrivacyRows(network?: string) {
 
 export async function getNodeHistory(nodeId: string, hours = 24, network = 'ukmesh') {
   const scope = buildScopePlaceholders(3, network);
-  const aliases = nodeAliasArraySql('$1');
   // Both consumers describe general activity, including for observers that
   // are also repeaters. Include receptions and known origins for every role.
   // Drive each direction with the canonical alias array and an equality
   // lookup: a combined OR/ANY lets LIMIT choose a scan of time-ordered traffic
   // for quiet nodes. Per-alias limits keep both node/time indexes useful even
   // at 28 days; the final limit retains the newest 500 observations overall.
+  // Resolve the alias set once for both the scan and its overlap exclusion.
   // Hydrate canonical source IDs only after that final limit: the alias source
   // key is unique, so this projection cannot filter or duplicate observations.
   const packetsFor = (column: 'rx_node_id' | 'src_node_id') => `
@@ -115,19 +115,23 @@ export async function getNodeHistory(nodeId: string, hours = 24, network = 'ukme
            topic, packet_type, hop_count, rssi, snr, payload
     FROM mesh.packets p
     WHERE p.${column} = requested.node_id
-      ${column === 'src_node_id' ? `AND NOT COALESCE(p.rx_node_id = ANY(${aliases}), FALSE)` : ''}
+      ${column === 'src_node_id' ? `AND NOT COALESCE(p.rx_node_id = ANY(a.ids), FALSE)` : ''}
       AND p.time > NOW() - INTERVAL '1 hour' * $2
       AND p.time <= NOW()
       ${buildPacketScopeClause(scope, 'p', network)}
       ${buildPublicPacketPrivacyClause('p')}
     ORDER BY time DESC LIMIT 500`;
   const res = await query(
-    `/* ukmesh:node-history */ SELECT recent.time, recent.packet_hash,
+    `/* ukmesh:node-history */ WITH requested_aliases AS MATERIALIZED (
+       SELECT ${nodeAliasArraySql('$1')} AS ids
+     )
+     SELECT recent.time, recent.packet_hash,
        COALESCE(src_alias.canonical_node_id, UPPER(BTRIM(recent.src_node_id))) AS src_node_id,
        recent.topic, recent.packet_type, recent.hop_count, recent.rssi, recent.snr, recent.payload
      FROM (
        SELECT recent.*
-       FROM unnest(${aliases}) requested(node_id)
+       FROM requested_aliases a
+       CROSS JOIN LATERAL unnest(a.ids) requested(node_id)
        CROSS JOIN LATERAL (
          (${packetsFor('rx_node_id')})
          UNION ALL
