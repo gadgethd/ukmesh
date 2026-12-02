@@ -10,7 +10,7 @@ import {assertOwnedLeanFixture} from '../../backend/src/tools/ownedLookupFixture
 import {generateSampleDataset} from '../../backend/src/tools/generateSampleDataset.ts';
 import {packetReplayEnvelope} from '../../backend/src/tools/replaySampleMqtt.ts';
 import {readGzipCsv, rowObject} from '../../backend/src/tools/sampleData.ts';
-import {until, coreStatus, readProjection} from './corescope-proof-utils.mjs';
+import {until, coreStatus, readProjection, publicCursorReached} from './corescope-proof-utils.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../../backend/package.json', import.meta.url));
@@ -72,6 +72,24 @@ try {
   await converge();
   assert.equal((await pool.query('SELECT EXISTS(SELECT 1 FROM core.private_node_prefixes WHERE node_id=$1) AS private', [receivers[1]])).rows[0].private, true,
     'live private-prefix trigger must register the owned receiver');
+  // A privacy change can rewind the public reader through older eligible packets.
+  // Finish that replay before timing the handoff of the new RAM publications.
+  const {rows: [baseline]} = await pool.query(`SELECT generation::text AS generation,
+    COALESCE((SELECT l.seq FROM corescope_public.ingest_observation_ledger l
+      JOIN corescope_public.packets p ON p.observation_id=l.observation_id AND p.time=l.observed_at
+      WHERE p.raw_hex IS NOT NULL AND p.raw_hex <> '' ORDER BY l.seq DESC LIMIT 1),0)::text AS seq
+    FROM ops.public_visibility_state WHERE singleton AND corescope_public.privacy_ready()`);
+  assert.ok(baseline,'public policy must be ready before measuring its replay');
+  const cursorFile=path.join(settings.data_dir,'public-pg.json');
+  const replayStart=performance.now();
+  const checkpointReached=target=>{
+    try {return publicCursorReached(JSON.parse(readFileSync(cursorFile,'utf8')),baseline.generation,target);}
+    catch(error){if(error.code==='ENOENT')return false;throw error;}
+  };
+  if(BigInt(baseline.seq)>0){
+    await until(()=>checkpointReached(baseline.seq),'previous public traffic replayed under current policy',180_000);
+  }
+  record('current-policy-replay-before-ram-admission',{elapsedMs:Math.round(performance.now()-replayStart)});
   const directory = path.join(output, 'source');
   await generateSampleDataset(['--data-dir', directory, '--count', '100', '--sequence-start', String(randomInt(1_000_000_000, 2_000_000_000))]);
   const [packetTable, rawTable] = await Promise.all([
@@ -124,7 +142,7 @@ try {
   assert.equal((await pool.query('SELECT count(*)::int n FROM mesh.packets WHERE packet_hash=ANY($1::text[]) AND is_private IS TRUE AND visibility_ok IS FALSE',
     [hashes.slice(80)])).rows[0].n, 20);
   const {rows: [ledger]} = await pool.query('SELECT max(seq)::text seq FROM mesh.ingest_observation_ledger WHERE packet_hash=ANY($1::text[])', [hashes.slice(0, 80)]);
-  await until(() => BigInt(JSON.parse(readFileSync(path.join(settings.data_dir, 'public-pg.json'))).lastSeq) >= BigInt(ledger.seq),
+  await until(() => checkpointReached(ledger.seq),
     'committed ledger overlap cursor', 60_000);
   assert.equal(countCopies(ids), 80);
   const privateCopies = readProjection(settings.data_dir,
