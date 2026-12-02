@@ -43,10 +43,16 @@ test('actual last-hop SQL replaces renamed and newly resolved groups during a wa
       hop_count INTEGER, rssi DOUBLE PRECISION, snr DOUBLE PRECISION, path_hashes TEXT[], packet_type INTEGER
     );
     CREATE FUNCTION meshcore_canonical_node_id(value TEXT) RETURNS TEXT LANGUAGE SQL AS $$ SELECT value $$;
-    -- This fixture supplies only the hourly bucketing needed by the real query.
-    -- It does not install TimescaleDB or exercise the production identity views.
-    CREATE FUNCTION time_bucket(width INTERVAL, value TIMESTAMPTZ) RETURNS TIMESTAMPTZ LANGUAGE SQL
-      AS $$ SELECT date_trunc('hour', value) $$;
+    -- Use TimescaleDB's native function when the database template includes it.
+    -- Plain PostgreSQL and PGlite supply the identical fixed-width UTC buckets.
+    DO $setup$
+    BEGIN
+      IF to_regprocedure('time_bucket(interval,timestamptz)') IS NULL THEN
+        CREATE FUNCTION time_bucket(width INTERVAL, value TIMESTAMPTZ) RETURNS TIMESTAMPTZ LANGUAGE SQL
+          AS $$ SELECT date_bin(width, value, TIMESTAMPTZ '2000-01-03 00:00:00+00') $$;
+      END IF;
+    END
+    $setup$;
     INSERT INTO core.node_identity_nodes (node_id, name, role) VALUES ('BB01', 'Owner', 2), ('AA01', 'Peer', 2);
     INSERT INTO core.node_identity_packets VALUES
       (date_trunc('hour', NOW()) - INTERVAL '2 hours' + INTERVAL '10 minutes', 'historical', 'BB01', 'BB01', 'AA01', 0, -90, 4, '{}', 5),
