@@ -7,7 +7,8 @@ readonly NODE_A='A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A
 readonly NODE_B='B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2'
 readonly NODE_C="$(printf 'C3%.0s' {1..32})"
 
-unset OWNER_DATABASE_URL OWNER_BASELINE_CONTAINER OWNER_BASELINE_EXPORT_DIR OWNER_BASELINE_NETWORK OWNER_BASELINE_MOSQUITTO
+unset OWNER_DATABASE_URL OWNER_MQTT_USERNAME_MAP OWNER_AUTH_INVENTORY_BASELINE_PATH
+unset OWNER_BASELINE_CONTAINER OWNER_BASELINE_EXPORT_DIR OWNER_BASELINE_NETWORK OWNER_BASELINE_MOSQUITTO
 test_root="$(mktemp -d)"
 cleanup() {
   local status=$?
@@ -27,6 +28,9 @@ set -Eeuo pipefail
 if [[ ${1:-} == inspect ]]; then
   if [[ $* == *State.Running* ]]; then
     printf 'true\n'
+  elif [[ $* == *State.Health* && ${FAKE_FAIL_STAGE:-} == final-health ]] &&
+       grep -q '^OWNER_AUTH_INVENTORY_BASELINE_PATH=.*/owner-grants-' "$NEWUSER_REPO_DIR/.env"; then
+    echo dead
   elif [[ $* == *State.Status* ]]; then
     printf 'running\n'
   elif [[ $# == 2 ]]; then
@@ -49,10 +53,13 @@ if [[ ${1:-} == compose ]]; then
   case "$*" in
     *'ps -q mosquitto') printf 'infra-mosquitto-id\n' ;;
     *'ps -q timescaledb') printf 'infra-timescaledb-id\n' ;;
+    *' config --environment')
+      printf 'OWNER_DATABASE_URL=%s\n' "${OWNER_DATABASE_URL:-$(sed -n 's/^OWNER_DATABASE_URL=//p' .env)}"
+      ;;
     *' config --format json backend')
       [[ ${FAKE_FAIL_STAGE:-} != compose-preflight ]]
       url=${OWNER_DATABASE_URL:-$(sed -n 's/^OWNER_DATABASE_URL=//p' .env)}
-      printf '{"services":{"backend":{"environment":{"OWNER_DATABASE_URL":"%s"}}}}\n' "$url"
+      printf '{"services":{"backend":{"environment":{"OWNER_DATABASE_URL":"%s"}}}}\n' "${url:-${FAKE_COMPOSE_DEFAULT:-}}"
       ;;
     *' up -d --no-build --no-deps backend')
       grep -Eq '^OWNER_AUTH_INVENTORY_BASELINE_PATH=.*/owner-grants-.*-rebaseline.json$' .env
@@ -62,18 +69,20 @@ if [[ ${1:-} == compose ]]; then
     *' up -d --no-deps backend')
       echo COMPOSE_BACKEND >>"$FAKE_DOCKER_LOG"
       grep '^OWNER_MQTT_USERNAME_MAP=' .env > active-map
-      if [[ -s $FAKE_DB_STATE_FILE ]]; then
+      if [[ -s $FAKE_DB_STATE_FILE ]] && grep -Fq "$(cat "$FAKE_DB_STATE_FILE")=" active-map; then
         username="$(cat "$FAKE_DB_STATE_FILE")"
         mapping="$(sed 's/^OWNER_MQTT_USERNAME_MAP=//' active-map | tr ',' '\n' | grep -F "$username=")"
-        key="${mapping#*=}"
-        [[ $key =~ ^[A-F0-9]{64}$ ]]
-        if [[ ! -f grant ]]; then
-          echo "GRANT_WRITE $username $key" >>"$FAKE_DOCKER_LOG"
-          echo "$username=$key" > grant
-        fi
+        IFS='|' read -r -a keys <<<"${mapping#*=}"
         printf 'user %s\n' "$username" > acl
-        for suffix in packets status neighbors neighbours; do
-          printf 'topic write meshcore/+/%s/%s\n' "$key" "$suffix" >> acl
+        for key in "${keys[@]}"; do
+          [[ $key =~ ^[A-F0-9]{64}$ ]]
+          if ! grep -Fxqs "$username=$key" grant; then
+            echo "GRANT_WRITE $username $key" >>"$FAKE_DOCKER_LOG"
+            echo "$username=$key" >> grant
+          fi
+          for suffix in packets status neighbors neighbours; do
+            printf 'topic write meshcore/+/%s/%s\n' "$key" "$suffix" >> acl
+          done
         done
       else
         rm -f acl grant
@@ -121,7 +130,14 @@ fi
 
 if [[ $* == *'http://127.0.0.1:3000/'* ]]; then
   echo "HTTP ${!#}" >>"$FAKE_DOCKER_LOG"
-  if [[ ${!#} == */readyz ]]; then grep -qx BASELINE_RECREATE "$FAKE_DOCKER_LOG"; fi
+  if [[ ${!#} == */readyz ]]; then
+    if grep -qx 'OWNER_AUTH_INVENTORY_BASELINE_PATH=/owner-auth-inventory/original.json' "$NEWUSER_REPO_DIR/.env"; then
+      [[ ${FAKE_FAIL_STAGE:-} != unhealthy && ! -e $NEWUSER_REPO_DIR/grant ]]
+    else
+      [[ -s $NEWUSER_REPO_DIR/grant ]]
+      grep -qx BASELINE_RECREATE "$FAKE_DOCKER_LOG"
+    fi
+  fi
   exit 0
 fi
 
@@ -199,12 +215,20 @@ if [[ $* == *' psql '* ]]; then
       printf 'missing\n'
     fi
   elif [[ $sql == *'SELECT COUNT(*)'*'JOIN core.owner_accounts'* ]]; then
-    if [[ -s $FAKE_DB_STATE_FILE ]]; then grep -Fxq "$mqtt_username=$node_ids" "$NEWUSER_REPO_DIR/grant"; fi
-    if [[ ${FAKE_FAIL_STAGE:-} == database-readback ]]; then printf '0\n'; else printf '1\n'; fi
+    if [[ ${FAKE_FAIL_STAGE:-} == database-readback ]]; then echo 0
+    elif [[ -s $FAKE_DB_STATE_FILE ]]; then
+      IFS=',' read -r -a keys <<<"$node_ids"
+      for key in "${keys[@]}"; do grep -Fxq "$mqtt_username=$key" "$NEWUSER_REPO_DIR/grant"; done
+      echo "${#keys[@]}"
+    else echo 1; fi
   elif [[ $sql == *'SELECT COUNT(*) FROM core.owner_account_nodes'* ]]; then
     printf '0\n'
   elif [[ $sql == "INSERT INTO core.owner_accounts (mqtt_username) VALUES (:'mqtt_username');" ]]; then
-    [[ ${FAKE_FAIL_STAGE:-} != concurrent-insert && ! -e $FAKE_DB_STATE_FILE ]]
+    if [[ ${FAKE_FAIL_STAGE:-} == concurrent-insert ]]; then
+      echo concurrent-owner >"$FAKE_DB_STATE_FILE"
+      exit 1
+    fi
+    [[ ! -e $FAKE_DB_STATE_FILE ]]
     printf '%s\n' "$mqtt_username" >"$FAKE_DB_STATE_FILE"
     echo "ACCOUNT_CREATE $mqtt_username" >>"$FAKE_DOCKER_LOG"
   elif [[ $sql == *'INSERT INTO core.owner_account_nodes'* ]]; then
@@ -400,6 +424,7 @@ grep -Fxq "gallie=${NODE_B}" "$SANDBOX/repo/grant"
 if create_owner '' --confirm-owner-grant "$NODE_B" gallie; then exit 1; fi
 assert_file_contains "$SANDBOX/output.log" 'already exists in OWNER_MQTT_USERNAME_MAP'
 expected_events="$(cat <<EOF
+HTTP http://127.0.0.1:3000/readyz
 ACCOUNT_CREATE gallie
 COMPOSE_BACKEND
 GRANT_WRITE gallie $NODE_B
@@ -419,7 +444,7 @@ if grep -Eq 'fake(%40|@)phrase' "$SANDBOX/docker.log" "$SANDBOX/output.log"; the
 export OWNER_DATABASE_URL='postgresql://override@fixture/other'
 export FAKE_EXPECTED_DSN=$OWNER_DATABASE_URL
 unset FAKE_EXPECTED_PASSWORD
-for stage in existing-db missing-passwd missing-confirmation mismatch missing-helper missing-baseline compose-preflight concurrent-insert; do
+for stage in existing-db missing-passwd missing-confirmation mismatch missing-helper missing-baseline compose-preflight concurrent-insert unhealthy; do
   init_owner_sandbox "$stage"
   args=(--confirm-owner-grant "$NODE_B" gallie)
   case $stage in
@@ -434,14 +459,32 @@ for stage in existing-db missing-passwd missing-confirmation mismatch missing-he
   if create_owner "$stage" "${args[@]}"; then echo "unexpected success: $stage" >&2; exit 1; fi
   if [[ $stage == existing-db ]]; then assert_file_contains "$SANDBOX/output.log" 'already exists in owner database'; fi
   cmp "$SANDBOX"/{original.env,repo/.env}
-  [[ ! -e $SANDBOX/db-state ]]
+  if [[ $stage == concurrent-insert ]]; then
+    grep -qx concurrent-owner "$SANDBOX/db-state"
+  else
+    [[ ! -e $SANDBOX/db-state ]]
+  fi
   if grep -Eq '^(ACCOUNT_CREATE|DB_WRITE|DB_ROLLBACK|COMPOSE_BACKEND|CREDENTIAL_|GRANT_WRITE|BASELINE_)' "$SANDBOX/docker.log"; then
     echo "unexpected mutation: $stage" >&2; exit 1
   fi
   unset existing_owner existing_credential
 done
 
-for stage in acl database-readback baseline-validate baseline-recreate; do
+init_owner_sandbox multiple-nodes
+create_owner '' --confirm-owner-grant "$NODE_B" --confirm-owner-grant "$NODE_C" gallie
+grep -Fxq "OWNER_MQTT_USERNAME_MAP=alice=$NODE_A,gallie=$NODE_B|$NODE_C" "$SANDBOX/repo/.env"
+[[ $(grep -c '^GRANT_WRITE ' "$SANDBOX/docker.log") == 2 ]]
+
+# A stack using the old implicit compose default must stop before any SQL.
+init_owner_sandbox legacy-default
+sed -i '/^OWNER_DATABASE_URL=/d' "$SANDBOX/repo/.env"
+cp "$SANDBOX/repo/.env" "$SANDBOX/original.env"
+if OWNER_DATABASE_URL='' FAKE_COMPOSE_DEFAULT='postgresql://fixture/legacy' create_owner '' --confirm-owner-grant "$NODE_B" gallie; then exit 1; fi
+assert_file_contains "$SANDBOX/output.log" 'set OWNER_DATABASE_URL explicitly'
+cmp "$SANDBOX"/{original.env,repo/.env}
+if grep -q '^SQL' "$SANDBOX/docker.log"; then exit 1; fi
+
+for stage in acl database-readback baseline-validate baseline-recreate final-health; do
   init_owner_sandbox "$stage"
   if create_owner "$stage" --confirm-owner-grant "$NODE_B" gallie; then echo "unexpected success: $stage" >&2; exit 1; fi
   cmp "$SANDBOX"/{original.env,repo/.env}

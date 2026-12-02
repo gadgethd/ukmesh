@@ -38,12 +38,11 @@ When keys are omitted, the credential is printed immediately and newuser watches
 fresh Mosquitto logs for the user's first device contact. The default discovery
 timeout is 15 minutes; durations accept seconds or an s, m, or h suffix.
 
-Owner SQL uses the backend's effective OWNER_DATABASE_URL from Docker Compose
-(shell override, then stack .env, then the Compose service default). An absent
-URL falls back to the local TimescaleDB meshcore database; an omitted database
-path defaults to meshcore. Connection options come from the URL.
-Owner queries name the core schema explicitly, as the backend does, including
-when the URL sets a different search_path.
+Owner SQL uses OWNER_DATABASE_URL (shell override, then the stack .env). The
+default database is meshcore. If Compose points the backend elsewhere through
+a legacy fallback, set OWNER_DATABASE_URL explicitly before provisioning.
+The URL supplies the host, role and connection options. Like the backend, all
+owner queries use the core schema even when the URL sets another search_path.
 
 --create-owner promotes an existing broker credential. Confirm each known node
 key. The username must be absent from both the owner map and owner database.
@@ -289,6 +288,9 @@ backend_compose() {
 # Keep URL passwords out of psql/docker argv. Let libpq handle host, port,
 # database and connection options, including an explicit schema search path.
 resolve_owner_connection() {
+  local explicit_url
+  explicit_url="$(backend_compose config --environment | awk '/^OWNER_DATABASE_URL=./ { found=1 } END { print found+0 }')" \
+    || die 'could not resolve the Compose interpolation environment'
   mapfile -d '' -t owner_connection < <(backend_compose config --format json backend | python3 -c '
 import json
 import sys
@@ -303,12 +305,21 @@ try:
     params = dict(parse_qsl(url.query, keep_blank_values=True, strict_parsing=True))
     password = params.pop("password", unquote(url.password or ""))
     if "sslpassword" in params:
-        raise ValueError
+        sys.exit("An inline TLS private-key password in OWNER_DATABASE_URL is unsupported")
     authority = url.netloc
     if "@" in authority:
         userinfo, host = authority.rsplit("@", 1)
         authority = userinfo.split(":", 1)[0] + "@" + host
-    path = url.path if url.path not in ("", "/") else "/meshcore"
+    path = url.path
+    database = params.get("dbname") or unquote(path.lstrip("/"))
+    if not database:
+        # libpq and the owner pool otherwise default to the login role.
+        if (params.get("user") or url.username or "meshcore") != "meshcore":
+            sys.exit("Set an explicit database path in OWNER_DATABASE_URL")
+        path = "/meshcore"
+        database = "meshcore"
+    if sys.argv[1] == "0" and database != "meshcore":
+        sys.exit("Compose targets a non-default owner database; set OWNER_DATABASE_URL explicitly")
     uri = f"{url.scheme}://{authority}{path}"
     if params:
         uri += "?" + urlencode(params, quote_via=quote)
@@ -317,7 +328,7 @@ try:
     sys.stdout.buffer.write(("\0".join((uri, password)) + "\0").encode())
 except (ValueError, KeyError, TypeError):
     sys.exit("Could not resolve the backend OWNER_DATABASE_URL")
-')
+' "$explicit_url")
   (( ${#owner_connection[@]} == 2 )) || die 'invalid owner database connection settings'
 }
 
@@ -350,13 +361,9 @@ replace_env_entry() {
 
 delete_owner_account() {
   local mqtt_username=$1
-  owner_psql \
-      -v "mqtt_username=${mqtt_username}" >/dev/null <<'SQL'
-BEGIN;
-DELETE FROM core.owner_grant_audit WHERE mqtt_username = :'mqtt_username';
-DELETE FROM core.mqtt_node_logins WHERE mqtt_username = :'mqtt_username';
+  # Grants cascade. Provisioning does not own broker observations or audit history.
+  owner_psql -v "mqtt_username=$mqtt_username" >/dev/null <<'SQL'
 DELETE FROM core.owner_accounts WHERE mqtt_username = :'mqtt_username';
-COMMIT;
 SQL
 }
 
@@ -365,13 +372,10 @@ restore_keyless_owner_account() {
   local node_ids=$2
   local restore_active=$3
   owner_psql \
-      -v "mqtt_username=${mqtt_username}" \
-      -v "node_ids=${node_ids}" \
-      -v "restore_active=${restore_active}" >/dev/null <<'SQL'
+    -v "mqtt_username=${mqtt_username}" \
+    -v "node_ids=${node_ids}" \
+    -v "restore_active=${restore_active}" >/dev/null <<'SQL'
 BEGIN;
-DELETE FROM core.mqtt_node_logins
-WHERE mqtt_username = :'mqtt_username'
-  AND node_id = ANY(string_to_array(:'node_ids', ','));
 DELETE FROM core.owner_account_nodes
 WHERE mqtt_username = :'mqtt_username'
   AND node_id = ANY(string_to_array(:'node_ids', ','));
@@ -524,6 +528,9 @@ if (( create_owner )); then
   (( ! (watch_mode || link_mode) )) || die '--create-owner cannot be combined with --watch or --link'
   (( ${#confirm_owner_grants[@]} )) || die '--create-owner requires --confirm-owner-grant for each node'
   (( $# >= 1 && $# <= 2 )) || { usage >&2; return 2; }
+  # Both values are owned by the stack .env and must reach both recreations.
+  [[ ! -v OWNER_MQTT_USERNAME_MAP && ! -v OWNER_AUTH_INVENTORY_BASELINE_PATH ]] \
+    || die 'unset shell overrides for the owner map and baseline path before --create-owner'
 elif (( watch_mode )); then
   (( $# == 1 )) || { usage >&2; return 2; }
 elif (( link_mode )); then
@@ -653,7 +660,7 @@ declare -a owner_connection
 resolve_owner_connection
 owner_db_state="$(
   owner_psql \
-      -v "mqtt_username=${username}" -At <<'SQL'
+    -v "mqtt_username=${username}" -At <<'SQL'
 SELECT COALESCE(
   (SELECT CASE WHEN is_active THEN 'active' ELSE 'inactive' END
    FROM core.owner_accounts WHERE mqtt_username = :'mqtt_username'),
@@ -669,7 +676,7 @@ if (( watch_mode )); then
     [[ $owner_db_state == active ]] && owner_db_restore_active=true
     existing_owner_node_count="$(
       owner_psql \
-          -v "mqtt_username=${username}" -At <<'SQL'
+        -v "mqtt_username=${username}" -At <<'SQL'
 SELECT COUNT(*) FROM core.owner_account_nodes WHERE mqtt_username = :'mqtt_username';
 SQL
     )"
@@ -686,6 +693,7 @@ else
     || die "username already exists in owner database: ${username}"
 fi
 
+backend_apply_started=0
 baseline_started=0
 if (( create_owner )); then
   baseline_helper="$REPO_DIR/scripts/refresh-owner-baseline.sh"
@@ -693,6 +701,8 @@ if (( create_owner )); then
   mapfile -t baseline_lines < <(awk '/^OWNER_AUTH_INVENTORY_BASELINE_PATH=/{ print }' "$ENV_FILE")
   (( ${#baseline_lines[@]} == 1 )) || die 'expected exactly one OWNER_AUTH_INVENTORY_BASELINE_PATH line'
   old_baseline=${baseline_lines[0]#*=}
+  docker exec "$BACKEND_CONTAINER" wget -q -T 5 -O /dev/null http://127.0.0.1:3000/readyz \
+    || die 'backend readiness must pass before changing the owner inventory'
 fi
 
 credential_created=0
@@ -702,6 +712,7 @@ preserve_credential=0
 rollback_done=0
 rollback() {
   local status=${1:-1}
+  # ERR is inherited by command substitutions; only the parent owns cleanup.
   (( BASH_SUBSHELL == 0 )) || exit "$status"
   (( rollback_done )) && exit "$status"
   rollback_done=1
@@ -721,13 +732,13 @@ rollback() {
       replace_env_entry OWNER_MQTT_USERNAME_MAP "$old_owner_map" \
         || printf 'newuser: WARNING: failed to restore OWNER_MQTT_USERNAME_MAP\n' >&2
     fi
+    if (( create_owner && backend_apply_started )); then
+      # Retire the map which authorizes this grant before removing the account.
+      # Otherwise a periodic reconcile can recreate it during compensation.
+      apply_backend_config || log 'WARNING: failed to re-apply backend config after rollback'
+    fi
     if (( db_changed )); then
-      if (( create_owner )); then
-        # Grants cascade. Preserve broker login observations and audit history.
-        owner_psql -v "mqtt_username=$username" >/dev/null <<'SQL' || log 'WARNING: failed to remove created owner'
-DELETE FROM core.owner_accounts WHERE mqtt_username = :'mqtt_username';
-SQL
-      elif (( owner_db_preexisting )); then
+      if (( owner_db_preexisting )); then
         restore_keyless_owner_account "$username" "$key_csv" "$owner_db_restore_active" \
           || printf 'newuser: WARNING: failed to restore key-less owner database row\n' >&2
       else
@@ -744,7 +755,9 @@ SQL
       docker exec "$MOSQUITTO_CONTAINER" sh -c 'kill -HUP 1' >/dev/null 2>&1 \
         || true
     fi
-    if (( env_changed )); then
+    if (( create_owner && backend_apply_started )); then
+      wait_for_backend readyz || log 'WARNING: restored backend did not pass readiness'
+    elif (( ! create_owner && env_changed )); then
       apply_backend_config \
         || printf 'newuser: WARNING: failed to re-apply backend config after rollback\n' >&2
     fi
@@ -976,12 +989,12 @@ SQL
 fi
 
 log 'recreating only the backend to reconcile owner grants and reload the ACL'
+backend_apply_started=1
 apply_backend_config
 # /readyz deliberately fails until the new baseline is active. For a new
 # owner wait for the ACL reconciler itself, then wait for health after refresh.
 if (( create_owner )); then
-  # Startup reconciles the new map into audited DB grants and broker ACLs
-  # before binding the HTTP listener. Let that reconciler write each grant.
+  # Startup writes the audited grants before binding the HTTP listener.
   wait_for_backend healthz
 else
   wait_for_backend
@@ -989,7 +1002,7 @@ fi
 
 verified_grant_count="$(
   owner_psql \
-      -v "mqtt_username=${username}" -v "node_ids=${key_csv}" -At <<'SQL'
+    -v "mqtt_username=${username}" -v "node_ids=${key_csv}" -At <<'SQL'
 SELECT COUNT(*)
 FROM core.owner_account_nodes oan
 JOIN core.owner_accounts oa ON oa.mqtt_username = oan.mqtt_username
