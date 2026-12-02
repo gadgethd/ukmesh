@@ -292,7 +292,11 @@ test('concurrent callers wait for one current snapshot after a visibility change
   assert.strictEqual(left, right);
 });
 
-test('a detached chart refresh reports its actual failure while retaining the old snapshot', async () => {
+test('a detached chart refresh reports its actual failure while retaining the old snapshot', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let generation = 1;
+  let attempts = 0;
   const generatedAt = new Date(Date.now() - 60_000).toISOString();
   const warnings: unknown[][] = [];
   const originalWarn = console.warn;
@@ -308,7 +312,7 @@ test('a detached chart refresh reports its actual failure while retaining the ol
           snapshot: { status: 'complete', generatedAt, scope: 'ukmesh', visibilityGeneration: 1 },
         },
       }),
-      fetchChartsData: async () => { throw new Error('captured database failure'); },
+      fetchChartsData: async () => { attempts++; throw new Error('captured database failure'); },
       fetchChannelTraffic: async () => ({ rows: [] }),
     } as unknown as StatsRepository;
     const service = createStatsService({
@@ -319,7 +323,7 @@ test('a detached chart refresh reports its actual failure while retaining the ol
       chartsSnapshotStaleTtlMs: 6 * 60 * 60_000,
       chartsInflight: new Map(),
       repository,
-      getPublicVisibilityGeneration: async () => 1,
+      getPublicVisibilityGeneration: async () => generation,
       maskDecodedPathNodes: () => [],
     });
 
@@ -329,6 +333,21 @@ test('a detached chart refresh reports its actual failure while retaining the ol
     assert.equal(served.snapshot.visibilityGeneration, 1);
     await new Promise((resolve) => setImmediate(resolve));
     assert.ok(warnings.some((args) => args.join(' ').includes('captured database failure')));
+    for (const interval of [60_000, 120_000, 240_000, 300_000, 300_000]) {
+      const previous = attempts;
+      now += interval - 1;
+      await service.getCharts('ukmesh', undefined);
+      assert.equal(attempts, previous);
+      now++;
+      await service.getCharts('ukmesh', undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(attempts, previous + 1);
+    }
+    generation++;
+    const previous = attempts;
+    await assert.rejects(service.getCharts('ukmesh', undefined), /captured database failure/);
+    assert.equal(attempts, previous + 1);
+    service.close();
   } finally {
     console.warn = originalWarn;
   }
