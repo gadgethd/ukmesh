@@ -2,6 +2,7 @@ export type WSReadyState = 'connecting' | 'connected' | 'disconnected';
 export type WSConnectionState = {
   readyState: WSReadyState;
   lastMessageAt: number | null;
+  historyGap: { after: number; resumedAt: number | null } | null;
 };
 
 export interface WSMessage {

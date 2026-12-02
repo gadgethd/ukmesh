@@ -76,3 +76,34 @@ test('a scope commit closes its old socket before passive cleanup and rejects bu
     if (!page.isClosed()) await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).unmount(); }, harness).catch(() => {});
   }
 });
+
+test('packet replay marks an expired interval through snapshot recovery and clears at a scope change', async ({ page }) => {
+  await fixtures(page); await vectorRoutes(page, () => false);
+  const harness = '/test/e2e/socketScopeHarness.tsx';
+  await page.goto('/');
+  await page.clock.install();
+  await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).mount(); }, harness);
+  const gap = page.getByText(/^Packet history gap/);
+  try {
+    await page.evaluate(async path => {
+      const probe = await import(/* @vite-ignore */ path);
+      probe.applySnapshot('42');
+      probe.closeCurrent(1006);
+    }, harness);
+    await page.clock.fastForward(4050);
+    const urls = () => page.evaluate(async path => (await import(/* @vite-ignore */ path)).snapshot().map(
+      (s: { url: string }) => new URL(s.url).searchParams.get('cursor')), harness);
+    expect(await urls()).toEqual([null, '42']);
+    await expect(gap).toHaveCount(0);
+    await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).closeCurrent(4009); }, harness);
+    await expect(gap).toContainText('Reconnecting for a fresh snapshot');
+    await page.clock.fastForward(6050);
+    expect(await urls()).toEqual([null, '42', null]);
+    await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).applySnapshot('80'); }, harness);
+    await expect(gap).toContainText('Snapshot restored at');
+    await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).commitB(); }, harness);
+    await expect(gap).toHaveCount(0);
+  } finally {
+    if (!page.isClosed()) await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).unmount(); }, harness);
+  }
+});
