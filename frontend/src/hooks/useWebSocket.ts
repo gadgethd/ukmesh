@@ -4,7 +4,7 @@ import type { ApiScope } from '../utils/api.js';
 import { createMessageTimestampPublisher } from '../utils/messageTimestamp.js';
 import { POLLING } from '../config/polling.js';
 import { useCommittedRef } from './useCommittedRef.js';
-import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, decodeInitialStateMessage } from '../contracts/initialStateColumns.generated.js';
+import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, decodeInitialStateMessage, validPacketCursor } from '../contracts/initialStateColumns.generated.js';
 
 type MessageHandler = (msg: WSMessage) => void;
 type ConnectionOwner = {
@@ -97,11 +97,12 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
             const parsed: unknown = JSON.parse(line);
             const decoded = decodeInitialStateMessage(parsed);
             const msg = { ...(decoded as WSMessage), scopeEpoch: owner.scopeEpoch };
+            const carriesCursor = msg.type === 'packet' || msg.type === 'initial_state';
+            const cursor = carriesCursor ? (parsed as { cursor?: unknown }).cursor : undefined;
+            if (cursor !== undefined && !validPacketCursor(cursor)) throw new TypeError('Invalid packet cursor');
             timestamps.record(Date.now());
             handlerRef.current(msg);
-            const cursor = (parsed as { cursor?: unknown })?.cursor;
-            if ((msg.type === 'packet' || msg.type === 'initial_state') && typeof cursor === 'string'
-              && /^(0|[1-9][0-9]{0,18})$/.test(cursor)) {
+            if (typeof cursor === 'string') {
               owner.cursor = cursor;
               owner.cursorAppliedAt = Date.now();
               if (msg.type === 'initial_state') {

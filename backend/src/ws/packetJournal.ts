@@ -8,9 +8,7 @@ const PAGE_SIZE = 32;
 const POLL_MS = 200;
 const MAX_GROUPS_PER_TURN = 8;
 
-export function validPacketCursor(value: string): boolean {
-  return /^(0|[1-9][0-9]{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
-}
+export { validPacketCursor } from '../contracts/initialStateColumns.generated.js';
 
 export async function packetCursorBounds(query: DatabaseQueryFn) {
   const { rows: [row] } = await query<{ head: string; floor: string }>(`
