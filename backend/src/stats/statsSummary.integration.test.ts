@@ -128,6 +128,17 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     const current = await repository.fetchStatsSummary('ukmesh', undefined);
     assert.equal(Number(current.longestHopCount.rows[0]?.count), 7);
     assert.equal(current.longestHopCount.rows[0]?.hash, key('7'));
+    await client.query(`INSERT INTO mesh.packets(time,packet_hash,topic,network,hop_count) VALUES
+      (NOW()-INTERVAL '3 minutes',$1,'meshcore/test','northeast',9),
+      (NOW()-INTERVAL '2 minutes',$2,'meshcore/test','teesside',9),
+      (NOW(),$3,'meshcore-test/test','test',15),
+      (NOW()-INTERVAL '32 days',$4,'meshcore/test','ukmesh',16)`,
+    [key('3'), key('4'), key('5'), key('9')]);
+    const historical = await repository.fetchStatsSummary('ukmesh', undefined);
+    assert.deepEqual(historical.longestHopCount.rows, [{ count: 9, hash: key('4') }]);
+    const testNetwork = await repository.fetchStatsSummary('test', undefined);
+    assert.deepEqual(testNetwork.longestHopCount.rows, [{ count: 15, hash: key('5') }]);
+
 
     const aliasChart = await repository.fetchChartsData('ukmesh', key('B'));
     assert.deepEqual(aliasChart.orSummaryResult.rows.map(({ iata, packets_7d, observers }) => [iata, packets_7d, observers]),
