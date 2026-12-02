@@ -419,6 +419,10 @@ test('public site exposes its primary journeys', async ({ page }) => {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'UK Mesh Network' })).toBeVisible();
+  const localLinks = page.getByRole('navigation', { name: 'Explore your area' });
+  await expect(localLinks.getByRole('link')).toHaveCount(3);
+  await expect(localLinks.getByRole('link', { name: 'Browse nearby repeaters' })).toHaveAttribute('href', '/repeater');
+  await expect(page.getByRole('link', { name: 'Read the guides' })).toHaveAttribute('href', '/docs');
   await expect(page.getByRole('link', { name: 'Open live map' }).first()).toBeVisible();
   await expect(page.getByText(/regions need attention/i)).toHaveCount(0);
   await expect(page.getByText(/support the creators of meshcore/i)).toHaveCount(0);
