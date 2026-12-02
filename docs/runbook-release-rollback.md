@@ -79,6 +79,15 @@ The replacement script verifies signatures and revision labels, runs migrations,
 starts the prior backend against the post-migration schema, replaces only the selected service with `--no-deps`,
 checks health, readiness and metrics, and writes a release status receipt.
 
+Before replacing the backend, the signed candidate prepares chart snapshots for
+both public network scopes using its normal database roles. It reads each
+snapshot back and checks its privacy generation while the previous backend still
+serves traffic. A preparation failure records a stopped release. Resolve the
+database or privacy-worker error and retry the replacement. Each scope waits up
+to ten minutes for an existing analytical job to release its lock. Migration
+163 grants the named runtime roles access to the chart inputs and derived
+facts on fresh databases.
+
 For the first adoption of the split, follow the coordinated
 [handoff procedure](operations.md#restart-mqtt-ingest-or-the-api-independently).
 The single-service replacement command requires matching runtime layouts.

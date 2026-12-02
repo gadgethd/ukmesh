@@ -58,7 +58,7 @@ async function resetTables(client: pg.Client): Promise<void> {
     core.node_network_sightings, core.node_identity_aliases, core.node_identity_refresh_state,
     core.observer_region_packet_sightings, core.observer_region_observer_sightings,
     core.region_scope_stats, core.region_scope_members, core.repeater_scope_status,
-    core.region_scope_run, analytics.stats_chart_snapshots CASCADE`);
+    core.region_scope_run, analytics.stats_chart_snapshots, analytics.stats_chart_snapshot_versions CASCADE`);
   await client.query('DELETE FROM ops.packet_identity_backfill_state');
   await client.query('INSERT INTO ops.packet_identity_backfill_state (singleton) VALUES (TRUE)');
   await client.query("DELETE FROM ops.maintenance_backfill_checkpoints WHERE job_name = 'packet-hourly-stats-v1'");

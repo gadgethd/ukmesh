@@ -269,7 +269,8 @@ Public chart routes compute counts from visibility-filtered packet rows. The
 hourly rollup is available to diagnostic and shadow comparisons.
 
 Canonical snapshots survive process restarts in
-`analytics.stats_chart_snapshots`. The current schema is version 4. A fresh
+`analytics.stats_chart_snapshot_versions`, keyed by network and schema version.
+The current schema is version 4. A fresh
 snapshot serves immediately. An older snapshot from the same visibility
 generation can serve while one refresh runs. Publishing checks the generation
 again and preserves the newer snapshot when refreshes overlap. A policy change

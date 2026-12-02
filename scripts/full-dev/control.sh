@@ -116,7 +116,9 @@ for image in "$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE"
   docker image inspect "$image" >/dev/null 2>&1 || images_ready=false
 done
 if [[ $images_ready != true ]]; then build_images; fi
-if ! backend_image_supports_split; then "${compose_build[@]}" build backend; fi
+if ! backend_image_supports_split || ! docker run --rm --network none --entrypoint test "$BACKEND_IMAGE" -r /app/dist/tools/prepareChartSnapshots.js; then
+  "${compose_build[@]}" build backend
+fi
 backend_image_supports_split
 
 python3 "$repo/scripts/full-dev/qualification/target_entry.py" guard main
@@ -157,4 +159,7 @@ backfill_container=$("${compose[@]}" ps -a -q link-backfill-worker)
 [[ -n $backfill_container ]] || { echo 'Link backfill container is missing' >&2; exit 1; }
 backfill_state=$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$backfill_container")
 [[ $backfill_state == exited:0 ]] || { echo 'Link backfill job failed or did not complete' >&2; exit 1; }
+# Exercise the same pre-traffic preparation as a backend release, with the
+# selected fixture and the running backend's role and analytical pool settings.
+"${compose[@]}" run --rm --no-deps -T backend node dist/tools/prepareChartSnapshots.js
 printf 'UKMesh http://127.0.0.1:5173\nDashboard http://127.0.0.1:3003\nHealth Check http://127.0.0.1:3090\nGrafana http://127.0.0.1:3010\n'

@@ -37,7 +37,10 @@ export async function refreshSampleRecent(databaseUrl: string): Promise<void> {
         jsonb_build_object('_summary', 'Synthetic benchmark ACK', '_local_fixture', 'recent-v1')
       FROM jsonb_to_recordset($1::jsonb) AS v(observation_id uuid, time timestamptz, packet_hash text, raw_hex text)
       WHERE NOT EXISTS (SELECT 1 FROM mesh.packets p WHERE p.observation_id = v.observation_id)`, [values, topic, nodeId]);
-    if ((inserted.rowCount ?? 0) > 0) await client.query('DELETE FROM analytics.stats_chart_snapshots');
+    if ((inserted.rowCount ?? 0) > 0) {
+      await client.query('DELETE FROM analytics.stats_chart_snapshots');
+      await client.query('DELETE FROM analytics.stats_chart_snapshot_versions');
+    }
     await client.query(`INSERT INTO mesh.ingest_observation_ledger (observation_id, observed_at, packet_hash, network)
       SELECT observation_id, time, packet_hash, network FROM mesh.packets
       WHERE observation_id = ANY($1::uuid[]) ON CONFLICT (observation_id) DO NOTHING`, [rows.map((row) => row.observation_id)]);

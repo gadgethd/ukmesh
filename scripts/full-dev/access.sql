@@ -101,7 +101,7 @@ GRANT SELECT ON
   analytics.path_position_transition_priors, analytics.path_prefix_priors,
   analytics.path_slow_resolutions, analytics.path_transition_priors,
   analytics.spam_suspects, analytics.spam_message_incidents, analytics.spam_message_members,
-  analytics.stats_chart_snapshots,
+  analytics.stats_chart_snapshots, analytics.stats_chart_snapshot_versions,
   ops.frontend_error_events, ops.operational_check_results, ops.operator_audit_events,
   ops.packet_visibility_materialization_state, ops.privacy_rematerialization_queue,
   ops.public_visibility_state, ops.worker_health_current, ops.worker_health_snapshots,
@@ -122,7 +122,7 @@ GRANT INSERT, UPDATE, DELETE ON
   analytics.spam_suspects, analytics.spam_message_incidents, analytics.spam_message_members,
   ops.planned_nodes, ops.planned_coverage_jobs, ops.planned_coverage_handles, ops.public_feed_deliveries
 TO meshcore_api;
-GRANT INSERT, UPDATE ON analytics.stats_chart_snapshots, analytics.path_slow_resolutions,
+GRANT INSERT, UPDATE ON analytics.stats_chart_snapshots, analytics.stats_chart_snapshot_versions, analytics.path_slow_resolutions,
   ops.frontend_error_events, ops.ingest_rejections, ops.operator_audit_events TO meshcore_api;
 GRANT SELECT ON ops.ingest_rejections TO meshcore_api;
 -- The backend spam analyzer owns its lease lifecycle through the HTTP pool.
@@ -191,7 +191,7 @@ GRANT INSERT, UPDATE ON core.node_name_history, mesh.message_tags,
 -- Chart refresh uses the analytics pool (worker role) for bounded fact
 -- backfill, coverage publication and the generation-fenced stored snapshot.
 GRANT INSERT, UPDATE ON mesh.multibyte_path_facts, mesh.multibyte_path_fact_state,
-  analytics.stats_chart_snapshots TO meshcore_worker;
+  analytics.stats_chart_snapshots, analytics.stats_chart_snapshot_versions TO meshcore_worker;
 GRANT UPDATE ON core.observer_registration_requests TO meshcore_worker;
 GRANT UPDATE ON mesh.packets, mesh.packet_paths TO meshcore_worker;
 GRANT DELETE ON ops.frontend_error_events, ops.operational_check_results,

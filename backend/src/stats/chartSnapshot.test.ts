@@ -78,7 +78,7 @@ test('chart snapshot store pins the schema version and refuses older overwrites'
         }] as T[],
       };
     }
-    if (/INSERT INTO (?:analytics\.)?stats_chart_snapshots/.test(text)) {
+    if (/INSERT INTO (?:analytics\.)?stats_chart_snapshot_versions/.test(text)) {
       return { rows: [{ scope_key: 'ukmesh' }] as T[] };
     }
     return { rows: [] };
@@ -95,7 +95,7 @@ test('chart snapshot store pins the schema version and refuses older overwrites'
   );
   const write = calls[1];
   assert.ok(write);
-  assert.match(write.text, /ON CONFLICT \(scope_key\) DO UPDATE/);
+  assert.match(write.text, /ON CONFLICT \(scope_key, schema_version\) DO UPDATE/);
   assert.match(write.text, /generated_at <= EXCLUDED\.generated_at/);
   assert.match(write.text, /FROM ops.public_visibility_state/);
   assert.match(write.text, /generation = \$3/);
