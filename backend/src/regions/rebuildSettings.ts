@@ -5,7 +5,7 @@ export function regionRebuildSettings(env: NodeJS.ProcessEnv = process.env) {
     boundedEnvInteger(name, fallback, min, max, env[name]?.trim() || undefined);
   return {
     windowDays: read('REGION_SCOPE_WINDOW_DAYS', 92, 7, 365),
-    maxPackets: read('REGION_SCOPE_MAX_PACKETS', 500_000, 1, 2_000_000),
+    maxPackets: read('REGION_SCOPE_MAX_PACKETS', 550_000, 1, 2_000_000),
     maxNodes: read('REGION_SCOPE_MAX_NODES', 100_000, 1, 1_000_000),
     workMemKb: read('REGION_SCOPE_WORK_MEM_KB', 16_384, 64, 262_144),
     bitmapScan: env['REGION_SCOPE_BITMAP_SCAN'] === '1',

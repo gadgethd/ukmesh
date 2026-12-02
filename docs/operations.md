@@ -85,7 +85,7 @@ snapshot exceeds 15 minutes. Pending/failed privacy work prevents rebuilding;
 resolve that first using the [privacy convergence runbook](privacy-convergence.md).
 HTTP requests never run this analytical rebuild.
 
-Defaults in `.env.example` bound the source to 500,000 distinct scoped packets
+Defaults in `.env.example` bound the source to 550,000 distinct scoped packets
 within 92 days and 100,000 nodes; unscoped evidence is capped at three times
 the node limit. SQL has a 120-second statement deadline and publication has a
 five-second lock deadline. The supervisor kills the child after 180 seconds
