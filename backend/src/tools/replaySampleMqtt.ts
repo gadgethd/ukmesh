@@ -77,6 +77,8 @@ async function connect(broker: string, username?: string, password?: string): Pr
   return client;
 }
 
+type PublishProgress = (acknowledged: number, failed: number) => void;
+
 async function publishAll(
   client: MqttClient,
   publishes: readonly Publish[] | AsyncIterable<Publish>,
@@ -85,6 +87,7 @@ async function publishAll(
   qos: 0 | 1,
   concurrency: number,
   format: ReplayEnvelopeFormat,
+  progress?: PublishProgress,
 ): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
@@ -104,6 +107,7 @@ async function publishAll(
         console.error(`[sample:replay] publish failed (${publish.label}):`, (error as Error).message);
       }
     }
+    if ((sent + failed) % 2000 === 0 || sent + failed === count) progress?.(sent, failed);
     if ((sent + failed) % 2000 === 0) {
       const elapsed = Math.max(1, Date.now() - started);
       console.log(`[sample:replay] ${sent + failed}/${count} (${Math.round((sent + failed) / (elapsed / 1000))}/s)`);
@@ -284,10 +288,10 @@ async function statusPublishes(directory: string, prefix: string | undefined, fr
 
 async function publishReplay(broker: string, publishes: readonly Publish[] | AsyncIterable<Publish>,
   count: number, speed: number, qos: 0 | 1, concurrency: number, format: ReplayEnvelopeFormat,
-  username?: string, password?: string): Promise<void> {
-  const client = await connect(broker, username, password);
+  options: { username?: string; password?: string; progress?: PublishProgress } = {}): Promise<void> {
+  const client = await connect(broker, options.username, options.password);
   try {
-    const { sent, failed } = await publishAll(client, publishes, count, speed, qos, concurrency, format);
+    const { sent, failed } = await publishAll(client, publishes, count, speed, qos, concurrency, format, options.progress);
     console.log(`[sample:replay] done: sent=${sent} failed=${failed}`);
     if (failed > 0) throw new Error(`${failed} MQTT publications failed`);
     if (sent !== count) throw new Error(`expected ${count} MQTT acknowledgements, received ${sent}`);
@@ -296,12 +300,13 @@ async function publishReplay(broker: string, publishes: readonly Publish[] | Asy
   }
 }
 
-export async function replayPairedSoakPackets(directory: string, broker: URL, count: number, speed: number): Promise<void> {
+export async function replayPairedSoakPackets(directory: string, broker: URL, count: number, speed: number,
+  progress?: PublishProgress): Promise<void> {
   if (!isLoopback(broker) || !Number.isSafeInteger(count) || count < 1 || !Number.isFinite(speed) || speed <= 0) {
     throw new Error('paired replay requires a loopback broker, positive count and speed');
   }
   console.log(`[sample:replay] ${count} paired packet messages`);
-  await publishReplay(broker.href, pairedPublishes(directory, count, 'observer'), count, speed, 1, 1, 'observer');
+  await publishReplay(broker.href, pairedPublishes(directory, count, 'observer'), count, speed, 1, 1, 'observer', { progress });
 }
 
 export async function replaySampleMqtt(args: string[]): Promise<void> {
@@ -346,9 +351,7 @@ export async function replaySampleMqtt(args: string[]): Promise<void> {
   if (dryRun) return;
 
   await publishReplay(brokerText, publishes, publishes.length, speed, qos, concurrency, envelopeFormat,
-    option(args, 'username'),
-    option(args, 'password'),
-  );
+    { username: option(args, 'username'), password: option(args, 'password') });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

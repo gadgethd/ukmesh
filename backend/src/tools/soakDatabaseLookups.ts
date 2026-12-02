@@ -20,7 +20,7 @@ import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resum
 import { parseReaderFailure, runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
-import { SoakPublication, soakInvocationToken } from './soakPublication.js';
+import { SoakPublication, soakInvocationToken, writeSoakSocketProgress } from './soakPublication.js';
 
 const publication = new SoakPublication();
 let failureContext: Record<string, unknown> | undefined;
@@ -93,8 +93,8 @@ const manifest = JSON.parse(await readFile(path.join(directory, 'fixture.json'),
 if (!manifest.synthetic || manifest.count !== count) throw new Error('matching invented fixture required');
 const { hashes, expected, socketScope } = await readReplayInput(directory, count, auxiliaryTraffic !== undefined);
 const workset=soakWorkset(hashes,auxiliaryTraffic?.ukmeshHashes);
+const invocationToken = auxiliaryTraffic ? soakInvocationToken(option(args, 'invocation-token')) : undefined;
 if(auxiliaryTraffic){
-  const invocationToken=soakInvocationToken(option(args,'invocation-token'));
   const checksum=async(file:string)=>createHash('sha256').update(await readFile(file)).digest('hex');
   failureContext={guardCompleted,invocationToken,database:decodeURIComponent(new URL(endpoint).pathname.slice(1)),
     dataDirectory:directory,outputDirectory:output,settings:{count,rate},countsScope:workset.countsScope,socketScope,
@@ -296,11 +296,20 @@ try {
     brokerDropsLastSample: samples.at(-1)?.values['meshcore_mqtt_broker_store{kind="dropped"}'] ?? null,
   });
   try {
+    if (auxiliaryTraffic) await mkdir(output, { recursive: true });
     publication.begin(); // BEFORE either publisher can send, even if its promise later rejects.
     auxiliaryWork = auxiliaryTraffic ? publishFullStackTraffic(auxiliaryTraffic, broker.href, auxiliaryController.signal)
       .then(sent => { auxiliaryAcknowledgements = sent; publication.auxiliaryPublished=sent; }) : undefined;
+    const recordSocketProgress = (acknowledged: number, publishErrors: number) => {
+      if (!invocationToken) return;
+      writeSoakSocketProgress(output, invocationToken, count, acknowledged, publishErrors, [
+        { format: 'scoped', received: receipts.size, duplicates: receipts.duplicates,
+          outOfOrder: receipts.outOfOrder, errors: wsErrors, unexpectedCloses: wsUnexpectedCloses },
+        ...publicSockets.map(client => client.snapshot()),
+      ]);
+    };
     const ackWork = auxiliaryTraffic
-      ? replayPairedSoakPackets(directory, broker, count, rate)
+      ? replayPairedSoakPackets(directory, broker, count, rate, recordSocketProgress)
       : replaySampleMqtt(['--data-dir',directory,'--limit',String(count),'--speed',String(rate),'--broker',broker.href,'--qos','1',
         '--envelope-format',envelopeFormat]);
     await Promise.all([auxiliaryWork, ackWork.then(()=>{publication.ackPublished=count;})]);
