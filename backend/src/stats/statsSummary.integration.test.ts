@@ -116,6 +116,19 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
       { iata: 'LHR', packets_24h: '1', packets_7d: '2', active_observers: '1', observers: '2', last_packet_at: times.lhr },
       { iata: 'UNK', packets_24h: '1', packets_7d: '1', active_observers: '0', observers: '1', last_packet_at: times.unknown },
     ]);
+    const hops = await client.query(`INSERT INTO mesh.packets
+      (time,packet_hash,topic,network,hop_count,src_node_id) VALUES
+      (NOW(),$1,'meshcore/test','ukmesh',12,$3),
+      (NOW(),$2,'meshcore/test','ukmesh',7,NULL)
+      RETURNING is_private`, [key('6'), key('7'), key('8')]);
+    assert.deepEqual(hops.rows.map(row => row.is_private), [true, false]);
+    await client.query(`INSERT INTO mesh.packet_daily_stats
+      (network,day,max_hop_count,max_hop_hash,max_hop_seen_at)
+      VALUES ('ukmesh',CURRENT_DATE,12,$1,NOW())`, [key('6')]);
+    const current = await repository.fetchStatsSummary('ukmesh', undefined);
+    assert.equal(Number(current.longestHopCount.rows[0]?.count), 7);
+    assert.equal(current.longestHopCount.rows[0]?.hash, key('7'));
+
     const aliasChart = await repository.fetchChartsData('ukmesh', key('B'));
     assert.deepEqual(aliasChart.orSummaryResult.rows.map(({ iata, packets_7d, observers }) => [iata, packets_7d, observers]),
       [['LHR', '1', '1'], ['UNK', '1', '1']]);
