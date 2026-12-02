@@ -183,6 +183,34 @@ test('a fresh durable chart snapshot serves a cold process without analytical qu
   assert.equal(saves, 0);
 });
 
+test('release preparation verifies the durable public snapshot before declaring readiness', async () => {
+  let saved: Awaited<ReturnType<StatsRepository['loadChartSnapshot']>> = null;
+  let writes = 0;
+  let persist = true;
+  const repository = {
+    loadChartSnapshot: async () => saved,
+    fetchChartsData: async () => emptyChartsData(),
+    fetchChannelTraffic: async () => ({ rows: [] }),
+    saveChartSnapshot: async (scope: string, payload: { snapshot: { generatedAt: string } }, generation: number) => {
+      writes++;
+      if (persist) saved = { scope_key: scope, payload, visibility_generation: generation,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: payload.snapshot.generatedAt };
+      return true;
+    },
+  } as unknown as StatsRepository;
+  const service = createStatsService({ statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    repository, getPublicVisibilityGeneration: async () => 3, maskDecodedPathNodes: () => [] });
+  try {
+    await service.prepareChartSnapshot('ukmesh');
+    await service.prepareChartSnapshot('ukmesh');
+    assert.equal(writes, 1);
+    saved = null;
+    persist = false;
+    await assert.rejects(service.prepareChartSnapshot('ukmesh'), /current durable chart snapshot is unavailable/);
+  } finally { service.close(); }
+});
+
 test('live observer presence is independent of historical charts and fenced by scope and privacy generation', async () => {
   let generation = 1;
   let calls = 0;

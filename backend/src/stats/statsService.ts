@@ -639,6 +639,18 @@ export function createStatsService(deps: StatsServiceDeps) {
     return result;
   }
 
+  async function prepareChartSnapshot(network: string): Promise<void> {
+    const generation = await getPublicVisibilityGeneration();
+    const cached = await loadPersistedCharts(network, `${network}:v${generation}`, generation);
+    if (cached && Date.now() - cached.ts <= chartsCacheTtlMs && await getPublicVisibilityGeneration() === generation) return;
+    await beginCanonicalChartRefresh(network, network);
+    const latest = await getPublicVisibilityGeneration();
+    const stored = await loadPersistedCharts(network, `${network}:v${latest}`, latest);
+    if (!stored || Date.now() - stored.ts > chartsCacheTtlMs || await getPublicVisibilityGeneration() !== latest) {
+      throw new Error('current durable chart snapshot is unavailable');
+    }
+  }
+
   function startSummaryWarmup(): void {
     if (closed || warmupStarted) return;
     warmupStarted = true;
@@ -803,6 +815,7 @@ export function createStatsService(deps: StatsServiceDeps) {
       for (const cache of [channelTrafficCache, observerActivityCache, liveObserverCache]) { cache.shutdown(); cache.clear(); }
       channelTrafficInflight.clear(); observerActivityInflight.clear(); liveObserverInflight.clear(); statsInflight.clear(); chartSnapshotLoads.clear();
     },
+    prepareChartSnapshot,
     startSummaryWarmup,
     getCharts,
     getStatsSummary,
