@@ -1,0 +1,98 @@
+import { pbkdf2Sync, randomBytes } from 'node:crypto';
+import { recordDeviceGrant, withEnrollmentTransaction } from './ownerAuth.js';
+import { enrollmentPassword, enrollmentSessionHash, newEnrollment, verifyEnrollmentSignature } from './enrollmentProof.js';
+import { parseOwnerGrantConfig } from './ownerGrantConfig.js';
+import { parseAcl, readAclFile, userExistsInAclContent } from '../mqtt/aclManager.js';
+
+export function startEnrollment(origin: string, key: string, owner: string | null) {
+  const request = newEnrollment(origin, key, owner);
+  return withEnrollmentTransaction(async client => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-cap'))");
+    await client.query('DELETE FROM core.mqtt_enrollments WHERE expires_at <= now()');
+    const row = await client.query(`INSERT INTO core.mqtt_enrollments
+      (id,session_hash,digest,node_id,mqtt_username,additional,expires_at)
+      SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (SELECT count(*) FROM core.mqtt_enrollments) < 2048`,
+    [request.id, enrollmentSessionHash(request.session), request.digest, key, request.username, !!owner, new Date(request.expires)]);
+    return row.rowCount ? request : null;
+  });
+}
+
+export function getEnrollment(session: string) {
+  return withEnrollmentTransaction(async client => (await client.query<{
+    id: string; digest: string; node_id: string; mqtt_username: string; additional: boolean;
+    state: string; issued_at: Date;
+  }>('SELECT id,digest,node_id,mqtt_username,additional,state,issued_at FROM core.mqtt_enrollments WHERE session_hash=$1 AND expires_at>now()',
+  [enrollmentSessionHash(session)])).rows[0]);
+}
+
+export async function confirmEnrollment(session: string, signature: string, owner: string | null) {
+  const row = await getEnrollment(session);
+  if (!row || (row.additional && row.mqtt_username !== owner)) return false;
+  if (!await verifyEnrollmentSignature(row.node_id, row.digest, signature)) return false;
+  if (row.state !== 'challenge') return true;
+  const configured = parseOwnerGrantConfig(process.env['OWNER_MQTT_USERNAME_MAP'] ?? '');
+  if (configured.some(grant => grant.nodeId === row.node_id || (!row.additional && grant.mqttUsername === row.mqtt_username))) return false;
+  const acl = readAclFile();
+  const existingAcl = parseAcl(acl);
+  if (existingAcl.errors.length || existingAcl.duplicateUsers.length) return false;
+  if (!row.additional && userExistsInAclContent(acl, row.mqtt_username)) return false;
+  if (existingAcl.stanzas.some(stanza => stanza.directives.some(d =>
+    d.line.toUpperCase().split('/').includes(row.node_id)))) return false;
+  const salt = randomBytes(12);
+  const hash = '$7$101$' + salt.toString('base64') + '$' +
+    pbkdf2Sync(enrollmentPassword(session), salt, 101, 64, 'sha512').toString('base64');
+  return withEnrollmentTransaction(async client => {
+    const locked = await client.query('SELECT state FROM core.mqtt_enrollments WHERE id=$1 AND expires_at>clock_timestamp() FOR UPDATE', [row.id]);
+    if (!locked.rowCount) return false;
+    if (locked.rows[0].state !== 'challenge') return true;
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-proofs'))");
+    const volume = await client.query(`SELECT
+      (SELECT count(*) FROM core.mqtt_enrollments WHERE state='queued') +
+      (SELECT count(*) FROM core.owner_grant_audit WHERE source='device-signature'
+       AND event_type='grant' AND occurred_at > now() - interval '1 day') AS total`);
+    if (Number(volume.rows[0].total) >= 256) throw new EnrollmentCapacityError();
+
+    const occupied = await client.query('SELECT 1 FROM core.owner_account_nodes WHERE node_id=$1 UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE node_id=$1 AND state<>$2', [row.node_id, 'challenge']);
+    if (occupied.rowCount) return false;
+    if (row.additional && !await recordDeviceGrant(client, row.mqtt_username, row.node_id, true)) return false;
+    await client.query(`UPDATE core.mqtt_enrollments SET state=$2,password_hash=$3,expires_at=now()+interval '30 minutes' WHERE id=$1`,
+    [row.id, row.additional ? 'installed' : 'queued', row.additional ? null : hash]);
+    return true;
+  });
+}
+
+export async function installQueuedCredential() {
+  return withEnrollmentTransaction(async client => {
+    await client.query('DELETE FROM core.mqtt_enrollments WHERE expires_at<=now()');
+    const job = (await client.query<{id: string; node_id: string; mqtt_username: string; password_hash: string}>(`
+      SELECT id,node_id,mqtt_username,password_hash FROM core.mqtt_enrollments WHERE state='queued' AND expires_at>now()
+      ORDER BY issued_at LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
+    if (!job) return;
+    await client.query('SAVEPOINT credential_install');
+    if (!await recordDeviceGrant(client, job.mqtt_username, job.node_id, false)) {
+      await client.query("DELETE FROM core.mqtt_enrollments WHERE id=$1", [job.id]);
+      return;
+    }
+    const url = new URL('/enroll', process.env['OWNER_ACL_RELOAD_URL']);
+    const token = process.env['OWNER_ACL_RELOAD_TOKEN'];
+    if (!token || token.length < 32) throw new Error('Missing broker worker authentication');
+    const response = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: job.mqtt_username, hash: job.password_hash }) });
+    if (response.status === 409) {
+      await client.query('ROLLBACK TO SAVEPOINT credential_install');
+      await client.query("DELETE FROM core.mqtt_enrollments WHERE id=$1", [job.id]);
+      return;
+    }
+    if (!response.ok) throw new Error('Broker enrollment worker unavailable');
+    await client.query("UPDATE core.mqtt_enrollments SET state='installed',password_hash=NULL WHERE id=$1", [job.id]);
+    return true;
+  });
+}
+
+export function deliverEnrollment(id: string) {
+  return withEnrollmentTransaction(async client => Boolean((await client.query(
+    "UPDATE core.mqtt_enrollments SET state='delivered' WHERE id=$1 AND state='installed' AND expires_at>now()", [id])).rowCount));
+}
+
+export class EnrollmentCapacityError extends Error {}

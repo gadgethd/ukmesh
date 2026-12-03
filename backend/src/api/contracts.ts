@@ -393,6 +393,8 @@ const OWNER_GET = [
 ] as const;
 
 export const API_CONTRACTS: readonly ApiContract[] = [
+  ...contracts('GET', ['/mqtt-enrollment/options'], 'public'),
+  ...contracts('POST', ['/mqtt-enrollment/start', '/mqtt-enrollment/prove', '/mqtt-enrollment/status'], 'public'),
   ...contracts('GET', PUBLIC_GET, 'public'),
   ...contracts('GET', ['/local/test-diagnostics'], 'test'),
   ...contracts('GET', OWNER_GET, 'owner'),

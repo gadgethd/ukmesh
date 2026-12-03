@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Single-purpose authenticated Mosquitto SIGHUP helper."""
 
+import fcntl
 import hmac
+import json
+import re
+import tempfile
+from pathlib import Path
 import os
 import signal
 import stat
@@ -142,6 +147,54 @@ def signal_and_wait_for_reload(
     return wait_for_reload_ack(cursor, timeout_seconds, log_path)
 
 
+def require_scoped_broker() -> None:
+    marker = Path(LOG_PATH).with_name(".ukmesh-session-scope")
+    descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise RuntimeError("invalid broker session marker")
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        raise RuntimeError("broker session isolation is inactive")
+    finally:
+        os.close(descriptor)
+
+
+def install_credential(username: str, hashed: str) -> None:
+    if not re.fullmatch(r"obs-[0-9a-f]{24}", username) or not re.fullmatch(
+            r"\$7\$101\$[A-Za-z0-9+/]{16}\$[A-Za-z0-9+/]{86}==", hashed):
+        raise ValueError("invalid credential")
+    path = Path(PASSWD_PATH)
+    descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        # newuser takes the same directory inode lock for password mutations.
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        before = path.read_bytes()
+        entry = (username + ":" + hashed).encode("ascii")
+        matches = [line for line in before.splitlines() if line.partition(b":")[0] == username.encode()]
+        if matches == [entry]:
+            return
+        if matches:
+            raise ValueError("reserved username already in use")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            try:
+                out.write(before)
+                if before and not before.endswith(b"\n"):
+                    out.write(b"\n")
+                out.write(entry + b"\n")
+                out.flush()
+                os.fchmod(out.fileno(), 0o640)
+                os.fsync(out.fileno())
+                os.replace(out.name, path)
+                os.fsync(descriptor)
+            finally:
+                Path(out.name).unlink(missing_ok=True)
+    finally:
+        os.close(descriptor)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "meshcore-mosquitto-reloader/1"
 
@@ -169,20 +222,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         supplied = self.headers.get("Authorization", "")
         expected = f"Bearer {TOKEN}"
-        if self.path != "/reload":
+        enroll = self.path == "/enroll" and os.environ.get("MQTT_SELF_ENROLLMENT") == "true"
+        if self.path != "/reload" and not enroll:
             self._send(404, b'{"error":"not found"}')
             return
         if not hmac.compare_digest(supplied, expected):
             self._send(403, b'{"error":"forbidden"}')
             return
         length = int(self.headers.get("Content-Length", "0") or "0")
-        if length > 16:
+        if length < 0 or length > (512 if enroll else 16):
             self._send(413, b'{"error":"payload too large"}')
             return
-        if length:
-            self.rfile.read(length)
+        payload = self.rfile.read(length)
         try:
             with RELOAD_LOCK:
+                if enroll:
+                    try:
+                        require_scoped_broker()
+                        record = json.loads(payload)
+                        install_credential(record["username"], record["hash"])
+                    except (TypeError, KeyError, ValueError):
+                        self._send(409, b'{"error":"credential rejected"}')
+                        return
                 ensure_config_ownership()
                 ensure_log_permissions()
                 acknowledged = signal_and_wait_for_reload()

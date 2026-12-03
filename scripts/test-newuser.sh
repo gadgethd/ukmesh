@@ -26,6 +26,8 @@ set -Eeuo pipefail
 if [[ ${1:-} == inspect ]]; then
   if [[ $* == *State.Running* ]]; then
     printf 'true\n'
+  elif [[ $* == *".Mounts"* ]]; then
+    dirname "$FAKE_DOCKER_LOG"
   elif [[ $* == *State.Status* ]]; then
     printf 'running\n'
   else

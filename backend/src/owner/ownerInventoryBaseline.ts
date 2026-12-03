@@ -117,7 +117,7 @@ export function buildOwnerInventoryBaseline(input: {
       operatorDatabase: activeGrants.filter((grant) => grant.verificationMethod === 'operator-database').length,
       legacyOrNullMethod: activeGrants.filter((grant) =>
         grant.verificationMethod !== 'operator-config'
-        && grant.verificationMethod !== 'operator-database').length,
+        && grant.verificationMethod !== 'operator-database' && grant.verificationMethod !== 'device-signature').length,
       configuredGrants: input.configuredGrants.length,
       aclGrants: aclGrants.length,
     },

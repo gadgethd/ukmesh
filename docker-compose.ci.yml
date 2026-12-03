@@ -147,6 +147,7 @@ services:
       - no-new-privileges:true
     read_only: true
     environment:
+      MQTT_SELF_ENROLLMENT: ${MQTT_SELF_ENROLLMENT:-false}
       OWNER_ACL_RELOAD_TOKEN: ${JWT_SECRET:?JWT_SECRET required}
       MOSQUITTO_LOG_PATH: /mosquitto/log/mosquitto.log
     volumes:

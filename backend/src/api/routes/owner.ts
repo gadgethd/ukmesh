@@ -1,3 +1,4 @@
+import { registerMqttEnrollment } from './mqttEnrollment.js';
 import type { Request, Response, Router } from 'express';
 import { createOwnerRepository } from '../../owner/ownerRepository.js';
 import { createOwnerService } from '../../owner/ownerService.js';
@@ -87,6 +88,7 @@ type OwnerRouteDeps = {
 };
 
 export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): OwnerService {
+  const stopEnrollment = registerMqttEnrollment(router, deps);
   const repository = createOwnerRepository({
     query: deps.query,
   });
@@ -702,5 +704,5 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     }
     res.json({ ok: true });
   });
-  return service;
+  return { ...service, close() { stopEnrollment(); service.close(); } };
 }

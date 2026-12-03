@@ -237,8 +237,7 @@ get mqtt.1.topic.root`}</pre>
           so the owner grant can be checked. Keep passwords and private keys private.
           A successful MQTT connection alone does not prove that publishing or owner linking works.
         </p>
-        <h3>Request access</h3>
-        <p>The API records a provisioning request; MQTT password creation remains operator-controlled so credentials are never exposed by the public site.</p>
+        <h3 id="mqtt-registration">Get MQTT access</h3>
         <ObserverRegistrationForm />
       </section>
 

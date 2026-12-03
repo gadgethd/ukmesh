@@ -174,7 +174,6 @@ export const UKCompanionPage: React.FC = () => {
       <section className="site-section">
         <div className="site-content site-prose">
           <h2>Register an observer station</h2>
-          <p>Submit the station key and region for rate-limited operator review. Broker credentials are issued out of band.</p>
           <ObserverRegistrationForm />
         </div>
       </section>

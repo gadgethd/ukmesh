@@ -72,7 +72,7 @@ key. Ask for the exact key to be linked to your account and its publish grant
 verified. A factory reset or identity change can require a new grant even though
 the firmware topic template now expands correctly.
 
-There is no generic unattended new-device linker in this repository. Broker log
+When self-service enrollment is disabled, new grants go through an operator. Broker log
 topics and client IDs are claims, not ownership proofs. The operator can use the
 existing `newuser --link <username> <full-public-key>` flow for an existing owner,
 or finish first-device provisioning for a credential-only account. Those are
@@ -86,3 +86,47 @@ described on the [Install page](https://ukmesh.com/install#mqtt-observer).
 The `set mqtt.1.*` commands above configure the built-in firmware, not the Linux
 bridge. `/raw` is not a supported MQTT topic; packet bytes belong in the `raw`
 JSON field of the `/packets` envelope.
+
+## Self-service enrollment
+
+When enabled on the Install page, enter the observer's full public key. On
+firmware containing MeshCore-MQTT PR 38, connect over USB at 115200 baud and
+choose **Sign with USB device**, or paste the displayed `mqtt enroll` command
+in a local serial console. Verify the signature within ten minutes. Linux
+bridges that already maintain a local hex identity file can sign the same
+challenge with their mctomqtt Python environment:
+
+```sh
+python3 scripts/sign-mqtt-enrollment.py DIGEST PUBLIC_KEY /path/to/local-identity-file
+```
+
+Use **Show MQTT settings** when the broker has applied the grant. Save the
+password before leaving the page. The portal checks for the first packet after
+setup. Sign into the owner dashboard before adding an observer to an existing
+account. An expired, lost or interrupted credential delivery goes through the
+existing operator recovery form. Private keys stay local.
+
+### Deployment
+
+1. Apply migration 165 on a consolidated database. For a separate owner DB,
+   apply the updated owner-auth schema and the owner role grants. Build the
+   backend, frontend and broker reloader from the same revision.
+2. Build the Mosquitto 2.1.2 enrollment image from `mosquitto/enrollment`. In
+   deployments with a customized broker, install the built plugin into the
+   existing compatible broker image to preserve its runtime patches. Place
+   `global_plugin /usr/lib/ukmesh_session_scope.so` before authentication plugins
+   and the password file in the broker config. Restart the broker in the
+   qualification environment. The plugin scopes enrolled client IDs by account
+   and leaves credential validation to the password file.
+3. Mount the same writable broker configuration directory in the reloader and
+   the broker, and their shared broker-owned log directory. Set
+   `MQTT_SELF_ENROLLMENT=true` on the reloader and backend,
+   `MQTT_ENROLLMENT_ORIGIN` to the exact HTTPS website origin, and use applied
+   owner ACLs and the existing owner cookie secret (at least 32 characters).
+   The helper checks the broker's live session-isolation lock before installing
+   a credential. Upgrade the operator's newuser script for shared file locking.
+4. Qualify the USB and Linux paths and check zero gaps on the public socket
+   through enrollment and reload bursts on the retained 1× and 10× datasets.
+   Keep the production flag off until the checks pass. Turning the flag off
+   on both services stops enrollment. Keep the session plugin and ACL
+   reconciler running for previously issued accounts.
