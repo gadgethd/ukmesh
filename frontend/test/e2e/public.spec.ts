@@ -560,3 +560,22 @@ test('install guide links work on a direct phone visit with 200% text', async ({
   await expect(page).toHaveURL(/#mqtt-observer$/);
   await expect(page.locator('#mqtt-observer h2').first()).toBeInViewport();
 });
+
+test('regions recover from malformed required and optional snapshots independently', async ({ page }) => {
+  let invalid = '/api/regions/summary';
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: url.pathname === invalid ? {} : publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/regions');
+  await expect(page.getByRole('alert')).toContainText('Could not load the regions list.');
+  invalid = '/api/regions/unattributed';
+  await page.getByRole('button', { name: 'Retry regions' }).click();
+  await expect(page.getByText('Unnamed footprints are unavailable.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'MeshCore regions' })).toBeVisible();
+  await expect(page.getByLabel('Filter by region').getByRole('option', { name: 'synthetic-region' })).toBeAttached();
+  invalid = '';
+  await page.getByRole('button', { name: 'Retry footprints' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Unnamed footprints' })).toBeEnabled();
+});

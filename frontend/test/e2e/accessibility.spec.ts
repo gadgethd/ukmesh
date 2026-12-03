@@ -1,3 +1,4 @@
+import { publicFixture } from '../../scripts/lighthouse-fixtures.mjs';
 import { PUBLIC_ROUTES } from '../../src/config/publicRoutes.js';
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -43,6 +44,7 @@ const repeater = {
 
 async function fulfillApi(route: Route) {
   const pathname = new URL(route.request().url()).pathname;
+  if (pathname.startsWith('/api/regions/')) return route.fulfill({ json: publicFixture(pathname) });
   if (pathname === '/api/runtime-config') return route.fulfill({ json: {
     version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300,
   } });

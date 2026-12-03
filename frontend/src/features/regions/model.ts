@@ -83,6 +83,53 @@ export type UnattributedPayload = {
   totals: { clusters: number; packets: number; nodes: number };
 };
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function count(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function nullableText(value: unknown): boolean {
+  return value === null || typeof value === 'string';
+}
+
+function isNode(value: unknown): value is Record<string, unknown> {
+  return record(value) && typeof value.nodeId === 'string' && nullableText(value.name)
+    && (value.lat === null || Number.isFinite(value.lat)) && (value.lon === null || Number.isFinite(value.lon));
+}
+
+export function isRegionSummaryPayload(value: unknown): value is RegionSummaryPayload {
+  return record(value) && Array.isArray(value.regions) && nullableText(value.generatedAt)
+    && (value.windowDays === null || count(value.windowDays))
+    && value.regions.every(region => record(region) && typeof region.name === 'string'
+      && count(region.memberCount) && count(region.packetsTotal) && count(region.repeaterMemberCount)
+      && ['single', 'probable', 'confirmed'].some(level => level === region.confidence)
+      && nullableText(region.firstSeen) && nullableText(region.lastSeen)
+      && Array.isArray(region.members) && region.members.every(member => isNode(member)
+        && (member.role === null || count(member.role)) && count(member.packets)
+        && (member.isBridge === undefined || typeof member.isBridge === 'boolean')));
+}
+
+export function isRegionRepeatersPayload(value: unknown): value is RegionRepeatersPayload {
+  return record(value) && nullableText(value.generatedAt) && Array.isArray(value.repeaters)
+    && value.repeaters.every(repeater => isNode(repeater) && (repeater.role === null || count(repeater.role))
+      && (repeater.status === 'green' || repeater.status === 'red') && typeof repeater.evidence === 'string'
+      && count(repeater.scopedPackets) && count(repeater.unscopedPackets7d)
+      && record(repeater.regions) && Object.values(repeater.regions).every(count));
+}
+
+export function isUnattributedPayload(value: unknown): value is UnattributedPayload {
+  return record(value) && nullableText(value.generatedAt) && (value.windowDays === null || count(value.windowDays))
+    && record(value.totals) && count(value.totals.clusters) && count(value.totals.nodes) && count(value.totals.packets)
+    && Array.isArray(value.clusters) && value.clusters.every(cluster => record(cluster)
+      && typeof cluster.id === 'string' && Number.isFinite(cluster.lat) && Number.isFinite(cluster.lon)
+      && count(cluster.packets) && count(cluster.nodeCount) && nullableText(cluster.firstSeen) && nullableText(cluster.lastSeen)
+      && Array.isArray(cluster.topNodes) && cluster.topNodes.every(node => isNode(node)
+        && Number.isFinite(node.lat) && Number.isFinite(node.lon) && count(node.packets)));
+}
+
 const REGION_PALETTE = [
   '#22d3ee', '#a78bfa', '#34d399', '#fbbf24', '#f472b6', '#60a5fa',
   '#f87171', '#4ade80', '#facc15', '#c084fc', '#38bdf8', '#fb923c',

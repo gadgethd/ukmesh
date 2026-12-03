@@ -14,6 +14,9 @@ import {
   confidenceFor,
   formatGeneratedAt,
   isEstablished,
+  isRegionSummaryPayload,
+  isRegionRepeatersPayload,
+  isUnattributedPayload,
   memberIdSet,
   regionColor,
   regionsForDisplay,
@@ -68,17 +71,17 @@ export const RegionsPage: React.FC = () => {
       fetchJson<RegionSummaryPayload>(
         withScopeParams('/api/regions/summary', { network, observer }),
         { signal: controller.signal, cache: 'no-store' },
-        { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024 },
+        { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024, validate: isRegionSummaryPayload },
       ),
       fetchJson<RegionRepeatersPayload>(
         withScopeParams('/api/regions/repeaters', { network, observer }),
         { signal: controller.signal, cache: 'no-store' },
-        { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024 },
+        { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024, validate: isRegionRepeatersPayload },
       ),
       fetchJson<UnattributedPayload>(
         withScopeParams('/api/regions/unattributed', { network, observer }),
         { signal: controller.signal, cache: 'no-store' },
-        { timeoutMs: 15_000, maxBytes: 4 * 1024 * 1024 },
+        { timeoutMs: 15_000, maxBytes: 4 * 1024 * 1024, validate: isUnattributedPayload },
       ).catch(() => null),
     ])
       .then(([nextSummary, nextRepeaters, nextUnattributed]) => {
@@ -192,7 +195,8 @@ export const RegionsPage: React.FC = () => {
           <label className="regions-page__toggle">
             <input
               type="checkbox"
-              checked={unnamedVisible}
+              disabled={!unattributedPayload}
+              checked={Boolean(unattributedPayload) && unnamedVisible}
               onChange={(event) => setUnnamedVisible(event.target.checked)}
             />
             Unnamed footprints{stats.unnamedClusters > 0 ? ` (${stats.unnamedClusters})` : ''}
@@ -244,6 +248,10 @@ export const RegionsPage: React.FC = () => {
           else setAttempt(value => value + 1);
         }}>Retry regions</button>
       </div>}
+      {summary && !unattributedPayload && <div role="status" className="regions-page__note">
+        <p>Unnamed footprints are unavailable.</p>
+        <button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry footprints</button>
+      </div>}
       {!summary && !error && <div className="regions-page__pending"><LoadingIndicator label="Loading region scoping…" variant="inline" /></div>}
       {summary && regionValues.length > 0 && !selectedRegionData && <div className="regions-page__error" role="status">
         <p>This region is unavailable. Choose another region or browse all regions.</p>
@@ -256,7 +264,7 @@ export const RegionsPage: React.FC = () => {
             {[
               ['observed regions', stats.regions], ['scoped packets', compactNumber(stats.scopedPackets)],
               ['region-capable nodes', compactNumber(stats.green)], ['no scoped relay observed', compactNumber(stats.red)],
-              ['relay memberships', compactNumber(stats.memberships)], ['unnamed footprints', compactNumber(stats.unnamedClusters)],
+              ['relay memberships', compactNumber(stats.memberships)], ['unnamed footprints', unattributedPayload ? compactNumber(stats.unnamedClusters) : 'Unavailable'],
             ].map(([label, value]) => <div key={label}><strong>{value}</strong><span>{label}</span></div>)}
           </div>
 
