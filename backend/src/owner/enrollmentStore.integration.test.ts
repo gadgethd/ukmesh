@@ -10,7 +10,9 @@ import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 test('device challenges bind the session, expire and serialize competing exact-key claims', {
   skip: !process.env['TEST_OWNER_DATABASE_URL'] && 'TEST_OWNER_DATABASE_URL required',
 }, async t => {
-  const fixture = await createDisposableDatabase(t, process.env['TEST_OWNER_DATABASE_URL']!, 'mqtt_enroll');
+  const admin = new URL(process.env['TEST_OWNER_DATABASE_URL']!);
+  admin.pathname = '/postgres';
+  const fixture = await createDisposableDatabase(t, admin.href, 'mqtt_enroll');
   const client = new pg.Client({ connectionString: fixture.url });
   await client.connect();
   fixture.addCleanup(() => client.end());

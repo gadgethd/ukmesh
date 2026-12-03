@@ -151,7 +151,8 @@ def require_scoped_broker() -> None:
     marker = Path(LOG_PATH).with_name(".ukmesh-session-scope")
     descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
             raise RuntimeError("invalid broker session marker")
         try:
             fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)

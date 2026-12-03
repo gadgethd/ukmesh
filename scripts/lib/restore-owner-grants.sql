@@ -4,6 +4,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON core.owner_accounts, core.owner_account_
 DO $$
 DECLARE target regclass;
 BEGIN
+  IF to_regclass('core.mqtt_enrollments') IS NOT NULL THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON core.mqtt_enrollments TO meshcore_owner;
+    GRANT SELECT, INSERT ON core.owner_grant_audit TO meshcore_owner;
+    GRANT SELECT, INSERT, UPDATE ON core.owner_acl_artifacts TO meshcore_owner;
+    GRANT SELECT, UPDATE ON core.owner_acl_state TO meshcore_owner;
+  END IF;
   target := COALESCE(to_regclass('core.owner_sessions'), to_regclass('public.owner_sessions'));
   IF target IS NULL THEN RAISE EXCEPTION 'restored owner session table is missing'; END IF;
   EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %s TO meshcore_owner', target);

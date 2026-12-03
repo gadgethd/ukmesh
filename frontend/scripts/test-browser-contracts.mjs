@@ -80,7 +80,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   const text = await start(process.execPath, ['--import', 'tsx', '--test', '--test-reporter=tap', '--test-concurrency=1',
-    'src/pages/OwnerPortalPage.browser.test.ts', 'src/pages/TopologyPage.browser.test.ts', 'src/pages/RegionsPage.browser.test.ts'],
+    'src/components/DeviceEnrollmentForm.browser.test.ts', 'src/pages/OwnerPortalPage.browser.test.ts', 'src/pages/TopologyPage.browser.test.ts', 'src/pages/RegionsPage.browser.test.ts'],
   { ...env, UKMESH_BROWSER_TESTS: '1', UKMESH_BROWSER_BASE_URL: origin, NO_COLOR: '1' }, 'tests.log').done;
   const tests = Number(text.match(/^# tests (\d+)$/m)?.[1]);
   const skipped = Number(text.match(/^# skipped (\d+)$/m)?.[1]);

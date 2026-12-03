@@ -16,3 +16,6 @@ CREATE INDEX IF NOT EXISTS mqtt_enrollments_expiry ON core.mqtt_enrollments(expi
 CREATE UNIQUE INDEX IF NOT EXISTS mqtt_enrollments_claim ON core.mqtt_enrollments(node_id)
   WHERE state <> 'challenge';
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.mqtt_enrollments TO meshcore_owner;
+GRANT SELECT, INSERT ON core.owner_grant_audit TO meshcore_owner;
+GRANT SELECT, INSERT, UPDATE ON core.owner_acl_artifacts TO meshcore_owner;
+GRANT SELECT, UPDATE ON core.owner_acl_state TO meshcore_owner;

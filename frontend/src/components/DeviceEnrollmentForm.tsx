@@ -1,14 +1,18 @@
 import { observerSerial, signWithObserver } from './observerSerial.js';
 import { useEffect, useState } from 'react';
 
-type Step = 'start' | 'challenge' | 'configuring' | 'available' | 'ready' | 'waiting' | 'receiving';
+type Step = 'loading' | 'start' | 'challenge' | 'configuring' | 'available' | 'ready' | 'waiting' | 'receiving';
 type Reply = { state?: Step; digest?: string; username?: string; password?: string };
+
+class EnrollmentError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
 
 async function post(action: string, body: object = {}, signal?: AbortSignal): Promise<Reply> {
   const r = await fetch('/api/mqtt-enrollment/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal,
   });
-  if (!r.ok) throw new Error(r.status === 410 ? 'This enrollment session has expired.' :
+  if (!r.ok) throw new EnrollmentError(r.status, r.status === 410 ? 'This enrollment session has expired.' :
     r.status === 409 ? 'Proof could not be accepted. Check the signature or use account recovery below.' :
     r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Enrollment service unavailable. Try again.');
   return r.json();
@@ -18,7 +22,7 @@ export function DeviceEnrollmentForm() {
   const [key, setKey] = useState('');
   const [sig, setSig] = useState('');
   const [digest, setDigest] = useState('');
-  const [step, setStep] = useState<Step>('start');
+  const [step, setStep] = useState<Step>('loading');
   const [credentials, setCredentials] = useState<Reply>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -29,7 +33,7 @@ export function DeviceEnrollmentForm() {
       if (r.digest) setDigest(r.digest);
       setCredentials(r);
       setStep(r.state ?? 'start');
-    }).catch(() => {});
+    }).catch(() => { if (!controller.signal.aborted) setStep('start'); });
     return () => controller.abort();
   }, []);
   useEffect(() => {
@@ -42,7 +46,11 @@ export function DeviceEnrollmentForm() {
         if (controller.signal.aborted) return;
         if (r.state) setStep(r.state);
         setError('');
-      } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        setError((e as Error).message);
+        if (e instanceof EnrollmentError && e.status === 410) { setStep('start'); setCredentials({}); return; }
+      }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     };
     timer = setTimeout(poll, 5000);
@@ -64,10 +72,11 @@ export function DeviceEnrollmentForm() {
       }
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }}>
+    {step === 'loading' && <p role="status">Checking enrollment session…</p>}
     {step === 'start' && <><label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>
       <button disabled={busy}>Get verification challenge</button></>}
     {step === 'challenge' && <><p>Connect your repeater over USB. Run <code>mqtt enroll {digest}</code> in its serial console within ten minutes.</p>
-      <p>On a Linux bridge, use the UKMesh <code>sign-mqtt-enrollment.py</code> helper with this digest, the observer public key and the path to its local identity file.</p>
+      <p>On a Linux bridge, use the <a href="https://github.com/gadgethd/ukmesh/blob/ukmesh-dev/scripts/sign-mqtt-enrollment.py">UKMesh Linux signing helper</a> with this digest, the observer public key and the path to its local identity file.</p>
       {observerSerial() && <button type="button" disabled={busy} onClick={async () => {
         setBusy(true); setError('');
         try { setSig(await signWithObserver(digest)); } catch { setError('USB signing did not finish. Close other serial tools or paste the signature below.'); }
@@ -81,6 +90,9 @@ export function DeviceEnrollmentForm() {
       {credentials.password && <p>Save your MQTT password now. It is displayed once. <code>{credentials.password}</code></p>}
       <p>Set your local IATA code and use <code>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</code> for the firmware topic root. Reconnect the observer.</p>
       <p role="status">{step === 'receiving' ? 'Packet received. Your observer is connected.' : 'Waiting for a packet from your observer…'}</p></>}
+    {(step === 'challenge' || step === 'receiving') && <button type="button" disabled={busy} onClick={() => {
+      setStep('start'); setCredentials({}); setSig(''); setDigest(''); setKey(''); setError('');
+    }}>{step === 'receiving' ? 'Enroll another observer' : 'Start a new challenge'}</button>}
     {error && <p role="alert">{error}</p>}
   </form>;
 }
