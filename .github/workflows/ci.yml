@@ -140,9 +140,7 @@ jobs:
       - name: Qualify node and timeline delivery and region repair across privacy changes
         run: timeout 240s node --import tsx --test --test-concurrency=1 src/api/routes/nodePrivacy.integration.test.ts src/api/routes/activityTimeline.integration.test.ts src/repositories/nodeLookup.integration.test.ts src/repositories/pathEvidence.integration.test.ts src/regions/snapshotRefresh.integration.test.ts
       - name: Qualify broker framing and bounded offline replay
-        run: |
-          ../scripts/test-mqtt-broker-fixture.sh
-          ../scripts/test-restore-mqtt.sh
+        run: ../scripts/test-mqtt-broker-fixture.sh
       - run: npm run build
       - run: npm run test:ram-operational
 
@@ -538,6 +536,12 @@ jobs:
             build \
               backend app-ukmesh website-ukmesh website-dev mesh-health-check \
               mosquitto-reloader link-worker hopreach tagger-worker
+          export APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}"
+          bash scripts/test-analytics-snapshot.sh
+          bash scripts/test-restore-owner-layouts.sh
+          scripts/test-healthcheck-backup.sh
+          scripts/test-companion-recovery.sh
+          scripts/test-restore-mqtt.sh
           scripts/test-link-queue-contract.sh
           scripts/test-ci-db-readiness.sh
           # The broker may create a fresh log with mode 0600. The separate

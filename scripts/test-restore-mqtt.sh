@@ -17,7 +17,7 @@ acl_file /mosquitto/config/acl
 CONF
 export DRILL_USERNAME=drill-fixture
 export DRILL_PASSWORD="$(openssl rand -hex 12)"
-export NODE_PATH="$repo/backend/node_modules"
+app_image="${APP_IMAGE:?Set APP_IMAGE to the candidate backend image}"
 docker run --rm --network none --user 0 --entrypoint sh -e DRILL_USERNAME -e DRILL_PASSWORD \
   -v "$fixture:/fixture" "$image" -ec '
     mosquitto_passwd -b -c /fixture/passwd "$DRILL_USERNAME" "$DRILL_PASSWORD" >/dev/null
@@ -25,15 +25,15 @@ docker run --rm --network none --user 0 --entrypoint sh -e DRILL_USERNAME -e DRI
     chmod 755 /fixture
     chown 1883:1883 /fixture/passwd /fixture/acl
   '
-docker run -d --name "$name" -p 127.0.0.1::1883 -p 127.0.0.1::9001 \
+docker run -d --name "$name" --network none \
   -v "$fixture:/mosquitto/config:ro" "$image" >/dev/null
-cp "$fixture/mosquitto.conf" "$fixture/probe.conf"
-for port in 1883 9001; do
-  address=$(docker port "$name" "$port/tcp")
-  sed -i "s/^listener $port$/listener ${address##*:}/" "$fixture/probe.conf"
-done
-node "$repo/scripts/lib/restore-mqtt.cjs" <"$fixture/probe.conf"
-if DRILL_PASSWORD=incorrect node "$repo/scripts/lib/restore-mqtt.cjs" <"$fixture/probe.conf"; then
+round_trip() {
+  docker run --rm -i --network "container:$name" -e DRILL_USERNAME -e DRILL_PASSWORD \
+    -v "$repo/scripts/lib/restore-mqtt.cjs:/app/restore-mqtt.cjs:ro" \
+    "$app_image" node /app/restore-mqtt.cjs <"$fixture/mosquitto.conf"
+}
+round_trip
+if DRILL_PASSWORD=incorrect round_trip; then
   echo "Round trip unexpectedly passed with incorrect credentials" >&2
   exit 1
 fi
