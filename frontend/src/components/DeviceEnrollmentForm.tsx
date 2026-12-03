@@ -88,7 +88,8 @@ export function DeviceEnrollmentForm() {
     {step === 'available' && <button disabled={busy}>Show MQTT settings</button>}
     {['ready','waiting','receiving'].includes(step) && <><p>Broker <code>wss://mqtt.ukmesh.com:443</code> · Username <code>{credentials.username}</code></p>
       {credentials.password && <p>Save your MQTT password now. It is displayed once. <code>{credentials.password}</code></p>}
-      <p>Set your local IATA code and use <code>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</code> for the firmware topic root. Reconnect the observer.</p>
+      <p>On a Linux bridge, select WebSockets, TLS with certificate verification, and username/password authentication. Set your local IATA code. For built-in firmware use <code>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</code> for the firmware topic root. Reconnect the observer.</p>
+      {!credentials.password && <p>Use your existing MQTT password. If you missed the one-time display, use account recovery below.</p>}
       <p role="status">{step === 'receiving' ? 'Packet received. Your observer is connected.' : 'Waiting for a packet from your observer…'}</p></>}
     {(step === 'challenge' || step === 'receiving') && <button type="button" disabled={busy} onClick={() => {
       setStep('start'); setCredentials({}); setSig(''); setDigest(''); setKey(''); setError('');

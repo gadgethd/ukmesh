@@ -88,7 +88,6 @@ type OwnerRouteDeps = {
 };
 
 export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): OwnerService {
-  const stopEnrollment = registerMqttEnrollment(router, deps);
   const repository = createOwnerRepository({
     query: deps.query,
   });
@@ -108,6 +107,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     invalidateOwnerNodeIdCache: deps.invalidateOwnerNodeIdCache,
   });
 
+  const stopEnrollment = registerMqttEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
   const csrfCookieName = 'meshcore_owner_csrf';
   const csrfProtection = requireDoubleSubmitCsrf(csrfCookieName);
   const setCsrfCookie = (req: Request, res: Response): string => {

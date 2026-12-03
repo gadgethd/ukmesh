@@ -179,7 +179,7 @@ export const UKInstallPage: React.FC = () => {
           connected to the node over USB. The bridge publishes what the node hears to the shared UK Mesh broker.
         </p>
         <div className="prose-note">
-          <strong>Access is by request.</strong> Message <strong>sudogadget</strong> on Discord to get MQTT credentials before setting this up.
+          Start with <a href="#mqtt-registration">Get MQTT access</a> to register your observer.
         </div>
         <div className="code-block" tabIndex={0} aria-label="Observer configuration example">
           <pre>{'curl -fsSL https://raw.githubusercontent.com/Cisien/meshcoretomqtt/main/install.sh | bash'}</pre>

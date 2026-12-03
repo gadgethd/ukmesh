@@ -12,6 +12,7 @@ type EnrollmentPorts = {
   requireOwnerSession: (req: Request, res: Response) => Promise<string[] | null>;
   isSecureRequest: (req: Request) => boolean;
   verifyMqttCredentials: (username: string, password: string) => Promise<boolean>;
+  clearOwnerCache?: (username: string) => void;
   reconcileOwnerAuthorization?: () => Promise<void>;
   query: (sql: string, params: unknown[]) => Promise<{rows: unknown[]}>;
 };
@@ -19,8 +20,8 @@ type EnrollmentPorts = {
 const cookie = '__Host-ukmesh-enroll';
 export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
   const origin = process.env['MQTT_ENROLLMENT_ORIGIN'] ?? '';
-  const enabled = process.env['MQTT_SELF_ENROLLMENT'] === 'true' && origin.startsWith('https://')
-    && new URL(origin).origin === origin && (process.env['OWNER_ACL_MODE'] ?? 'apply') === 'apply';
+  const enabled = process.env['MQTT_SELF_ENROLLMENT'] === 'true' && URL.canParse(origin)
+    && new URL(origin).protocol === 'https:' && new URL(origin).origin === origin && (process.env['OWNER_ACL_MODE'] ?? 'apply') === 'apply';
   router.get('/mqtt-enrollment/options', (_req, res) => { res.set('Cache-Control','no-store').json({ enabled }); });
 
   let busy = false;
@@ -59,12 +60,16 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     if (!session || typeof signature !== 'string') { res.sendStatus(400); return; }
     const owner = ports.getOwnerSession(req);
     if (owner && !await ports.requireOwnerSession(req, res)) return;
-    const { confirmEnrollment, EnrollmentCapacityError } = await import('../../owner/enrollmentStore.js');
+    const { confirmEnrollment, EnrollmentCapacityError, getEnrollment } = await import('../../owner/enrollmentStore.js');
     try {
       if (!await confirmEnrollment(session, signature, owner?.mqttUsername ?? null)) { res.sendStatus(409); return; }
     } catch (error) {
       if (error instanceof EnrollmentCapacityError) { res.sendStatus(429); return; }
       throw error;
+    }
+    if (owner && (await getEnrollment(session))?.additional) {
+      ports.clearOwnerCache?.(owner.mqttUsername);
+      await ports.reconcileOwnerAuthorization?.();
     }
     res.json({ state: 'configuring' });
   });
