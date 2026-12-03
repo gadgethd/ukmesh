@@ -15,9 +15,20 @@ const RESOLVE_CACHE_TTL_MS = PATH_CACHE_POLICIES.resolutionCache.ttlMs;
 const cache = new BoundedTtlMap<string, {
   data: unknown;
   packetHash: string;
-  invalidationVersion: number;
+  token: symbol;
 }>(PATH_CACHE_POLICIES.resolutionCache, { ttlMs: RESOLVE_CACHE_TTL_MS });
-const invalidationVersions = new BoundedTtlMap<string, number>(PATH_CACHE_POLICIES.invalidationVersions);
+const packetTokens = new BoundedTtlMap<string, symbol>(PATH_CACHE_POLICIES.invalidationVersions, {
+  weightOf: (hash) => Buffer.byteLength(hash),
+});
+
+/** Capture the packet state before starting a resolve. Eviction also invalidates the token. */
+export function captureResolveToken(packetHash: string): symbol {
+  const existing = packetTokens.get(packetHash);
+  if (existing !== undefined) return existing;
+  const token = Symbol();
+  packetTokens.set(packetHash, token);
+  return token;
+}
 
 function packetHashFromKey(key: string): string {
   return key.split('|')[1]?.trim() ?? '';
@@ -54,43 +65,36 @@ export function resolveCacheKey(
 export function getResolveCache(key: string): unknown | undefined {
   const entry = cache.get(key);
   if (!entry) return undefined;
-  if (
-    entry.invalidationVersion
-    !== (invalidationVersions.get(entry.packetHash) ?? 0)
-  ) {
+  if (packetTokens.get(entry.packetHash) !== entry.token) {
     cache.delete(key);
     return undefined;
   }
   return entry.data;
 }
 
-export function setResolveCache(key: string, result: unknown): void {
+export function setResolveCache(key: string, result: unknown, startedWith?: symbol): void {
   const packetHash = packetHashFromKey(key);
   if (!packetHash) return;
-  cache.set(key, {
-    data: result,
-    packetHash,
-    invalidationVersion: invalidationVersions.get(packetHash) ?? 0,
-  });
+  const token = startedWith ?? captureResolveToken(packetHash);
+  if (startedWith !== undefined && packetTokens.get(packetHash) !== token) return;
+  cache.set(key, { data: result, packetHash, token });
 }
 
 /** Invalidate all cached results for a given packet hash (all networks/observers). */
 export function invalidateResolveCache(packetHash: string): void {
-  invalidationVersions.set(
-    packetHash,
-    (invalidationVersions.get(packetHash) ?? 0) + 1,
-  );
+  packetTokens.delete(packetHash);
 }
 
 /** The Redis subscription had a gap, so any result could have missed an invalidation. */
 export function clearResolvedPaths(): void {
   cache.clear();
+  packetTokens.clear();
 }
 
 export function resolveCacheMetrics() {
   return {
     results: cache.metrics(),
-    invalidations: invalidationVersions.metrics(),
+    invalidations: packetTokens.metrics(),
     sticky: stickyNodeCache.metrics(),
     held: heldPathCache.metrics(),
   };

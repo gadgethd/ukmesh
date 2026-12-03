@@ -12,6 +12,7 @@ import {
   mergeStickyNodes,
   resolveCacheKey,
   setHeldPath,
+  captureResolveToken,
   setResolveCache,
 } from './resolveCache.js';
 import type { PathObservation } from './observation.js';
@@ -59,6 +60,7 @@ export function createPathResolutionRuntime(resolvePool: ResolvePool = createRes
     const stickyAgeFraction = stickyEntry?.ageFraction;
     const heldPath = getHeldPath(packetHash, network);
     const cacheKey = resolveCacheKey('multi', packetHash, network);
+    const token = captureResolveToken(packetHash);
     const generation = streamGeneration;
     const pending = resolvePool.runBackground<{
       stickyUpdates?: Record<string, string>;
@@ -68,7 +70,7 @@ export function createPathResolutionRuntime(resolvePool: ResolvePool = createRes
       .then((result) => {
         if (result && !closed && generation === streamGeneration) {
           const { stickyUpdates, ...cacheableResult } = result;
-          setResolveCache(cacheKey, cacheableResult);
+          setResolveCache(cacheKey, cacheableResult, token);
           if (stickyUpdates && Object.keys(stickyUpdates).length > 0) {
             mergeStickyNodes(packetHash, network, stickyUpdates);
           }
