@@ -526,10 +526,8 @@ fi
 # The enrollment worker replaces the same file. Lock the mounted config
 # directory, whose inode stays stable across password file replacements.
 mutate_password() {
-  local directory
-  directory=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/mosquitto/config"}}{{.Source}}{{end}}{{end}}' "$MOSQUITTO_CONTAINER")
-  [[ -d $directory ]] || return 1
-  flock -x "$directory" docker exec --user 1883:1883 "$MOSQUITTO_CONTAINER" mosquitto_passwd "$@"
+  docker exec --user 1883:1883 "$MOSQUITTO_CONTAINER" \
+    flock -x /mosquitto/config mosquitto_passwd "$@"
 }
 
 credential_created=0
