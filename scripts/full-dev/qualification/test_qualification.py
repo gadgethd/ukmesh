@@ -281,6 +281,34 @@ class FixtureCloneProtection(unittest.TestCase):
                 reserve.assert_not_called()
 
 
+    def test_clone_rechecks_remaining_space_after_each_database(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "analyzer.db").write_bytes(b"sqlite fixture")
+            rows = [{"database": f"lean_{label}_source", "label": label, "container": "local", "user": "owner"}
+                    for label in ("ukmesh", "owner")]
+            source = {"kind": "10x", "corescope_data_dir": temporary, "backup_run": "backup", "databases": rows}
+            clone = {"kind": "10x", "token": "new", "ready": False, "databases": []}
+            ample = Mock(free=20 * 1024**3)
+            constrained = Mock(free=fixtures.MIN_FREE_BYTES + 512 * 1024**2)
+            copies = []
+            with patch.object(fixtures, "target_lease", return_value=nullcontext()), \
+                    patch.object(fixtures, "publication_lease", return_value=nullcontext()), \
+                    patch.object(fixtures, "bundle", return_value=source), \
+                    patch.object(fixtures, "current_targets", return_value={}), \
+                    patch.object(fixtures, "sql", return_value=str(1024**3)), \
+                    patch.object(fixtures.shutil, "disk_usage", side_effect=lambda _: constrained if copies else ample), \
+                    patch.object(fixtures, "owned_run"), \
+                    patch.object(fixtures, "reserve_bundle", return_value=(directory, clone)), \
+                    patch.object(fixtures, "docker", side_effect=lambda args, **kw: copies.append(args[-1])), \
+                    patch.object(fixtures, "sqlite_backup") as sqlite_copy:
+                with self.assertRaisesRegex(ValueError, "10 GiB floor"):
+                    fixtures.clone_bundle("source")
+            self.assertEqual(copies, ["lean_10x_new"])
+            self.assertFalse(common.read_json(directory / "manifest.json")["ready"])
+            sqlite_copy.assert_not_called()
+
+
 class LookupSourceEvidence(unittest.TestCase):
     def test_all_measurements_require_the_sealed_baseline_and_current_candidate(self):
         expected={label:{'source_root':'/'+label,'sha256':label,'revision':'ref','files':2}
