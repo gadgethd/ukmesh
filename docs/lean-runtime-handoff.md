@@ -1,13 +1,15 @@
 # UKMesh DEV qualification handoff
 
-The lean runtime is the DEV default. The current evidence proves MQTT delivery and persistence for the full 10× replay. Strict full-stack qualification remains open. This handoff records the measurements, remaining work and safeguards for the next qualification run. [Runtime overview](lean-runtime.md)
+For a new release candidate, follow [production verification](production-verification.md).
+
+The following measurements describe the earlier lean runtime qualification. The lean runtime is the DEV default. The current evidence proves MQTT delivery and persistence for the full 10× replay. Strict full-stack qualification remains open. This handoff records the measurements, remaining work and safeguards for the next qualification run. [Runtime overview](lean-runtime.md)
 
 ## Scope
 
 - Keep every service and feature available on UKMesh, including CoreScope, Beacon, Health Check, monitoring, logging, alerting and both Standard and Precision HopReach coverage. The DEV stack uses a mock external GPU worker and keeps its public tunnel off. F2, real GPU qualification and VPS deployment are deferred.
 - Use the four-core DEV VM with about 3.8 GiB of usable RAM. Retain the main configuration's resource defaults and the documented overrides for bigger hosts.
 - Preserve public APIs, URLs, preference keys, history, cache freshness, response limits, privacy, intended database roles, connection reserves and durability. Keep CoreScope's analyzer database read-only in the web process and writable by its separate ingestor.
-- Use the `mqtt-first` qualification profile. The fixed-demand 80 requests/second and mixed-soak read latency are advisory in this profile. Canonical matched read latency, MQTT acknowledgements and persistence, resident health, swaps, disk, recovery and the other existing gates are required.
+- This historical run used the `mqtt-first` qualification profile. The fixed-demand 80 requests/second and mixed-soak read latency are advisory in this profile. Canonical matched read latency, MQTT acknowledgements and persistence, resident health, swaps, disk, recovery and the other existing gates are required.
 - Record observations and structural decisions before editing. Keep SQL and privacy rules with the owning applications. Preserve the original stores and archives. Get an independent review of each change before advancing. [Untangle skill](https://github.com/caldoai/skills/blob/main/skills/untangle-codebase/SKILL.md)
 
 ## Verified results
