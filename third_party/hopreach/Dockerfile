@@ -51,8 +51,15 @@ LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="AGPL-3.0-only WITH Commons-Clause"
 ARG USE_AZURE_UBUNTU_MIRROR=false
+# A hosted Azure replica can lack an update/security index during sync. APT
+# tries the original signed Ubuntu suite if a file is missing on that replica.
 RUN if [ "$USE_AZURE_UBUNTU_MIRROR" = true ]; then \
-      sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources; \
+      set -e; \
+      for archive in archive security; do \
+        mirrors="/etc/apt/ubuntu-$archive.mirrors"; \
+        printf 'https://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://%s.ubuntu.com/ubuntu/\tpriority:2\n' "$archive" > "$mirrors"; \
+        sed -i -E "s#https?://$archive[.]ubuntu[.]com/ubuntu/?#mirror+file:$mirrors#g" /etc/apt/sources.list.d/ubuntu.sources; \
+      done; \
     fi
 # Ubuntu's minimal runtime installs its own CA bundle in this step. The build
 # stage supplies trusted roots for the first HTTPS update and package downloads.
