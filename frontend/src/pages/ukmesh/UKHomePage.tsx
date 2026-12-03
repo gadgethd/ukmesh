@@ -51,7 +51,7 @@ export const UKHomePage: React.FC = () => {
           <div className="site-home__intro">
             <h1 className="site-home__title">UK Mesh Network</h1>
             <p className="site-home__body">
-              Find the repeaters that relay MeshCore traffic near you and see when they were last heard.
+              Find a nearby MeshCore repeater, check when it was last heard, or follow packets as they cross the UK radio network.
             </p>
             <div className="site-home__lookup">
               {searchOpen ? <Suspense fallback={<p className="site-home__search-loading" role="status">Opening repeater search…</p>}>
@@ -59,44 +59,38 @@ export const UKHomePage: React.FC = () => {
               </Suspense> : <button type="button" className="site-btn site-btn--primary"
                 onClick={() => setSearchOpen(true)}>Find a repeater</button>}
             </div>
-          </div>
-
-          <nav className="site-home__panel" aria-labelledby="explore-area">
-            <h2 id="explore-area">Explore your area</h2>
-            <div className="site-home__destinations">
+            <nav className="site-home__destinations" aria-label="Explore your area">
               {site.embeddedTools
                 ? <Link to="/live-map">Open Live Map</Link>
                 : <a href={site.appUrl}>Open Live Map</a>}
               <Link to="/regions">Browse regions</Link>
               <Link to="/repeater">Browse nearby repeaters</Link>
-            </div>
-          </nav>
-        </div>
-      </section>
-
-      <LiveStatsSection />
-
-      <section className="site-section site-section--dark site-home-feed-section">
-        <div className="site-content">
-          <div className="site-section__head"><h2>Recent packets</h2><Link to="/feed/packets">Open Packet Feed</Link></div>
-          <div className="site-home-feed">
-            {recent?.map((packet) => (
-              <article key={`${packet.packet_hash}:${packet.time}`}>
-                <code>{packet.packet_hash.slice(0, 12)}</code>
-                <span>{packet.summary || `Packet type ${packet.packet_type ?? 'unknown'}`}</span>
-                <time dateTime={packet.time} title={new Date(packet.time).toLocaleString()}>{new Date(packet.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-              </article>
-            ))}
-            {recent === undefined && <p role="status">Loading recent packets…</p>}
-            {recent === null && <div role="status"><p>Could not load recent packets.</p><button type="button"
-              className="site-btn site-btn--ghost" onClick={() => {
-                if (privacyGeneration < 1) window.location.reload();
-                else setRecentAttempt(value => value + 1);
-              }}>Retry packets</button></div>}
-            {recent?.length === 0 && <p>No recent public packets.</p>}
+            </nav>
           </div>
+
+          <section className="site-home__panel" aria-labelledby="recent-packets">
+            <div className="site-home-feed__head"><h2 id="recent-packets">Recent packets</h2><Link to="/feed/packets">Open Packet Feed</Link></div>
+            <div className="site-home-feed">
+              {recent?.map((packet) => (
+                <article key={`${packet.packet_hash}:${packet.time}`}>
+                  <code>{packet.packet_hash.slice(0, 12)}</code>
+                  <span>{packet.summary || `Packet type ${packet.packet_type ?? 'unknown'}`}</span>
+                  <time dateTime={packet.time} title={new Date(packet.time).toLocaleString()}>{new Date(packet.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                </article>
+              ))}
+              {recent === undefined && <p role="status">Loading recent packets…</p>}
+              {recent === null && <div role="status"><p>Could not load recent packets.</p><button type="button"
+                className="site-btn site-btn--ghost" onClick={() => {
+                  if (privacyGeneration < 1) window.location.reload();
+                  else setRecentAttempt(value => value + 1);
+                }}>Retry packets</button></div>}
+              {recent?.length === 0 && <p>No recent public packets.</p>}
+            </div>
+          </section>
         </div>
       </section>
+
+      <LiveStatsSection network={scope.network} observer={scope.observer} />
 
       <section className="site-section">
         <div className="site-content">
@@ -137,8 +131,7 @@ export const UKHomePage: React.FC = () => {
             <div>
               <h2>Join the conversation</h2>
               <p>
-                Coverage, observer credentials, and repeater coordination all run through the MeshCore Discord.
-                That is where to go if you want to add another observer or compare notes with other UK operators.
+                Compare coverage and coordinate repeater placement with other UK operators on the MeshCore Discord.
               </p>
             </div>
             <div className="site-home__join-actions">

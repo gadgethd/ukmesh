@@ -498,3 +498,39 @@ test('navigation groups support keyboard opening, Escape and mobile focus restor
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {
+  await page.clock.install();
+  let counts: unknown = { packetsDay: null };
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: url.pathname === '/api/stats' ? counts : publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/');
+  const stats = page.locator('.site-stats-section');
+  await expect(stats).toContainText('Network counts are unavailable.');
+  await expect(stats.getByText('International contacts')).toHaveCount(0);
+  counts = { packetsDay: 42, totalNodes: 6, internationalNodes: 0 };
+  await stats.getByRole('button', { name: 'Retry network stats' }).click();
+  await expect(stats.locator('.site-stat').filter({ hasText: 'International contacts' })).toHaveText('0International contacts');
+  counts = {};
+  await page.clock.fastForward(331_000);
+  await expect(stats).toContainText('Showing the last network counts');
+  await expect(stats).toContainText('42');
+});
+
+test('companion activity distinguishes an outage from a quiet day', async ({ page }) => {
+  let failed = true;
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/companion-activity') return route.fulfill({ status: failed ? 503 : 200, json: [] });
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/companion');
+  await expect(page.getByText('Companion activity is unavailable.')).toBeVisible();
+  failed = false;
+  await page.getByRole('button', { name: 'Retry companion activity' }).click();
+  await expect(page.getByText('No public companion messages in the last 24 hours.')).toBeVisible();
+});

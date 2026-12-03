@@ -14,20 +14,26 @@ export const UKInstallPage: React.FC = () => {
   const hardware = HARDWARE.find((entry) => entry.id === hardwareId)!;
   return (
   <>
-    <h1 className="ui-visually-hidden">Install MeshCore</h1>
 
     <div className="site-content site-prose install-page">
 
-      <section className="prose-section">
+      <header>
+        <h1>Install MeshCore</h1>
+        <p>Start with the board you have, or jump to broker setup if your radio already reports packets.</p>
+        <nav aria-label="Setup guides" className="site-home__destinations">
+          <a href="#companion-radio">Set up a companion radio</a>
+          <a href="#mqtt-observer">Connect an MQTT observer</a>
+        </nav>
+      </header>
+
+      <section className="prose-section" id="companion-radio">
         <h2 className="install-page__heading">
           <span className="prose-step">1</span>
           What you need
         </h2>
         <p>
           A companion node is a handheld or portable device you use to send and receive messages on the mesh.
-          Any ESP32-based LoRa board supported by MeshCore will work. The most common choice in the UK
-          is the <strong>Heltec WiFi LoRa 32 V4</strong>. It has a built-in OLED display,
-          USB-C charging, integrated battery management, and costs around &pound;25&ndash;&pound;35.
+          Select your board for its USB connection and boot instructions.
         </p>
 
         <div className="hw-cards">
@@ -42,32 +48,13 @@ export const UKInstallPage: React.FC = () => {
             <div className="hw-card__name">{entry.name}</div>
             <div className="hw-card__detail">{entry.detail}</div>
           </button>)}
-          {/* Legacy card markup intentionally replaced by the interactive selector.
-          <div className="hw-card hw-card--recommended">
-            <div className="hw-card__badge">Recommended</div>
-            <div className="hw-card__name">Heltec WiFi LoRa 32 V4</div>
-            <div className="hw-card__detail">ESP32-S3 · 868 MHz · OLED · USB-C · Li-Po</div>
-          </div>
-          <div className="hw-card">
-            <div className="hw-card__name">Heltec WiFi LoRa 32 V3</div>
-            <div className="hw-card__detail">ESP32 · 868 MHz · OLED · USB-C</div>
-          </div>
-          <div className="hw-card">
-            <div className="hw-card__name">LILYGO T3S3</div>
-            <div className="hw-card__detail">ESP32-S3 · 868 MHz · E-Paper optional</div>
-          </div>
-          <div className="hw-card">
-            <div className="hw-card__name">Heltec Mesh Node T114</div>
-            <div className="hw-card__detail">nRF52840 · 868 MHz · Ultra-compact</div>
-          </div>
-          */}
         </div>
         <div className="prose-note" role="status">
           <strong>{hardware.name}:</strong> use a {hardware.usb} data cable. {hardware.boot}
         </div>
 
         <p className="prose-note">
-          <strong>You will also need:</strong> a USB cable to match your board (USB-C for V4/V3), an Android
+          <strong>You will also need:</strong> a USB cable to match your board (USB-C for V4/V3), a
           phone to run the MeshCore companion app, and optionally a 3.7 V Li-Po battery to run the board untethered.
         </p>
       </section>
@@ -100,8 +87,7 @@ export const UKInstallPage: React.FC = () => {
           </li>
         </ol>
         <p className="prose-note">
-          If your board does not appear in the port list, try holding the <strong>BOOT</strong> button
-          while plugging in the USB cable to enter bootloader mode.
+          If your board does not appear in the port list, follow the boot instructions for the board you selected above.
         </p>
       </section>
 

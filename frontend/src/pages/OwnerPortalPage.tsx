@@ -78,22 +78,6 @@ export const OwnerPortalPage: React.FC = () => {
                     key={node.canonicalId}
                     className={`owner-node-identity${node.node_id === selectedNodeId ? ' owner-node-identity--selected' : ''}${compareNodeIds.includes(node.node_id) ? ' owner-node-identity--comparing' : ''}`}
                     data-canonical-id={node.canonicalId}
-                    onClick={() => {
-                      setSelectedNodeId(node.node_id);
-                      if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedNodeId(node.node_id);
-                        if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
-                      }
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={node.node_id === selectedNodeId}
-                    title={dashboard.nodes.length > 1 ? `View ${node.name ?? 'this node'}` : undefined}
                   >
                     {dashboard.nodes.length > 1 ? (
                       <button
@@ -102,16 +86,21 @@ export const OwnerPortalPage: React.FC = () => {
                         aria-pressed={compareNodeIds.includes(node.node_id)}
                         aria-label={`${compareNodeIds.includes(node.node_id) ? 'Remove' : 'Add'} ${node.name ?? 'this repeater'} ${compareNodeIds.includes(node.node_id) ? 'from' : 'to'} the RX strength comparison`}
                         title={compareNodeIds.includes(node.node_id) ? 'Remove from comparison' : 'Add to comparison'}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          toggleCompareNode(node.node_id);
-                        }}
+                        onClick={() => toggleCompareNode(node.node_id)}
                       >
                         {compareNodeIds.includes(node.node_id) ? '✓' : '+'}
                       </button>
                     ) : null}
                     <div className="owner-node-identity__head">
-                      <strong>{node.name ?? 'Unnamed node'}</strong>
+                      <button type="button" className="owner-node-identity__view"
+                        aria-label={`View ${node.name ?? 'unnamed node'}`}
+                        aria-pressed={node.node_id === selectedNodeId}
+                        onClick={() => {
+                          setSelectedNodeId(node.node_id);
+                          if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
+                        }}>
+                        {node.name ?? 'Unnamed node'}
+                      </button>
                       <span>{node.members.length} member key{node.members.length === 1 ? '' : 's'}</span>
                     </div>
                     <p className="owner-node-identity__canonical">Canonical ID <code>{node.canonicalId}</code></p>
