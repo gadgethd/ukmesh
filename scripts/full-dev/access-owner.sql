@@ -1,9 +1,3 @@
-COMMIT;
-
-\connect :owner_database
-BEGIN;
-SET LOCAL lock_timeout = '5s';
-SET LOCAL statement_timeout = '30s';
 REVOKE ALL ON DATABASE :"owner_database" FROM PUBLIC;
 REVOKE ALL ON DATABASE :"owner_database" FROM meshcore_api, meshcore_ingest,
   meshcore_worker, meshcore_owner, meshcore_migrate, meshcore_monitor;
