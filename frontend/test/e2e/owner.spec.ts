@@ -251,6 +251,7 @@ test('owner map construction remains one across repeated live polls', async ({ p
 });
 
 test('keyboard operators can compare repeaters and select one independently', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   const second = 'B'.repeat(64);
   await page.route('**/api/owner/session', route => route.fulfill({ json: {
     ok: true, mqttUsername: 'test-owner', dashboard: { nodes: [dashboard.nodes[0],

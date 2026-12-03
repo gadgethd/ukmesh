@@ -24,7 +24,7 @@ export function OwnerLoginSection(props: {
 }) {
   return (
     <section className="prose-section owner-login">
-      <h2>Login</h2>
+      <h1>Login</h1>
       <p className="prose-note">Enter the MQTT credentials associated with your repeater observer.</p>
       <form className="owner-login__form" onSubmit={props.onSubmit}>
         <label className="owner-login__label" htmlFor="owner-username">MQTT username</label>

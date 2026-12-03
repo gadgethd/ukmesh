@@ -1,3 +1,4 @@
+import { PUBLIC_ROUTES } from '../../src/config/publicRoutes.js';
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -197,20 +198,6 @@ async function expectNoSeriousAxeIssues(page: Page) {
     }))).toEqual([]);
 }
 
-const publicRoutes = [
-  '/',
-  '/feed',
-  '/feed/packets',
-  '/repeater',
-  '/companion',
-  '/install',
-  '/docs',
-  '/login',
-  '/open-source',
-  '/topology',
-  '/spam',
-] as const;
-
 test('old stats links lead to live packets without requesting charts', async ({ page }) => {
   await installFixtures(page);
   const chartRequests: string[] = [];
@@ -224,11 +211,14 @@ test('old stats links lead to live packets without requesting charts', async ({ 
   expect(chartRequests).toEqual([]);
 });
 
-for (const route of publicRoutes) {
+for (const { path: route } of PUBLIC_ROUTES.filter(definition => definition.component)) {
   test(`public route ${route} has no serious or critical axe issue`, async ({ page }) => {
     await installFixtures(page);
     await page.goto(route);
-    await expect(page.locator('.site-main')).toBeVisible();
+    await expect(page.locator('.site-main h1')).toHaveCount(1);
+    if (route === '/docs' || route === '/privacy') {
+      await expect(page.locator('.site-static-document .prose-section').first()).toBeVisible();
+    }
     await expectNoSeriousAxeIssues(page);
   });
 }

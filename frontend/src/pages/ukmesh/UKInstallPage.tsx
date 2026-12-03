@@ -142,8 +142,7 @@ export const UKInstallPage: React.FC = () => {
         <p>
           Check the{' '}
           <a href="https://app.ukmesh.com">live map</a>{' '}
-          to see if your node appears. Come say hello on the MeshCore Discord.
-          DM <strong>sudogadget</strong> if you have any questions.
+          to see if your node appears. You can ask for help on the MeshCore Discord.
         </p>
         <a
           href="https://meshcore.gg/"
