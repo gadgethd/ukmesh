@@ -4,6 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 
@@ -43,4 +46,32 @@ test('device challenges bind the session, expire and serialize competing exact-k
   const claims = await Promise.all([b,c].map(r => store.confirmEnrollment(r.session,r.signature,null)));
   assert.deepEqual(claims.sort(), [false,true]);
   assert.equal((await client.query('SELECT 1 FROM core.owner_accounts')).rowCount, 0);
+  // A lost reload acknowledgment rolls the grant back. Retrying sends the
+  // same broker hash, then publishes exactly one verified grant and audit row.
+  const installs: string[] = [];
+  const helper = createServer(async (req, res) => {
+    let payload = '';
+    for await (const chunk of req) payload += chunk;
+    installs.push(payload);
+    res.writeHead(installs.length === 1 ? 503 : 204).end();
+  }).listen(0, '127.0.0.1');
+  await once(helper, 'listening');
+  t.after(() => { helper.closeAllConnections(); helper.close(); });
+  process.env['OWNER_ACL_RELOAD_URL'] = 'http://127.0.0.1:' + (helper.address() as AddressInfo).port + '/reload';
+  process.env['OWNER_ACL_RELOAD_TOKEN'] = 'q'.repeat(32);
+  await assert.rejects(store.installQueuedCredential(), /worker unavailable/);
+  assert.equal((await client.query('SELECT 1 FROM core.owner_account_nodes')).rowCount, 0);
+  assert.equal(await store.installQueuedCredential(), true);
+  assert.equal(await store.installQueuedCredential(), undefined);
+  assert.equal(installs.length, 2);
+  assert.equal(installs[0], installs[1]);
+  assert.deepEqual((await client.query('SELECT source FROM core.owner_grant_audit')).rows, [{source:'device-signature'}]);
+  const grant = (await client.query('SELECT mqtt_username FROM core.owner_account_nodes')).rows[0];
+  assert.deepEqual(await auth.getOwnerNodeIdsForUsername(grant.mqtt_username), [key]);
+  const occupied = await issue();
+  assert.equal(await store.confirmEnrollment(occupied.session, occupied.signature, null), false);
+  await client.query('UPDATE core.owner_account_nodes SET revoked_at=now()');
+  assert.equal(await store.confirmEnrollment(occupied.session, occupied.signature, null), false);
+  assert.deepEqual(await auth.getOwnerNodeIdsForUsername(grant.mqtt_username), []);
+
 });
