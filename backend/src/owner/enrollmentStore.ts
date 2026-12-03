@@ -4,6 +4,43 @@ import { enrollmentPassword, enrollmentSessionHash, newEnrollment, verifyEnrollm
 import { allowedEmptyAclUsers, configuredPublicFeedReaders, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
 import { parseAcl, readAclFile, userExistsInAclContent } from '../mqtt/aclManager.js';
 
+export class InvalidEnrollmentUsername extends Error {}
+
+function usernameVariants(username: string) {
+  return [username, username.startsWith('obs.') ? username.slice(4) : 'obs.' + username];
+}
+
+function reservedUsername(username: string) {
+  const candidates = usernameVariants(username);
+  const acl = readAclFile();
+  return [
+    process.env['MQTT_USERNAME']?.trim() || 'backend', ...unmanagedAclUsers(),
+    ...configuredPublicFeedReaders(), ...allowedEmptyAclUsers(),
+    ...parseOwnerGrantConfig(process.env['OWNER_MQTT_USERNAME_MAP'] ?? '').map(grant => grant.mqttUsername),
+  ].some(name => candidates.includes(name)) || candidates.some(name => userExistsInAclContent(acl, name));
+}
+
+function requestBrokerWorker(path: string, body: object) {
+  const token = process.env['OWNER_ACL_RELOAD_TOKEN'];
+  if (!token || token.length < 32) throw new Error('Missing broker worker authentication');
+  return fetch(new URL(path, process.env['OWNER_ACL_RELOAD_URL']), {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+const occupiedUsername = `SELECT 1 FROM core.owner_accounts WHERE mqtt_username = ANY($1::text[])
+  UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE mqtt_username = ANY($1::text[]) AND state<>'challenge' AND expires_at>now()`;
+
+export async function checkUsername(username: string) {
+  if (reservedUsername(username) || await withEnrollmentTransaction(async client =>
+    Boolean((await client.query(occupiedUsername, [usernameVariants(username)])).rowCount))) throw new InvalidEnrollmentUsername();
+  const response = await requestBrokerWorker('/username-available', { username });
+  if (response.status === 409) throw new InvalidEnrollmentUsername();
+  if (response.status !== 204) throw new Error('Broker username check unavailable');
+}
+
 export function startEnrollment(origin: string, key: string, owner: string | null, handle?: string) {
   const request = newEnrollment(origin, key, owner, handle);
   return withEnrollmentTransaction(async client => {
@@ -31,15 +68,11 @@ export async function confirmEnrollment(session: string, signature: string, owne
   if (!await verifyEnrollmentSignature(row.node_id, row.digest, signature)) return false;
   if (row.state !== 'challenge') return true;
   const configured = parseOwnerGrantConfig(process.env['OWNER_MQTT_USERNAME_MAP'] ?? '');
-  if (configured.some(grant => grant.nodeId === row.node_id || (!row.additional && grant.mqttUsername === row.mqtt_username))) return false;
-  if (!row.additional && [
-    process.env['MQTT_USERNAME']?.trim() || 'backend',
-    ...unmanagedAclUsers(), ...configuredPublicFeedReaders(), ...allowedEmptyAclUsers(),
-  ].includes(row.mqtt_username)) return false;
+  if (!row.additional && reservedUsername(row.mqtt_username)) throw new InvalidEnrollmentUsername();
+  if (configured.some(grant => grant.nodeId === row.node_id)) return false;
   const acl = readAclFile();
   const existingAcl = parseAcl(acl);
   if (existingAcl.errors.length || existingAcl.duplicateUsers.length) return false;
-  if (!row.additional && userExistsInAclContent(acl, row.mqtt_username)) return false;
   if (existingAcl.stanzas.some(stanza => stanza.directives.some(d =>
     d.line.toUpperCase().split('/').includes(row.node_id)))) return false;
   const deliverySalt = 'v2:' + randomBytes(32).toString('hex');
@@ -57,13 +90,11 @@ export async function confirmEnrollment(session: string, signature: string, owne
        AND event_type='grant' AND occurred_at > now() - interval '1 day') AS total`);
     if (Number(volume.rows[0].total) >= 256) throw new EnrollmentCapacityError();
 
+    if (!row.additional && (await client.query(occupiedUsername, [usernameVariants(row.mqtt_username)])).rowCount) {
+      throw new InvalidEnrollmentUsername();
+    }
     const occupied = await client.query('SELECT 1 FROM core.owner_account_nodes WHERE node_id=$1 UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE node_id=$1 AND state<>$2', [row.node_id, 'challenge']);
     if (occupied.rowCount) return false;
-    if (!row.additional) {
-      const taken = await client.query(`SELECT 1 FROM core.owner_accounts WHERE mqtt_username=$1
-        UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE mqtt_username=$1 AND state<>'challenge'`, [row.mqtt_username]);
-      if (taken.rowCount) return false;
-    }
     if (row.additional && !await recordDeviceGrant(client, row.mqtt_username, row.node_id, true)) return false;
     await client.query(`UPDATE core.mqtt_enrollments SET state=$2,password_hash=$3,delivery_salt=$4,expires_at=now()+interval '30 minutes' WHERE id=$1`,
     [row.id, row.additional ? 'installed' : 'queued', row.additional ? null : hash, row.additional ? null : deliverySalt]);
@@ -80,18 +111,13 @@ export async function installQueuedCredential() {
     if (!job) return;
     await client.query('SAVEPOINT credential_install');
     if (!await recordDeviceGrant(client, job.mqtt_username, job.node_id, false)) {
-      await client.query("DELETE FROM core.mqtt_enrollments WHERE id=$1", [job.id]);
+      await client.query("UPDATE core.mqtt_enrollments SET state='challenge',delivery_salt=NULL,password_hash=NULL WHERE id=$1", [job.id]);
       return;
     }
-    const url = new URL('/enroll', process.env['OWNER_ACL_RELOAD_URL']);
-    const token = process.env['OWNER_ACL_RELOAD_TOKEN'];
-    if (!token || token.length < 32) throw new Error('Missing broker worker authentication');
-    const response = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: job.mqtt_username, hash: job.password_hash }) });
+    const response = await requestBrokerWorker('/enroll', { username: job.mqtt_username, hash: job.password_hash });
     if (response.status === 409) {
       await client.query('ROLLBACK TO SAVEPOINT credential_install');
-      await client.query("DELETE FROM core.mqtt_enrollments WHERE id=$1", [job.id]);
+      await client.query("UPDATE core.mqtt_enrollments SET state='challenge',delivery_salt=NULL,password_hash=NULL WHERE id=$1", [job.id]);
       return;
     }
     if (!response.ok) throw new Error('Broker enrollment worker unavailable');

@@ -14,7 +14,7 @@ export function newEnrollment(origin: string, key: string, owner: string | null,
   const id = randomUUID();
   const session = randomBytes(32).toString('hex');
   const expires = Date.now() + 600_000;
-  const username = owner ?? (handle ? 'obs.' + handle : 'obs-' + randomBytes(12).toString('hex'));
+  const username = owner ?? handle ?? ('obs-' + randomBytes(12).toString('hex'));
   const digest = sha256(JSON.stringify([origin, id, key, username, expires, randomBytes(32).toString('hex')]));
   return { id, session, expires, username, digest };
 }

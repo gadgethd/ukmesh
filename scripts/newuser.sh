@@ -507,7 +507,7 @@ fi
 if (( existing_credential_mode )); then
   (( passwd_exists )) || die "username does not exist in Mosquitto passwd: ${username}"
 else
-  (( ! passwd_exists )) || die "username already exists in Mosquitto passwd: ${username}"
+  (( ! passwd_exists )) || die 'Invalid username.'
 fi
 
 if (( ! existing_credential_mode )); then
@@ -515,7 +515,7 @@ if (( ! existing_credential_mode )); then
       $1 == "user" && $2 == username { found = 1 }
       END { exit found ? 0 : 1 }
     ' /mosquitto/config/acl >/dev/null; then
-    die "username already exists in Mosquitto ACL: ${username}"
+    die 'Invalid username.'
   else
     acl_check_status=$?
     (( acl_check_status == 1 )) \
@@ -601,10 +601,26 @@ else
   password="$(openssl rand -base64 18 | tr '/+' '_-')"
 
   log 'creating persistent Mosquitto credential'
-  # Mark the transaction before mutating so a partial credential is rolled back.
-  credential_created=1
-  # Match the broker UID when atomically replacing its password file.
-  mutate_password -b /mosquitto/config/passwd "$username" "$password"
+  # Check and create under the same lock as self-service enrollment.
+  if docker exec --user 1883:1883 "$MOSQUITTO_CONTAINER" flock -x /mosquitto/config sh -ec '
+    name=$1
+    if [ -e "/mosquitto/config/enrolled-users/$name" ]; then exit 73; fi
+    while IFS=: read -r existing ignored; do
+      if [ "$existing" = "$name" ] || [ "$existing" = "obs.$name" ]; then exit 73; fi
+    done </mosquitto/config/passwd
+    staged=$(mktemp /mosquitto/config/.newuser-passwd.XXXXXX)
+    trap "rm -f -- \"$staged\"" EXIT
+    cat /mosquitto/config/passwd >"$staged"
+    mosquitto_passwd -b "$staged" "$name" "$2"
+    chmod 640 "$staged"
+    mv "$staged" /mosquitto/config/passwd
+  ' sh "$username" "$password"; then
+    credential_created=1
+  else
+    status=$?
+    (( status != 73 )) || die 'Invalid username.'
+    die 'could not create the broker credential'
+  fi
   docker exec "$MOSQUITTO_CONTAINER" chmod 640 /mosquitto/config/passwd
   # Mosquitto reads password_file during SIGHUP. Reload before probe/discovery.
   docker exec "$MOSQUITTO_CONTAINER" sh -c 'kill -HUP 1' >/dev/null 2>&1 \

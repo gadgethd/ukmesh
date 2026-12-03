@@ -17,6 +17,7 @@ type EnrollmentPorts = {
   query: (sql: string, params: unknown[]) => Promise<{rows: unknown[]}>;
 };
 
+const invalidUsername = (res: Response) => { res.status(422).json({ error: 'Invalid username.' }); };
 const cookie = '__Host-ukmesh-enroll';
 export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
   const origin = process.env['MQTT_ENROLLMENT_ORIGIN'] ?? '';
@@ -48,10 +49,17 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     if (typeof key !== 'string' || !/^[a-f0-9]{64}$/i.test(key)) { res.sendStatus(400); return; }
     const owner = ports.getOwnerSession(req);
     if (owner && !await ports.requireOwnerSession(req, res)) return;
-    const { startEnrollment } = await import('../../owner/enrollmentStore.js');
+    const { startEnrollment, checkUsername, InvalidEnrollmentUsername } = await import('../../owner/enrollmentStore.js');
     const handle = req.body?.handle;
     if (handle !== undefined && (owner || typeof handle !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(handle))) {
-      res.sendStatus(400); return;
+      invalidUsername(res); return;
+    }
+    if (!owner && handle !== undefined) {
+      try { await checkUsername(handle); }
+      catch (error) {
+        if (error instanceof InvalidEnrollmentUsername) { invalidUsername(res); return; }
+        throw error;
+      }
     }
     const challenge = await startEnrollment(origin, key.toUpperCase(), owner?.mqttUsername ?? null, handle);
     if (!challenge) { res.sendStatus(429); return; }
@@ -64,10 +72,11 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     if (!session || typeof signature !== 'string') { res.sendStatus(400); return; }
     const owner = ports.getOwnerSession(req);
     if (owner && !await ports.requireOwnerSession(req, res)) return;
-    const { confirmEnrollment, EnrollmentCapacityError, getEnrollment } = await import('../../owner/enrollmentStore.js');
+    const { confirmEnrollment, EnrollmentCapacityError, getEnrollment, InvalidEnrollmentUsername } = await import('../../owner/enrollmentStore.js');
     try {
       if (!await confirmEnrollment(session, signature, owner?.mqttUsername ?? null)) { res.sendStatus(409); return; }
     } catch (error) {
+      if (error instanceof InvalidEnrollmentUsername) { invalidUsername(res); return; }
       if (error instanceof EnrollmentCapacityError) { res.sendStatus(429); return; }
       throw error;
     }
@@ -79,7 +88,7 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
   });
   router.post('/mqtt-enrollment/status', limit(40), async (req, res) => {
     const session = readCookie(req.headers.cookie, cookie);
-    const { getEnrollment, deliverEnrollment } = await import('../../owner/enrollmentStore.js');
+    const { getEnrollment, deliverEnrollment, checkUsername, InvalidEnrollmentUsername } = await import('../../owner/enrollmentStore.js');
     const { getAppliedOwnerAclArtifact, getOwnerAclReadiness, getOwnerNodeIdsForUsername } = await import('../../owner/ownerAuth.js');
     const row = session && await getEnrollment(session);
     if (!row) { res.sendStatus(410); return; }
@@ -87,7 +96,16 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
       if (!await ports.requireOwnerSession(req, res)) return;
       if (ports.getOwnerSession(req)?.mqttUsername !== row.mqtt_username) { res.sendStatus(403); return; }
     }
-    if (row.state === 'challenge') { res.json({ state: 'challenge', digest: row.digest }); return; }
+    if (row.state === 'challenge') {
+      if (!row.additional && /^[a-z][a-z0-9-]{0,23}$/.test(row.mqtt_username)) {
+        try { await checkUsername(row.mqtt_username); }
+        catch (error) {
+          if (error instanceof InvalidEnrollmentUsername) { invalidUsername(res); return; }
+          throw error;
+        }
+      }
+      res.json({ state: 'challenge', digest: row.digest }); return;
+    }
     if (row.state === 'queued') { res.json({ state: 'configuring' }); return; }
     if (!(await getOwnerNodeIdsForUsername(row.mqtt_username)).includes(row.node_id)) { res.sendStatus(409); return; }
     if (row.state === 'delivered') {

@@ -43,19 +43,20 @@ test('device challenges bind the session, expire and serialize competing exact-k
   await client.query("UPDATE core.mqtt_enrollments SET expires_at=now()-interval '1 second' WHERE id=$1", [a.id]);
   assert.equal(await store.confirmEnrollment(a.session, a.signature, null), false);
   const saved = process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'];
-  process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] = 'obs.fixture-station';
-  try { assert.equal(await store.confirmEnrollment(b.session, b.signature, null), false); }
+  process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] = 'fixture-station';
+  try { await assert.rejects(store.confirmEnrollment(b.session, b.signature, null), store.InvalidEnrollmentUsername); }
   finally {
     if (saved === undefined) delete process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'];
     else process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] = saved;
   }
   const c = await issue();
-  const claims = await Promise.all([b,c].map(r => store.confirmEnrollment(r.session,r.signature,null)));
-  assert.deepEqual(claims.sort(), [false,true]);
+  const claims = await Promise.allSettled([b,c].map(r => store.confirmEnrollment(r.session,r.signature,null)));
+  assert.equal(claims.filter(r => r.status === 'fulfilled' && r.value).length, 1);
+  assert.equal(claims.filter(r => r.status === 'rejected' && r.reason instanceof store.InvalidEnrollmentUsername).length, 1);
   const other = generateKeyPairSync('ed25519');
   const otherKey = other.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex').toUpperCase();
   const competing = await issue(otherKey, other.privateKey);
-  assert.equal(await store.confirmEnrollment(competing.session, competing.signature, null), false);
+  await assert.rejects(store.confirmEnrollment(competing.session, competing.signature, null), store.InvalidEnrollmentUsername);
   assert.equal((await client.query('SELECT 1 FROM core.owner_accounts')).rowCount, 0);
   // A lost reload acknowledgment rolls the grant back. Retrying sends the
   // same broker hash, then publishes exactly one verified grant and audit row.
@@ -63,6 +64,10 @@ test('device challenges bind the session, expire and serialize competing exact-k
   const helper = createServer(async (req, res) => {
     let payload = '';
     for await (const chunk of req) payload += chunk;
+    if (req.url === '/username-available') {
+      res.writeHead(JSON.parse(payload).username === 'manual-user' ? 409 : 204).end();
+      return;
+    }
     installs.push(payload);
     res.writeHead(installs.length === 1 ? 503 : 204).end();
   }).listen(0, '127.0.0.1');
@@ -70,6 +75,9 @@ test('device challenges bind the session, expire and serialize competing exact-k
   t.after(() => { helper.closeAllConnections(); helper.close(); });
   process.env['OWNER_ACL_RELOAD_URL'] = 'http://127.0.0.1:' + (helper.address() as AddressInfo).port + '/reload';
   process.env['OWNER_ACL_RELOAD_TOKEN'] = 'q'.repeat(32);
+  await store.checkUsername('unused');
+  await assert.rejects(store.checkUsername('manual-user'), store.InvalidEnrollmentUsername);
+  await assert.rejects(store.checkUsername('fixture-station'), store.InvalidEnrollmentUsername);
   await assert.rejects(store.installQueuedCredential(), /worker unavailable/);
   assert.equal((await client.query('SELECT 1 FROM core.owner_account_nodes')).rowCount, 0);
   assert.equal(await store.installQueuedCredential(), true);
@@ -80,9 +88,9 @@ test('device challenges bind the session, expire and serialize competing exact-k
   const grant = (await client.query('SELECT mqtt_username FROM core.owner_account_nodes')).rows[0];
   assert.deepEqual(await auth.getOwnerNodeIdsForUsername(grant.mqtt_username), [key]);
   const occupied = await issue();
-  assert.equal(await store.confirmEnrollment(occupied.session, occupied.signature, null), false);
+  await assert.rejects(store.confirmEnrollment(occupied.session, occupied.signature, null), store.InvalidEnrollmentUsername);
   await client.query('UPDATE core.owner_account_nodes SET revoked_at=now()');
-  assert.equal(await store.confirmEnrollment(occupied.session, occupied.signature, null), false);
+  await assert.rejects(store.confirmEnrollment(occupied.session, occupied.signature, null), store.InvalidEnrollmentUsername);
   assert.deepEqual(await auth.getOwnerNodeIdsForUsername(grant.mqtt_username), []);
 
 });

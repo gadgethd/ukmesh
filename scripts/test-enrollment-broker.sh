@@ -26,10 +26,10 @@ CONFIG
   broker=$!
   trap "kill $broker 2>/dev/null || true" EXIT
   for attempt in $(seq 1 50); do
-    [ -f /mosquitto/log/.ukmesh-session-scope-v2 ] && break
+    [ -f /mosquitto/log/.ukmesh-session-scope-v3 ] && break
     sleep 0.1
   done
-  mosquitto_sub -h 127.0.0.1 -i live-reader -u fixture-reader -P "$password" -t observer/check -q 1 -C 3 -W 20 > /tmp/received &
+  mosquitto_sub -h 127.0.0.1 -i live-reader -u fixture-reader -P "$password" -t observer/check -q 1 -C 4 -W 20 > /tmp/received &
   reader=$!
   for attempt in $(seq 1 100); do
     grep -q "Sending SUBACK to live-reader" /mosquitto/log/broker.log && break
@@ -37,7 +37,9 @@ CONFIG
   done
   mosquitto_pub -h 127.0.0.1 -i observer-fixture -u "$name" -P "$password" -t observer/check -q 1 -m hello
   grep -q "as ukmesh-enroll/$name/observer-fixture " /mosquitto/log/broker.log
-  for account in obs.hillside manual-fixture; do
+  mkdir -p /mosquitto/config/enrolled-users
+  touch /mosquitto/config/enrolled-users/hilltop
+  for account in obs.hillside hilltop manual-fixture; do
     mosquitto_passwd -b /tmp/accounts/passwd "$account" "$password" >/dev/null
     printf "user %s\ntopic write observer/check\n" "$account" >> /tmp/accounts/acl
     chown mosquitto:mosquitto /tmp/accounts/passwd
@@ -48,8 +50,10 @@ CONFIG
     done
   done
   wait "$reader"
-  test "$(cat /tmp/received)" = "$(printf "hello\nobs.hillside\nmanual-fixture")"
+  test "$(cat /tmp/received)" = "$(printf "hello\nobs.hillside\nhilltop\nmanual-fixture")"
   grep -q "as ukmesh-enroll/obs.hillside/signup-check " /mosquitto/log/broker.log
+  grep -q "as ukmesh-enroll/hilltop/signup-check " /mosquitto/log/broker.log
+  grep -q "as signup-check .*manual-fixture" /mosquitto/log/broker.log
   test "$(grep -c " as live-reader " /mosquitto/log/broker.log)" = 1
   if mosquitto_pub -h 127.0.0.1 -u "$name" -P incorrect -t observer/check -q 1 -m hello >/dev/null 2>&1; then exit 1; fi
 '

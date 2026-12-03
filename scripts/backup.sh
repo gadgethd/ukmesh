@@ -206,10 +206,13 @@ docker exec -i "$mosquitto_container" sh -c \
 mosquitto_config_stage="$tmp_dir/mosquitto-configuration"
 mkdir -p "$mosquitto_config_stage/mosquitto"
 docker exec -i "$mosquitto_container" \
-  tar -C /mosquitto/config -cf - mosquitto.conf acl passwd \
+  flock -s /mosquitto/config sh -ec 'cd /mosquitto/config
+    set -- mosquitto.conf acl passwd
+    if [ -d enrolled-users ]; then set -- "$@" enrolled-users; fi
+    tar -cf - "$@"' \
   | tar -C "$mosquitto_config_stage/mosquitto" -xf -
 tar -C "$mosquitto_config_stage" -czf "$payload_dir/mosquitto-config.tgz" \
-  mosquitto/mosquitto.conf mosquitto/acl mosquitto/passwd
+  mosquitto
 tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   .env .env.example .trivyignore.yaml \
   docker-compose.yml docker-compose.live.yml docker-compose.ci.yml \
