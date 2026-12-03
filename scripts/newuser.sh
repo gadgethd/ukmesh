@@ -476,6 +476,9 @@ for container in "$MOSQUITTO_CONTAINER" "$BACKEND_CONTAINER"; do
     || die "required container is not running: ${container}"
 done
 
+if (( ! existing_credential_mode )) && [[ $username =~ ^obs-[a-f0-9]{24}$ ]]; then
+  die 'username reserved for device enrollment'
+fi
 provisioning_mode=create
 if (( watch_mode )); then provisioning_mode=watch; fi
 if (( link_mode )); then provisioning_mode=link; fi
@@ -520,6 +523,13 @@ if (( ! existing_credential_mode )); then
   fi
 fi
 
+# The enrollment worker replaces the same file. Lock the mounted config
+# directory, whose inode stays stable across password file replacements.
+mutate_password() {
+  docker exec --user 1883:1883 "$MOSQUITTO_CONTAINER" \
+    flock -x /mosquitto/config mosquitto_passwd "$@"
+}
+
 credential_created=0
 grant_recording_started=0
 grant_recorded=0
@@ -545,8 +555,7 @@ rollback() {
     fi
   elif (( credential_created )); then
     printf 'newuser: provisioning failed; rolling back credential for %s\n' "$username" >&2
-    docker exec --user 1883:1883 "$MOSQUITTO_CONTAINER" \
-      mosquitto_passwd -D /mosquitto/config/passwd "$username" >/dev/null 2>&1 \
+    mutate_password -D /mosquitto/config/passwd "$username" >/dev/null 2>&1 \
       || printf 'newuser: WARNING: failed to remove Mosquitto credential\n' >&2
     docker exec "$MOSQUITTO_CONTAINER" chmod 640 /mosquitto/config/passwd >/dev/null 2>&1 || true
     docker exec "$MOSQUITTO_CONTAINER" sh -c 'kill -HUP 1' >/dev/null 2>&1 || true
@@ -595,8 +604,7 @@ else
   # Mark the transaction before mutating so a partial credential is rolled back.
   credential_created=1
   # Match the broker UID when atomically replacing its password file.
-  docker exec --user 1883:1883 "$MOSQUITTO_CONTAINER" \
-    mosquitto_passwd -b /mosquitto/config/passwd "$username" "$password"
+  mutate_password -b /mosquitto/config/passwd "$username" "$password"
   docker exec "$MOSQUITTO_CONTAINER" chmod 640 /mosquitto/config/passwd
   # Mosquitto reads password_file during SIGHUP. Reload before probe/discovery.
   docker exec "$MOSQUITTO_CONTAINER" sh -c 'kill -HUP 1' >/dev/null 2>&1 \

@@ -371,8 +371,11 @@ docker compose up -d
 The bootstrap is idempotent, sets credential files to mode `0640`, refuses
 symlinks or incomplete existing state, and never overwrites live credentials.
 
-Do not create observer passwords manually. Provision every observer with
-`~/bin/newuser`. Supply one or more full 64-character node public keys when
+With self-service enrollment enabled, observers can verify their device on the
+Install page and receive MQTT credentials. Deployment instructions and the
+Linux bridge signing command are in [MQTT onboarding](docs/mqtt-onboarding.md#self-service-enrollment).
+
+For operator-assisted provisioning and recovery, use `~/bin/newuser`. Supply one or more full 64-character node public keys when
 known; if omitted, the helper prints the credential and watches fresh broker
 logs for a bounded discovery window. A credential-only account may authenticate
 before it has a publish grant. The helper verifies the owner rows and exact
@@ -384,8 +387,7 @@ For built-in MQTT firmware, set IATA and use the complete Topic root
 when login succeeds. Keep both tokens in the firmware template; the actual full
 key is needed for the server-side grant. See [MQTT onboarding and invisible-device
 troubleshooting](docs/mqtt-onboarding.md) for the exact flasher/serial fix and
-[generic owner linking](docs/designs/generic-owner-linking.md) for the remaining
-automation gap.
+[generic owner linking](docs/designs/generic-owner-linking.md) for the original operator workflow.
 
 ---
 

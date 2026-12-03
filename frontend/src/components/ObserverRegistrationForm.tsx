@@ -1,7 +1,8 @@
+import { DeviceEnrollmentForm } from './DeviceEnrollmentForm.js';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../utils/api.js';
 
-export function ObserverRegistrationForm() {
+function OperatorRegistrationForm() {
   const [publicKey, setPublicKey] = useState('');
   const [iata, setIata] = useState('');
   const [name, setName] = useState('');
@@ -47,4 +48,19 @@ export function ObserverRegistrationForm() {
       {message && <p className="prose-note" role="status">{message}</p>}
     </form>
   );
+}
+
+export function ObserverRegistrationForm() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    const request = new AbortController();
+    fetch('/api/mqtt-enrollment/options', { cache: 'no-store', signal: request.signal })
+      .then(r => r.ok ? r.json() : null).then(value => { if (!request.signal.aborted) setEnabled(value?.enabled === true); })
+      .catch(() => { if (!request.signal.aborted) setEnabled(false); });
+    return () => request.abort();
+  }, []);
+  if (enabled === null) return <p role="status">Checking enrollment availability…</p>;
+  if (!enabled) return <OperatorRegistrationForm />;
+  return <><DeviceEnrollmentForm /><details><summary>Request help with older firmware or account recovery</summary>
+    <OperatorRegistrationForm /></details></>;
 }

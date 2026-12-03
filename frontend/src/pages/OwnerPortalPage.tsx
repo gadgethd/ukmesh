@@ -59,6 +59,7 @@ export const OwnerPortalPage: React.FC = () => {
                   <p className="prose-note">Live status, identity history, telemetry, and packet activity for your owned nodes.</p>
                 </div>
                 <div className="owner-head__actions">
+                  <Link className="site-btn site-btn--ghost" to="/install#mqtt-registration">Add an observer</Link>
                   <Link className="site-btn site-btn--ghost" to="/health-check">Open Health Check</Link>
                   <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
                 </div>

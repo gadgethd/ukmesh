@@ -21,6 +21,34 @@ SPEC.loader.exec_module(reloader)
 
 
 class ReloadAcknowledgementTests(unittest.TestCase):
+    def test_enrollment_appends_once_and_refuses_existing_passwords(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "passwd"
+            path.write_bytes(b"existing:private-fixture")
+            account = "obs-" + "a" * 24
+            hashed = "$7$101$" + "a" * 16 + "$" + "b" * 86 + "=="
+            with mock.patch.object(reloader, "PASSWD_PATH", str(path)):
+                reloader.install_credential(account, hashed)
+                reloader.install_credential(account, hashed)
+                self.assertEqual(path.read_text(), f"existing:private-fixture\n{account}:{hashed}\n")
+                with self.assertRaises(ValueError):
+                    reloader.install_credential(account, hashed.replace("b", "c"))
+                with self.assertRaises(ValueError):
+                    reloader.install_credential("existing", hashed)
+
+    def test_enrollment_requires_active_broker_lock(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+                reloader, "LOG_PATH", str(Path(directory) / "broker.log")):
+            marker = Path(directory) / ".ukmesh-session-scope"
+            marker.touch(mode=0o600)
+            with self.assertRaises(RuntimeError):
+                reloader.require_scoped_broker()
+            with marker.open("rb") as owner:
+                reloader.fcntl.flock(owner, reloader.fcntl.LOCK_EX)
+                reloader.require_scoped_broker()
+            with self.assertRaises(RuntimeError):
+                reloader.require_scoped_broker()
+
     def test_health_preserves_correct_log_mode_and_repairs_changed_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "broker.log"

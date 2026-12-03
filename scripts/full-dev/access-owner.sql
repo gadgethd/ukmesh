@@ -16,7 +16,7 @@ REVOKE ALL ON SCHEMA core, public FROM meshcore_api, meshcore_ingest,
 GRANT USAGE ON SCHEMA core, public TO meshcore_owner;
 GRANT USAGE, CREATE ON SCHEMA core, public TO meshcore_migrate;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.owner_accounts, core.owner_account_nodes,
-  core.mqtt_node_logins, core.owner_grant_audit, core.owner_acl_state,
+  core.mqtt_enrollments, core.mqtt_node_logins, core.owner_grant_audit, core.owner_acl_state,
   core.owner_acl_artifacts, public.owner_sessions TO meshcore_owner;
 ALTER ROLE meshcore_owner IN DATABASE :"owner_database" SET search_path = pg_catalog, core, public;
 COMMIT;

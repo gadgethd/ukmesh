@@ -75,6 +75,50 @@ export type OwnerInventoryReadinessResult = {
   };
 };
 
+// Project only newly proven devices out of the inventory. All pre-existing
+// grants, account counts, configured authority and other ACL rules must match.
+function enrollmentDelta(baseline: OwnerInventoryBaseline, current: OwnerInventoryBaseline) {
+  const known = new Set(baseline.activeGrants.map(g => g.nodeId));
+  const added = current.activeGrants.filter(g => g.verificationMethod === 'device-signature' && !known.has(g.nodeId));
+  if (!added.length || new Set(added.map(g => g.nodeId)).size !== added.length) return null;
+  const pairs = new Set(added.map(g => g.mqttUsername + '/' + g.nodeId));
+  const retained = (g: { mqttUsername: string; nodeId: string }) => !pairs.has(g.mqttUsername + '/' + g.nodeId);
+  const activeGrants = current.activeGrants.filter(retained);
+  const aclGrants = current.aclGrants.filter(retained);
+  if (current.aclGrants.length - aclGrants.length !== added.length) return null;
+  const projected = { ...current, activeGrants, aclGrants, counts: { ...current.counts,
+    activeAccounts: new Set(activeGrants.map(g => g.mqttUsername)).size,
+    activeGrants: current.counts.activeGrants - added.length, aclGrants: current.counts.aclGrants - added.length,
+  } };
+  if (validateOwnerInventoryBaseline(baseline, projected).mismatches.some(m => !GENERATION_MISMATCHES.has(m))) return null;
+  return added;
+}
+
+function removeEnrollmentWrites(before: string, after: string, added: OwnerInventoryBaseline['activeGrants']) {
+  const previousUsers = new Set(parseAcl(before).stanzas.map(s => s.username));
+  const parsed = parseAcl(after);
+  if (parsed.errors.length || parsed.duplicateUsers.length) return null;
+  const expected = new Map<string, Set<string>>();
+  for (const grant of added) {
+    const writes = expected.get(grant.mqttUsername) ?? new Set<string>();
+    for (const root of ['meshcore', 'meshcore-test']) {
+      for (const suffix of ['packets', 'status', 'neighbors', 'neighbours']) {
+        writes.add('topic write ' + root + '/+/' + grant.nodeId + '/' + suffix);
+      }
+    }
+    expected.set(grant.mqttUsername, writes);
+  }
+  const lines = parsed.preamble.filter(line => !line.trim().startsWith('#'));
+  for (const stanza of parsed.stanzas) {
+    const writes = expected.get(stanza.username);
+    const keep = stanza.directives.map(d => d.line).filter(line => !writes?.delete(line));
+    if (writes && !previousUsers.has(stanza.username)) {
+      if (keep.length) return null;
+    } else lines.push('user ' + stanza.username, ...keep);
+  }
+  return [...expected.values()].every(writes => !writes.size) ? lines.join('\n') : null;
+}
+
 /** Proven identical/feed-only policies converge readiness; inventory exports stay strict. */
 export async function validateOwnerInventoryReadiness(
   baseline: OwnerInventoryBaseline,
@@ -87,7 +131,8 @@ export async function validateOwnerInventoryReadiness(
   const validation = validateOwnerInventoryBaseline(baseline, current);
   const reject = (reason: string) => ({ ...validation, reason });
   if (validation.ok) return { ...validation, reason: 'owner-baseline-current' };
-  if (validation.mismatches.some((name) => !GENERATION_MISMATCHES.has(name))) {
+  const added = enrollmentDelta(baseline, current);
+  if (!added && validation.mismatches.some((name) => !GENERATION_MISMATCHES.has(name))) {
     return reject('owner-inventory-scope-changed');
   }
   if (!isOwnerAclGenerationSettled(baseline.aclState) || !isOwnerAclGenerationSettled(current.aclState)) {
@@ -127,7 +172,9 @@ export async function validateOwnerInventoryReadiness(
   if (previous.rendererVersion !== latest.rendererVersion) {
     return reject('owner-acl-renderer-changed');
   }
-  const delta = classifyRenderedOwnerAclDelta(previous.content, latest.content);
+  const policy = added ? removeEnrollmentWrites(previous.content, latest.content, added) : latest.content;
+  if (policy === null) return reject('enrollment-acl-mismatch');
+  const delta = classifyRenderedOwnerAclDelta(previous.content, policy);
   if (delta.kind === 'other') return reject(delta.reason);
-  return { ok: true, mismatches: [], reason: delta.reason };
+  return { ok: true, mismatches: [], reason: added ? 'device-enrollment-applied' : delta.reason };
 }

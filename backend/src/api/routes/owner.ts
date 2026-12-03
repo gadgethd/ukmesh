@@ -1,3 +1,4 @@
+import { registerMqttEnrollment } from './mqttEnrollment.js';
 import type { Request, Response, Router } from 'express';
 import { createOwnerRepository } from '../../owner/ownerRepository.js';
 import { createOwnerService } from '../../owner/ownerService.js';
@@ -106,6 +107,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     invalidateOwnerNodeIdCache: deps.invalidateOwnerNodeIdCache,
   });
 
+  const stopEnrollment = registerMqttEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
   const csrfCookieName = 'meshcore_owner_csrf';
   const csrfProtection = requireDoubleSubmitCsrf(csrfCookieName);
   const setCsrfCookie = (req: Request, res: Response): string => {
@@ -702,5 +704,5 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     }
     res.json({ ok: true });
   });
-  return service;
+  return { ...service, close() { stopEnrollment(); service.close(); } };
 }

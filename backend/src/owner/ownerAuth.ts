@@ -210,7 +210,7 @@ export async function revokeAllOwnerSessions(): Promise<void> {
 }
 
 const effectiveOwnerGrant = `oan.verified_at IS NOT NULL
-  AND oan.verification_method IN ('operator-config', 'operator-database')
+  AND oan.verification_method IN ('operator-config', 'operator-database', 'device-signature')
   AND oan.revoked_at IS NULL
   AND oan.node_id ~ '^[0-9A-F]{64}$'`;
 
@@ -330,7 +330,7 @@ export async function ensureOwnerAccount(mqttUsername: string): Promise<void> {
   );
 }
 
-export type OwnerGrantVerificationMethod = 'operator-config' | 'operator-database';
+export type OwnerGrantVerificationMethod = 'operator-config' | 'operator-database' | 'device-signature';
 
 type VerifiedOwnerGrantOptions = {
   verificationMethod: OwnerGrantVerificationMethod;
@@ -735,3 +735,34 @@ export async function getOwnerAclReadiness(): Promise<{
 const ownerAclArtifactStore = createOwnerAclArtifactStore((sql, params) => ownerPool.query(sql, params));
 export const getAppliedOwnerAclArtifact = ownerAclArtifactStore.getApplied;
 export const saveOwnerAclArtifact = ownerAclArtifactStore.save;
+
+export async function withEnrollmentTransaction<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await ownerPool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+
+export async function recordDeviceGrant(client: pg.PoolClient, username: string, nodeId: string, additional: boolean) {
+  // Coordinate also with operator writes which predate the enrollment table.
+  await client.query('LOCK TABLE core.owner_account_nodes IN SHARE ROW EXCLUSIVE MODE');
+  const existing = await client.query('SELECT 1 FROM core.owner_account_nodes WHERE node_id=$1', [nodeId]);
+  if (existing.rowCount) return false;
+  if (additional) {
+    const active = await client.query('SELECT 1 FROM core.owner_accounts WHERE mqtt_username=$1 AND is_active FOR UPDATE', [username]);
+    if (!active.rowCount) return false;
+  } else {
+    const created = await client.query('INSERT INTO core.owner_accounts(mqtt_username) VALUES ($1) ON CONFLICT DO NOTHING', [username]);
+    if (!created.rowCount) return false;
+  }
+  await writeVerifiedOwnerGrant(client, { mqttUsername: username, nodeId }, {
+    verificationMethod: 'device-signature', actor: 'mqtt-enrollment', reason: 'verified local device challenge',
+  }, false);
+  return true;
+}

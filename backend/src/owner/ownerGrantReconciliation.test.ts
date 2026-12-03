@@ -75,3 +75,10 @@ test('an unmapped config grant is revoked after the rollout grace expires', () =
     grant: { mqttUsername: 'owner', nodeId: NODE_A },
   }]);
 });
+
+test('temporary operator map entries preserve independent device proof', () => {
+  const row = currentGrant({ verificationMethod: 'device-signature' });
+  const desired = [{ mqttUsername: row.mqttUsername, nodeId: row.nodeId }];
+  assert.deepEqual(planOperatorConfiguredOwnerGrantSync(desired, [row], GENERATION), []);
+  assert.deepEqual(planOperatorConfiguredOwnerGrantSync([], [row], GENERATION), []);
+});

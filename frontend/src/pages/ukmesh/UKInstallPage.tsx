@@ -179,7 +179,7 @@ export const UKInstallPage: React.FC = () => {
           connected to the node over USB. The bridge publishes what the node hears to the shared UK Mesh broker.
         </p>
         <div className="prose-note">
-          <strong>Access is by request.</strong> Message <strong>sudogadget</strong> on Discord to get MQTT credentials before setting this up.
+          Start with <a href="#mqtt-registration">Get MQTT access</a> to register your observer.
         </div>
         <div className="code-block" tabIndex={0} aria-label="Observer configuration example">
           <pre>{'curl -fsSL https://raw.githubusercontent.com/Cisien/meshcoretomqtt/main/install.sh | bash'}</pre>
@@ -237,8 +237,7 @@ get mqtt.1.topic.root`}</pre>
           so the owner grant can be checked. Keep passwords and private keys private.
           A successful MQTT connection alone does not prove that publishing or owner linking works.
         </p>
-        <h3>Request access</h3>
-        <p>The API records a provisioning request; MQTT password creation remains operator-controlled so credentials are never exposed by the public site.</p>
+        <h3 id="mqtt-registration">Get MQTT access</h3>
         <ObserverRegistrationForm />
       </section>
 

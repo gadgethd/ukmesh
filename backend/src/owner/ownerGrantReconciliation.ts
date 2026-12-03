@@ -55,7 +55,8 @@ export function planOperatorConfiguredOwnerGrantSync(
 
   for (const grant of desired) {
     const row = currentByKey.get(grantKey(grant));
-    if (row?.verificationMethod === 'operator-database' && !row.revokedAt) continue;
+    if (row && !row.revokedAt &&
+        (row.verificationMethod === 'operator-database' || row.verificationMethod === 'device-signature')) continue;
     if (row?.verificationMethod === 'operator-config'
       && !row.revokedAt
       && row.grantGeneration === generation) continue;

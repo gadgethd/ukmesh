@@ -1,10 +1,12 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Point, verifyAsync } from '@noble/ed25519';
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 export const enrollmentSessionHash = (session: string) => sha256('session:' + session);
 // Independent of the stored session hash. Only the enrolling browser retains the random secret.
-export const enrollmentPassword = (session: string) => sha256('mqtt-password:' + session);
+export function enrollmentPassword(session: string, deliverySalt: string) {
+  return createHmac('sha256', Buffer.from(session, 'hex')).update('mqtt-enrollment-password:' + deliverySalt).digest('base64url');
+}
 
 export function newEnrollment(origin: string, key: string, owner: string | null) {
   const id = randomUUID();
