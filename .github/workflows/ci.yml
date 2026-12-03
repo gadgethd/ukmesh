@@ -65,15 +65,9 @@ jobs:
       # These fakes use the backend MQTT package and never start the DEV stack.
       - name: Verify DEV startup and broker protection
         working-directory: .
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: |
-          python3 -B -m unittest discover -s scripts/full-dev/qualification -p test_startup_readiness.py -v
-          python3 -B -m unittest discover -s scripts/full-dev/qualification -p test_fixture_session.py -v
-          python3 -B -m unittest discover -s scripts/full-dev/qualification -p 'test_target_*.py' -v
-          python3 -B -m unittest discover -s scripts/full-dev/qualification -p test_companion_ingest_state.py -v
-          python3 -B -m unittest discover -s scripts/full-dev/qualification -p test_node_invocation.py -v
-          python3 -B -m unittest discover -s scripts/full-dev/qualification -p test_role_evidence.py -v
-          python3 -B scripts/full-dev/test_control.py -v
+          python3 -B -m unittest discover -s scripts/full-dev/qualification -p 'test_*.py' -v
           node --test scripts/full-dev/replay/disk-reserve.test.mjs
           node --test scripts/local-sample/broker-quiescence.test.mjs scripts/local-sample/broker-quiescence-coherent.test.mjs
       - name: Check package and local image release identity
@@ -383,11 +377,7 @@ jobs:
           python scripts/check-postgres-shm.py
       - name: Check the local DEV memory and log policy
         run: |
-          python -B -m unittest discover -s scripts/full-dev -p test_memory_policy.py -v
-          python -B -m unittest discover -s scripts/full-dev/qualification -p test_runtime_logs.py -v
-          python -B -m unittest discover -s scripts/full-dev/qualification -p test_fixture_resume.py -v
-          python -B -m unittest discover -s scripts/full-dev/qualification -p test_startup_readiness.py -v
-          python -B -m unittest discover -s scripts/full-dev/qualification -p test_target_safety.py -v
+          python -B -m unittest discover -s scripts/full-dev -p 'test_*.py' -v
           python -B -m unittest discover -s scripts/full-dev/lan -p test_policy.py -v
           node --test scripts/full-dev/lan/site/status.test.mjs
       - name: Test operator scripts
