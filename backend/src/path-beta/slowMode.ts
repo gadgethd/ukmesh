@@ -23,6 +23,7 @@
 import { pathingConfig } from '../platform/config/pathing.js';
 import {
   invalidateResolveCache,
+  captureResolveToken,
   setResolveCache,
   mergeStickyNodes,
   getStickyNodeMap,
@@ -130,6 +131,8 @@ export function createSlowResolutionScheduler(deps: { pool: SlowModePool; record
         : undefined;
       const stickyAgeFraction = stickyEntry?.ageFraction;
       const heldPath = getHeldPath(packetHash, network);
+      const key = resolveCacheKey('multi', packetHash, network);
+      const token = captureResolveToken(packetHash);
       const result = await deps.pool.runBackground<{
         stickyUpdates?: Record<string, string>;
         observers?: unknown;
@@ -143,7 +146,7 @@ export function createSlowResolutionScheduler(deps: { pool: SlowModePool; record
       });
       if (!result || closed) return;
       const { stickyUpdates, ...cacheableResult } = result;
-      setResolveCache(resolveCacheKey('multi', packetHash, network), cacheableResult);
+      setResolveCache(key, cacheableResult, token);
       if (stickyUpdates && Object.keys(stickyUpdates).length > 0) {
         mergeStickyNodes(packetHash, network, stickyUpdates);
       }

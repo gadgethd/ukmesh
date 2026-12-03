@@ -1,5 +1,5 @@
 import type { PathingRepository } from './pathingRepository.js';
-import { noteVisibilityGeneration, resolveCacheKey, type HeldPathEntry } from '../path-beta/resolveCache.js';
+import { captureResolveToken, noteVisibilityGeneration, resolveCacheKey, type HeldPathEntry } from '../path-beta/resolveCache.js';
 import { pathingConfig } from '../platform/config/pathing.js';
 import {
   toPublicBetaResultDto,
@@ -18,7 +18,7 @@ type ResolvePoolFn = {
 
 type PathingServiceDeps = {
   getResolveCache: (key: string) => unknown;
-  setResolveCache: (key: string, value: unknown) => void;
+  setResolveCache: (key: string, value: unknown, token: symbol) => void;
   getHeldPath: (packetHash: string, network: string) => HeldPathEntry | undefined;
   setHeldPath: (packetHash: string, network: string, value: HeldPathEntry) => void;
   resolvePool: ResolvePoolFn;
@@ -133,6 +133,7 @@ function reserveResolve(packetHash: string, network: string, observer?: string |
     if (inflight) return inflight;
     const release = reserveResolve(packetHash, network, observer);
 
+    const token = captureResolveToken(packetHash);
     const promise = (async () => {
       const resolved = await resolvePool.run<unknown>({
         type: 'resolve',
@@ -150,7 +151,7 @@ function reserveResolve(packetHash: string, network: string, observer?: string |
       if (heldNodes.length === projected.canonicalPath.length && heldNodes.length > 0) {
         setHeldPath(packetHash, network, { path: heldNodes, resolvedAt: Date.now(), physical: true });
       }
-      setResolveCache(cacheKey, projected);
+      setResolveCache(cacheKey, projected, token);
       return projected;
     })();
     resolveInflightSingle.set(cacheKey, promise);
@@ -174,6 +175,7 @@ function reserveResolve(packetHash: string, network: string, observer?: string |
     if (inflight) return inflight;
     const release = reserveResolve(packetHash, network);
 
+    const token = captureResolveToken(packetHash);
     const promise = (async () => {
       const resolved = await resolvePool.run<unknown>({
         type: 'resolveMulti',
@@ -190,7 +192,7 @@ function reserveResolve(packetHash: string, network: string, observer?: string |
       if (heldNodes.length === projected.canonicalPath.length && heldNodes.length > 0) {
         setHeldPath(packetHash, network, { path: heldNodes, resolvedAt: Date.now(), physical: true });
       }
-      setResolveCache(cacheKey, projected);
+      setResolveCache(cacheKey, projected, token);
       return projected;
     })();
     resolveInflightMulti.set(cacheKey, promise);
