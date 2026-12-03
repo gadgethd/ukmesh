@@ -36,10 +36,30 @@ class ReloadAcknowledgementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     reloader.install_credential("existing", hashed)
 
+    def test_named_signup_reserves_the_exact_login_and_preserves_manual_accounts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "passwd"
+            path.write_text("manual:existing-hash\nobs.legacy:existing-hash\n")
+            hashed = "$7$101$" + "a" * 16 + "$" + "b" * 86 + "=="
+            with mock.patch.object(reloader, "PASSWD_PATH", str(path)):
+                self.assertFalse(reloader.username_available("manual"))
+                self.assertFalse(reloader.username_available("legacy"))
+                with self.assertRaises(ValueError):
+                    reloader.install_credential("legacy", hashed)
+                with self.assertRaises(ValueError):
+                    reloader.install_credential("manual", hashed)
+                self.assertFalse((path.parent / "enrolled-users/manual").exists())
+                self.assertTrue(reloader.username_available("hilltop"))
+                reloader.install_credential("hilltop", hashed)
+                reloader.install_credential("hilltop", hashed)
+                self.assertFalse(reloader.username_available("hilltop"))
+                self.assertTrue((path.parent / "enrolled-users/hilltop").is_file())
+                self.assertEqual(path.read_text(), "manual:existing-hash\nobs.legacy:existing-hash\nhilltop:" + hashed + "\n")
+
     def test_enrollment_requires_active_broker_lock(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(
                 reloader, "LOG_PATH", str(Path(directory) / "broker.log")):
-            marker = Path(directory) / ".ukmesh-session-scope-v2"
+            marker = Path(directory) / ".ukmesh-session-scope-v3"
             marker.touch(mode=0o600)
             with self.assertRaises(RuntimeError):
                 reloader.require_scoped_broker()

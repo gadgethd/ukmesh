@@ -67,8 +67,8 @@ if [[ $* == *'mosquitto_passwd -b '* ]]; then
   [[ $password =~ ^[a-zA-Z0-9_-]{24}$ ]] || exit 1
   username="${@: -2:1}"
   printf 'CREDENTIAL_CREATE %s\n' "$username" >>"$FAKE_DOCKER_LOG"
-  : >"$FAKE_CREDENTIAL_FILE"
   [[ ${FAKE_FAIL_STAGE:-} != credential ]] || exit 1
+  : >"$FAKE_CREDENTIAL_FILE"
   exit 0
 fi
 
@@ -281,7 +281,7 @@ for stage in credential login; do
   fi
   [[ ! -e $SANDBOX/credential-state ]]
   [[ $(<"$SANDBOX/db-state") == "alice $NODE_A" ]]
-  assert_file_contains "$SANDBOX/docker.log" 'CREDENTIAL_DELETE dave'
+  if [[ $stage == login ]]; then assert_file_contains "$SANDBOX/docker.log" 'CREDENTIAL_DELETE dave'; fi
 done
 
 # After recording, a timeout, inconsistent broker readback or lost response

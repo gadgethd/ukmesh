@@ -2,6 +2,7 @@
 """Single-purpose authenticated Mosquitto SIGHUP helper."""
 
 import fcntl
+import hashlib
 import hmac
 import json
 import re
@@ -148,7 +149,7 @@ def signal_and_wait_for_reload(
 
 
 def require_scoped_broker() -> None:
-    marker = Path(LOG_PATH).with_name(".ukmesh-session-scope-v2")
+    marker = Path(LOG_PATH).with_name(".ukmesh-session-scope-v3")
     descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(descriptor)
@@ -163,8 +164,22 @@ def require_scoped_broker() -> None:
         os.close(descriptor)
 
 
+PLAIN_USERNAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
+LEGACY_USERNAME = re.compile(r"(?:obs-[0-9a-f]{24}|obs\.[a-z][a-z0-9-]{0,23})")
+
+
+def username_available(username: str) -> bool:
+    if not PLAIN_USERNAME.fullmatch(username):
+        return False
+    path = Path(PASSWD_PATH)
+    marker = path.parent / "enrolled-users" / username
+    names = {username.encode(), ("obs." + username).encode()}
+    return not marker.exists() and all(line.partition(b":")[0] not in names
+                                       for line in path.read_bytes().splitlines())
+
+
 def install_credential(username: str, hashed: str) -> None:
-    if not re.fullmatch(r"(?:obs-[0-9a-f]{24}|obs\.[a-z][a-z0-9-]{0,23})", username) or not re.fullmatch(
+    if not (PLAIN_USERNAME.fullmatch(username) or LEGACY_USERNAME.fullmatch(username)) or not re.fullmatch(
             r"\$7\$101\$[A-Za-z0-9+/]{16}\$[A-Za-z0-9+/]{86}==", hashed):
         raise ValueError("invalid credential")
     path = Path(PASSWD_PATH)
@@ -175,10 +190,40 @@ def install_credential(username: str, hashed: str) -> None:
         before = path.read_bytes()
         entry = (username + ":" + hashed).encode("ascii")
         matches = [line for line in before.splitlines() if line.partition(b":")[0] == username.encode()]
-        if matches == [entry]:
-            return
-        if matches:
+        alias = username[4:] if username.startswith("obs.") else "obs." + username
+        if not matches and any(line.partition(b":")[0] == alias.encode() for line in before.splitlines()):
+            raise ValueError("username already used")
+        if matches and matches != [entry]:
             raise ValueError("reserved username already in use")
+        if PLAIN_USERNAME.fullmatch(username):
+            # Persist account provenance before making the password usable. A retry
+            # of this job can finish after a crash without exposing an unscoped login.
+            markers = path.parent / "enrolled-users"
+            markers.mkdir(mode=0o750, exist_ok=True)
+            marker = markers / username
+            # The marker binds the pending installation to this exact hash even
+            # if an interrupted write did not reach the password file.
+            fingerprint = hashlib.sha256(entry).hexdigest().encode("ascii")
+            if marker.exists():
+                if marker.read_bytes() != fingerprint:
+                    raise ValueError("username already used")
+            else:
+                with tempfile.NamedTemporaryFile(dir=markers, delete=False) as temp:
+                    try:
+                        temp.write(fingerprint)
+                        temp.flush()
+                        os.fsync(temp.fileno())
+                        os.replace(temp.name, marker)
+                    finally:
+                        Path(temp.name).unlink(missing_ok=True)
+            directory = os.open(markers, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            os.fsync(descriptor)
+        if matches:
+            return
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
             try:
                 out.write(before)
@@ -223,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         supplied = self.headers.get("Authorization", "")
         expected = f"Bearer {TOKEN}"
-        enroll = self.path == "/enroll" and os.environ.get("MQTT_SELF_ENROLLMENT") == "true"
+        enroll = self.path in ("/enroll", "/username-available") and os.environ.get("MQTT_SELF_ENROLLMENT") == "true"
         if self.path != "/reload" and not enroll:
             self._send(404, b'{"error":"not found"}')
             return
@@ -241,6 +286,9 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         require_scoped_broker()
                         record = json.loads(payload)
+                        if self.path == "/username-available":
+                            self._send(204 if username_available(record["username"]) else 409)
+                            return
                         install_credential(record["username"], record["hash"])
                     except (TypeError, KeyError, ValueError):
                         self._send(409, b'{"error":"credential rejected"}')

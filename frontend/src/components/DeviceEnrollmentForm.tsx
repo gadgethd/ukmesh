@@ -12,7 +12,7 @@ async function post(action: string, body: object = {}, signal?: AbortSignal): Pr
   const r = await fetch('/api/mqtt-enrollment/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal,
   });
-  if (!r.ok) throw new EnrollmentError(r.status, r.status === 410 ? 'This enrollment session has expired.' :
+  if (!r.ok) throw new EnrollmentError(r.status, r.status === 422 ? 'Invalid username.' : r.status === 410 ? 'This enrollment session has expired.' :
     r.status === 409 ? 'Check the signature. If the username or device is already registered, start again with another username or use account recovery.' :
     r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Enrollment service unavailable. Try again.');
   return r.json();
@@ -34,7 +34,12 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
       if (r.digest) setDigest(r.digest);
       setCredentials(r);
       setStep(r.state ?? 'start');
-    }).catch(() => { if (!controller.signal.aborted) setStep('start'); });
+    }).catch(e => {
+      if (!controller.signal.aborted) {
+        setStep('start');
+        if (e instanceof EnrollmentError && e.status === 422) setError(e.message);
+      }
+    });
     return () => controller.abort();
   }, []);
   useEffect(() => {
@@ -50,7 +55,7 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
       } catch (e) {
         if (controller.signal.aborted) return;
         setError((e as Error).message);
-        if (e instanceof EnrollmentError && e.status === 410) { setStep('start'); setCredentials({}); return; }
+        if (e instanceof EnrollmentError && (e.status === 410 || e.status === 422)) { setStep('start'); setCredentials({}); return; }
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     };
@@ -71,13 +76,17 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
         const r = await post('status', { claim: true });
         setCredentials(r); setStep(r.state ?? 'configuring');
       }
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      setError((e as Error).message);
+      if (e instanceof EnrollmentError && e.status === 422) { setStep('start'); setSig(''); }
+    } finally { setBusy(false); }
   }}>
     {step === 'loading' && <p role="status">Checking enrollment session…</p>}
-    {step === 'start' && <>{!existingOwner && <><label>Choose your MQTT username (obs. prefix)
+    {step === 'start' && <>{!existingOwner && <><label>Choose your MQTT username
       <input required value={handle} maxLength={24} pattern={'[a-z][a-z0-9\\-]{0,23}'} autoCapitalize="none" spellCheck={false}
-        onChange={e => setHandle(e.target.value)} aria-describedby="mqtt-username-help" /></label>
-      <p id="mqtt-username-help">{handle ? 'MQTT login: obs.' + handle : 'Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens.'}</p></>}
+        onInvalid={e => e.currentTarget.setCustomValidity('Invalid username.')}
+        onChange={e => { e.target.setCustomValidity(''); setHandle(e.target.value); setError(''); }} aria-describedby="mqtt-username-help" /></label>
+      <p id="mqtt-username-help">Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens.</p></>}
       <label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>
       <button disabled={busy}>Get verification challenge</button></>}
     {step === 'challenge' && <><p>Connect your repeater over USB. Run <code>mqtt enroll {digest}</code> in its serial console within ten minutes.</p>

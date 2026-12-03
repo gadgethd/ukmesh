@@ -14,7 +14,7 @@ test('verify a USB firmware proof and bind it to the issued challenge', async ()
 test('new passwords use 144 bits and pending legacy deliveries keep their original format', () => {
   const a = newEnrollment('https://ukmesh.test', key, null, 'test-station');
   const b = newEnrollment('https://ukmesh.test', key, null, 'test-station');
-  assert.equal(a.username, 'obs.test-station');
+  assert.equal(a.username, 'test-station');
   const salt = 'v2:' + 'a'.repeat(64);
   const password = enrollmentPassword(a.session, salt);
   assert.match(password, /^[A-Za-z0-9_-]{24}$/);

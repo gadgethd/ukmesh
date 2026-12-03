@@ -395,11 +395,15 @@ done
 # uid. The parent remains 0700 on the host, while this signed, short-lived
 # child directory is traversable only through the container's read-only bind.
 chmod 0755 "$tmp_dir/mosquitto"
-tar -C "$tmp_dir/mosquitto" -cf - mosquitto.conf acl passwd \
+broker_files=(mosquitto.conf acl passwd)
+if [[ -d "$tmp_dir/mosquitto/enrolled-users" ]]; then
+  broker_files+=(enrolled-users)
+fi
+tar -C "$tmp_dir/mosquitto" -cf - "${broker_files[@]}" \
   | docker run --rm -i \
       -v "$mosquitto_config_volume:/restore" \
       "$busybox_image" \
-      sh -c 'tar -C /restore -xf -' >/dev/null
+      sh -c 'tar -C /restore -xf -; if [ -d /restore/enrolled-users ]; then chown -R 1883:1883 /restore/enrolled-users; fi' >/dev/null
 docker run --rm -i \
   -v "$mosquitto_volume:/restore" \
   "$busybox_image" \

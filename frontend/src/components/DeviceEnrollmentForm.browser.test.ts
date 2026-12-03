@@ -22,6 +22,7 @@ browserTest('install page guides self-service enrollment and displays a credenti
       const body = route.request().postDataJSON() ?? {};
       if (action === 'options') return route.fulfill({json:{enabled:true}});
       if (action === 'start') {
+        if (body.handle === 'taken') return route.fulfill({status:422,json:{error:'Invalid username.'}});
         assert.equal(body.handle, 'test-observer');
         issued = true;
         return route.fulfill({json:{digest:'a'.repeat(64)}});
@@ -34,13 +35,16 @@ browserTest('install page guides self-service enrollment and displays a credenti
       if (!issued) return route.fulfill({status:410});
       if (proven && body.claim && !claimed) {
         claimed = true;
-        return route.fulfill({json:{state:'ready',username:'obs.test-observer',password:'synthetic-display-only'}});
+        return route.fulfill({json:{state:'ready',username:'test-observer',password:'synthetic-display-only'}});
       }
-      return route.fulfill({json:{state:claimed ? 'receiving' : 'available',username:'obs.test-observer'}});
+      return route.fulfill({json:{state:claimed ? 'receiving' : 'available',username:'test-observer'}});
     });
     await page.goto(origin + '/install#mqtt-registration');
-    await page.getByLabel('Choose your MQTT username', {exact:false}).fill('test-observer');
+    await page.getByLabel('Choose your MQTT username', {exact:false}).fill('taken');
     await page.getByLabel('Device public key').fill('a'.repeat(64));
+    await page.getByRole('button', {name:'Get verification challenge'}).click();
+    await expect(page.getByRole('alert')).toHaveText('Invalid username.');
+    await page.getByLabel('Choose your MQTT username', {exact:false}).fill('test-observer');
     await page.getByRole('button', {name:'Get verification challenge'}).click();
     await page.getByLabel('Device signature').fill('b'.repeat(128));
     await page.getByRole('button', {name:'Verify ownership'}).click();
