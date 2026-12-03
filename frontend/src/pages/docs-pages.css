@@ -427,6 +427,27 @@
   line-height: 1.6;
 }
 
+.install-page__intro {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 32px;
+}
+.install-page__intro h1 { margin: 0; }
+.install-page__intro p {
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1.6;
+  max-width: 60ch;
+  margin: 0;
+}
+.install-page__guides { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.install-page__guides a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-underline-offset: 3px;
+}
+.install-page [id] { scroll-margin-top: 5rem; }
 .install-page .install-page__heading {
   display: flex;
   align-items: center;

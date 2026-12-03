@@ -534,3 +534,29 @@ test('companion activity distinguishes an outage from a quiet day', async ({ pag
   await page.getByRole('button', { name: 'Retry companion activity' }).click();
   await expect(page.getByText('No public companion messages in the last 24 hours.')).toBeVisible();
 });
+
+test('install guide links work on a direct phone visit with 200% text', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await page.goto('/install');
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  const guides = page.getByRole('navigation', { name: 'Setup guides' });
+  const radio = guides.getByRole('link', { name: 'Set up a companion radio' });
+  const observer = guides.getByRole('link', { name: 'Connect an MQTT observer' });
+  await expect(radio).toBeVisible();
+  for (const link of [radio, observer]) {
+    const box = await link.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+  }
+  await radio.focus();
+  await page.keyboard.press('Tab');
+  await expect(observer).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#mqtt-observer$/);
+  await expect(page.locator('#mqtt-observer h2').first()).toBeInViewport();
+});

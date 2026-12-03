@@ -17,10 +17,10 @@ export const UKInstallPage: React.FC = () => {
 
     <div className="site-content site-prose install-page">
 
-      <header>
+      <header className="install-page__intro">
         <h1>Install MeshCore</h1>
         <p>Start with the board you have, or jump to broker setup if your radio already reports packets.</p>
-        <nav aria-label="Setup guides" className="site-home__destinations">
+        <nav aria-label="Setup guides" className="install-page__guides">
           <a href="#companion-radio">Set up a companion radio</a>
           <a href="#mqtt-observer">Connect an MQTT observer</a>
         </nav>
