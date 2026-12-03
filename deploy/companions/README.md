@@ -12,6 +12,8 @@ the same UKMesh release. Set `CORESCOPE_RELEASE_IMAGE`,
 contain `/bin/beacon-public`. The initial Beacon integration pin predates
 that executable.
 
+The 512 MiB web container caps its resident packet store at 64 MiB. Historical reads use the analyzer database, and a smaller configured store limit takes precedence.
+
 Mount a protected CoreScope config at `CORESCOPE_PUBLIC_CONFIG` and a dedicated
 projection directory writable by UID 1000 at `CORESCOPE_PUBLIC_DATA`. Select
 `publicProjection: true`, `dbPath: /data/analyzer.db`, positive source
