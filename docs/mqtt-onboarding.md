@@ -89,7 +89,7 @@ JSON field of the `/packets` envelope.
 
 ## Self-service enrollment
 
-When enabled on the Install page, enter the observer's full public key. On
+When enabled on the Install page, choose a handle and enter the observer's full public key. A handle such as `hilltop` creates the MQTT username `obs.hilltop`. Signed-in owners keep their existing username when linking another observer. On
 firmware containing MeshCore-MQTT PR 38, connect over USB at 115200 baud and
 choose **Sign with USB device**, or paste the displayed `mqtt enroll` command
 in a local serial console. Verify the signature within ten minutes. Linux
@@ -101,7 +101,7 @@ python3 scripts/sign-mqtt-enrollment.py DIGEST PUBLIC_KEY /path/to/local-identit
 ```
 
 Use **Show MQTT settings** when the broker has applied the grant. Save the
-password before leaving the page. The portal checks for the first packet after
+generated 24-character password before leaving the page. Operator-created accounts also get a generated 24-character password. Both paths apply credentials and ACLs by reloading the running broker with SIGHUP. Routine signup requires no service restart. The portal checks for the first packet after
 setup. Sign into the owner dashboard before adding an observer to an existing
 account. An expired, lost or interrupted credential delivery goes through the
 existing operator recovery form. Private keys stay local.
@@ -115,7 +115,7 @@ existing operator recovery form. Private keys stay local.
    deployments with a customized broker, install the built plugin into the
    existing compatible broker image to preserve its runtime patches. Place
    `global_plugin /usr/lib/ukmesh_session_scope.so` before authentication plugins
-   and the password file in the broker config. Restart the broker in the
+   and the password file in the broker config. Check for existing manually assigned usernames matching `obs.[a-z][a-z0-9-]{0,23}` before upgrading. The plugin will scope their client IDs on their next connection. Restart the broker once in the
    qualification environment. The plugin scopes enrolled client IDs by account
    and leaves credential validation to the password file.
 3. Mount the same writable broker configuration directory in the reloader and

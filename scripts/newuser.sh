@@ -466,7 +466,7 @@ fi
 [[ $ACL_TIMEOUT_SECONDS =~ ^[1-9][0-9]{0,2}$ ]] && (( ACL_TIMEOUT_SECONDS <= 300 )) \
   || die 'NEWUSER_ACL_TIMEOUT_SECONDS must be in 1-300'
 
-for command_name in docker openssl awk flock id date sleep; do
+for command_name in docker openssl tr awk flock id date sleep; do
   command -v "$command_name" >/dev/null || die "required command not found: ${command_name}"
 done
 [[ -d $REPO_DIR ]] || die "canonical stack not found at ${REPO_DIR}"
@@ -476,7 +476,7 @@ for container in "$MOSQUITTO_CONTAINER" "$BACKEND_CONTAINER"; do
     || die "required container is not running: ${container}"
 done
 
-if (( ! existing_credential_mode )) && [[ $username =~ ^obs-[a-f0-9]{24}$ ]]; then
+if (( ! existing_credential_mode )) && [[ $username =~ ^obs-[a-f0-9]{24}$ || $username =~ ^obs\.[a-z][a-z0-9-]{0,23}$ ]]; then
   die 'username reserved for device enrollment'
 fi
 provisioning_mode=create
@@ -598,7 +598,7 @@ else
   if (( discovery_mode )); then
     discovery_since="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
   fi
-  password="$(openssl rand -hex 24)"
+  password="$(openssl rand -base64 18 | tr '/+' '_-')"
 
   log 'creating persistent Mosquitto credential'
   # Mark the transaction before mutating so a partial credential is rolled back.

@@ -23,8 +23,12 @@ static int scope_session(int event, void *data, void *unused)
     const char *id = mosquitto_client_id(auth->client);
     const char *user = auth->username;
     if (!id || !strncmp(id, PREFIX, sizeof(PREFIX) - 1)) return MOSQ_ERR_AUTH;
-    if (!user || strlen(user) != 28 || strncmp(user, "obs-", 4)
-            || strspn(user + 4, "0123456789abcdef") != 24) return MOSQ_ERR_PLUGIN_DEFER;
+    if (!user) return MOSQ_ERR_PLUGIN_DEFER;
+    const int legacy = !strncmp(user, "obs-", 4) && strlen(user) == 28
+            && strspn(user + 4, "0123456789abcdef") == 24;
+    const int named = !strncmp(user, "obs.", 4) && user[4] >= 'a' && user[4] <= 'z'
+            && strlen(user) <= 28 && user[4 + strspn(user + 4, "abcdefghijklmnopqrstuvwxyz0123456789-")] == '\0';
+    if (!legacy && !named) return MOSQ_ERR_PLUGIN_DEFER;
     char scoped[256];
     int size = snprintf(scoped, sizeof(scoped), PREFIX "%s/%s", user, id);
     if (size < 0 || (size_t)size >= sizeof(scoped)) return MOSQ_ERR_AUTH;
@@ -38,7 +42,7 @@ int mosquitto_plugin_init(mosquitto_plugin_id_t *id, void **data, struct mosquit
     (void)data; (void)options; (void)count;
     // The enrollment worker admits new accounts only while this broker holds
     // the lock in their shared, broker-owned log volume.
-    marker = open("/mosquitto/log/.ukmesh-session-scope", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    marker = open("/mosquitto/log/.ukmesh-session-scope-v2", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
     if (marker < 0 || flock(marker, LOCK_EX | LOCK_NB) != 0) return MOSQ_ERR_INVAL;
     plugin = id;
     return mosquitto_callback_register(id, MOSQ_EVT_BASIC_AUTH, scope_session, NULL, NULL);

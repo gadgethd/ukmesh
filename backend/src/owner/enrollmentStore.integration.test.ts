@@ -31,10 +31,10 @@ test('device challenges bind the session, expire and serialize competing exact-k
   fixture.addCleanup(() => auth.closeOwnerAuthDb());
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const key = publicKey.export({format: 'der', type: 'spki'}).subarray(-32).toString('hex').toUpperCase();
-  const issue = async () => {
-    const r = await store.startEnrollment('https://ukmesh.test', key, null);
+  const issue = async (node = key, signer = privateKey) => {
+    const r = await store.startEnrollment('https://ukmesh.test', node, null, 'fixture-station');
     assert.ok(r);
-    const signature = sign(null, Buffer.from('UKMesh MQTT enrollment v1:' + r.digest), privateKey).toString('hex');
+    const signature = sign(null, Buffer.from('UKMesh MQTT enrollment v1:' + r.digest), signer).toString('hex');
     return { ...r, signature };
   };
   const a = await issue();
@@ -42,9 +42,20 @@ test('device challenges bind the session, expire and serialize competing exact-k
   assert.equal(await store.confirmEnrollment(a.session, b.signature, null), false);
   await client.query("UPDATE core.mqtt_enrollments SET expires_at=now()-interval '1 second' WHERE id=$1", [a.id]);
   assert.equal(await store.confirmEnrollment(a.session, a.signature, null), false);
+  const saved = process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'];
+  process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] = 'obs.fixture-station';
+  try { assert.equal(await store.confirmEnrollment(b.session, b.signature, null), false); }
+  finally {
+    if (saved === undefined) delete process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'];
+    else process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] = saved;
+  }
   const c = await issue();
   const claims = await Promise.all([b,c].map(r => store.confirmEnrollment(r.session,r.signature,null)));
   assert.deepEqual(claims.sort(), [false,true]);
+  const other = generateKeyPairSync('ed25519');
+  const otherKey = other.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex').toUpperCase();
+  const competing = await issue(otherKey, other.privateKey);
+  assert.equal(await store.confirmEnrollment(competing.session, competing.signature, null), false);
   assert.equal((await client.query('SELECT 1 FROM core.owner_accounts')).rowCount, 0);
   // A lost reload acknowledgment rolls the grant back. Retrying sends the
   // same broker hash, then publishes exactly one verified grant and audit row.

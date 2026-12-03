@@ -22,7 +22,7 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
   const origin = process.env['MQTT_ENROLLMENT_ORIGIN'] ?? '';
   const enabled = process.env['MQTT_SELF_ENROLLMENT'] === 'true' && URL.canParse(origin)
     && new URL(origin).protocol === 'https:' && new URL(origin).origin === origin && (process.env['OWNER_ACL_MODE'] ?? 'apply') === 'apply';
-  router.get('/mqtt-enrollment/options', (_req, res) => { res.set('Cache-Control','no-store').json({ enabled }); });
+  router.get('/mqtt-enrollment/options', (req, res) => { res.set('Cache-Control','no-store').json({ enabled, existingOwner: enabled && Boolean(ports.getOwnerSession(req)) }); });
 
   let busy = false;
   const timer = enabled ? setInterval(async () => {
@@ -49,7 +49,11 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     const owner = ports.getOwnerSession(req);
     if (owner && !await ports.requireOwnerSession(req, res)) return;
     const { startEnrollment } = await import('../../owner/enrollmentStore.js');
-    const challenge = await startEnrollment(origin, key.toUpperCase(), owner?.mqttUsername ?? null);
+    const handle = req.body?.handle;
+    if (handle !== undefined && (owner || typeof handle !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(handle))) {
+      res.sendStatus(400); return;
+    }
+    const challenge = await startEnrollment(origin, key.toUpperCase(), owner?.mqttUsername ?? null, handle);
     if (!challenge) { res.sendStatus(429); return; }
     res.cookie(cookie, challenge.session, { secure: true, httpOnly: true, sameSite: 'strict', path: '/', maxAge: 40*60_000 });
     res.json({ digest: challenge.digest, expires: challenge.expires });

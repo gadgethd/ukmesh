@@ -1,11 +1,11 @@
 import { pbkdf2Sync, randomBytes } from 'node:crypto';
 import { recordDeviceGrant, withEnrollmentTransaction } from './ownerAuth.js';
 import { enrollmentPassword, enrollmentSessionHash, newEnrollment, verifyEnrollmentSignature } from './enrollmentProof.js';
-import { parseOwnerGrantConfig } from './ownerGrantConfig.js';
+import { allowedEmptyAclUsers, configuredPublicFeedReaders, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
 import { parseAcl, readAclFile, userExistsInAclContent } from '../mqtt/aclManager.js';
 
-export function startEnrollment(origin: string, key: string, owner: string | null) {
-  const request = newEnrollment(origin, key, owner);
+export function startEnrollment(origin: string, key: string, owner: string | null, handle?: string) {
+  const request = newEnrollment(origin, key, owner, handle);
   return withEnrollmentTransaction(async client => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-cap'))");
     await client.query('DELETE FROM core.mqtt_enrollments WHERE expires_at <= now()');
@@ -32,13 +32,17 @@ export async function confirmEnrollment(session: string, signature: string, owne
   if (row.state !== 'challenge') return true;
   const configured = parseOwnerGrantConfig(process.env['OWNER_MQTT_USERNAME_MAP'] ?? '');
   if (configured.some(grant => grant.nodeId === row.node_id || (!row.additional && grant.mqttUsername === row.mqtt_username))) return false;
+  if (!row.additional && [
+    process.env['MQTT_USERNAME']?.trim() || 'backend',
+    ...unmanagedAclUsers(), ...configuredPublicFeedReaders(), ...allowedEmptyAclUsers(),
+  ].includes(row.mqtt_username)) return false;
   const acl = readAclFile();
   const existingAcl = parseAcl(acl);
   if (existingAcl.errors.length || existingAcl.duplicateUsers.length) return false;
   if (!row.additional && userExistsInAclContent(acl, row.mqtt_username)) return false;
   if (existingAcl.stanzas.some(stanza => stanza.directives.some(d =>
     d.line.toUpperCase().split('/').includes(row.node_id)))) return false;
-  const deliverySalt = randomBytes(32).toString('hex');
+  const deliverySalt = 'v2:' + randomBytes(32).toString('hex');
   const salt = randomBytes(12);
   const hash = '$7$101$' + salt.toString('base64') + '$' +
     pbkdf2Sync(enrollmentPassword(session, deliverySalt), salt, 101, 64, 'sha512').toString('base64');
@@ -55,6 +59,11 @@ export async function confirmEnrollment(session: string, signature: string, owne
 
     const occupied = await client.query('SELECT 1 FROM core.owner_account_nodes WHERE node_id=$1 UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE node_id=$1 AND state<>$2', [row.node_id, 'challenge']);
     if (occupied.rowCount) return false;
+    if (!row.additional) {
+      const taken = await client.query(`SELECT 1 FROM core.owner_accounts WHERE mqtt_username=$1
+        UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE mqtt_username=$1 AND state<>'challenge'`, [row.mqtt_username]);
+      if (taken.rowCount) return false;
+    }
     if (row.additional && !await recordDeviceGrant(client, row.mqtt_username, row.node_id, true)) return false;
     await client.query(`UPDATE core.mqtt_enrollments SET state=$2,password_hash=$3,delivery_salt=$4,expires_at=now()+interval '30 minutes' WHERE id=$1`,
     [row.id, row.additional ? 'installed' : 'queued', row.additional ? null : hash, row.additional ? null : deliverySalt]);

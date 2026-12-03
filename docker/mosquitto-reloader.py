@@ -148,7 +148,7 @@ def signal_and_wait_for_reload(
 
 
 def require_scoped_broker() -> None:
-    marker = Path(LOG_PATH).with_name(".ukmesh-session-scope")
+    marker = Path(LOG_PATH).with_name(".ukmesh-session-scope-v2")
     descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(descriptor)
@@ -164,7 +164,7 @@ def require_scoped_broker() -> None:
 
 
 def install_credential(username: str, hashed: str) -> None:
-    if not re.fullmatch(r"obs-[0-9a-f]{24}", username) or not re.fullmatch(
+    if not re.fullmatch(r"(?:obs-[0-9a-f]{24}|obs\.[a-z][a-z0-9-]{0,23})", username) or not re.fullmatch(
             r"\$7\$101\$[A-Za-z0-9+/]{16}\$[A-Za-z0-9+/]{86}==", hashed):
         raise ValueError("invalid credential")
     path = Path(PASSWD_PATH)

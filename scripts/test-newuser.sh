@@ -63,7 +63,9 @@ if [[ $* == *'NEWUSER_MQTT_PASSWORD='* ]]; then
 fi
 
 if [[ $* == *'mosquitto_passwd -b '* ]]; then
-  username="${!#}"
+  password="${!#}"
+  [[ $password =~ ^[a-zA-Z0-9_-]{24}$ ]] || exit 1
+  username="${@: -2:1}"
   printf 'CREDENTIAL_CREATE %s\n' "$username" >>"$FAKE_DOCKER_LOG"
   : >"$FAKE_CREDENTIAL_FILE"
   [[ ${FAKE_FAIL_STAGE:-} != credential ]] || exit 1
