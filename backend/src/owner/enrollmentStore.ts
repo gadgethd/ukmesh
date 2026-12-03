@@ -20,8 +20,8 @@ export function startEnrollment(origin: string, key: string, owner: string | nul
 export function getEnrollment(session: string) {
   return withEnrollmentTransaction(async client => (await client.query<{
     id: string; digest: string; node_id: string; mqtt_username: string; additional: boolean;
-    state: string; issued_at: Date;
-  }>('SELECT id,digest,node_id,mqtt_username,additional,state,issued_at FROM core.mqtt_enrollments WHERE session_hash=$1 AND expires_at>now()',
+    state: string; issued_at: Date; delivery_salt: string | null;
+  }>('SELECT id,digest,node_id,mqtt_username,additional,state,issued_at,delivery_salt FROM core.mqtt_enrollments WHERE session_hash=$1 AND expires_at>now()',
   [enrollmentSessionHash(session)])).rows[0]);
 }
 
@@ -38,9 +38,10 @@ export async function confirmEnrollment(session: string, signature: string, owne
   if (!row.additional && userExistsInAclContent(acl, row.mqtt_username)) return false;
   if (existingAcl.stanzas.some(stanza => stanza.directives.some(d =>
     d.line.toUpperCase().split('/').includes(row.node_id)))) return false;
+  const deliverySalt = randomBytes(32).toString('hex');
   const salt = randomBytes(12);
   const hash = '$7$101$' + salt.toString('base64') + '$' +
-    pbkdf2Sync(enrollmentPassword(session), salt, 101, 64, 'sha512').toString('base64');
+    pbkdf2Sync(enrollmentPassword(session, deliverySalt), salt, 101, 64, 'sha512').toString('base64');
   return withEnrollmentTransaction(async client => {
     const locked = await client.query('SELECT state FROM core.mqtt_enrollments WHERE id=$1 AND expires_at>clock_timestamp() FOR UPDATE', [row.id]);
     if (!locked.rowCount) return false;
@@ -55,8 +56,8 @@ export async function confirmEnrollment(session: string, signature: string, owne
     const occupied = await client.query('SELECT 1 FROM core.owner_account_nodes WHERE node_id=$1 UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE node_id=$1 AND state<>$2', [row.node_id, 'challenge']);
     if (occupied.rowCount) return false;
     if (row.additional && !await recordDeviceGrant(client, row.mqtt_username, row.node_id, true)) return false;
-    await client.query(`UPDATE core.mqtt_enrollments SET state=$2,password_hash=$3,expires_at=now()+interval '30 minutes' WHERE id=$1`,
-    [row.id, row.additional ? 'installed' : 'queued', row.additional ? null : hash]);
+    await client.query(`UPDATE core.mqtt_enrollments SET state=$2,password_hash=$3,delivery_salt=$4,expires_at=now()+interval '30 minutes' WHERE id=$1`,
+    [row.id, row.additional ? 'installed' : 'queued', row.additional ? null : hash, row.additional ? null : deliverySalt]);
     return true;
   });
 }
@@ -92,7 +93,11 @@ export async function installQueuedCredential() {
 
 export function deliverEnrollment(id: string) {
   return withEnrollmentTransaction(async client => Boolean((await client.query(
-    "UPDATE core.mqtt_enrollments SET state='delivered' WHERE id=$1 AND state='installed' AND expires_at>now()", [id])).rowCount));
+    `UPDATE core.mqtt_enrollments e SET state='delivered',delivery_salt=NULL WHERE id=$1
+       AND state='installed' AND expires_at>now() AND EXISTS (
+         SELECT 1 FROM core.owner_accounts a JOIN core.owner_account_nodes n USING(mqtt_username)
+         WHERE a.mqtt_username=e.mqtt_username AND a.is_active AND n.node_id=e.node_id
+           AND n.verification_method='device-signature' AND n.verified_at IS NOT NULL AND n.revoked_at IS NULL)`, [id])).rowCount));
 }
 
 export class EnrollmentCapacityError extends Error {}

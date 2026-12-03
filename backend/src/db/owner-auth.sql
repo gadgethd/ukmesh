@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS core.mqtt_enrollments (
   state text NOT NULL DEFAULT 'challenge'
     CHECK (state IN ('challenge','queued','installed','delivered')),
   password_hash text,
+  delivery_salt text,
   expires_at timestamptz NOT NULL,
   issued_at timestamptz NOT NULL DEFAULT now()
 );

@@ -97,7 +97,8 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
       || !getNodeIdsForUserInAcl(artifact.content, row.mqtt_username).includes(row.node_id)) {
       res.json({ state: 'configuring' }); return;
     }
-    const password = row.additional ? undefined : enrollmentPassword(session);
+    if (!row.additional && !row.delivery_salt) { res.sendStatus(410); return; }
+    const password = row.delivery_salt ? enrollmentPassword(session, row.delivery_salt) : undefined;
     if (password && !await ports.verifyMqttCredentials(row.mqtt_username, password)) { res.json({ state: 'configuring' }); return; }
     if (req.body?.claim !== true) { res.json({state: 'available'}); return; }
     if (!await deliverEnrollment(row.id)) { res.sendStatus(409); return; }
