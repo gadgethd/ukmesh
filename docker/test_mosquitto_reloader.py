@@ -39,7 +39,7 @@ class ReloadAcknowledgementTests(unittest.TestCase):
     def test_enrollment_requires_active_broker_lock(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(
                 reloader, "LOG_PATH", str(Path(directory) / "broker.log")):
-            marker = Path(directory) / ".ukmesh-session-scope"
+            marker = Path(directory) / ".ukmesh-session-scope-v2"
             marker.touch(mode=0o600)
             with self.assertRaises(RuntimeError):
                 reloader.require_scoped_broker()

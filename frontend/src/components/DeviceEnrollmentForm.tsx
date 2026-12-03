@@ -13,12 +13,13 @@ async function post(action: string, body: object = {}, signal?: AbortSignal): Pr
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal,
   });
   if (!r.ok) throw new EnrollmentError(r.status, r.status === 410 ? 'This enrollment session has expired.' :
-    r.status === 409 ? 'Proof could not be accepted. Check the signature or use account recovery below.' :
+    r.status === 409 ? 'Check the signature. If the username or device is already registered, start again with another username or use account recovery.' :
     r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Enrollment service unavailable. Try again.');
   return r.json();
 }
 
-export function DeviceEnrollmentForm() {
+export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean }) {
+  const [handle, setHandle] = useState('');
   const [key, setKey] = useState('');
   const [sig, setSig] = useState('');
   const [digest, setDigest] = useState('');
@@ -61,7 +62,7 @@ export function DeviceEnrollmentForm() {
     setBusy(true); setError('');
     try {
       if (step === 'start') {
-        const r = await post('start', { publicKey: key.trim() });
+        const r = await post('start', { publicKey: key.trim(), handle: existingOwner ? undefined : handle });
         setDigest(r.digest!); setStep('challenge');
       } else if (step === 'challenge') {
         await post('prove', { signature: sig.trim() });
@@ -73,7 +74,11 @@ export function DeviceEnrollmentForm() {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }}>
     {step === 'loading' && <p role="status">Checking enrollment session…</p>}
-    {step === 'start' && <><label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>
+    {step === 'start' && <>{!existingOwner && <><label>Choose your MQTT username (obs. prefix)
+      <input required value={handle} maxLength={24} pattern={'[a-z][a-z0-9\\-]{0,23}'} autoCapitalize="none" spellCheck={false}
+        onChange={e => setHandle(e.target.value)} aria-describedby="mqtt-username-help" /></label>
+      <p id="mqtt-username-help">{handle ? 'MQTT login: obs.' + handle : 'Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens.'}</p></>}
+      <label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>
       <button disabled={busy}>Get verification challenge</button></>}
     {step === 'challenge' && <><p>Connect your repeater over USB. Run <code>mqtt enroll {digest}</code> in its serial console within ten minutes.</p>
       <p>On a Linux bridge, use the <a href="https://github.com/gadgethd/ukmesh/blob/ukmesh-dev/scripts/sign-mqtt-enrollment.py">UKMesh Linux signing helper</a> with this digest, the observer public key and the path to its local identity file.</p>

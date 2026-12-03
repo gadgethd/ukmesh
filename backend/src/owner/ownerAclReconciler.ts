@@ -15,7 +15,7 @@ import {
   renderOwnerAcl,
   writeAclAtomically,
 } from '../mqtt/aclManager.js';
-import { ownerGrantConfigGeneration, parseOwnerGrantConfig } from './ownerGrantConfig.js';
+import { allowedEmptyAclUsers, configuredPublicFeedReaders, ownerGrantConfigGeneration, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
 import { convergeOwnerAcl, createOwnerAclReadinessRecovery, createOwnerAclReconciliation } from './ownerAclConvergence.js';
 import { createOwnerAclRuntime } from './ownerAclRuntime.js';
 import { getPublicFeedConfig } from './publicFeedConfig.js';
@@ -29,27 +29,6 @@ function ownerAclMode(): OwnerAclMode {
   const value = String(process.env['OWNER_ACL_MODE'] ?? 'apply').trim().toLowerCase();
   if (value !== 'shadow' && value !== 'apply') throw new Error(`INVALID_OWNER_ACL_MODE:${value}`);
   return value;
-}
-
-function unmanagedAclUsers(): string[] {
-  return String(process.env['OWNER_ACL_UNMANAGED_USERS'] ?? 'backend,test,test2')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
-function allowedEmptyAclUsers(): string[] {
-  return String(process.env['OWNER_ACL_ALLOW_EMPTY_USERS'] ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
-function configuredPublicFeedReaders(): string[] {
-  return String(process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
 }
 
 function systemReadwriteAclTopics(): string[] {
