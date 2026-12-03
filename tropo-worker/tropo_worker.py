@@ -17,14 +17,17 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -274,6 +277,7 @@ def peak_location(index: np.ndarray, meta: dict[str, float], mask: np.ndarray | 
 def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
     os.makedirs(out_dir, exist_ok=True)
     staging = tempfile.mkdtemp(prefix=".staging-", dir=out_dir)
+    generation = "forecast-" + uuid.uuid4().hex
     steps = []
     land_mask = None
     png_width = 0
@@ -288,18 +292,14 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
             if land_mask is None:
                 land_mask = load_land_mask(meta)
                 log(f"UK land mask: {int(land_mask.sum())} of {land_mask.size} grid cells")
-            land_valid = land_mask & np.isfinite(index)
+            land_valid = land_mask & np.isfinite(index) & np.isfinite(duct)
             if not land_valid.any():
-                land_valid = np.isfinite(index)
+                raise ValueError(f"no valid UK land observations at f{forecast_hour:03d}")
             land_index = index[land_valid]
-            land_duct = duct[land_valid]
-            if land_index.size:
-                max_index = float(np.nanmax(land_index))
-                peak_duct = float(np.nanmax(land_duct))
-                pct_strong = float((land_index >= 85).mean() * 100.0)
-                pct_ducting = float((land_index >= 100).mean() * 100.0)
-            else:
-                max_index = peak_duct = pct_strong = pct_ducting = 0.0
+            max_index = float(land_index.max())
+            peak_duct = float(duct[land_valid].max())
+            pct_strong = float((land_index >= 85).mean() * 100.0)
+            pct_ducting = float((land_index >= 100).mean() * 100.0)
             file_name = f"step-{offset:03d}.png"
             render_png(index, os.path.join(staging, file_name))
             png_width = int(index.shape[1] * SCALE)
@@ -308,12 +308,12 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
                 "index": offset,
                 "forecast_hour": forecast_hour,
                 "valid": (cycle + dt.timedelta(hours=forecast_hour)).isoformat().replace("+00:00", "Z"),
-                "file": file_name,
+                "file": f"{generation}/{file_name}",
                 "max_index": round(max_index, 1),
                 "peak_duct": round(peak_duct, 1),
                 "pct_strong": round(pct_strong, 1),
                 "pct_ducting": round(pct_ducting, 1),
-                "peak": peak_location(index, meta, land_mask),
+                "peak": peak_location(index, meta, land_valid),
             })
             log(
                 f"f{forecast_hour:03d} max_index={steps[-1]['max_index']:.0f} "
@@ -333,14 +333,26 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
             "source": "NOAA/NCEP GFS",
             "attribution": "Forecast data: NOAA/NCEP GFS (public domain). Boundary: Natural Earth (public domain). Basemap: OpenStreetMap contributors.",
         }
-        # Move images into place first, then atomically replace the manifest.
-        for step in steps:
-            os.replace(os.path.join(staging, step["file"]), os.path.join(out_dir, step["file"]))
-        manifest_path = os.path.join(out_dir, "index.json")
-        temporary_manifest = manifest_path + ".tmp"
-        with open(temporary_manifest, "w", encoding="utf-8") as handle:
-            json.dump(manifest, handle, separators=(",", ":"))
-        os.replace(temporary_manifest, manifest_path)
+        if not steps:
+            raise ValueError("no forecast hours selected")
+        with open(os.path.join(staging, "index.json"), "w", encoding="utf-8") as handle:
+            json.dump(manifest, handle, separators=(",", ":"), allow_nan=False)
+        # Readers keep the manifest they fetched. Publish its complete image
+        # directory before switching the index, including on overlapping runs.
+        published = Path(out_dir) / generation
+        directory = os.open(out_dir, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            os.chmod(staging, 0o755)
+            os.rename(staging, published)
+            os.replace(published / "index.json", Path(out_dir) / "index.json")
+            cutoff = time.time() - 7 * 86400
+            for previous in Path(out_dir).glob("forecast-*"):
+                if (previous != published and re.fullmatch(r"forecast-[0-9a-f]{32}", previous.name)
+                        and not previous.is_symlink() and previous.is_dir() and previous.stat().st_mtime < cutoff):
+                    shutil.rmtree(previous)
+        finally:
+            os.close(directory)
         log(f"wrote {len(steps)} steps to {out_dir}")
     finally:
         shutil.rmtree(staging, ignore_errors=True)
