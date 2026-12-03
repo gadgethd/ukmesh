@@ -579,3 +579,41 @@ test('regions recover from malformed required and optional snapshots independent
   await page.getByRole('button', { name: 'Retry footprints' }).click();
   await expect(page.getByRole('checkbox', { name: 'Unnamed footprints' })).toBeEnabled();
 });
+
+test('Spam Watch retains incident reports when WebGL is unavailable', async ({ page }) => {
+  const at = '2026-01-01T00:00:00Z';
+  const incident = {
+    id: 'fixture-incident', network: 'ukmesh', status: 'active', firstSeen: at, lastSeen: at,
+    messageCount: 10, observerCount: 3, usernameVariants: 1, channels: ['Public'],
+    similarUsernames: ['Invented relay'], sampleMessage: 'Invented message', spamMarker: false,
+    confidence: 0.9, reasons: [], origin: { region: 'Invented region', confidence: 0.7, level: 'medium',
+      observerCount: 3, reasons: [], zone: { lat: 52, lon: -1, radiusKm: 20 } },
+  };
+  await page.addInitScript(() => {
+    const nativeGet = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      value(type: string, ...args: unknown[]) {
+        return /webgl/i.test(type) ? null : Reflect.apply(nativeGet, this, [type, ...args]);
+      },
+    });
+    localStorage.setItem('meshcore-cookie-consent-v1', '1');
+  });
+  let fail = true;
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/spam/messages/incidents') return route.fulfill({ status: fail ? 503 : 200,
+      json: { filters: { status: 'all', minConfidence: 0, limit: 200, offset: 0 }, returned: 1, incidents: [incident] } });
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/spam');
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(page.getByText('Nothing active.', { exact: false })).toHaveCount(0);
+  fail = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText('The origin map is unavailable on this device. Incident reports are listed below.')).toBeVisible();
+  const card = page.locator('#spam-incident-fixture-incident');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: /Estimated origin/ }).click();
+  await expect(card.getByText('The origin map is unavailable on this device.')).toBeVisible();
+});

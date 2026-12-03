@@ -48,6 +48,16 @@
   font-size: 13px;
 }
 
+.sm-error button {
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
 /* ── Status banner ──────────────────────────────────────────────────────── */
 .sm-status {
   display: flex;
