@@ -28,25 +28,25 @@
     "react-aria-components": "^1.22.1",
     "react-dom": "19.3.1",
     "react-is": "^19.3.1",
-    "react-router": "8.5.2",
+    "react-router": "8.5.3",
     "recharts": "^3.10.1",
     "zustand": "^5.1.0",
     "polygon-clipping": "^0.15.7"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "postcss": "8.5.33",
+    "postcss": "8.5.34",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "8.3.8",
+    "vite": "8.4.0",
     "terser": "5.51.4",
     "@types/d3-force": "^3.0.10"
   },
   "overrides": {
-    "postcss": "8.5.33"
+    "postcss": "8.5.34"
   }
 }
