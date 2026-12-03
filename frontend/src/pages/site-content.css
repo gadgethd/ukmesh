@@ -88,6 +88,7 @@
   border-radius: 8px;
 }
 .site-stat__value {
+  font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
   font-size: clamp(24px, 3vw, 38px);
   font-weight: 700;
@@ -302,7 +303,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.site-home-feed code, .site-home-feed time {
+.site-home-feed :is(code, time) {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: .8rem;
@@ -319,7 +320,6 @@
   border-radius: 0;
   background: transparent;
 }
-.site-stat__value { font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .site-stats-section .site-stats-grid { grid-template-columns: 1fr; }
   .site-stats-section .site-stats-grid .site-stat { flex-direction: row; align-items: baseline; justify-content: space-between; flex-wrap: wrap; min-height: 48px; padding: 12px 0; }
