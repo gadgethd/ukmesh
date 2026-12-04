@@ -110,6 +110,13 @@ def verify(name):
 
 def switch(name, entry):
     group, service, container, asset, target, url = entry
+    if service == 'website-ukmesh':
+        # OCI cannot create this child bind mount inside the read-only UI bundle.
+        # Older sealed releases omit empty directories from their content digest.
+        forecast = release_path(name) / asset / 'tropo' / 'data'
+        if forecast.resolve() != forecast:
+            raise ValueError('forecast mountpoint must be inside the selected website')
+        forecast.mkdir(parents=True, exist_ok=True)
     project, *files = COMPOSE[group]
     command = ['docker', '--host', 'unix:///var/run/docker.sock', 'compose', '--project-name', project, '--env-file', '/dev/null']
     for file in [*files, override_path(name, group)]:
