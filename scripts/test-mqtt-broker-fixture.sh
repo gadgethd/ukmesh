@@ -4,7 +4,7 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_dir=$(mktemp -d)
 fixture_name="ukmesh-broker-limits-$$"
 cleanup() {
-  docker rm -f "$fixture_name" >/dev/null 2>&1 || true
+  docker rm -fv "$fixture_name" >/dev/null 2>&1 || true
   rm -rf -- "$fixture_dir"
 }
 trap cleanup EXIT

@@ -4,7 +4,7 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 app_image="${APP_IMAGE:?Set APP_IMAGE to the local candidate backend image}"
 db="$(docker run -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-bookworm)"
-trap 'docker rm -f "$db" >/dev/null' EXIT
+trap 'docker rm -fv "$db" >/dev/null' EXIT
 for ((attempt=0; attempt<60; attempt++)); do
   docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
   sleep 1

@@ -7,7 +7,7 @@ fixture="ukmesh-worker-fixture-$$"
 redis_name="$fixture-redis"
 pg_name="$fixture-pg"
 cleanup() {
-  docker rm -f "$redis_name" "$pg_name" >/dev/null 2>&1 || true
+  docker rm -fv "$redis_name" "$pg_name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 password=owned-worker-test-password

@@ -5,7 +5,7 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 backend_image=${BACKEND_CONTRACT_IMAGE:-meshcore-analytics-backend:local}
 worker_image=${RF_WORKER_TEST_IMAGE:-meshcore-viewshed-worker:test}
 fixture="ukmesh-link-contract-$$"
-trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true' EXIT
+trap 'docker rm -fv "$fixture" >/dev/null 2>&1 || true' EXIT
 password=owned-link-contract-password
 docker run -d --name "$fixture" --memory 128m -p 127.0.0.1::6379 \
   redis@sha256:8b81dd37ff027bec4e516d41acfbe9fe2460070dc6d4a4570a2ac5b9d59df065 \
