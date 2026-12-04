@@ -96,7 +96,6 @@ test('region repair follows real privacy convergence, certifies complete empty r
   process.env['REGION_SCOPE_MAX_PACKETS'] = '2';
   await rebuildRegionParticipation();
   assert.equal(await fingerprint(true), unpaged, 'multiple small units preserve every classification, member, cluster and packet count');
-  const beforeCapacity = await fingerprint();
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
   await t.test('same-hash receptions cross aliases and page limits; late arrivals first appear on the next refresh', async () => {
     const reader = await pool.connect();
@@ -136,6 +135,31 @@ test('region repair follows real privacy convergence, certifies complete empty r
       await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-FIXTURE-%'");
     }
   });
+  await t.test('unknown packets from successive hash ranges contribute to the same published cluster', async () => {
+    await pool.query(`INSERT INTO mesh.packets (time, network, packet_hash, topic, route_type,
+        rx_node_id, raw_hex, path_hash_size_bytes, path_hashes, observation_id)
+      SELECT now() - interval '1 hour', 'ukmesh', 'REGION-CLUSTER-' || lpad(i::text,3,'0'),
+             'synthetic/region', 0, n.node_id, 'FF', 1, ARRAY[]::text[], gen_random_uuid()
+        FROM generate_series(12,1,-1) i CROSS JOIN LATERAL (
+          SELECT node_id FROM core.nodes WHERE network='ukmesh' AND lat IS NOT NULL AND lon IS NOT NULL
+            AND name NOT LIKE '%🚫%' ORDER BY node_id LIMIT 1
+        ) n`);
+    try {
+      process.env['REGION_SCOPE_MAX_PACKETS'] = '1000';
+      await rebuildRegionParticipation();
+      const oneUnit = await fingerprint(true);
+      const {rows: [cluster]} = await pool.query('SELECT max(packets)::int AS n FROM core.region_scope_unattributed');
+      assert.ok(cluster.n >= 12, 'the synthetic footprint was published');
+      process.env['REGION_SCOPE_MAX_PACKETS'] = '2';
+      await rebuildRegionParticipation();
+      assert.equal(await fingerprint(true), oneUnit, 'cluster IDs, geography, top nodes and ordering survive unit transitions');
+    } finally {
+      delete process.env['REGION_SCOPE_MAX_PACKETS'];
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-CLUSTER-%'");
+    }
+    await rebuildRegionParticipation();
+  });
+  const beforeCapacity = await fingerprint();
   const publisher = await pool.connect();
   try {
     await publisher.query("SELECT pg_advisory_lock(hashtext('meshcore-region-snapshot-publish'))");
