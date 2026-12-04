@@ -44,6 +44,16 @@ def setting(containers, key, value):
         env.append(key + "=" + value)
 
 
+class ClientMemoryTests(unittest.TestCase):
+    def test_only_the_mixed_soak_uses_the_compact_young_generation(self):
+        for tool in owner.ADMIN_TOOLS | owner.READ_TOOLS:
+            with self.subTest(tool=tool):
+                expected = ["--max-old-space-size=512"]
+                if tool == "soakDatabaseLookups":
+                    expected += ["--max-semi-space-size=2", "--optimize-for-size"]
+                self.assertEqual(owner.node_runtime_options(tool), expected)
+
+
 class ApplicationBoundary(unittest.TestCase):
     def test_exact_tool_categories_and_unknown_refusal(self):
         self.assertEqual(len(owner.READ_TOOLS), 3)
