@@ -33,14 +33,18 @@ class LoggingPolicy(unittest.TestCase):
         self.assertEqual(set(services),{'db','redis','mqtt','mqtt-log-init'})
         self.check_journal(services)
 
-    def test_all43_required_services_have_log_policy_and_alloy_exception_stays_bounded(self):
+    def test_all_required_services_have_log_policy_and_alloy_exception_stays_bounded(self):
         owners={'ukmesh-full':compose('docker-compose.yml','scripts/full-dev/compose.yml'),
                 'ukmesh-companions':compose('scripts/companion-dev/compose.yml'),
                 'ukmesh-sample':compose('scripts/local-sample/compose.yml')}
         actual={service.get('container_name',f'{project}-{name}-1'):(name,service)
                 for project,services in owners.items() for name,service in services.items()}
         required=[s for s in json.loads((ROOT/'scripts/full-dev/services.json').read_text())['services'] if s.get('required',True)]
-        self.assertEqual(len(required),43)
+        # The target inventory covers the deployed stack. Compose also declares
+        # opt-in build tools and a tunnel outside that stack.
+        expected = {container for container, (_, service) in actual.items()
+                    if not {'tools', 'tunnel'}.intersection(service.get('profiles', []))}
+        self.assertEqual({record.get('container', record['name']) for record in required}, expected)
         for record in required:
             container=record.get('container',record['name'])
             with self.subTest(container=container):

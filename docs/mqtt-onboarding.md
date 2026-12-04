@@ -108,8 +108,9 @@ existing operator recovery form. Private keys stay local.
 
 ### Deployment
 
-1. Apply migration 165 on a consolidated database. For a separate owner DB,
-   apply the updated owner-auth schema and the owner role grants. Build the
+1. Apply migration 165 on a consolidated database. For a separate owner database,
+   run `backend/src/db/owner-auth.sql` and then `scripts/lib/restore-owner-grants.sql`
+   against that database with the provisioning role. Build the
    backend, frontend and broker reloader from the same revision.
 2. Build the Mosquitto 2.1.2 enrollment image from `mosquitto/enrollment`. In
    deployments with a customized broker, install the built plugin into the

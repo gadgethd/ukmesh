@@ -59,27 +59,40 @@ def ensure_config_ownership() -> None:
             continue
         if metadata.st_uid == os.getuid():
             continue
-        temporary = f"{path}.{os.getpid()}.owner"
+        # newuser and enrollment replace passwd under this directory lock.
+        # Taking a snapshot before acquiring it can resurrect the old file.
+        directory = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
         try:
-            with open(path, "rb") as source:
-                content = source.read()
-            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
-            with os.fdopen(descriptor, "wb") as destination:
-                destination.write(content)
-                destination.flush()
-                os.fsync(destination.fileno())
-            os.chmod(temporary, 0o640)
-            os.replace(temporary, path)
-            print(
-                f"[mosquitto-reloader] normalised {path} ownership "
-                f"{metadata.st_uid}:{metadata.st_gid} -> {os.getuid()}:{os.getgid()}",
-                flush=True,
-            )
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            metadata = os.stat(path, follow_symlinks=False)
+            if metadata.st_uid != os.getuid():
+                rewrite_as_runtime_user(path, metadata)
         finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+            os.close(directory)
+
+
+def rewrite_as_runtime_user(path: str, metadata: os.stat_result) -> None:
+    temporary = f"{path}.{os.getpid()}.owner"
+    try:
+        with open(path, "rb") as source:
+            content = source.read()
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+        with os.fdopen(descriptor, "wb") as destination:
+            destination.write(content)
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.chmod(temporary, 0o640)
+        os.replace(temporary, path)
+        print(
+            f"[mosquitto-reloader] normalised {path} ownership "
+            f"{metadata.st_uid}:{metadata.st_gid} -> {os.getuid()}:{os.getgid()}",
+            flush=True,
+        )
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
 
 
 

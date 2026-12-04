@@ -29,3 +29,13 @@ south-to-north; PNGs are flipped north-up for the map overlay.
 
 GFS data is public domain under NOAA's NODD terms. Attribution is requested
 and NOAA endorsement must not be implied. Natural Earth is public domain.
+
+The worker switches `index.json` after publishing the complete set of forecast
+images. Each manifest names its own image directory. Completed runs keep
+earlier sets for seven days so an open page can finish fetching them. If a
+forecast step has no valid UK land observations, the previous manifest stays
+live. Test publication offline with the same Python environment:
+
+```bash
+.venv/bin/python -m unittest discover -s tropo-worker -v
+```

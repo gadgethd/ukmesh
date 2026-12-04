@@ -117,6 +117,7 @@ cleanup() {
   docker volume rm \
     "$postgres_volume" "$redis_volume" "$mosquitto_volume" "$mosquitto_config_volume" \
     >/dev/null 2>&1 || true
+  if [[ -n "${legacy_broker_tag:-}" ]]; then docker image rm "$legacy_broker_tag" >/dev/null 2>&1 || true; fi
   docker image rm "$application_image" >/dev/null 2>&1 || true
   rm -rf "$tmp_dir"
 }
@@ -350,7 +351,7 @@ echo "Restoring Redis durable state..."
 docker run --rm -i \
   -v "$redis_volume:/restore" \
   "$busybox_image" \
-  sh -c 'tar -C /restore -xzf -' \
+  sh -ec 'tar -C /restore -xzf -' \
   <"$payload_dir/redis-state.tgz" >/dev/null
 docker run -d \
   --name "$redis_name" \
@@ -403,13 +404,39 @@ tar -C "$tmp_dir/mosquitto" -cf - "${broker_files[@]}" \
   | docker run --rm -i \
       -v "$mosquitto_config_volume:/restore" \
       "$busybox_image" \
-      sh -c 'tar -C /restore -xf -; if [ -d /restore/enrolled-users ]; then chown -R 1883:1883 /restore/enrolled-users; fi' >/dev/null
+      sh -ec 'tar -C /restore -xf -; if [ -d /restore/enrolled-users ]; then chown -R 1883:1883 /restore/enrolled-users; fi' >/dev/null
 docker run --rm -i \
   -v "$mosquitto_volume:/restore" \
   "$busybox_image" \
-  sh -c 'tar -C /restore -xzf -; chown -R 1883:1883 /restore' \
+  sh -ec 'tar -C /restore -xzf -; chown -R 1883:1883 /restore' \
   <"$payload_dir/mosquitto-state.tgz" \
   >/dev/null
+if jq -e 'has("mosquitto_image_id") or (.files | has("mosquitto-image.tar.gz"))' "$manifest_path" >/dev/null; then
+  mosquitto_image="$(jq -er '.mosquitto_image_id | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))' "$manifest_path")"
+  jq -e '.files["mosquitto-image.tar.gz"]' "$manifest_path" >/dev/null
+  if ! docker image inspect "$mosquitto_image" >/dev/null 2>&1; then
+    docker image load --input "$payload_dir/mosquitto-image.tar.gz" >/dev/null
+  fi
+  test "$(docker image inspect "$mosquitto_image" --format '{{.Id}}')" = "$mosquitto_image"
+elif grep -Eq '^[[:space:]]*global_plugin[[:space:]]+/usr/lib/ukmesh_session_scope[.]so([[:space:]]|$)' "$tmp_dir/mosquitto/mosquitto.conf"; then
+  # Older backups predate the image payload. Their enrollment configuration
+  # requires the matching plugin absent from the stock broker.
+  legacy_broker_tag="${run_id}-enrollment"
+  docker build --tag "$legacy_broker_tag" "$project_dir/mosquitto/enrollment" >/dev/null
+  mosquitto_image="$legacy_broker_tag"
+fi
+# Add a one-run account to the disposable config volume only. Keep the
+# signed backup intact and avoid reading or exporting any real credentials.
+export DRILL_USERNAME="drill-$(openssl rand -hex 12)"
+export DRILL_PASSWORD="$(openssl rand -hex 20)"
+docker run --rm --network none --user 0 --entrypoint sh \
+  -e DRILL_USERNAME -e DRILL_PASSWORD -v "$mosquitto_config_volume:/restore" \
+  "$mosquitto_image" -ec '
+    mosquitto_passwd -b /restore/passwd "$DRILL_USERNAME" "$DRILL_PASSWORD" >/dev/null
+    printf "\nuser %s\ntopic readwrite restore-drill/%s\n" "$DRILL_USERNAME" "$DRILL_USERNAME" >>/restore/acl
+    chown 1883:1883 /restore/passwd /restore/acl
+    chmod 0600 /restore/passwd
+  '
 docker run -d \
   --name "$mosquitto_name" \
   --network "$network_name" \
@@ -417,21 +444,6 @@ docker run -d \
   -v "$mosquitto_config_volume:/mosquitto/config:ro" \
   -v "$mosquitto_volume:/mosquitto/data" \
   "$mosquitto_image" >/dev/null
-mosquitto_ready="false"
-for _ in $(seq 1 30); do
-  if [ "$(docker inspect "$mosquitto_name" --format '{{.State.Running}}')" = "true" ]; then
-    mosquitto_ready="true"
-    break
-  fi
-  sleep 0.5
-done
-if [ "$mosquitto_ready" != "true" ]; then
-  echo "restored Mosquitto did not become ready" >&2
-  docker logs "$mosquitto_name" >&2 || true
-  exit 75
-fi
-echo "Mosquitto durable state restored."
-
 echo "Building current application for migration and smoke verification..."
 docker build \
   --file "$project_dir/Dockerfile.backend" \
@@ -439,6 +451,11 @@ docker build \
   --tag "$application_image" \
   "$project_dir" >/dev/null
 application_image_id="$(docker image inspect "$application_image" --format '{{.Id}}')"
+docker run --rm -i -e DRILL_USERNAME -e DRILL_PASSWORD --network "container:$mosquitto_name" \
+  -v "$script_dir/lib/restore-mqtt.cjs:/app/restore-mqtt.cjs:ro" \
+  "$application_image" node /app/restore-mqtt.cjs <"$tmp_dir/mosquitto/mosquitto.conf"
+unset DRILL_PASSWORD DRILL_USERNAME
+echo "Mosquitto restored and QoS 1 MQTT delivery verified."
 database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore"
 owner_password="$(openssl rand -hex 24)"
 owner_database_url="postgresql://meshcore_owner:${owner_password}@timescaledb:5432/$owner_db"
@@ -456,6 +473,10 @@ docker run --rm \
   "$application_image" \
   node dist/tools/migrate.js >/dev/null
 
+if [[ "$owner_db" != meshcore ]]; then
+  docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
+    --single-transaction -f - < "$project_dir/backend/src/db/owner-auth.sql" >/dev/null
+fi
 docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
   < "$project_dir/scripts/lib/restore-owner-grants.sql" >/dev/null
 docker run --rm --network "$network_name" -e "OWNER_DATABASE_URL=$owner_database_url" \
@@ -577,6 +598,7 @@ jq -n \
       timescale_restore: $timescale_restore
     },
     checks: {
+      mqtt_round_trip: "passed",
       migrations: "passed",
       integrity: "passed",
       timescale_restore: "passed",

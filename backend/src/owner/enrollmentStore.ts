@@ -1,4 +1,5 @@
 import { pbkdf2Sync, randomBytes } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { recordDeviceGrant, withEnrollmentTransaction } from './ownerAuth.js';
 import { enrollmentPassword, enrollmentSessionHash, newEnrollment, verifyEnrollmentSignature } from './enrollmentProof.js';
 import { allowedEmptyAclUsers, configuredPublicFeedReaders, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
@@ -31,7 +32,15 @@ function requestBrokerWorker(path: string, body: object) {
 }
 
 const occupiedUsername = `SELECT 1 FROM core.owner_accounts WHERE mqtt_username = ANY($1::text[])
-  UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE mqtt_username = ANY($1::text[]) AND state<>'challenge' AND expires_at>now()`;
+  UNION ALL SELECT 1 FROM core.mqtt_enrollments WHERE mqtt_username = ANY($1::text[]) AND state<>'challenge'
+    AND (state='queued' OR expires_at>now())`;
+
+// The browser claim expires independently of a proved broker job. The broker
+// may have persisted the credential before a reload acknowledgement was lost.
+async function expireBrowserClaims(client: PoolClient) {
+  await client.query("DELETE FROM core.mqtt_enrollments WHERE expires_at<=now() AND state<>'queued'");
+  await client.query("UPDATE core.mqtt_enrollments SET delivery_salt=NULL WHERE expires_at<=now() AND state='queued' AND delivery_salt IS NOT NULL");
+}
 
 export async function checkUsername(username: string) {
   if (reservedUsername(username) || await withEnrollmentTransaction(async client =>
@@ -45,7 +54,7 @@ export function startEnrollment(origin: string, key: string, owner: string | nul
   const request = newEnrollment(origin, key, owner, handle);
   return withEnrollmentTransaction(async client => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-cap'))");
-    await client.query('DELETE FROM core.mqtt_enrollments WHERE expires_at <= now()');
+    await expireBrowserClaims(client);
     const row = await client.query(`INSERT INTO core.mqtt_enrollments
       (id,session_hash,digest,node_id,mqtt_username,additional,expires_at)
       SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (SELECT count(*) FROM core.mqtt_enrollments) < 2048`,
@@ -104,9 +113,9 @@ export async function confirmEnrollment(session: string, signature: string, owne
 
 export async function installQueuedCredential() {
   return withEnrollmentTransaction(async client => {
-    await client.query('DELETE FROM core.mqtt_enrollments WHERE expires_at<=now()');
+    await expireBrowserClaims(client);
     const job = (await client.query<{id: string; node_id: string; mqtt_username: string; password_hash: string}>(`
-      SELECT id,node_id,mqtt_username,password_hash FROM core.mqtt_enrollments WHERE state='queued' AND expires_at>now()
+      SELECT id,node_id,mqtt_username,password_hash FROM core.mqtt_enrollments WHERE state='queued'
       ORDER BY issued_at LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
     if (!job) return;
     await client.query('SAVEPOINT credential_install');
@@ -120,7 +129,7 @@ export async function installQueuedCredential() {
       await client.query("UPDATE core.mqtt_enrollments SET state='challenge',delivery_salt=NULL,password_hash=NULL WHERE id=$1", [job.id]);
       return;
     }
-    if (!response.ok) throw new Error('Broker enrollment worker unavailable');
+    if (response.status !== 204) throw new Error('Broker enrollment worker unavailable');
     await client.query("UPDATE core.mqtt_enrollments SET state='installed',password_hash=NULL WHERE id=$1", [job.id]);
     return true;
   });
