@@ -1268,11 +1268,19 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       aggregateAsOf.toISOString(),
       visibilityGeneration,
     ];
-    const coverage = await ensureMultibyteFactsCoverWindow(snapshotQuery(backfillQuery), {
+    const rebuildStart = performance.now();
+    const boundedBackfill = snapshotQuery(backfillQuery);
+    const rebuildTimeout = setTimeout(() => {
+      chartAbort.abort(new Error(`STATS_QUERY_TIMEOUT_${backfillLimits.timeoutMs}MS`));
+    }, backfillLimits.timeoutMs);
+    const coverage = await ensureMultibyteFactsCoverWindow(async (text, params) => {
+      enforceQueryBudget('multibyte fact rebuild', 0, performance.now() - rebuildStart, backfillLimits.durationBudgetMs);
+      return boundedBackfill(text, params);
+    }, {
       windowStart: new Date(aggregateAsOf.getTime() - (8 * 24 * 60 * 60 * 1_000)),
       cutoff: aggregateAsOf,
       visibilityGeneration,
-    });
+    }).finally(() => clearTimeout(rebuildTimeout));
     if (coverage.backfilled) {
       console.log('[stats-multibyte-facts] bounded backfill complete', {
         cutoff: aggregateAsOf.toISOString(),

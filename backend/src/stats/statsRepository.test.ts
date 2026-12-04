@@ -68,11 +68,15 @@ test('a multibyte rebuild can exceed the chart budget while chart queries retain
         return { rows: [{ ready: factsReady }] as unknown as T[] };
       }
       if (text.includes('INSERT INTO mesh.multibyte_path_facts')) {
+        if (rebuildCutoff) return { rows: [] };
         assert.equal(params?.[2], 12);
         rebuildCutoff = params?.[1];
         now += 61_000;
+        return { rows: [{ affected_rows: 4, page_rows: 4, cursor_time: rebuildCutoff, cursor_id: 'last' }] as unknown as T[] };
+      }
+      if (text.includes('INSERT INTO mesh.multibyte_path_fact_state')) {
         factsReady = true;
-        return { rows: [{ affected_rows: 4 }] as unknown as T[] };
+        return { rows: [{ singleton: true }] as unknown as T[] };
       }
       if (text.includes('AS radios_per_hour')) {
         if (slowChart) now += 61_000;
@@ -160,6 +164,7 @@ test('24-hour chart aggregates use the complete scoped window and true signal me
     text: string,
     params?: unknown[],
   ): Promise<{ rows: T[] }> => {
+    if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
     calls.push({ text, params });
     return { rows: [] };
   };
@@ -215,6 +220,7 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   const query = async <T extends QueryResultRow = QueryResultRow>(
     text: string,
   ): Promise<{ rows: T[] }> => {
+    if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
     calls.push(text);
     if (text.includes('FROM mesh.packet_hourly_stats')) {
       return {
@@ -324,6 +330,7 @@ test('per-network shadowing runs before reads are enabled and stays off for othe
     text: string,
     params?: unknown[],
   ): Promise<{ rows: T[] }> => {
+    if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
     calls.push({ text, params });
     return { rows: [] };
   };
@@ -374,6 +381,7 @@ test('Compose aggregate switch accepts a comma-separated network value', async (
     const query = async <T extends QueryResultRow = QueryResultRow>(
       text: string,
     ): Promise<{ rows: T[] }> => {
+      if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
       calls.push(text);
       return { rows: [] };
     };
@@ -490,6 +498,7 @@ test('consolidated chart responses enforce the budget on each logical result', a
       _params?: unknown[],
       signal?: AbortSignal,
     ): Promise<{ rows: T[] }> => {
+      if (sql.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
       if (count > 1 && sql.includes('WITH hashes AS MATERIALIZED')) {
         assert.ok(signal);
         return new Promise((_, reject) => {
