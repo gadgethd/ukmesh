@@ -4,6 +4,8 @@ import pg from 'pg';
 import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from '../db/fixtures/baseSchema.js';
 import { networkFilters } from '../platform/query/networkFilters.js';
+import { convergePacketVisibility } from '../privacy/convergence.js';
+import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 import { createStatsRepository } from './statsRepository.js';
 
 const endpoint = process.env['TEST_SAMPLE_DATABASE_URL'];
@@ -98,6 +100,14 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     assert.ok([50.95, 52.52].includes(tied?.last_lat));
     assert.ok([4.35, 13.405].includes(tied?.last_lon));
 
+    // Identity changes above advance policy and can queue rematerialization.
+    // Construct the chart fixture under the same ready policy as the worker.
+    await client.query('COMMIT');
+    const policy = await client.query('SELECT generation::text FROM ops.public_visibility_state WHERE singleton');
+    await convergePacketVisibility(pool, { apply: true, expectedGeneration: policy.rows[0].generation });
+    await client.query('BEGIN');
+    const generation = await readPublicResponseGeneration((sql, params) => client.query(sql, params));
+
     await client.query(`INSERT INTO mesh.packets(time, packet_hash, network, topic, rx_node_id, iata)
       SELECT NOW() - age::interval, packet_hash, 'ukmesh', topic, observer, iata
       FROM (VALUES
@@ -117,14 +127,14 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
        path_hash_size_bytes, visibility_ok, is_private, visibility_generation, fully_decoded,
        decoded_hops, decoded_path, decoded_node_ids)
       SELECT id::uuid, NOW() - age::interval, packet_hash, 'ukmesh', 'meshcore/LHR/a/packets',
-             'meshcore', ARRAY['1A1A', '2B2B'], 2, TRUE, FALSE, 1, hops IS NOT NULL,
+             'meshcore', ARRAY['1A1A', '2B2B'], 2, TRUE, FALSE, $3::bigint, hops IS NOT NULL,
              hops, decoded_path, CASE WHEN hops IS NOT NULL THEN ARRAY[$1::text,$2::text] END
       FROM (VALUES
         ('00000000-0000-4000-8000-000000000001', '5 minutes', 'longest', 4, 'longer path'),
         ('00000000-0000-4000-8000-000000000002', '2 minutes', 'latest-decoded', 2, 'shorter path'),
         ('00000000-0000-4000-8000-000000000003', '1 minute', 'latest-observation', NULL, NULL)
-      ) f(id, age, packet_hash, hops, decoded_path)`, [key('A'), key('F')]);
-    const chart = await repository.fetchChartsData('ukmesh', undefined);
+      ) f(id, age, packet_hash, hops, decoded_path)`, [key('A'), key('F'), generation]);
+    const chart = await repository.fetchChartsData('ukmesh', undefined, generation);
     const facts = chart.multibyteSummaryResult.rows[0];
     assert.equal(facts?.multibyte_packets_24h, '3');
     assert.equal(facts?.fully_decoded_multibyte_24h, '2');
@@ -170,7 +180,7 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     assert.deepEqual(testNetwork.longestHopCount.rows, [{ count: 15, hash: key('5') }]);
 
 
-    const aliasChart = await repository.fetchChartsData('ukmesh', key('B'));
+    const aliasChart = await repository.fetchChartsData('ukmesh', key('B'), generation);
     assert.deepEqual(aliasChart.orSummaryResult.rows.map(({ iata, packets_7d, observers }) => [iata, packets_7d, observers]),
       [['LHR', '1', '1'], ['UNK', '1', '1']]);
   } finally {
