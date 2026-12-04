@@ -5,10 +5,22 @@ from pathlib import Path
 from unittest.mock import patch
 
 import mixed_client
-from common import digest, write_json
+from common import command, digest, write_json
 
 
 class CompiledClientTests(unittest.TestCase):
+    @unittest.skipUnless((mixed_client.REPO / 'backend/node_modules/.bin/tsc').is_file(),
+                         'the compiled-entrypoint test uses the installed backend compiler')
+    def test_real_compiled_entrypoint_reaches_the_loopback_guard_without_loader(self):
+        with tempfile.TemporaryDirectory(prefix='.soak-client-', dir=mixed_client.REPO / 'backend') as build, \
+                tempfile.TemporaryDirectory() as run:
+            entry = mixed_client.compile_client(Path(build), Path(run))
+            self.assertEqual(mixed_client.verify_client(entry, Path(run)), digest(entry))
+            result = command(['node', str(entry)], check=False,
+                             environment_overrides={'DATABASE_URL': 'postgresql://fixture@remote.invalid/fixture'})
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b'sample tools require an explicit loopback', result.stderr)
+
     def test_manifest_binds_entrypoint_helpers_sources_and_locked_dependencies(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(mixed_client, 'REPO', Path(temp)):
             root = Path(temp)
