@@ -1,22 +1,27 @@
 import assert from 'node:assert/strict';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect, type Page } from '@playwright/test';
 import { browserLane, browserLaunchOptions } from '../../test/browserLane.js';
 
 const { browserTest, origin } = browserLane('ENROLLMENT_BROWSER_TESTS', 'ENROLLMENT_BROWSER_BASE_URL', 'http://127.0.0.1:3004');
+
+async function isolateEnrollmentPage(page: Page) {
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/api/runtime-config') return route.fulfill({ json: {
+      version: 1, packetArcs: false, heatmap: false, privacyGeneration: 0, refreshAfterSeconds: 300,
+    } });
+    if (url.pathname.startsWith('/api/')) return route.fulfill({json:{}});
+    return route.continue();
+  });
+}
+
 browserTest('install page guides self-service enrollment and displays a credential once', async () => {
   const browser = await chromium.launch(browserLaunchOptions());
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
     let issued = false, proven = false, claimed = false;
-    await page.route('**/*', async route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) return route.abort();
-      if (url.pathname === '/api/runtime-config') return route.fulfill({ json: {
-        version: 1, packetArcs: false, heatmap: false, privacyGeneration: 0, refreshAfterSeconds: 300,
-      } });
-      if (url.pathname.startsWith('/api/')) return route.fulfill({json:{}});
-      return route.continue();
-    });
+    await isolateEnrollmentPage(page);
     await page.route('**/api/mqtt-enrollment/*', async route => {
       const action = new URL(route.request().url()).pathname.split('/').pop();
       const body = route.request().postDataJSON() ?? {};
@@ -54,5 +59,53 @@ browserTest('install page guides self-service enrollment and displays a credenti
       page.reload({waitUntil:'domcontentloaded'})]);
     await expect(page.getByText('Packet received. Your observer is connected.')).toBeVisible();
     await expect(page.getByText('synthetic-display-only',{exact:true})).toHaveCount(0);
+  } finally { await browser.close(); }
+});
+
+
+browserTest('enrollment polls again when the broker is still configuring at claim time', async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    await isolateEnrollmentPage(page);
+    const username = 'fixture-observer';
+    const password = 'x'.repeat(24);
+    let claims = 0;
+    let pollsAfterFirstClaim = 0;
+    await page.route('**/api/mqtt-enrollment/options', route => route.fulfill({ json: { enabled: true } }));
+    await page.route('**/api/mqtt-enrollment/status', route => {
+      if (route.request().postDataJSON()?.claim === true) {
+        claims++;
+        if (claims === 1) return route.fulfill({ status: 200, json: { state: 'configuring' } });
+        if (claims === 2) return route.fulfill({ json: { state: 'ready', username, password } });
+        return route.fulfill({ status: 409 });
+      }
+      if (claims === 1) pollsAfterFirstClaim++;
+      return route.fulfill({ json: claims >= 2 ? { state: 'waiting', username } : { state: 'available' } });
+    });
+
+    await page.goto(origin + '/install#mqtt-registration');
+    const form = page.locator('form.observer-registration');
+    const showSettings = form.getByRole('button', { name: 'Show MQTT settings' });
+    const passwordNotice = form.getByText('Save your MQTT password now.', { exact: false });
+    await showSettings.click();
+    await expect(form.getByRole('status')).toHaveText('Configuring broker access…');
+    await expect(passwordNotice).toHaveCount(0);
+    await expect(form.locator('code')).toHaveCount(0);
+    await expect(showSettings).toBeVisible({ timeout: 15_000 });
+    assert.ok(pollsAfterFirstClaim > 0);
+    assert.equal(claims, 1);
+
+    await showSettings.click();
+    await expect(passwordNotice).toBeVisible();
+    await expect(form.getByText(username, { exact: true })).toHaveCount(1);
+    await expect(form.getByText(password, { exact: true })).toBeVisible();
+    await expect(showSettings).toHaveCount(0);
+    await page.reload();
+    await expect(form.getByText('Use your existing MQTT password.', { exact: false })).toBeVisible();
+    await expect(form.getByText(password, { exact: true })).toHaveCount(0);
+    await expect(passwordNotice).toHaveCount(0);
+    await expect(showSettings).toHaveCount(0);
+    assert.equal(claims, 2);
   } finally { await browser.close(); }
 });
