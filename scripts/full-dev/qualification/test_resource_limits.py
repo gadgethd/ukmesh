@@ -102,6 +102,22 @@ class EffectiveMemoryEvidence(unittest.TestCase):
             self.assertIsNone(got['swap_processes']['2'])
             self.assertFalse(got['swap_coverage_complete'])
 
+    def test_mixed_verifier_reports_only_its_own_pss_and_swap(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = root / 'soakDatabaseLookups.js'
+            harness = {'processes': {'10': 1300, '11': 90, '12': 300, '13': 55},
+                       'swap_processes': {'10': 600, '11': 0, '12': 500, '13': None}}
+            argv = {'10': ['python', 'controller'], '11': ['node', '--optimize-for-size', str(entry)],
+                    '12': ['node', 'different.js', str(entry)], '13': ['cat', str(entry)]}
+            for pid, args in argv.items():
+                (root / pid).mkdir()
+                (root / pid / 'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in args))
+            self.assertEqual(resources.mixed_client_memory(harness, entry, proc_root=root),
+                             {'pid': 11, 'pss_bytes': 90, 'swap_pss_bytes': 0})
+            (root / '11/cmdline').unlink()
+            self.assertIsNone(resources.mixed_client_memory(harness, entry, proc_root=root))
+
     def test_process_family_survives_an_exiting_process(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

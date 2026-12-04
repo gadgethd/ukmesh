@@ -9,7 +9,7 @@ import type WebSocket from 'ws';
 import { WebSocketServer } from 'ws';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SoakPacketReceipts, auxiliarySocketObservations, indexReplayHashes, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, auxiliaryObservationIndex, auxiliarySocketObservations, indexReplayHashes, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { SoakPublication } from './soakPublication.js';
 
 const receiver='0102'+'11'.repeat(30);
@@ -177,5 +177,90 @@ test('public qualification reconnects at the last processed line in each negotia
         await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       }
     });
+  }
+});
+
+test('the shared identity index is immutable and resolves exact hashes across bitset byte boundaries', () => {
+  const hashes = Array.from({length: 19}, (_, i) => (18 - i).toString(16).padStart(64, '0'));
+  const original = [...hashes];
+  const index = indexReplayHashes(hashes);
+  hashes.reverse();
+  assert.deepEqual([...index], original.map((hash, i) => [hash, i]));
+  assert.equal(index.get(original[0]!.toUpperCase() + '0'), undefined);
+  const a = new SoakPacketReceipts(index), b = new SoakPacketReceipts(index);
+  for (const hash of original) b.receiveHash(hash);
+  for (const i of [0, 7, 8, 15, 16, 18, 8, 16]) a.receiveHash(original[i]);
+  assert.equal(a.size, 6);
+  assert.equal(a.duplicates, 2);
+  assert.equal(a.has(original[9]!), false);
+  assert.deepEqual([b.size, b.duplicates, b.outOfOrder], [19, 0, 0]);
+});
+
+test('receipt faults after reconnect fail only the affected public client', async t => {
+  const shared = indexReplayHashes(['one', 'two', 'three', 'four']);
+  const auxiliary = auxiliaryObservationIndex(auxiliarySocketObservations({
+    ukmeshHashes: ['channel'], channelHashes: ['channel'], observerIds: ['AA', 'BB'],
+  }));
+  const formats = ['legacy', 'columns-v1'] as const;
+  for (const badFormat of formats) {
+    for (const fault of ['loss', 'duplicate', 'reorder', 'aux-loss', 'aux-repeat', 'wrong-receiver', 'resume-cursor'] as const) {
+      await t.test(badFormat + ' ' + fault, {timeout: 10_000}, async () => {
+        const server = new WebSocketServer({port: 0, host: '127.0.0.1'});
+        await once(server, 'listening');
+        const address = server.address();
+        assert.ok(address && typeof address !== 'string');
+        const clients = formats.map(format => resumingPublicSocket(new URL('http://127.0.0.1:' + address.port),
+          shared, format, 1, auxiliary, undefined, 1));
+        const completed = new Set<string>();
+        server.on('connection', (ws, request) => {
+          const q = new URL(request.url!, 'http://localhost').searchParams;
+          const format = q.get('initial_state_format') ?? 'legacy';
+          const resume = q.get('cursor');
+          const broken = badFormat === format;
+          ws.send(JSON.stringify({type: 'initial_state', cursor: broken && fault === 'resume-cursor' ? '0' : resume ?? '0',
+            ...(format === 'legacy' ? {} : {format})}));
+          if (resume === null) {
+            ws.send(JSON.stringify({type: 'packet', cursor: '1', data: {packetHash: 'one'}}));
+            return;
+          }
+          assert.equal(resume, '1');
+          const events = ['two', 'three', 'four'].map(packetHash => ({packetHash, rxNodeId: 'aa'}));
+          events.push({packetHash: 'channel', rxNodeId: 'aa'}, {packetHash: 'channel', rxNodeId: 'bb'});
+          if (broken) {
+            if (fault === 'loss') events.splice(1, 1);
+            if (fault === 'duplicate') events.unshift({packetHash: 'one', rxNodeId: 'aa'});
+            if (fault === 'reorder') [events[0], events[1]] = [events[1]!, events[0]!];
+            if (fault === 'aux-loss') events.pop();
+            if (fault === 'aux-repeat') events.push(events.at(-1)!);
+            if (fault === 'wrong-receiver') events.at(-1)!.rxNodeId = 'cc';
+          }
+          ws.send(events.map((data, i) => JSON.stringify({type: 'packet', cursor: String(i + 2), data})).join('\n'));
+          ws.once('pong', () => completed.add(format));
+          ws.ping();
+        });
+        try {
+          await Promise.all(clients.map(client => client.connect()));
+          const deadline = Date.now() + 5000;
+          while (completed.size !== 2 && Date.now() < deadline) await delay(5);
+          assert.equal(completed.size, 2);
+          for (const client of clients) {
+            const row = client.snapshot();
+            assert.equal(row.snapshots, 2);
+            assert.equal(row.interrupted, true);
+            assert.equal(row.passed, row.format !== badFormat);
+            if (row.format !== badFormat) continue;
+            if (fault === 'loss') assert.equal(row.missing, 1);
+            if (fault === 'duplicate') assert.equal(row.duplicates, 1);
+            if (fault === 'reorder') assert.equal(row.outOfOrder, 2);
+            if (fault === 'aux-loss') assert.equal(row.auxiliaryReceived, 1);
+            if (fault === 'aux-repeat') assert.equal(row.auxiliaryDuplicates, 1);
+            if (fault === 'wrong-receiver' || fault === 'resume-cursor') assert.equal(row.errors, 1);
+          }
+        } finally {
+          for (const client of clients) client.stop();
+          await new Promise<void>(resolve => server.close(() => resolve()));
+        }
+      });
+    }
   }
 });

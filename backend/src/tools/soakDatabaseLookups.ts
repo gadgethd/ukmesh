@@ -2,9 +2,8 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { realpath, stat } from 'node:fs/promises';
 import pg from 'pg';
@@ -16,7 +15,7 @@ import { CACHE_POLICY_REGISTRY } from '../cache/policyRegistry.js';
 import { boundedCacheMetricLabel } from '../metrics/labels.js';
 import { assertOwnedLeanFixture } from './ownedLookupFixture.js';
 import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffic.js';
-import { SoakPacketReceipts, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
+import { SoakPacketReceipts, auxiliaryObservationIndex, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { parseReaderFailure, runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
 import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
@@ -95,15 +94,24 @@ const { hashes, expected, socketScope } = await readReplayInput(directory, count
 const workset=soakWorkset(hashes,auxiliaryTraffic?.ukmeshHashes);
 const invocationToken = auxiliaryTraffic ? soakInvocationToken(option(args, 'invocation-token')) : undefined;
 if(auxiliaryTraffic){
-  const checksum=async(file:string)=>createHash('sha256').update(await readFile(file)).digest('hex');
+  const checksum = async (file: string | URL) => {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(file)) hash.update(chunk);
+    return hash.digest('hex');
+  };
+  // Only the invocation-specific build has separately attested TypeScript sources.
+  // Direct source and historical dist callers retain their own module identities.
+  const executed = new URL(import.meta.url);
+  const mixedBuild = /^\.soak-client-[a-z0-9_]+$/.test(path.basename(path.dirname(path.dirname(executed.pathname))));
+  const sourceDigest = (name: string) => checksum(new URL(
+    mixedBuild ? '../../src/tools/' + name + '.ts' : './' + name + path.extname(executed.pathname), executed));
   failureContext={guardCompleted,invocationToken,database:decodeURIComponent(new URL(endpoint).pathname.slice(1)),
     dataDirectory:directory,outputDirectory:output,settings:{count,rate},countsScope:workset.countsScope,socketScope,
-    toolSha256:await checksum(fileURLToPath(import.meta.url)),helperSha256:{
-      publication:await checksum(fileURLToPath(new URL('./soakPublication'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
-      counts:await checksum(fileURLToPath(new URL('./soakWorksetCounts'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
-      socket:await checksum(fileURLToPath(new URL('./soakSocket'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
-      readSchedule:await checksum(fileURLToPath(new URL('./soakReadSchedule'+path.extname(fileURLToPath(import.meta.url)),import.meta.url))),
-      replay:await checksum(fileURLToPath(new URL('./replaySampleMqtt'+path.extname(fileURLToPath(import.meta.url)),import.meta.url)))},inputSha256:{
+    toolSha256:await sourceDigest('soakDatabaseLookups'), executableSha256:await checksum(new URL(import.meta.url)),
+    helperSha256:{
+      publication:await sourceDigest('soakPublication'), counts:await sourceDigest('soakWorksetCounts'),
+      socket:await sourceDigest('soakSocket'), readSchedule:await sourceDigest('soakReadSchedule'),
+      replay:await sourceDigest('replaySampleMqtt')},inputSha256:{
       fixture:await checksum(path.join(directory,'fixture.json')),packets:await checksum(path.join(directory,'packets.csv.gz')),
       raw:await checksum(path.join(directory,'raw_packets.csv.gz')),auxiliary:await checksum(auxiliaryFile!)}};
   failureOutput=output;
@@ -139,7 +147,7 @@ function queryCounts(text:string,values:unknown[]) {
 const samples: {elapsedMs: number; values: Record<string,number>}[] = [];
 const reads: {name: string; ms: number; startElapsedMs: number; slot: number; burstOrdinal: number; status: number; bytes: number; entries: number|null; failureKind: string|null}[] = [];
 const receipts = new SoakPacketReceipts(expected);
-const auxiliaryObservations = auxiliarySocketObservations(auxiliaryTraffic);
+const auxiliaryObservations = auxiliaryObservationIndex(auxiliarySocketObservations(auxiliaryTraffic));
 const publicSockets = productionReads ? [
   resumingPublicSocket(base, expected, 'legacy', Math.floor(count / 3), auxiliaryObservations, recordDelivery),
   resumingPublicSocket(base, expected, 'columns-v1', Math.floor(2 * count / 3), auxiliaryObservations, recordDelivery),
@@ -400,6 +408,13 @@ try {
   const brokerDropCheck = { observed: drops.length >= 2, first: drops[0] ?? null, last: drops.at(-1) ?? null,
     unchanged: drops.length >= 2 && drops.every(value => value === drops[0]) };
   const publicSocketReceipts = publicSockets.map(client => client.snapshot());
+  const missing: { index: number; hash: string }[] = [];
+  if (receipts.size < count) {
+    for (const [index, hash] of hashes.entries()) {
+      if (!receipts.has(hash)) missing.push({index, hash});
+      if (missing.length === 20) break;
+    }
+  }
   const passed=publicSocketReceipts.every(client => client.passed) && !failure&&drained&&independentAudit.passed&&Object.entries(deltas).every(([key,value])=>value===expectedDeltas[key as keyof typeof expectedDeltas])
     && (!auxiliaryTraffic || (auxiliaryAcknowledgements===auxiliaryTraffic.events.length && brokerDropCheck.unchanged))
     && failures.length===0 && metricsFailures===0 && wsErrors===0 && receipts.duplicates===0 && wsUnexpectedCloses===0 && wsOpened && receipts.size===count
@@ -411,7 +426,7 @@ try {
   await writeFile(path.join(output,'soak.json'),JSON.stringify({version:1,at:new Date().toISOString(),passed,phase:'complete',
     publicationStarted:publication.publicationStarted,guardCompleted,countsScope:workset.countsScope,socketScope,independentAudit,
     ...(failureContext?{invocationToken:failureContext.invocationToken,inputSha256:failureContext.inputSha256,
-      toolSha256:failureContext.toolSha256,helperSha256:failureContext.helperSha256}:{}),
+      toolSha256:failureContext.toolSha256,executableSha256:failureContext.executableSha256,helperSha256:failureContext.helperSha256}:{}),
     commit:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     diffSha256:createHash('sha256').update(execFileSync('git',['diff','HEAD'])).digest('hex'),
     settings:{count,rate,budgetMs,httpConcurrency:8,readIntervalMs:5000,backgroundIntervalMs:60000,fixture:manifest,envelopeFormat,
@@ -421,7 +436,7 @@ try {
       intervalMs:auxiliaryTraffic.intervalMs,expected:auxiliaryTraffic.expected,auxiliaryAcknowledgements}:null,
     walBytes,walBytesPerPacket:walBytes/count,
     wsPackets:receipts.size,wsMissingCount:count-receipts.size,
-    wsMissing:hashes.flatMap((hash,index)=>receipts.has(hash)?[]:[{index,hash}]).slice(0,20),
+    wsMissing:missing,
     wsDuplicates:receipts.duplicates,wsOutOfOrder:receipts.outOfOrder,wsErrors,publicSocketReceipts,socketReadiness:{opened:wsOpened,initialState:true,unexpectedCloses:wsUnexpectedCloses,closeCode:wsCloseCode,closeReason:wsCloseReason},
     metricsFailures,dedupMaximum,cacheViolations,memory,memoryPassed,latency,
     brokerDropCheck, readLatency: { budgetMs, passed: readLatencyPassed, advisory: advisoryLatency },

@@ -3,7 +3,7 @@ import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER } from '..
 import type { RawData } from 'ws';
 import path from 'node:path';
 import { pairedReplayPackets } from './replaySampleMqtt.js';
-import { readGzipCsv, rowObject } from './sampleData.js';
+import { gzipCsvRecords } from './sampleData.js';
 
 export type SoakSocketScope = { network: 'ukmesh'; observer: string | null; ackRows: number };
 
@@ -15,10 +15,46 @@ function soakObserver(receiver: string | undefined, network: string | undefined,
   return normalized;
 }
 
+// One sorted ordinal per distinct hash. The published order stays in the original
+// array and lookups compare the entire identity, including case.
+class ReplayHashIndex implements ReadonlyMap<string, number> {
+  readonly #hashes: readonly string[];
+  readonly #sorted: Uint32Array;
+  constructor(hashes: readonly string[]) {
+    this.#hashes = Object.isFrozen(hashes) ? hashes : Object.freeze([...hashes]);
+    this.#sorted = Uint32Array.from(hashes.keys());
+    this.#sorted.sort((a, b) => hashes[a]! < hashes[b]! ? -1 : hashes[a]! > hashes[b]! ? 1 : 0);
+    for (let i = 1; i < this.#sorted.length; i++) {
+      if (hashes[this.#sorted[i]!] === hashes[this.#sorted[i - 1]!]) throw new Error('fixture must contain distinct hashes');
+    }
+  }
+  get size() { return this.#hashes.length; }
+  get(hash: string): number | undefined {
+    let low = 0, high = this.size;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const ordinal = this.#sorted[mid]!;
+      const candidate = this.#hashes[ordinal]!;
+      if (candidate === hash) return ordinal;
+      if (candidate < hash) low = mid + 1;
+      else high = mid;
+    }
+    return undefined;
+  }
+  has(hash: string) { return this.get(hash) !== undefined; }
+  keys() { return this.#hashes.values(); }
+  values() { return this.#hashes.keys(); }
+  *entries(): MapIterator<[string, number]> {
+    for (const [i, hash] of this.#hashes.entries()) yield [hash, i];
+  }
+  [Symbol.iterator]() { return this.entries(); }
+  forEach(callback: (value: number, key: string, map: ReadonlyMap<string, number>) => void, thisArg?: unknown) {
+    for (const [i, hash] of this.#hashes.entries()) callback.call(thisArg, i, hash, this);
+  }
+}
+
 export function indexReplayHashes(hashes: readonly string[]): ReadonlyMap<string, number> {
-  const ordinals = new Map<string, number>();
-  for (let i = 0; i < hashes.length; i++) ordinals.set(hashes[i]!, i);
-  return ordinals;
+  return new ReplayHashIndex(hashes);
 }
 
 /** Validate the whole ACK cohort before publication and retain only its hashes and scope. */
@@ -32,10 +68,15 @@ export async function readReplayInput(directory: string, count: number, paired: 
       observer = soakObserver(row['rx_node_id'], row['network'], observer);
     }
   } else {
-    const table = await readGzipCsv(path.join(directory, 'packets.csv.gz'));
-    for (const row of table.rows) hashes.push(rowObject(table.headers, row)['packet_hash']!);
+    let hashColumn: number | undefined;
+    for await (const row of gzipCsvRecords(path.join(directory, 'packets.csv.gz'))) {
+      if (hashColumn === undefined) {
+        hashColumn = row.indexOf('packet_hash');
+        if (hashColumn < 0) throw new Error('fixture requires packet_hash');
+      } else hashes.push(row[hashColumn]!);
+    }
   }
-  const expected = indexReplayHashes(hashes);
+  const expected = indexReplayHashes(Object.freeze(hashes));
   if (hashes.length !== count || expected.size !== count) throw new Error('fixture must contain exactly the requested distinct hashes');
   const socketScope: SoakSocketScope = { network: 'ukmesh', observer, ackRows: count };
   return { hashes, expected, socketScope };
@@ -49,12 +90,12 @@ export class SoakPacketReceipts {
   outOfOrder = 0;
 
   constructor(private readonly expected: ReadonlyMap<string, number>) {
-    this.received = new Uint8Array(expected.size);
+    this.received = new Uint8Array(Math.ceil(expected.size / 8));
   }
 
   has(hash: string): boolean {
     const ordinal = this.expected.get(hash);
-    return ordinal !== undefined && this.received[ordinal] === 1;
+    return ordinal !== undefined && (this.received[ordinal >>> 3]! & (1 << (ordinal & 7))) !== 0;
   }
 
   receive(bytes: RawData): void {
@@ -68,9 +109,10 @@ export class SoakPacketReceipts {
     if (typeof hash !== 'string') return;
     const ordinal = this.expected.get(hash);
     if (ordinal === undefined) return;
-    if (this.received[ordinal]) { this.duplicates++; return; }
+    const byte = ordinal >>> 3, mask = 1 << (ordinal & 7);
+    if ((this.received[byte]! & mask) !== 0) { this.duplicates++; return; }
     if (ordinal !== this.size) this.outOfOrder++;
-    this.received[ordinal] = 1;
+    this.received[byte] |= mask;
     this.size++;
   }
 }
@@ -133,19 +175,35 @@ export function auxiliarySocketObservations(traffic?: {
   return result;
 }
 
+/** Give each expected (hash, receiver) pair an ordinal once for both public clients. */
+export function auxiliaryObservationIndex(observations: ReadonlyMap<string, ReadonlySet<string>>) {
+  let size = 0;
+  const byHash = new Map<string, Map<string, number>>();
+  for (const [hash, receivers] of observations) {
+    const ordinals = new Map<string, number>();
+    for (const receiver of receivers) ordinals.set(receiver, size++);
+    byHash.set(hash, ordinals);
+  }
+  return Object.freeze({ size, ordinal(hash: string, receiver: string) {
+    const matches = byHash.get(hash);
+    return matches ? matches.get(receiver) ?? -1 : undefined;
+  } });
+}
+
 export type PublicSocketFormat = 'legacy' | typeof INITIAL_STATE_COLUMNS_FORMAT;
 
 /** Exercise the network-wide subscription through a real transport break. The
  * cursor advances after processing each event, including inside NDJSON frames. */
 export function resumingPublicSocket(
   base: URL, expected: ReadonlyMap<string, number>, format: PublicSocketFormat, interruptAfter: number,
-  auxiliary: ReadonlyMap<string, ReadonlySet<string>>, onComplete?: () => void, offlineMs = 1500,
+  auxiliary: ReadonlyMap<string, ReadonlySet<string>> | ReturnType<typeof auxiliaryObservationIndex>, onComplete?: () => void, offlineMs = 1500,
 ) {
   const receipts = new SoakPacketReceipts(expected);
-  const auxiliaryExpected = [...auxiliary.values()].reduce((total, receivers) => total + receivers.size, 0);
-  const seenAuxiliary = new Set<string>();
-  let auxiliaryDuplicates = 0;
-  const complete = () => receipts.size === expected.size && seenAuxiliary.size === auxiliaryExpected;
+  const index = 'ordinal' in auxiliary ? auxiliary : auxiliaryObservationIndex(auxiliary);
+  const auxiliaryExpected = index.size;
+  const seenAuxiliary = new Uint8Array(Math.ceil(index.size / 8));
+  let auxiliaryReceived = 0, auxiliaryDuplicates = 0;
+  const complete = () => receipts.size === expected.size && auxiliaryReceived === auxiliaryExpected;
   let active: WebSocket | undefined;
   let retry: NodeJS.Timeout | undefined;
   let stopped = false, interrupted = false;
@@ -184,13 +242,12 @@ export function resumingPublicSocket(
             if (cursor !== undefined && BigInt(event.cursor) <= BigInt(cursor)) errors++;
             const hash = event.data?.packetHash;
             receipts.receiveHash(hash);
-            const receivers = auxiliary.get(hash);
-            if (receivers) {
-              const receiver = String(event.data?.rxNodeId ?? '').toLowerCase();
-              const observation = hash + '/' + receiver;
-              if (!receivers.has(receiver)) errors++;
-              else if (seenAuxiliary.has(observation)) auxiliaryDuplicates++;
-              else seenAuxiliary.add(observation);
+            const ordinal = index.ordinal(hash, String(event.data?.rxNodeId ?? '').toLowerCase());
+            if (ordinal === -1) errors++;
+            else if (ordinal !== undefined) {
+              const byte = ordinal >>> 3, mask = 1 << (ordinal & 7);
+              if ((seenAuxiliary[byte]! & mask) !== 0) auxiliaryDuplicates++;
+              else { seenAuxiliary[byte] |= mask; auxiliaryReceived++; }
             }
             if (complete()) onComplete?.();
           }
@@ -213,7 +270,7 @@ export function resumingPublicSocket(
     snapshot() {
       const received = receipts.size, missing = expected.size - received;
       return { format, received, missing, duplicates: receipts.duplicates, outOfOrder: receipts.outOfOrder,
-        auxiliaryExpected, auxiliaryReceived: seenAuxiliary.size, auxiliaryDuplicates,
+        auxiliaryExpected, auxiliaryReceived, auxiliaryDuplicates,
         snapshots, interrupted, errors, unexpectedCloses,
         passed: complete() && auxiliaryDuplicates === 0 && snapshots === 2 && interrupted && errors === 0 && unexpectedCloses === 0
           && receipts.duplicates === 0 && receipts.outOfOrder === 0 };
