@@ -69,7 +69,7 @@ test('device challenges bind the session, expire and serialize competing exact-k
       return;
     }
     installs.push(payload);
-    res.writeHead(installs.length === 1 ? 503 : 204).end();
+    res.writeHead([503, 200][installs.length - 1] ?? 204).end();
   }).listen(0, '127.0.0.1');
   await once(helper, 'listening');
   t.after(() => { helper.closeAllConnections(); helper.close(); });
@@ -80,10 +80,22 @@ test('device challenges bind the session, expire and serialize competing exact-k
   await assert.rejects(store.checkUsername('fixture-station'), store.InvalidEnrollmentUsername);
   await assert.rejects(store.installQueuedCredential(), /worker unavailable/);
   assert.equal((await client.query('SELECT 1 FROM core.owner_account_nodes')).rowCount, 0);
+  // The worker applied the credential just before it lost the response. Time
+  // closes the browser claim, but the broker-side change still needs a grant.
+  const queued = (await client.query("UPDATE core.mqtt_enrollments SET expires_at=now()-interval '1 second' WHERE state='queued' RETURNING id")).rows[0];
+  const proved = [b, c].find(request => request.id === queued.id)!;
+  await issue(); // starting another browser request also cleans expired rows
+  assert.deepEqual((await client.query('SELECT delivery_salt FROM core.mqtt_enrollments WHERE id=$1', [proved.id])).rows, [{ delivery_salt: null }]);
+  assert.equal(await store.getEnrollment(proved.session), undefined);
+  assert.equal(await store.deliverEnrollment(proved.id), false);
+  await assert.rejects(store.checkUsername('fixture-station'), store.InvalidEnrollmentUsername);
+  // An unrelated successful HTTP response cannot acknowledge a broker reload.
+  await assert.rejects(store.installQueuedCredential(), /worker unavailable/);
   assert.equal(await store.installQueuedCredential(), true);
+  assert.equal(await store.deliverEnrollment(proved.id), false);
   assert.equal(await store.installQueuedCredential(), undefined);
-  assert.equal(installs.length, 2);
-  assert.equal(installs[0], installs[1]);
+  assert.equal(installs.length, 3);
+  assert.equal(new Set(installs).size, 1);
   assert.deepEqual((await client.query('SELECT source FROM core.owner_grant_audit')).rows, [{source:'device-signature'}]);
   const grant = (await client.query('SELECT mqtt_username FROM core.owner_account_nodes')).rows[0];
   assert.deepEqual(await auth.getOwnerNodeIdsForUsername(grant.mqtt_username), [key]);
