@@ -29,7 +29,7 @@ type StatsRouteDeps = {
   analyticsQuery: QueryFn;
   getPublicVisibilityGeneration: () => Promise<number>;
   maskDecodedPathNodes: MaskDecodedPathNodesFn;
-  runHeavyWork: <T>(workload: string, task: () => Promise<T>) => Promise<T>;
+  runHeavyWork: <T>(workload: string, task: () => Promise<T>, coldChart: boolean) => Promise<T>;
 };
 
 export function createPublicStatsService(deps: Omit<StatsRouteDeps, 'expensiveLimiter' | 'statsChartsLimiter'>) {

@@ -109,7 +109,8 @@ test('completed canonical charts are reused while observer-scoped charts are nev
     repository,
     getPublicVisibilityGeneration: async () => 1,
     maskDecodedPathNodes: () => [],
-    runHeavyWork: async (workload, task) => {
+    runHeavyWork: async (workload, task, coldChart) => {
+      assert.equal(coldChart, true);
       assert.equal(workload, 'chart-refresh:ukmesh');
       admittedChartRefreshes += 1;
       return task();
@@ -121,7 +122,7 @@ test('completed canonical charts are reused while observer-scoped charts are nev
   assert.equal(chartCalls, 1);
   assert.equal(regionSummaryCalls, 0);
   assert.equal(chartsCache.size, 1);
-  assert.equal(snapshotLoads, 1);
+  assert.equal(snapshotLoads, 2);
   assert.equal(snapshotSaves, 1);
   assert.equal(admittedChartRefreshes, 1);
 
@@ -129,7 +130,7 @@ test('completed canonical charts are reused while observer-scoped charts are nev
   await service.getCharts('ukmesh', 'A'.repeat(64));
   assert.equal(chartCalls, 3);
   assert.equal(chartsCache.size, 1);
-  assert.equal(snapshotLoads, 1);
+  assert.equal(snapshotLoads, 2);
   assert.equal(snapshotSaves, 1);
   assert.equal(admittedChartRefreshes, 1);
 });
@@ -181,6 +182,24 @@ test('a fresh durable chart snapshot serves a cold process without analytical qu
   assert.deepEqual(await service.getCharts('ukmesh', undefined), durable);
   assert.equal(chartCalls, 0);
   assert.equal(saves, 0);
+});
+
+test('cold chart readers use the current durable result published by another process during admission', async () => {
+  let admitted = false;
+  const generatedAt = new Date().toISOString();
+  const payload = { snapshot: { status: 'complete', scope: 'ukmesh', visibilityGeneration: 4, generatedAt } };
+  const service = createStatsService({ statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    getPublicVisibilityGeneration: async () => 4, maskDecodedPathNodes: () => [],
+    runHeavyWork: async (_workload, task, coldChart) => { assert.ok(coldChart); admitted = true; return task(); },
+    repository: {
+      loadChartSnapshot: async () => admitted ? { scope_key: 'ukmesh', visibility_generation: 4,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: generatedAt, payload } : null,
+      fetchChartsData: async () => assert.fail('an identical complete snapshot was just published'),
+    } as unknown as StatsRepository,
+  });
+  try { assert.deepEqual(await service.getCharts('ukmesh', undefined), payload); }
+  finally { service.close(); }
 });
 
 test('release preparation verifies the durable public snapshot before declaring readiness', async () => {
@@ -423,6 +442,7 @@ test('expired persisted canonical charts are served while one refresh runs in th
     chartsCacheTtlMs: 1_000,
     chartsSnapshotStaleTtlMs: 6 * 60 * 60_000,
     chartsInflight,
+    runHeavyWork: async (_name, task, coldChart) => { assert.equal(coldChart, false); return task(); },
     repository,
     getPublicVisibilityGeneration: async () => 1,
     maskDecodedPathNodes: () => [],

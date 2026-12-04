@@ -89,3 +89,16 @@ test('completed units extend the stall deadline but never the absolute deadline'
   assert.equal(await runRegionSnapshotChild(new AbortController().signal, opts), 'completed');
   await assert.rejects(runRegionSnapshotChild(new AbortController().signal, {...opts, totalTimeoutMs: 1200}), /REGION_SNAPSHOT_DEADLINE/);
 });
+
+test('actual handoff time is bounded by the total deadline while resumed work regains its stall deadline', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ukmesh-region-handoff-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = path.join(directory, 'child.mjs');
+  const prefix = `process.send('scoped-packets'); process.send({regionUnit:1});
+    process.send({regionHandoff:1,paused:true});`;
+  const options = {script: pathToFileURL(script), timeoutMs: 1000, totalTimeoutMs: 3500, killGraceMs: 50};
+  await writeFile(script, prefix + `setTimeout(()=>{ process.send({regionHandoff:1,paused:false}); process.exitCode=0; },1400);`);
+  assert.equal(await runRegionSnapshotChild(new AbortController().signal, options), 'completed');
+  await writeFile(script, prefix + 'setInterval(()=>{},1000);');
+  await assert.rejects(runRegionSnapshotChild(new AbortController().signal, {...options,totalTimeoutMs:1400}), /REGION_SNAPSHOT_DEADLINE/);
+});

@@ -30,7 +30,7 @@ type StatsServiceDeps = {
   repository: StatsRepository;
   getPublicVisibilityGeneration: () => Promise<number>;
   maskDecodedPathNodes: MaskDecodedPathNodesFn;
-  runHeavyWork?: <T>(workload: string, task: () => Promise<T>) => Promise<T>;
+  runHeavyWork?: <T>(workload: string, task: () => Promise<T>, coldChart: boolean) => Promise<T>;
 };
 
 const CHANNEL_TRAFFIC_CACHE_TTL_MS = STATS_CACHE_POLICIES.channelTrafficCache.ttlMs;
@@ -524,6 +524,7 @@ export function createStatsService(deps: StatsServiceDeps) {
   function beginCanonicalChartRefresh(
     network: string | undefined,
     scope: string,
+    coldChart: boolean,
   ): Promise<unknown> {
     const existing = chartsInflight.get(scope);
     if (existing) return existing;
@@ -545,6 +546,12 @@ export function createStatsService(deps: StatsServiceDeps) {
         const visibilityGeneration = await getPublicVisibilityGeneration();
         refreshGeneration = visibilityGeneration;
         const key = `${scope}:v${visibilityGeneration}`;
+        if (coldChart) {
+          // Another process can finish this scope while the CLI or cold HTTP
+          // reader waits. Reuse only a fresh, complete same-generation result.
+          const published = await loadPersistedCharts(scope, key, visibilityGeneration);
+          if (published && Date.now() - published.ts <= chartsCacheTtlMs) return published.data;
+        }
         console.log(`[stats] chart refresh started scope=${scope} visibilityGeneration=${visibilityGeneration}`);
         const data = await computeChartsData(network, undefined, visibilityGeneration);
         const validated = validateChartSnapshotPayload(
@@ -580,7 +587,7 @@ export function createStatsService(deps: StatsServiceDeps) {
           `[stats] chart refresh published scope=${scope} visibilityGeneration=${visibilityGeneration} durationMs=${Date.now() - refreshStartedAt}`,
         );
         return validated.payload;
-      });
+      }, coldChart);
     })().catch((error: unknown) => {
       if (!closed && refreshGeneration !== undefined) {
         const key = `${scope}:v${refreshGeneration}`;
@@ -639,7 +646,7 @@ export function createStatsService(deps: StatsServiceDeps) {
 
     let promise: Promise<unknown>;
     try {
-      promise = beginCanonicalChartRefresh(network, scope);
+      promise = beginCanonicalChartRefresh(network, scope, !cached);
     } catch (error) {
       if (cached) return refreshCachedRegionHealth(cached.data);
       throw error;
@@ -662,7 +669,7 @@ export function createStatsService(deps: StatsServiceDeps) {
     const generation = await getPublicVisibilityGeneration();
     const cached = await loadPersistedCharts(network, `${network}:v${generation}`, generation);
     if (cached && Date.now() - cached.ts <= chartsCacheTtlMs && await getPublicVisibilityGeneration() === generation) return;
-    await beginCanonicalChartRefresh(network, network);
+    await beginCanonicalChartRefresh(network, network, true);
     const latest = await getPublicVisibilityGeneration();
     const stored = await loadPersistedCharts(network, `${network}:v${latest}`, latest);
     if (!stored || Date.now() - stored.ts > chartsCacheTtlMs || await getPublicVisibilityGeneration() !== latest) {

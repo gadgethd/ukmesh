@@ -22,13 +22,26 @@ export function runRegionSnapshotChild(signal: AbortSignal, options: {
     let output = '', timedOut = false, ended = false;
     let stage: string = 'startup';
     let completedUnits = 0;
+    let paused = false, lastPausedUnit = 0;
     child.on('message', message => {
       const known = REGION_SNAPSHOT_STAGES.find(value => value === message);
       if (known) stage = known;
       if (stage === 'scoped-packets' && message && typeof message === 'object'
-        && 'regionUnit' in message && message.regionUnit === completedUnits + 1 && !timedOut) {
+        && 'regionUnit' in message && message.regionUnit === completedUnits + 1 && !paused && !timedOut) {
         completedUnits++;
         deadline.refresh();
+      }
+      if (stage === 'scoped-packets' && !timedOut && completedUnits > 0
+        && message && typeof message === 'object' && 'regionHandoff' in message
+        && message.regionHandoff === completedUnits && 'paused' in message) {
+        if (!paused && lastPausedUnit < completedUnits && message.paused === true) {
+          lastPausedUnit = completedUnits;
+          paused = true;
+          clearTimeout(deadline);
+        } else if (paused && message.paused === false) {
+          paused = false;
+          deadline = setTimeout(expire, options.timeoutMs);
+        }
       }
     });
     let hardKill: NodeJS.Timeout | undefined;
@@ -40,7 +53,7 @@ export function runRegionSnapshotChild(signal: AbortSignal, options: {
       if (!hardKill) hardKill = setTimeout(() => { if (!ended) child.kill('SIGKILL'); }, options.killGraceMs ?? 2_000);
     };
     const expire = () => { timedOut = true; stop(); };
-    const deadline = setTimeout(expire, options.timeoutMs);
+    let deadline = setTimeout(expire, options.timeoutMs);
     const totalDeadline = setTimeout(expire, options.totalTimeoutMs ?? 4 * options.timeoutMs);
     const cleanup = () => {
       ended = true; clearTimeout(deadline); clearTimeout(totalDeadline); if (hardKill) clearTimeout(hardKill);

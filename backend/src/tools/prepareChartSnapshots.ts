@@ -14,8 +14,8 @@ const service = createPublicStatsService({
   getPublicVisibilityGeneration: readReadyVisibilityGeneration,
   // Give an already-running refresh time to finish without holding a rollout
   // indefinitely when another process retains the analytical lock.
-  runHeavyWork: (workload, task) => withHeavyWorkAdmission({
-    pool, workload, task, signal: AbortSignal.timeout(10 * 60_000),
+  runHeavyWork: (workload, task, coldChart) => withHeavyWorkAdmission({
+    pool, workload, task, coldChart, signal: AbortSignal.timeout(10 * 60_000),
   }),
 });
 
