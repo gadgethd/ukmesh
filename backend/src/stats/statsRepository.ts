@@ -893,10 +893,8 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
     return unpackChartCounts(result.rows[0]);
   }
 
-  // Radio distinct counts and packet totals share one 7-day scan with the
-  // source identity alias join. The alias relation's source_node_id primary
-  // key makes the join 1:1, so COUNT(*) totals equal the original unjoined
-  // counts exactly.
+  // Count observations per raw source and hour before resolving aliases.
+  // Count the partial first hour's recent packets at their original times.
   async function fetchRadiosAndTotals(
     network: string | undefined,
     observer: string | undefined,
@@ -916,21 +914,26 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       radios_per_hour: QueryResultRow[];
       radios_per_day: QueryResultRow[];
     }>(
-      `WITH scoped AS MATERIALIZED (
-         SELECT p.time,
-                p.src_node_id,
-                COALESCE(src_alias.canonical_node_id, UPPER(BTRIM(p.src_node_id))) AS src_id
+      `WITH hourly_sources AS (
+         SELECT time_bucket('1 hour', p.time) AS bucket, p.src_node_id,
+                COUNT(*) AS packets,
+                COUNT(*) FILTER (WHERE p.time > NOW() - INTERVAL '24 hours') AS recent_packets
          FROM mesh.packets p
-         LEFT JOIN core.node_identity_aliases src_alias
-           ON src_alias.source_node_id = UPPER(BTRIM(p.src_node_id))
          WHERE p.time > NOW() - INTERVAL '7 days'
            ${filters.packetsAlias('p')}
+         GROUP BY 1, p.src_node_id
+       ),
+       scoped AS MATERIALIZED (
+         SELECT p.*, COALESCE(src_alias.canonical_node_id, UPPER(BTRIM(p.src_node_id))) AS src_id
+         FROM hourly_sources p
+         LEFT JOIN core.node_identity_aliases src_alias
+           ON src_alias.source_node_id = UPPER(BTRIM(p.src_node_id))
        ),
        hour_counts AS (
-         SELECT time_bucket('1 hour', p.time) AS bucket,
+         SELECT p.bucket,
                 COUNT(DISTINCT p.src_id)::int AS count
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.recent_packets > 0
            AND p.src_node_id IS NOT NULL
          GROUP BY 1
        ),
@@ -942,17 +945,17 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          ) AS bucket
        ),
        day_counts AS (
-         SELECT time_bucket('1 day', p.time) AS day,
+         SELECT time_bucket('1 day', p.bucket) AS day,
                 COUNT(DISTINCT p.src_id) AS count
          FROM scoped p
          WHERE p.src_node_id IS NOT NULL
          GROUP BY 1
        )
        SELECT
-         (SELECT COUNT(*)::text FROM scoped WHERE time > NOW() - INTERVAL '24 hours') AS total_24h,
-         (SELECT COUNT(*)::text FROM scoped) AS total_7d,
+         (SELECT COALESCE(SUM(recent_packets), 0)::text FROM scoped) AS total_24h,
+         (SELECT COALESCE(SUM(packets), 0)::text FROM scoped) AS total_7d,
          (SELECT COUNT(DISTINCT src_id)::text FROM scoped
-           WHERE time > NOW() - INTERVAL '24 hours' AND src_node_id IS NOT NULL) AS unique_radios_24h,
+           WHERE recent_packets > 0 AND src_node_id IS NOT NULL) AS unique_radios_24h,
          COALESCE((
            SELECT jsonb_agg(
              jsonb_build_object('hour', b.bucket, 'count', COALESCE(h.count, 0))

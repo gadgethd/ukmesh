@@ -173,6 +173,27 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     const aliasChart = await repository.fetchChartsData('ukmesh', key('B'));
     assert.deepEqual(aliasChart.orSummaryResult.rows.map(({ iata, packets_7d, observers }) => [iata, packets_7d, observers]),
       [['LHR', '1', '1'], ['UNK', '1', '1']]);
+
+    // The partial first hour contains both excluded and included observations.
+    const cutoff = new Date();
+    cutoff.setUTCDate(cutoff.getUTCDate() - 1);
+    cutoff.setUTCHours(12, 30, 0, 0);
+    t.mock.timers.enable({ apis: ['Date'], now: cutoff });
+    await client.query(`INSERT INTO mesh.packets (time, packet_hash, network, topic, src_node_id)
+      SELECT $1::timestamptz + offset_time, repeat('c', 64), 'chartfixture', 'meshcore/chartfixture', source
+      FROM (VALUES
+        (INTERVAL '-7 days', $4::text), (INTERVAL '-25 hours', NULL),
+        (-INTERVAL '24 hours 5 minutes', $2::text), (-INTERVAL '24 hours', $4),
+        (-INTERVAL '24 hours' + INTERVAL '1 minute', $2),
+        (-INTERVAL '24 hours' + INTERVAL '2 minutes', $3),
+        (-INTERVAL '24 hours' + INTERVAL '3 minutes', NULL),
+        (-INTERVAL '1 hour', $2), (-INTERVAL '1 hour' + INTERVAL '1 second', $2)
+      ) fixture(offset_time, source)`, [cutoff.toISOString(), key('A'), key('B'), key('C')]);
+    const radios = await repository.fetchChartsData('chartfixture', undefined);
+    assert.deepEqual(radios.sumResult.rows, [{ total_24h: '5', total_7d: '8', unique_radios_24h: '1' }]);
+    assert.equal(radios.rhResult.rows.length, 25);
+    assert.deepEqual(radios.rhResult.rows.filter(row => row.count > 0).map(row => row.count), [1, 1]);
+    assert.deepEqual(radios.rdResult.rows.map(row => row.count), ['2', '1']);
   } finally {
     await client.query('ROLLBACK');
     client.release();
