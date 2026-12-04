@@ -97,7 +97,7 @@ services:
       GOMEMLIMIT: ${CORESCOPE_WEB_GOMEMLIMIT:-256MiB}
       COMPANION_SOURCE_REVISION: ${COMPANION_CORESCOPE_SOURCE:-unknown}
       COMPANION_CONFIG_REVISION: ${COMPANION_CORESCOPE_CONFIG:-unknown}
-    entrypoint: [/bin/companions/corescope-server, -config-dir, /config, -public, /public]
+    entrypoint: [/bin/companions/corescope-server, -config-dir, /config, -public, /public, -packet-store-max-mib, '64']
     command: []
     ports: ["127.0.0.1:3102:3000"]
     volumes:
