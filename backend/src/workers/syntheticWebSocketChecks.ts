@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, decodeInitialStateMessage } from '../contracts/initialStateColumns.generated.js';
+import { INITIAL_STATE_COLUMNS_FORMAT, INITIAL_STATE_FORMAT_PARAMETER, isInitialStateMessage } from '../contracts/initialStateColumns.generated.js';
 import type { SyntheticCheckResult as CheckResult } from './syntheticPersistence.js';
 
 function elapsedMs(started: number): number {
@@ -54,9 +54,10 @@ export async function websocketInitialStateCheck(baseUrl: string, timeoutMs: num
       timeoutMs,
     );
     socket.on('message', (data) => {
+      if (settled) return;
       try {
-        const lines = String(data).split('\n').filter(Boolean);
-        if (lines.some((line) => (decodeInitialStateMessage(JSON.parse(line)) as { type?: string }).type === 'initial_state')) {
+        const lines = String(data).split('\n');
+        if (lines.some(line => line.length > 0 && isInitialStateMessage(JSON.parse(line)))) {
           finish('ok', 'received initial_state');
         }
       } catch {

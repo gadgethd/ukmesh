@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  encodeInitialStateColumns, decodeInitialStateColumns, decodeInitialStateMessage,
+  encodeInitialStateColumns, decodeInitialStateColumns, decodeInitialStateMessage, isInitialStateMessage,
   type InitialState,
 } from '../contracts/initialStateColumns.generated.js';
 
@@ -63,6 +63,7 @@ test('decoder rejects malformed versions, shapes, indices and envelopes', () => 
   for (const change of changes) {
     const invalid = structuredClone(good); change(invalid);
     assert.throws(() => decodeInitialStateColumns(invalid), /Invalid initial-state/);
+    assert.throws(() => isInitialStateMessage(invalid), /Invalid initial-state/);
   }
 });
 
@@ -84,4 +85,12 @@ test('only advertised compact initial messages decode; legacy and live messages 
   assert.equal(decodeInitialStateMessage(live), live);
   assert.deepEqual(decodeInitialStateMessage(wire(encodeInitialStateColumns(legacy))), legacy);
   assert.throws(() => decodeInitialStateMessage({ ...legacy, format: 'unknown' }), /Invalid initial-state/);
+});
+
+test('delivery probes accept the same compact and legacy snapshots and ignore live events', () => {
+  const state = snapshot([{ id: 'fixture' }]);
+  assert.equal(isInitialStateMessage(state), true);
+  assert.equal(isInitialStateMessage(encodeInitialStateColumns(state)), true);
+  assert.equal(isInitialStateMessage({ type: 'packet' }), false);
+  assert.throws(() => isInitialStateMessage({ ...encodeInitialStateColumns(state), cursor: '-1' }), /Invalid initial-state/);
 });
