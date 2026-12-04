@@ -55,6 +55,22 @@ class LocalMemoryPolicy(unittest.TestCase):
             for name in one_shot:
                 self.assertEqual(services[name].get('restart', 'no'), 'no', name)
 
+    def test_corescope_packet_store_fits_the_same_dev_and_production_budget(self):
+        dev = compose('scripts/companion-dev/compose.yml')['corescope']
+        live = compose('docker-compose.yml', 'docker-compose.live.yml', 'docker-compose.companions.yml',
+                       CORESCOPE_RELEASE_IMAGE='fixture-core:local', CORESCOPE_ASSET_REVISION='fixture',
+                       CORESCOPE_PUBLIC_CONFIG='/fixture/core.json', CORESCOPE_PUBLIC_DATA='/fixture/core',
+                       BEACON_WEB_RELEASE_IMAGE='fixture-web:local', BEACON_SERVER_RELEASE_IMAGE='fixture-beacon:local',
+                       BEACON_PUBLIC_SOURCE_DSN='fixture', BEACON_PUBLIC_PROJECTION_DSN='fixture',
+                       BEACON_PUBLIC_PROJECTION_DATABASE='fixture', BEACON_PUBLIC_RETENTION_DAYS='30',
+                       MQTT_RAM_PUBLIC_READ_TOKEN='fixture', BEACON_PUBLIC_READ_TOKEN='fixture')['corescope-public']
+        for service, args in [(dev, dev['entrypoint']), (live, live['command'])]:
+            self.assertEqual(args.count('-packet-store-max-mib'), 1)
+            self.assertEqual(args[args.index('-packet-store-max-mib') + 1], '64')
+            self.assertEqual(int(service['mem_limit']), 512 * MIB)
+            self.assertEqual(int(service['memswap_limit']), 512 * MIB)
+            self.assertEqual(service['environment']['GOMEMLIMIT'], '256MiB')
+
     def test_sample_redis_has_a_stable_persistent_store(self):
         redis = compose('scripts/local-sample/compose.yml')['redis']
         self.assertEqual(redis['volumes'][0]['source'], 'sample-redis')
