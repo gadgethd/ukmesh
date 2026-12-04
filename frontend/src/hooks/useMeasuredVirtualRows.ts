@@ -32,6 +32,8 @@ function writeScroll(container: HTMLDivElement, position: number) {
   }
 }
 
+type VisibleRow = { key: string; offset: number };
+
 /** Natural-height rows with stable identities; the estimate is only for unseen rows. */
 export function useMeasuredVirtualRows(
   keys: readonly string[],
@@ -41,6 +43,8 @@ export function useMeasuredVirtualRows(
   const elements = useRef(new Map<string, HTMLElement>());
   const callbacks = useRef(new Map<string, RefCallback<HTMLElement>>());
   const observer = useRef<ResizeObserver | null>(null);
+  const visibleRow = useRef<VisibleRow | null>(null);
+  const resizeAnchor = useRef<VisibleRow | null>(null);
   const width = useRef(0);
   const scroll = useRef(0);
   const mode = useRef<boolean | undefined>(undefined);
@@ -75,21 +79,34 @@ export function useMeasuredVirtualRows(
     const container = containerRef.current;
     if (!container) return;
     let changed = false;
+    const view = readViewport(container);
+    const viewportTop = view.internal ? container.getBoundingClientRect().top : 0;
+    let first: VisibleRow | null = null;
     // Offscreen measurements are invalid after a width change (text wrapping).
     if (width.current !== container.clientWidth) {
+      resizeAnchor.current ??= visibleRow.current;
       width.current = container.clientWidth;
       heights.current.clear();
       changed = true;
     }
     for (const [key, element] of elements.current) {
-      const height = element.getBoundingClientRect().height;
+      const rect = element.getBoundingClientRect();
+      const height = rect.height;
+      const offset = rect.top - viewportTop;
+      if (offset <= 1 && rect.bottom > viewportTop + 1 && (!first || offset < first.offset)) {
+        first = { key, offset };
+      }
       if (height > 0 && heights.current.get(key) !== height) {
         heights.current.set(key, height);
         changed = true;
       }
     }
+    if (!changed && !resizeAnchor.current) {
+      const atEdge = view.scrollTop <= 1 || view.scrollTop + view.height >= container.scrollHeight - 1;
+      visibleRow.current = atEdge ? null : first;
+    }
     if (changed) setRevision((value) => value + 1);
-    const { height } = readViewport(container);
+    const { height } = view;
     setViewport((current) => current.height === height ? current : { ...current, height });
   }, [containerRef]);
 
@@ -130,7 +147,21 @@ export function useMeasuredVirtualRows(
   useLayoutEffect(() => {
     const container = containerRef.current;
     const old = previous.current;
-    if (container && old.offsets !== offsets) {
+    // A width change rewraps rows before ResizeObserver runs. Keep the key and
+    // pixel offset from the last measured layout through that first commit.
+    if (container && width.current !== container.clientWidth) resizeAnchor.current ??= visibleRow.current;
+    const pinned = resizeAnchor.current;
+    const pinnedRow = pinned && elements.current.get(pinned.key);
+    if (container && pinned && pinnedRow) {
+      const view = readViewport(container);
+      const rect = pinnedRow.getBoundingClientRect();
+      const top = view.internal ? container.getBoundingClientRect().top : 0;
+      // If the new row is shorter, leave a visible portion above its successor.
+      const offset = Math.max(pinned.offset, 2 - rect.height);
+      writeScroll(container, Math.max(0, view.scrollTop + rect.top - top - offset));
+      if (width.current === container.clientWidth && old.offsets !== offsets) resizeAnchor.current = null;
+    } else if (container && old.offsets !== offsets) {
+      resizeAnchor.current = null;
       // Preserve the first visible packet through prepends and row remeasurement.
       const oldIndex = rowAtOffset(old.offsets, scroll.current);
       const anchor = old.keys[oldIndex];

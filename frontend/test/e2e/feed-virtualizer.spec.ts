@@ -148,9 +148,13 @@ for (const width of [390, 1280]) {
       await scrollList(page, 1700);
     }
     const beforeModeSwitch = await anchor(page);
-    await page.setViewportSize({ width: width === 390 ? 1280 : 390, height: 650 });
-    await assertContiguous(page);
-    await expect.poll(async () => (await readAnchor(page))?.label).toBe(beforeModeSwitch.label);
+    const otherWidth = width === 390 ? 1280 : 390;
+    // Exercise both scroll owners after row heights and packet order change.
+    for (const nextWidth of [otherWidth, width, otherWidth]) {
+      await page.setViewportSize({ width: nextWidth, height: 650 });
+      await assertContiguous(page);
+      await expect.poll(async () => (await readAnchor(page))?.label).toBe(beforeModeSwitch.label);
+    }
     await page.setViewportSize({ width: width === 390 ? 700 : 850, height: 650 });
     await assertContiguous(page);
     await scrollList(page, 100_000);
