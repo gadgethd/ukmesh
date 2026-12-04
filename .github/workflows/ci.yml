@@ -537,6 +537,7 @@ jobs:
           bash scripts/test-analytics-snapshot.sh
           APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-restore-owner-layouts.sh
           scripts/test-healthcheck-backup.sh
+          python3 scripts/test-mesh-health-probe.py
           scripts/test-companion-recovery.sh
           APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" scripts/test-restore-mqtt.sh
           scripts/test-link-queue-contract.sh
