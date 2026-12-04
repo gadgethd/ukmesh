@@ -12,7 +12,7 @@ function records(start: number, length: number): ScopedPacketRow[] {
   }));
 }
 
-function reader(batches: ScopedPacketRow[][], failures: { fetch?: Error; rollback?: Error } = {},
+function reader(batches: ScopedPacketRow[][], failures: { fetch?: Error; rollback?: Error; overflow?: boolean } = {},
   onQuery?: (text: string) => void) {
   const statements: string[] = [];
   const parameters: unknown[][] = [];
@@ -24,6 +24,7 @@ function reader(batches: ScopedPacketRow[][], failures: { fetch?: Error; rollbac
       statements.push(text);
       parameters.push(values ?? (typeof query === 'string' ? undefined : query.values) ?? []);
       onQuery?.(text);
+      if (failures.overflow && text.startsWith('SELECT 1 FROM (')) return { rows: [ { present: 1 } ] };
       if (text === 'ROLLBACK' && failures.rollback) throw failures.rollback;
       if (text.startsWith('FETCH ') && fetches === 1 && failures.fetch) throw failures.fetch;
       return { rows: text.startsWith('FETCH ') ? batches[fetches++] ?? [] : [] };
@@ -39,10 +40,21 @@ test('reads whole scoped packets in cursor order and ends the read-only transact
   const order: string[] = [];
   assert.equal(await readScopedPackets(source.pool, settings, row => order.push(row.packet_hash)), 2_058);
   assert.deepEqual(order, Array.from({ length: 2_058 }, (_, index) => String(index)));
-  assert.equal(source.statements[0], 'BEGIN READ ONLY');
+  assert.equal(source.statements[0], 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const declaration = source.statements.findIndex(text => text.startsWith('DECLARE '));
   assert.deepEqual(source.parameters[declaration], [92, 4_001]);
   assert.equal(source.fetches(), 2);
+  assert.equal(source.statements.at(-1), 'ROLLBACK');
+  assert.deepEqual(source.releases, [false]);
+});
+
+test('an extra eligible hash rejects the scope before opening the expensive packet cursor', async () => {
+  const source = reader([], { overflow: true });
+  await assert.rejects(readScopedPackets(source.pool, settings, () => assert.fail('cannot decode an oversized scope')),
+    /REGION_SCOPE_PACKET_CAPACITY/);
+  const probe = source.statements.findIndex(sql => sql.startsWith('SELECT 1 FROM ('));
+  assert.deepEqual(source.parameters[probe], [settings.windowDays, settings.maxPackets]);
+  assert.equal(source.statements.some(sql => sql.startsWith('DECLARE ')), false);
   assert.equal(source.statements.at(-1), 'ROLLBACK');
   assert.deepEqual(source.releases, [false]);
 });

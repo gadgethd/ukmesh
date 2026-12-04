@@ -85,13 +85,14 @@ test('region repair follows real privacy convergence, certifies complete empty r
   assert.equal(Number((await certificate()).scoped_packets), 13);
   assert.equal(Number((await pool.query('SELECT COUNT(*) AS n FROM core.region_scope_members')).rows[0].n), 2);
   process.env['REGION_SCOPE_BITMAP_SCAN'] = '1';
+  process.env['REGION_SCOPE_MAX_PACKETS'] = '13';
   await rebuildRegionParticipation();
   assert.equal(plannerSessions.at(-1)?.enable_bitmapscan, 'on', 'the explicit regional override reaches a real session');
   assert.equal((await certificate()).visibility_generation, String(firstGeneration));
   assert.equal(Number((await certificate()).scoped_packets), 13);
   process.env['REGION_SCOPE_BITMAP_SCAN'] = '0';
   const beforeCapacity = await fingerprint();
-  process.env['REGION_SCOPE_MAX_PACKETS'] = '1';
+  process.env['REGION_SCOPE_MAX_PACKETS'] = '12';
   await assert.rejects(rebuildRegionParticipation(), /PACKET_CAPACITY/);
   assert.equal(await fingerprint(), beforeCapacity, 'capacity rejection preserves every committed snapshot table');
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
