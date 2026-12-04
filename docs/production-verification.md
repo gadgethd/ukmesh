@@ -39,3 +39,5 @@ Inspect all jobs in CI, Frontend mobile and Companion source tests. The mobile w
 5. Publish aggregate counts, timings, revisions and CI links. Keep backups, credentials, observer records, raw packet and browser traces, private endpoints and machine-local receipts on the controlled host.
 
 The [lean runtime handoff](lean-runtime-handoff.md) records earlier measurements and the profile used for them. For a release decision use the candidate's own production-profile report, CI conclusions and workstation rehearsal.
+
+The [4 December 2026 audit](reviews/2026-12-04-ukmesh-dev-production-audit.md) records retained-dataset results and outstanding release checks.
