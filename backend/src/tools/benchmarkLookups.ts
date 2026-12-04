@@ -3,8 +3,10 @@
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { createOperationDiagnostics, metricDifferences } from './operationDiagnostics.js';
 import path from 'node:path';
 import pg from 'pg';
 import { option } from './sampleData.js';
@@ -70,6 +72,16 @@ await withLookupSource(source, async (load, runtime) => {
     return sorted[Math.ceil(sorted.length * quantile) - 1]!;
   };
   const fleet = createLookupRequestFleet();
+  // The benchmark supports older reference revisions whose metrics predate the
+  // split wait/execution histograms. Preserve their HTTP receipts.
+  const metricFile = 'metrics/database.ts';
+  const hasDatabaseMetrics = await access(path.join(source, metricFile)).then(() => true, err => {
+    if (err.code === 'ENOENT') return false;
+    throw err;
+  });
+  const metricExports = hasDatabaseMetrics ? await load(metricFile) : undefined;
+  const diagnostics = metricExports?.dbPoolWaitDuration && metricExports.dbExecutionDuration
+    ? await createOperationDiagnostics(load, runtime) : undefined;
   type LookupResult = { trial: number; name: string; samples: number; p50Ms: number; p95Ms: number; p99Ms: number;
     bytes: number; entries: number | null; digests: string[]; dataDigests: string[] };
   const report: LookupResult[] = [];
@@ -97,12 +109,19 @@ await withLookupSource(source, async (load, runtime) => {
           await timeline.span({ phase: 'warmup', trial: trial + 1, case: testCase.name }, async () => {
             for (let warmup = 0; warmup < 3; warmup++) await fleet.request(port, testCase);
           });
+          const measureHistory = testCase.name === 'node-history';
+          const beforeMetrics = measureHistory && diagnostics ? await diagnostics.metrics() : undefined;
+          const beforeLoop = measureHistory ? performance.eventLoopUtilization() : undefined;
           const results = await timeline.span({ phase: 'samples', trial: trial + 1, case: testCase.name },
             () => runLookupSamples(samples, concurrency, () => {
               if (cache === 'miss') { nodeLinksCache.clear(); inferredNodesCache.clear(); }
               return fleet.request(port, testCase);
             }));
-          const result = { trial: trial + 1, name: testCase.name, samples: results.length,
+          const eventLoop = beforeLoop ? performance.eventLoopUtilization(beforeLoop) : undefined;
+          const database = beforeMetrics && diagnostics
+            ? metricDifferences(beforeMetrics, await diagnostics.metrics()).filter(series => series.value > 0)
+            : undefined;
+          const result = { ...(measureHistory ? { database, eventLoop } : {}), trial: trial + 1, name: testCase.name, samples: results.length,
             p50Ms: percentile(results.map(row => row.ms), .5), p95Ms: percentile(results.map(row => row.ms), .95),
             p99Ms: percentile(results.map(row => row.ms), .99), bytes: results[0]!.bytes,
             entries: results[0]!.entries, digests: [...new Set(results.map(row => row.digest))],
