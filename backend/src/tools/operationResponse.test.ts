@@ -88,18 +88,17 @@ test('eight real actors remain serial, reuse their own sockets and retain body a
     if (request >= 8) assert.equal(result.transport.reusedSocket, true);
   }
   assert.equal(peak, 1); assert.deepEqual([...observed].sort(), actors);
-  const concatenate = Buffer.concat; let assembledAt = 0;
+  // Advance the measured clock only when this response body has been assembled.
+  // Unrelated scheduler delays do not change the expected duration.
+  let clockMs = 0;
+  t.mock.method(performance, 'now', () => clockMs);
+  const concatenate = Buffer.concat;
   t.mock.method(Buffer, 'concat', (parts, ...args) => {
     const result = concatenate(parts, ...args);
-    if (result.toString() === body) {
-      const until = performance.now() + 20;
-      while (performance.now() < until) { /* deterministic bounded body-assembly work */ }
-      assembledAt = performance.now();
-    }
+    if (result.toString() === body) clockMs = 20;
     return result;
   });
-  const started = performance.now();
   const result = await readOperation(port, '/api/stats?network=ukmesh', agents[0]);
-  assert.ok(assembledAt > started);
-  assert.ok(result.ms >= assembledAt - started - 1, 'HTTP timing must include the original body assembly boundary');
+  assert.equal(result.ms, 20, 'HTTP timing must include the original body assembly boundary');
+  assert.equal(result.transport.endMs, result.ms);
 });
