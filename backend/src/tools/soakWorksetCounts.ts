@@ -107,7 +107,7 @@ export function soakWorkset(ackHashes: string[], auxiliaryHashes: string[] = [])
     if (!/^[a-fA-F0-9]{64}$/.test(value)) throw new Error('invalid soak workset packet hash');
     return value.toUpperCase();
   }))].sort();
-  const ack=normalized(ackHashes),auxiliary=normalized(auxiliaryHashes),hashes=normalized([...ack,...auxiliary]);
+  const ack=normalized(ackHashes),auxiliary=normalized(auxiliaryHashes),hashes=auxiliary.length ? [...new Set([...ack,...auxiliary])].sort() : ack;
   return { hashes, ackHashes: ack, countsScope: { kind:'owned-packet-derived-observation-workset-v1',
     hashCount:hashes.length,ackHashCount:ack.length,auxiliaryHashCount:auxiliary.length,
     sha256:createHash('sha256').update(JSON.stringify(hashes),'utf8').digest('hex'),

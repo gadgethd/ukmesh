@@ -152,7 +152,8 @@ class TargetSafety(unittest.TestCase):
         cwd=entry/'cwd'
         for directory,argument in ((safety.REPO/'backend','src/tools/replaySampleMqtt.ts'),
                 (safety.REPO,'backend/src/tools/soakDatabaseLookups.ts'),
-                (safety.REPO/'backend','dist/tools/fullStackTraffic.js')):
+                (safety.REPO/'backend','dist/tools/fullStackTraffic.js'),
+                (safety.REPO/'backend','.soak-client-case_123/tools/soakDatabaseLookups.js')):
             cwd.unlink(missing_ok=True);cwd.symlink_to(directory)
             (entry/'cmdline').write_bytes(b'node\0'+os.fsencode(argument)+b'\0')
             with self.assertRaisesRegex(ValueError,'publisher'):safety.assert_no_publishers(proc=proc)

@@ -11,6 +11,7 @@ import tempfile
 from functools import wraps
 
 from common import REPO,STATE,docker,service_manifest,write_json,utc_now
+from mixed_client import compiled_entry
 from consumer_refs import describe_consumer,requested_refs
 from target_lease import target_lease
 from target_observation import observe
@@ -126,7 +127,7 @@ def assert_no_publishers(*,proc=Path('/proc')):
             cwd=(entry/'cwd').resolve(strict=True)
             for index,value in candidates:
                 actual=(Path(value) if Path(value).is_absolute() else cwd/value).resolve()
-                if actual not in scripts:continue
+                if actual not in scripts and not compiled_entry(actual):continue
                 if actual.name=='fixtures.py':
                     if argv[index+1:index+2]!=['create']:continue
                 raise ValueError('known native publisher or fixture provisioner is still active')

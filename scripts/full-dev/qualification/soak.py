@@ -11,11 +11,13 @@ import math
 import os
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import stat
 import uuid
 
 from benchmarks import active_fixture, node_tool
+from mixed_client import compile_client
 from companion_reads import CompanionReads
 from common import REPO, STATE, digest, read_json, safe_error, sql, utc_now, write_json
 from context import phase_context
@@ -32,7 +34,7 @@ SOAK_HELPERS = {'publication': 'soakPublication.ts', 'counts': 'soakWorksetCount
                 'socket': 'soakSocket.ts', 'readSchedule': 'soakReadSchedule.ts', 'replay': 'replaySampleMqtt.ts'}
 
 
-def phase_receipts(output: Path, *, invocation: str, database: str, source: Path) -> list[dict]:
+def phase_receipts(output: Path, *, invocation: str, database: str, source: Path, executable_sha256=None) -> list[dict]:
     """Retain native stage identities without rewriting their source-bound bytes."""
     records = []
     for phase in SOAK_PHASES:
@@ -48,7 +50,8 @@ def phase_receipts(output: Path, *, invocation: str, database: str, source: Path
                     or value.get('invocationToken') != invocation or value.get('database') != database \
                     or value.get('outputDirectory') != str(output.resolve()) \
                     or value.get('dataDirectory') != str(source.resolve()) \
-                    or value.get('toolSha256') != digest(REPO / 'backend/src/tools/soakDatabaseLookups.ts'):
+                    or value.get('toolSha256') != digest(REPO / 'backend/src/tools/soakDatabaseLookups.ts') \
+                    or (executable_sha256 is not None and value.get('executableSha256') != executable_sha256):
                 raise ValueError('phase receipt belongs to another invocation or source')
             record['passed'] = value.get('passed') is True
         except (OSError, ValueError, TypeError, AttributeError) as error:
@@ -57,7 +60,7 @@ def phase_receipts(output: Path, *, invocation: str, database: str, source: Path
     return records
 
 
-def prepublication_failure(output, source, auxiliary, fixture, count, invocation, code):
+def prepublication_failure(output, source, auxiliary, fixture, count, invocation, code, *, executable_sha256=None):
     """Only this invocation's source/input-bound, guarded zero-publisher receipt is authoritative."""
     if type(code) is not int or code == 0: return None
     path = output/'failure.json'
@@ -79,6 +82,7 @@ def prepublication_failure(output, source, auxiliary, fixture, count, invocation
                 or value.get('dataDirectory') != str(source.resolve()) or value.get('outputDirectory') != str(output.resolve()) \
                 or value.get('inputSha256') != expected_inputs or value.get('settings') != {'count': count, 'rate': 30} \
                 or value.get('toolSha256') != digest(REPO/'backend/src/tools/soakDatabaseLookups.ts') \
+                or (executable_sha256 is not None and value.get('executableSha256') != executable_sha256) \
                 or value.get('helperSha256') != {key: digest(REPO/'backend/src/tools'/name)
                                                  for key, name in SOAK_HELPERS.items()}:
             return None
@@ -181,6 +185,11 @@ from target_safety import managed_publisher
 @managed_publisher
 def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse_prepared: bool = False,
          acceptance_profile: str = 'full-stack') -> dict:
+    with TemporaryDirectory(prefix='.soak-client-', dir=REPO / 'backend') as build:
+        return _soak(run, count, health_code, reuse_prepared, acceptance_profile, Path(build))
+
+
+def _soak(run, count, health_code, reuse_prepared, acceptance_profile, build):
     from report import ACCEPTANCE_PROFILES
     if acceptance_profile not in ACCEPTANCE_PROFILES:
         raise ValueError('unknown qualification acceptance profile')
@@ -219,6 +228,8 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
     args += ["--health-code", health["code"]]
     if node_tool("fullStackTraffic", args, database, run / "auxiliary-generate.log"):
         raise RuntimeError("invented auxiliary traffic preparation failed")
+    entrypoint = compile_client(build, run)
+    executable_sha256 = digest(entrypoint)
     resources_result = {}
     stop = threading.Event()
     ready=threading.Event()
@@ -226,7 +237,7 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
         try:
             duration = math.ceil(count / 30)
             resources_result.update(sample(run, seconds=duration, interval=max(.5, min(5, duration / 3)),
-                warmup=min(120, max(0, duration // 4)), stop_event=stop,ready_event=ready))
+                warmup=min(120, max(0, duration // 4)), stop_event=stop,ready_event=ready, mixed_entrypoint=entrypoint))
         except Exception as error:
             resources_result.update({"passed": False, "error": safe_error(error)})
             write_json(run / "resources-failure.json", resources_result)
@@ -258,8 +269,8 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
             *(['--production-reads'] if acceptance_profile == 'production' else []),
             '--invocation-token', invocation,
             "--budget-ms", "1000" if acceptance_profile == "production" else ("100" if fixture["kind"] == "1x" else "250")], database,
-            run / "soak.log", timeout=math.ceil(count / 30) + 300)
-        prepublication = prepublication_failure(native_output, source, auxiliary, fixture, count, invocation, code)
+            run / "soak.log", timeout=math.ceil(count / 30) + 300, compiled=entrypoint)
+        prepublication = prepublication_failure(native_output, source, auxiliary, fixture, count, invocation, code, executable_sha256=executable_sha256)
         if prepublication: health_stop.set()
     except BaseException:
         health_stop.set()
@@ -267,7 +278,7 @@ def soak(run: Path, *, count: int = 72000, health_code: str | None = None, reuse
     finally:
         companion_results=stop_measurements(worker,health_worker,companions,stop,run)
     native = read_json(native_output / "soak.json") if (native_output / "soak.json").exists() else {"passed": False}
-    stages = phase_receipts(native_output, invocation=invocation, database=database, source=source)
+    stages = phase_receipts(native_output, invocation=invocation, database=database, source=source, executable_sha256=executable_sha256)
     typed, ack_proof, health_result = verify_persistence(source, auxiliary, fixture, health_result, prepublication)
     logs=collect_logs(run,started=log_started,finished=utc_now())
     logs['context']=context

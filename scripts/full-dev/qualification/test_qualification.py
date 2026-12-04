@@ -793,6 +793,7 @@ class EvidenceAcceptance(unittest.TestCase):
         for field, value in (('received', 71999), ('auxiliaryReceived', 159), ('auxiliaryDuplicates', 1), ('missing', 1), ('duplicates', 1), ('outOfOrder', 1),
                              ('unexpectedCloses', 1), ('errors', False), ('snapshots', 1), ('interrupted', False)):
             self.assertFalse(report.production_public_sockets_pass([legacy, {**columns, field: value}]))
+            self.assertFalse(report.production_public_sockets_pass([{**legacy, field: value}, columns]))
 
     def test_production_route_gate_audits_every_scheduled_read(self):
         names = ['map', 'search', 'missing-search', 'observer-map', 'history', 'packet', 'feed', 'links']

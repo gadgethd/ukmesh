@@ -161,6 +161,22 @@ def process_memory(selected: set[int], *, proc_root: Path = Path('/proc'), best_
             "unreadable_processes": unreadable}
 
 
+def mixed_client_memory(harness, entrypoint, *, proc_root=Path('/proc')):
+    """Match the measured Node process. Its three WebSockets share this one PID."""
+    for pid in harness['processes']:
+        try:
+            argv = (proc_root / pid / 'cmdline').read_bytes().split(b'\0')
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        # The launcher passes Node options, then the absolute script path.
+        script = next((arg for arg in argv[1:] if arg and not arg.startswith(b'-')), None)
+        if Path(os.fsdecode(argv[0])).name == 'node' and script == os.fsencode(entrypoint):
+            return {'pid': int(pid), 'pss_bytes': harness['processes'][pid],
+                    'swap_pss_bytes': harness['swap_processes'][pid]}
+    return None
+
+
+
 def container_samples() -> list[dict]:
     ids = docker(["ps", "-q"]).stdout.decode().split()
     if not ids:
@@ -387,7 +403,8 @@ def lifecycle_events(run, required):
 
 
 def sample(run: Path, *, seconds: int, interval: float, warmup: int,
-           stop_event: threading.Event | None = None, ready_event: threading.Event | None = None) -> dict:
+           stop_event: threading.Event | None = None, ready_event: threading.Event | None = None,
+           mixed_entrypoint: Path | None = None) -> dict:
     if not 1 <= seconds <= 86400 or not .5 <= interval <= 60 or warmup < 0 or warmup >= seconds:
         raise ValueError("sample requires 1..86400 seconds, .5..60 interval, and warmup shorter than duration")
     manifest = service_manifest()
@@ -411,6 +428,8 @@ def sample(run: Path, *, seconds: int, interval: float, warmup: int,
                    "runtime_working_bytes": sum(item["working_bytes"] for item in containers) + native["total_bytes"]}
             if time.monotonic() >= next_harness_sample:
                 row["harness"] = process_memory(process_family({os.getpid()}), best_effort=True)
+                if mixed_entrypoint:
+                    row['mixed_client'] = mixed_client_memory(row['harness'], mixed_entrypoint)
                 next_harness_sample = time.monotonic() + 10
             if time.monotonic() >= next_database_sample:
                 row["databases"] = database_samples(targets)
@@ -447,6 +466,13 @@ def sample(run: Path, *, seconds: int, interval: float, warmup: int,
         "swap_pss_peak_bytes": max((row["swap_total_bytes"] for row in harness), default=0),
         "complete_swap_coverage": bool(harness) and all(row["swap_coverage_complete"] for row in harness),
     }
+    if mixed_entrypoint:
+        clients = [row['mixed_client'] for row in rows if row.get('mixed_client') is not None]
+        swap = [row['swap_pss_bytes'] for row in clients if row['swap_pss_bytes'] is not None]
+        result['mixed_client'] = {'scope': 'compiled Node process, three socket verifiers combined',
+                                  'samples': len(clients), 'pss_peak_bytes': max((r['pss_bytes'] for r in clients), default=None),
+                                  'swap_pss_peak_bytes': max(swap, default=None),
+                                  'complete_swap_coverage': bool(clients) and len(swap) == len(clients)}
     result["required_containers"] = sorted(required)
     result["context"] = provenance
     write_json(run / "resources.json", result)

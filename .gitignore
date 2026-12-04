@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+/backend/.soak-client-*/
 playwright-report/
 test-results/
 

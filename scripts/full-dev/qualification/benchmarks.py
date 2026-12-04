@@ -30,7 +30,7 @@ def active_fixture() -> dict:
     return bundle(selected["token"])
 
 
-def node_tool(tool: str, args: list[str], database: str, log: Path, *, timeout: int = 1800) -> int:
+def node_tool(tool: str, args: list[str], database: str, log: Path, *, timeout: int = 1800, compiled: Path | None = None) -> int:
     category = tool_category(tool)
     fixture = active_fixture()
     if category == 'application-read':
@@ -42,9 +42,18 @@ def node_tool(tool: str, args: list[str], database: str, log: Path, *, timeout: 
         endpoint = "postgresql://meshcore:meshcore@127.0.0.1:5433/" + database
         settings, configuration = tool_environment(tool, database, fixture, admin_endpoint=endpoint)
     options = node_runtime_options(tool)
-    invocation = ["node", *options, "--import",
-                  str(REPO / "backend/node_modules/tsx/dist/loader.mjs"),
-                  str(REPO / f"backend/src/tools/{tool}.ts"), *args]
+    if tool == 'soakDatabaseLookups':
+        from mixed_client import verify_client
+        if compiled is None:
+            raise ValueError('mixed soak requires its precompiled invocation-specific entrypoint')
+        entry = [str(compiled)]
+        configuration = {**configuration, 'executable_sha256': verify_client(compiled, log.parent)}
+    else:
+        if compiled is not None:
+            raise ValueError('compiled entrypoints are reserved for the mixed soak')
+        entry = ['--import', str(REPO / 'backend/node_modules/tsx/dist/loader.mjs'),
+                 str(REPO / f'backend/src/tools/{tool}.ts')]
+    invocation = ['node', *options, *entry, *args]
     log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_json(log.with_suffix(log.suffix + ".invocation.json"), {**configuration, "node_options": options})
     with log.open("xb") as output:

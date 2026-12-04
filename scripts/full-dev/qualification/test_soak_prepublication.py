@@ -72,6 +72,15 @@ class PrepublicationCleanup(unittest.TestCase):
         common.write_json(self.path,self.receipt)
         self.assertIsNone(self.trusted(0));self.assertIsNone(self.trusted(None))
 
+    def test_compiled_receipt_must_name_the_executable_used_by_this_invocation(self):
+        expected = 'b' * 64
+        for actual in (None, 'c' * 64, expected):
+            value = {**self.receipt, 'executableSha256': actual}
+            common.write_json(self.path, value)
+            proof = soak.prepublication_failure(self.output, self.source, self.aux, self.fixture,
+                30, self.invocation, 1, executable_sha256=expected)
+            self.assertEqual(proof is not None, actual == expected)
+
     def test_socket_helper_must_be_present_exact_and_unchanged_before_shortened_cleanup(self):
         self.assertIsNotNone(self.trusted())
         for fault in ('missing', 'wrong', 'extra'):
