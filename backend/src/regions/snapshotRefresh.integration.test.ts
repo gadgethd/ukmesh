@@ -13,6 +13,7 @@ import { prepareSampleDataset } from '../tools/prepareSampleDataset.js';
 import { rebuildRegionParticipation } from '../tools/rebuildRegionParticipation.js';
 import { assertLocalDatabaseUrl } from '../tools/sampleData.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
+import { readScopedPackets, type ScopedPacketRow } from './scopedPackets.js';
 import { regionRebuildSettings } from './rebuildSettings.js';
 import { RegionSnapshotRefresher } from './snapshotRefresh.js';
 import { runRegionSnapshotChild } from './snapshotChild.js';
@@ -65,12 +66,12 @@ test('region repair follows real privacy convergence, certifies complete empty r
   });
   const query = (sql: string, params?: unknown[]) => pool.query(sql, params);
   const certificate = async () => (await pool.query(`SELECT visibility_generation::text, scoped_packets, decoded_packets, window_days FROM core.region_scope_run WHERE id`)).rows[0];
-  const fingerprint = async () => (await pool.query(`SELECT md5(COALESCE(string_agg(value, '' ORDER BY value),'')) AS value FROM (
+  const fingerprint = async (logical = false) => (await pool.query(`SELECT md5(COALESCE(string_agg(CASE WHEN $1 THEN (value::jsonb - 'computed_at' - 'finished_at' - 'updated_at')::text ELSE value END, '' ORDER BY value),'')) AS value FROM (
     SELECT to_jsonb(r)::text AS value FROM core.region_scope_stats r
     UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_members r
     UNION ALL SELECT to_jsonb(r)::text FROM core.repeater_scope_status r
     UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_unattributed r
-    UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_run r) rows`)).rows[0].value;
+    UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_run r) rows`, [logical])).rows[0].value;
   let runs = 0;
   const refresher = new RegionSnapshotRefresher({ query, settings: regionRebuildSettings(), run: async () => { runs++; await rebuildRegionParticipation(); return 'completed'; } });
   const signal = new AbortController().signal;
@@ -91,11 +92,74 @@ test('region repair follows real privacy convergence, certifies complete empty r
   assert.equal((await certificate()).visibility_generation, String(firstGeneration));
   assert.equal(Number((await certificate()).scoped_packets), 13);
   process.env['REGION_SCOPE_BITMAP_SCAN'] = '0';
-  const beforeCapacity = await fingerprint();
-  process.env['REGION_SCOPE_MAX_PACKETS'] = '12';
-  await assert.rejects(rebuildRegionParticipation(), /PACKET_CAPACITY/);
-  assert.equal(await fingerprint(), beforeCapacity, 'capacity rejection preserves every committed snapshot table');
+  const unpaged = await fingerprint(true);
+  process.env['REGION_SCOPE_MAX_PACKETS'] = '2';
+  await rebuildRegionParticipation();
+  assert.equal(await fingerprint(true), unpaged, 'multiple small units preserve every classification, member, cluster and packet count');
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
+  await t.test('same-hash receptions cross aliases and page limits; late arrivals first appear on the next refresh', async () => {
+    const reader = await pool.connect();
+    const insert = (network: string, hash: string, element: string, age: string, visible = true) => pool.query(
+      `INSERT INTO mesh.packets (time, network, packet_hash, topic, route_type, path_hashes,
+          rx_node_id, raw_hex, path_hash_size_bytes, visibility_ok, is_private, observation_id)
+        VALUES (now() - $4::interval,$1,$2,'synthetic/region',0,ARRAY[$3::text],
+          $3,$3,CASE WHEN $5 THEN 1 ELSE 2 END,$5,NOT $5,gen_random_uuid())`, [network, hash, element, age, visible]);
+    const read = async () => {
+      const result: ScopedPacketRow[] = [];
+      await readScopedPackets(reader, { ...regionRebuildSettings(), maxPackets: 1 },
+        row => { if (row.packet_hash.startsWith('REGION-FIXTURE-')) result.push(row); }, () => {});
+      return result;
+    };
+    try {
+      const shared = 'REGION-FIXTURE-M';
+      await insert('ukmesh', shared, 'A1', '2 days');
+      await insert('teesside', shared, 'B2', '1 day');
+      await insert('northeast', shared, 'C3', '3 days');
+      await insert('northeast', shared, 'D4', '1 hour', false);
+      await insert('test', shared, 'E5', '1 hour');
+      await insert('ukmesh', 'REGION-FIXTURE-OLD', 'F6', '93 days');
+      await insert('ukmesh', 'REGION-FIXTURE-FUTURE', 'F7', '-1 day');
+      await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await reader.query('SELECT transaction_timestamp()');
+      await insert('ukmesh', 'REGION-FIXTURE-Z', 'F8', '1 hour');
+      const snapshot = await read();
+      assert.deepEqual(snapshot.map(row => row.packet_hash), [shared]);
+      assert.deepEqual(snapshot[0]!.elems, ['A1', 'B2', 'C3']);
+      assert.deepEqual(snapshot[0]!.observers, ['A1', 'B2', 'C3']);
+      assert.equal(snapshot[0]!.raw, 'B2');
+      await reader.query('COMMIT');
+      await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      assert.deepEqual((await read()).map(row => row.packet_hash), [shared, 'REGION-FIXTURE-Z']);
+    } finally {
+      await reader.query('ROLLBACK'); reader.release();
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-FIXTURE-%'");
+    }
+  });
+  await t.test('unknown packets from successive hash ranges contribute to the same published cluster', async () => {
+    await pool.query(`INSERT INTO mesh.packets (time, network, packet_hash, topic, route_type,
+        rx_node_id, raw_hex, path_hash_size_bytes, path_hashes, observation_id)
+      SELECT now() - interval '1 hour', 'ukmesh', 'REGION-CLUSTER-' || lpad(i::text,3,'0'),
+             'synthetic/region', 0, n.node_id, 'FF', 1, ARRAY[]::text[], gen_random_uuid()
+        FROM generate_series(12,1,-1) i CROSS JOIN LATERAL (
+          SELECT node_id FROM core.nodes WHERE network='ukmesh' AND lat IS NOT NULL AND lon IS NOT NULL
+            AND name NOT LIKE '%🚫%' ORDER BY node_id LIMIT 1
+        ) n`);
+    try {
+      process.env['REGION_SCOPE_MAX_PACKETS'] = '1000';
+      await rebuildRegionParticipation();
+      const oneUnit = await fingerprint(true);
+      const {rows: [cluster]} = await pool.query('SELECT max(packets)::int AS n FROM core.region_scope_unattributed');
+      assert.ok(cluster.n >= 12, 'the synthetic footprint was published');
+      process.env['REGION_SCOPE_MAX_PACKETS'] = '2';
+      await rebuildRegionParticipation();
+      assert.equal(await fingerprint(true), oneUnit, 'cluster IDs, geography, top nodes and ordering survive unit transitions');
+    } finally {
+      delete process.env['REGION_SCOPE_MAX_PACKETS'];
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-CLUSTER-%'");
+    }
+    await rebuildRegionParticipation();
+  });
+  const beforeCapacity = await fingerprint();
   const publisher = await pool.connect();
   try {
     await publisher.query("SELECT pg_advisory_lock(hashtext('meshcore-region-snapshot-publish'))");

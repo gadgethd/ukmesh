@@ -85,11 +85,14 @@ snapshot exceeds 15 minutes. Pending/failed privacy work prevents rebuilding;
 resolve that first using the [privacy convergence runbook](privacy-convergence.md).
 HTTP requests never run this analytical rebuild.
 
-Defaults in `.env.example` bound the source to 550,000 distinct scoped packets
-within 92 days and 100,000 nodes; unscoped evidence is capped at three times
-the node limit. SQL has a 120-second statement deadline and publication has a
-five-second lock deadline. The supervisor kills the child after 180 seconds
-(SIGTERM, then SIGKILL after two seconds). Compose limits the combined worker
+The worker reads the entire 92-day window in a single repeatable-read snapshot.
+Each SQL unit takes up to 32,768 index entries, or fewer when
+`REGION_SCOPE_MAX_PACKETS` is lower. All observations sharing its last hash
+stay together. The ordered reducer spans all units. The worker caps nodes at
+100,000 and unscoped elements at three times the node limit. Each unit has
+a 120-second deadline and publication has a five-second lock deadline.
+The supervisor allows 180 seconds between completed units and at most
+12 minutes overall (SIGTERM, then SIGKILL after two seconds). Compose limits the combined worker
 to one CPU and 1 GiB without swap; parent/child V8 heaps are capped at
 128/640 MiB. Source row caps do not promise a fixed byte size: pathological
 rows can still exhaust the child, which fails without publishing partial data.

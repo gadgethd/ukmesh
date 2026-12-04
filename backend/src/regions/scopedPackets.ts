@@ -12,30 +12,23 @@ export interface ScopedPacketRow {
   observers: string[] | null;
 }
 
-const SCOPED_PACKET_SOURCE = `FROM mesh.packets p
-        WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
-          AND ${publicPacketPrivacySql('p')}
-          AND p.route_type IN (0, 3)
-          AND p.time > now() - make_interval(days => $1)`;
-
-// An extra distinct hash proves that this scope cannot be published. Project
-// just the hash before building packet arrays or decoding any regional paths.
-const PACKET_OVERFLOW_SQL = `SELECT 1 FROM (
-  SELECT DISTINCT p.packet_hash ${SCOPED_PACKET_SOURCE}
-  LIMIT 1 OFFSET $2
-) overflow`;
-
 // Keep each packet's path union local instead of globally sorting expanded paths.
 // Native array text round-trips variable lengths, dimensions, nulls and escaping.
-export const SCOPED_PACKETS_SQL = `WITH scoped_observations AS (
+const SCOPED_PACKETS_SQL = `WITH scoped_observations AS (
   SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
-    ${SCOPED_PACKET_SOURCE}
+    FROM mesh.packets p
+   WHERE p.time > transaction_timestamp() - make_interval(days => $1)
+     AND p.time <= transaction_timestamp()
+     AND p.packet_hash BETWEEN $2 AND $3
+     AND p.network IN (${UKMESH_NETWORK_SQL_LIST})
+     AND ${publicPacketPrivacySql('p')}
+     AND p.route_type IN (0, 3)
 ), packet_observation_groups AS (
   SELECT p.packet_hash,
          array_agg(p.path_hashes::text) AS paths,
          min(p.time) AS t0,
          max(p.time) AS t1,
-         (array_agg(p.raw_hex ORDER BY p.time DESC)
+         (array_agg(p.raw_hex ORDER BY p.time DESC, p.raw_hex COLLATE "C" DESC)
                  FILTER (WHERE p.route_type IN (0, 3) AND p.raw_hex <> ''))[1] AS raw,
          (array_agg(DISTINCT p.rx_node_id) FILTER (WHERE p.rx_node_id IS NOT NULL))[1:40] AS observers
     FROM scoped_observations p
@@ -55,67 +48,58 @@ SELECT observations.packet_hash, observations.t0, observations.t1,
        observations.observers
   FROM packet_observation_groups observations
  ORDER BY observations.packet_hash
- LIMIT $2
 `;
 
 const PACKET_BATCH_SIZE = 2_048;
 
-/** The separate connection is already budgeted alongside the region publisher. */
+/** All reads use the caller's single read-only, repeatable-read snapshot. */
 export async function readScopedPackets(
-  pool: Pick<pg.Pool, 'connect'>,
+  client: Pick<pg.PoolClient, 'query'>,
   settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs'>,
   visit: (row: ScopedPacketRow) => void,
+  completedUnit: (unit: number) => void,
 ): Promise<number> {
-  const client = await pool.connect();
-  let remainingMs = settings.statementTimeoutMs;
-  let discard = false;
-  const execute = async (text: string, values: unknown[] | undefined, timeoutMs: number) => {
-    const query: pg.QueryConfig & { query_timeout: number } = { text, values, query_timeout: timeoutMs };
-    try {
-      return (await client.query<ScopedPacketRow>(query)).rows;
-    } catch (error) {
-      // A client timeout can leave the server busy. Closing this session
-      // abandons the read-only transaction without queuing another query.
-      discard = true;
-      throw error;
+  // Choose bounds from the narrow (packet_hash, time) index. Counting raw
+  // observations needs no global distinct sort and bounds distinct groups
+  // even when the last hash has more observations than fit in a unit.
+  const pageSize = Math.min(settings.maxPackets, 32_768);
+  let previous: string | undefined;
+  let count = 0, unit = 0;
+  while (true) {
+    const deadline = performance.now() + settings.statementTimeoutMs;
+    async function read<T extends pg.QueryResultRow>(text: string, values?: unknown[]) {
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) throw new Error('REGION_SCOPE_READ_DEADLINE');
+      await client.query("SELECT set_config('statement_timeout', $1, true)", [`${remaining}ms`]);
+      return (await client.query<T>({ text, values, query_timeout: remaining + 1_000 } as pg.QueryConfig)).rows;
     }
-  };
-  // The original query's budget is shared across batches. Row reduction runs
-  // between calls and still counts against the enclosing rebuild deadline.
-  const withinBudget = async (text: string, values?: unknown[]) => {
-    if (remainingMs <= 0) throw new Error('REGION_SCOPE_READ_DEADLINE');
-    const started = performance.now();
-    const rows = await execute(text, values, Math.ceil(remainingMs) + 1_000);
-    remainingMs -= performance.now() - started;
-    if (remainingMs < -1_000) throw new Error('REGION_SCOPE_READ_DEADLINE');
-    return rows;
-  };
-  const read = async (text: string, values?: unknown[]) => {
-    await withinBudget("SELECT set_config('statement_timeout', $1, true)", [`${Math.ceil(remainingMs)}ms`]);
-    return withinBudget(text, values);
-  };
-  try {
-    await withinBudget('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    if ((await read(PACKET_OVERFLOW_SQL, [settings.windowDays, settings.maxPackets])).length) {
-      throw new Error('REGION_SCOPE_PACKET_CAPACITY');
-    }
-    await withinBudget('SET LOCAL cursor_tuple_fraction = 1');
+    const values: unknown[] = [settings.windowDays, pageSize];
+    if (previous !== undefined) values.push(previous);
+    const [bounds] = await read<{first: string | null; last: string | null; observations: number}>(`
+      SELECT min(packet_hash) AS first, max(packet_hash) AS last, count(*)::int AS observations FROM (
+        SELECT p.packet_hash FROM mesh.packets p
+         WHERE p.time > transaction_timestamp() - make_interval(days => $1)
+           AND p.time <= transaction_timestamp()
+           ${previous === undefined ? '' : 'AND p.packet_hash > $3'}
+         ORDER BY p.packet_hash
+         LIMIT $2
+      ) indexed_observations`, values);
+    if (!bounds || bounds.first === null || bounds.last === null) return count;
+    if (bounds.last === previous) throw new Error('REGION_SCOPE_CURSOR_STALLED');
     await read(`DECLARE scoped_region_packets NO SCROLL CURSOR FOR ${SCOPED_PACKETS_SQL}`,
-      [settings.windowDays, settings.maxPackets + 1]);
-    let count = 0;
+      [settings.windowDays, bounds.first, bounds.last]);
+    let groups = 0;
     while (true) {
-      const rows = await read(`FETCH FORWARD ${PACKET_BATCH_SIZE} FROM scoped_region_packets`);
-      count += rows.length;
-      if (count > settings.maxPackets) throw new Error('REGION_SCOPE_PACKET_CAPACITY');
+      const rows = await read<ScopedPacketRow>(`FETCH FORWARD ${PACKET_BATCH_SIZE} FROM scoped_region_packets`);
+      groups += rows.length;
+      if (groups > bounds.observations) throw new Error('REGION_SCOPE_PACKET_CAPACITY');
       for (const row of rows) visit(row);
-      if (rows.length < PACKET_BATCH_SIZE) return count;
+      if (rows.length < PACKET_BATCH_SIZE) break;
     }
-  } finally {
-    try {
-      // The read-only transaction owns and closes the non-HOLD cursor.
-      if (!discard) await execute('ROLLBACK', undefined, 1_000);
-    } finally {
-      client.release(discard);
-    }
+    await read('CLOSE scoped_region_packets');
+    previous = bounds.last;
+    count += groups;
+    completedUnit(++unit);
+    if (bounds.observations < pageSize) return count;
   }
 }
