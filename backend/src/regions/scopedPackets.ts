@@ -12,15 +12,24 @@ export interface ScopedPacketRow {
   observers: string[] | null;
 }
 
+const SCOPED_PACKET_SOURCE = `FROM mesh.packets p
+        WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
+          AND ${publicPacketPrivacySql('p')}
+          AND p.route_type IN (0, 3)
+          AND p.time > now() - make_interval(days => $1)`;
+
+// An extra distinct hash proves that this scope cannot be published. Project
+// just the hash before building packet arrays or decoding any regional paths.
+const PACKET_OVERFLOW_SQL = `SELECT 1 FROM (
+  SELECT DISTINCT p.packet_hash ${SCOPED_PACKET_SOURCE}
+  LIMIT 1 OFFSET $2
+) overflow`;
+
 // Keep each packet's path union local instead of globally sorting expanded paths.
 // Native array text round-trips variable lengths, dimensions, nulls and escaping.
 export const SCOPED_PACKETS_SQL = `WITH scoped_observations AS (
   SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
-    FROM mesh.packets p
-        WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
-          AND ${publicPacketPrivacySql('p')}
-          AND p.route_type IN (0, 3)
-          AND p.time > now() - make_interval(days => $1)
+    ${SCOPED_PACKET_SOURCE}
 ), packet_observation_groups AS (
   SELECT p.packet_hash,
          array_agg(p.path_hashes::text) AS paths,
@@ -86,7 +95,10 @@ export async function readScopedPackets(
     return withinBudget(text, values);
   };
   try {
-    await withinBudget('BEGIN READ ONLY');
+    await withinBudget('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    if ((await read(PACKET_OVERFLOW_SQL, [settings.windowDays, settings.maxPackets])).length) {
+      throw new Error('REGION_SCOPE_PACKET_CAPACITY');
+    }
     await withinBudget('SET LOCAL cursor_tuple_fraction = 1');
     await read(`DECLARE scoped_region_packets NO SCROLL CURSOR FOR ${SCOPED_PACKETS_SQL}`,
       [settings.windowDays, settings.maxPackets + 1]);
