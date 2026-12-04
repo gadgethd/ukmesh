@@ -5,7 +5,7 @@ source "$script_dir/lib/analytics-snapshot.sh"
 sql="$script_dir/lib/analytics-baseline.sql"
 tmp_dir="$(mktemp -d)"
 db="$(docker run -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-bookworm)"
-trap 'docker rm -f "$db" >/dev/null; rm -rf -- "$tmp_dir"' EXIT
+trap 'docker rm -fv "$db" >/dev/null; rm -rf -- "$tmp_dir"' EXIT
 for ((attempt=0; attempt<60; attempt++)); do
   docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
   sleep 1

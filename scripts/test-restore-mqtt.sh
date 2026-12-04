@@ -5,7 +5,7 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 fixture=$(mktemp -d)
 name="ukmesh-restore-mqtt-$$"
 image=eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf -- "$fixture"' EXIT
+trap 'docker rm -fv "$name" >/dev/null 2>&1 || true; rm -rf -- "$fixture"' EXIT
 cat >"$fixture/mosquitto.conf" <<'CONF'
 listener 1883
 protocol mqtt

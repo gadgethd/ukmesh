@@ -110,7 +110,7 @@ cleanup() {
       rm -f -- "$incomplete_receipt"
     fi
   done
-  docker rm -f \
+  docker rm -fv \
     "$backend_name" "$mosquitto_name" "$redis_name" "$postgres_name" \
     >/dev/null 2>&1 || true
   docker network rm "$network_name" >/dev/null 2>&1 || true
