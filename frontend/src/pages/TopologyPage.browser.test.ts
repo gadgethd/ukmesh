@@ -106,15 +106,31 @@ browserTest('topology preserves native layers, selection and controls across rep
       if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
       return route.continue();
     });
-    await Promise.all([
-      page.waitForResponse(response => response.ok() && response.request().method() === 'GET'
-        && new URL(response.url()).pathname === '/api/topology', { timeout: 14_000 }),
-      page.goto(`${base}/topology`, { waitUntil: 'domcontentloaded' }),
-    ]);
+    // The graph payload and lazy renderer arrive independently. Hold only the
+    // renderer so we can exercise the usable graph summary during a cold load.
+    let releaseRenderer!: () => void;
+    const rendererGate = new Promise<void>(resolve => { releaseRenderer = resolve; });
+    const rendererModule = /\/TopologyMap(?:-[\w-]+\.js|\.[jt]sx?)(?:\?|$)/;
+    await page.route(rendererModule, async route => {
+      await rendererGate;
+      await route.fallback();
+    });
     const canvas = page.locator('.topology-page__workspace canvas');
-    await expect(canvas).toBeVisible();
-    const map = await mapHandle(page);
     const renderBudget = { timeout: MAP_INITIAL_LOAD_TIMEOUT_MS };
+    try {
+      await Promise.all([
+        page.waitForRequest(rendererModule, renderBudget),
+        page.goto(`${base}/topology`, { waitUntil: 'domcontentloaded' }),
+      ]);
+      await expect(page.getByRole('status').filter({ hasText: 'Loading map…' })).toBeVisible();
+      await expect(canvas).toHaveCount(0);
+      await page.getByRole('button', { name: 'Bravo' }).click();
+      await expect(page.locator('.topology-page__selected strong')).toHaveText('Bravo');
+    } finally {
+      releaseRenderer();
+    }
+    await expect(canvas).toBeVisible(renderBudget);
+    const map = await mapHandle(page);
     await expect.poll(() => map.evaluate(map =>
       Boolean(map.getLayer('topology-node') && map.isSourceLoaded('topology-nodes')),
     ), renderBudget).toBe(true);
@@ -127,6 +143,7 @@ browserTest('topology preserves native layers, selection and controls across rep
         && map.queryRenderedFeatures({ layers: ['topology-node'] }).length === 2), renderBudget).toBe(true);
       assert.equal(await page.locator('.maplibregl-ctrl-zoom-in').count(), 1);
     }
+    await expect(page.locator('.topology-page__selected strong')).toHaveText('Bravo');
     await canvas.scrollIntoViewIfNeeded();
     const box = await canvas.boundingBox();
     const point = await map.evaluate(map => { const p = map.project([-1, 52]); return { x: p.x, y: p.y }; });
