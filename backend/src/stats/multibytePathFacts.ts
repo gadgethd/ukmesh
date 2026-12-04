@@ -170,8 +170,9 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
       AND ($4::uuid IS NULL OR (p.time, p.observation_id) > ($1::timestamptz, $4::uuid))
       AND ($5::uuid IS NULL OR (p.time, p.observation_id) <= ($2::timestamptz, $5::uuid))` : '';
   const publicVisibility = publicPacketPathPrivacySql('p');
-  // Resolve the small identity catalogue once. Process each observation's
-  // hops in place so long windows do not spool several copies of packet paths.
+  // Keep observations streaming through the final write. Decode and classify
+  // repeated paths once per complete input, including network and endpoints.
+  // Arrays compare null elements as equal, preserving rows with unknown nodes.
   return `WITH identity_nodes AS MATERIALIZED (
     SELECT node_id, role, lat IS NOT NULL AND lon IS NOT NULL AS positioned
     FROM core.node_identity_nodes
@@ -188,24 +189,25 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
         AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width
       GROUP BY widths.width, UPPER(LEFT(node.node_id, widths.width))
     ) candidates
-  ), decoded AS NOT MATERIALIZED (
-    SELECT
-      p.observation_id,
-      p.time AS observed_at,
-      p.packet_hash,
-      p.network,
-      p.rx_node_id,
-      p.src_node_id,
-      p.topic,
-      p.topic_prefix,
-      p.path_hashes,
-      p.path_hash_size_bytes,
+  ), observations AS NOT MATERIALIZED (
+    SELECT p.*, ARRAY[p.rx_node_id, p.src_node_id] AS endpoints,
+           GREATEST(COALESCE(p.hop_count, cardinality(p.path_hashes)), 0) AS hop_limit
+    FROM mesh.packet_paths p
+    WHERE ${MULTIBYTE_FACT_INPUT}
+      ${observationBounds}
+  ), path_inputs AS (
+    SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit
+    FROM observations
+  ), decoded AS MATERIALIZED (
+    SELECT p.network, p.endpoints, p.path_hashes, p.path_hash_size_bytes, p.hop_limit,
       ${publicVisibility} AS current_visibility_ok,
       resolution.fully_decoded,
       CASE WHEN resolution.fully_decoded THEN CARDINALITY(trimmed.hops)::smallint END AS decoded_hops,
       CASE WHEN resolution.fully_decoded THEN resolution.candidate_path END AS decoded_path,
       CASE WHEN resolution.fully_decoded THEN resolution.candidate_node_ids END AS decoded_node_ids
-    FROM mesh.packet_paths p
+    FROM (
+      SELECT i.*, i.endpoints[1] AS rx_node_id, i.endpoints[2] AS src_node_id FROM path_inputs i
+    ) p
     LEFT JOIN core.node_identity_aliases rx_alias
       ON rx_alias.source_node_id = UPPER(BTRIM(p.rx_node_id))
     LEFT JOIN identity_nodes rx
@@ -215,7 +217,7 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
       SELECT COALESCE(array_agg(UPPER(h) ORDER BY ord), ARRAY[]::text[]) AS valid_hops
       FROM unnest(p.path_hashes) WITH ORDINALITY u(h, ord)
       WHERE LENGTH(h) = p.path_hash_size_bytes * 2
-        AND (p.hop_count IS NULL OR ord <= GREATEST(p.hop_count, 0))
+        AND ord <= p.hop_limit
     ) prepared
     CROSS JOIN LATERAL (
       SELECT CASE
@@ -242,8 +244,6 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
                node_prefixes.by_hash -> hop.hash ->> 'node_id' AS node_id
       ) matched
     ) resolution
-    WHERE ${MULTIBYTE_FACT_INPUT}
-      ${observationBounds}
   ), written AS (
     INSERT INTO mesh.multibyte_path_facts (
       observation_id, observed_at, packet_hash, network, rx_node_id, src_node_id,
@@ -252,11 +252,12 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
       fully_decoded, decoded_hops, decoded_path, decoded_node_ids
     )
     SELECT
-      observation_id, observed_at, packet_hash, network, rx_node_id, src_node_id,
-      topic, topic_prefix, path_hashes, path_hash_size_bytes,
+      p.observation_id, p.time, p.packet_hash, network, p.rx_node_id, p.src_node_id,
+      p.topic, p.topic_prefix, path_hashes, path_hash_size_bytes,
       current_visibility_ok, NOT current_visibility_ok, $3::bigint,
       fully_decoded, decoded_hops, decoded_path, decoded_node_ids
-    FROM decoded
+    FROM observations p
+    LEFT JOIN decoded USING (network, endpoints, path_hashes, path_hash_size_bytes, hop_limit)
     ON CONFLICT (observation_id) DO UPDATE SET
       observed_at = EXCLUDED.observed_at,
       packet_hash = EXCLUDED.packet_hash,
