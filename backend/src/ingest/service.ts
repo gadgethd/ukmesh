@@ -47,7 +47,10 @@ export function startIngestService(options: {
     publisherFactory: () => ({ publish: publishMqtt, close: async () => undefined }),
   });
   const forwarding = createForwardingOutbox(async (packet, envelope) => {
-    await Promise.all([packetShare.enqueuePacket(packet, envelope), publicFeed.enqueuePacket(packet, envelope)]);
+    const outcomes = await Promise.allSettled([
+      packetShare.enqueuePacket(packet, envelope), publicFeed.enqueuePacket(packet, envelope),
+    ]);
+    for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason;
   });
   const starting = new AbortController();
   const retryDelay = (ms: number) => delay(ms, undefined, { signal: starting.signal, ref: false });
