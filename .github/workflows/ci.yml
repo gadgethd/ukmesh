@@ -534,6 +534,7 @@ jobs:
             build \
               backend app-ukmesh website-ukmesh website-dev mesh-health-check \
               mosquitto-reloader link-worker hopreach tagger-worker
+          APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-dev-external-health.sh
           bash scripts/test-analytics-snapshot.sh
           APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-restore-owner-layouts.sh
           scripts/test-healthcheck-backup.sh
