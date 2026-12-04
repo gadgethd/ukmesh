@@ -10,7 +10,10 @@ import { checkoutDatabaseClient } from './poolCheckout.js';
 export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
   const databaseConfig = loadDatabaseConfig(env);
   const analyticsOptions = analyticsConnectionOptions(env,
-    databaseConfig.schema ? `-c search_path=${databaseConfig.schema},public` : undefined);
+    databaseConfig.schema ? `-c search_path=${databaseConfig.schema},public` : undefined,
+    // Detect a closed client while a long statement is still running, so aborts
+    // release PostgreSQL locks even when the query has no rows to send yet.
+    '-c client_connection_check_interval=1s');
   const { Pool } = pg;
   const pool = new Pool({
     connectionString: databaseUrlForRole('http', env),
@@ -70,8 +73,8 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
           if (destroyed) return;
           destroyed = true;
           // node-postgres has no AbortSignal query API. Destroy this one
-          // checked-out connection so PostgreSQL cancels the active statement and
-          // the connection can never return to the pool.
+          // checked-out connection so it cannot be reused and
+          // the analytics server detects the disconnect during execution.
           client.release(true);
           reject(
             signal.reason instanceof Error

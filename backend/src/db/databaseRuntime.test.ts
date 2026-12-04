@@ -36,7 +36,7 @@ test('only explicit analytics pools receive planner options while URL read-only 
         DATABASE_ANALYTICS_EFFECTIVE_CACHE_SIZE: '512MB' });
       try {
         assert.equal(options(runtime.analyticsPool), (previous ?? '-c search_path=fixture,public')
-          + ' -c random_page_cost=4 -c effective_cache_size=512MB');
+          + ' -c random_page_cost=4 -c effective_cache_size=512MB -c client_connection_check_interval=1s');
         assert.equal(options(runtime.pool), '-c search_path=fixture,public');
         assert.equal(options(runtime.ingestPool), '-c search_path=fixture,public');
         assert.equal(runtime.pool.options.connectionString, base);
@@ -47,7 +47,7 @@ test('only explicit analytics pools receive planner options while URL read-only 
       } finally { await runtime.close(); }
     }
     const standalone = createDatabaseRuntime({ DATABASE_URL: base, DATABASE_APPLICATION_NAME: 'meshcore-backend' });
-    try { assert.equal(options(standalone.analyticsPool), undefined); }
+    try { assert.equal(options(standalone.analyticsPool), '-c client_connection_check_interval=1s'); }
     finally { await standalone.close(); }
     const OriginalPool = pg.Pool; let constructed = 0;
     pg.Pool = class extends OriginalPool { constructor(...args) { super(...args); constructed++; } };
