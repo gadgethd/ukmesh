@@ -98,7 +98,8 @@ function validateInitialStateColumns(value: unknown): asserts value is ColumnSta
 
 /** Delivery probes validate every compact row without retaining a second copy of the graph. */
 export function isInitialStateMessage(value: unknown): boolean {
-  if (!object(value) || value['type'] !== 'initial_state') return false;
+  if (!object(value)) invalid();
+  if (value['type'] !== 'initial_state') return false;
   if (Object.prototype.hasOwnProperty.call(value, 'format')) validateInitialStateColumns(value);
   return true;
 }

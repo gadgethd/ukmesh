@@ -44,6 +44,12 @@ test('synthetic probes exercise real global sockets and validate bootstrap deliv
     reply = { type: 'initial_state', format: INITIAL_STATE_COLUMNS_FORMAT, data: {}, ts: 1 };
     assert.equal((await websocketInitialStateCheck(base, 1000)).status, 'failed');
   });
+  await t.test('a null envelope fails immediately as a malformed payload', async () => {
+    reply = null;
+    const result = await websocketInitialStateCheck(base, 1000);
+    assert.equal(result.status, 'failed');
+    assert.equal(result.detail, 'malformed WebSocket payload');
+  });
   await t.test('a malformed final row fails even when earlier collections are valid', async () => {
     const state = encodeInitialStateColumns({ type: 'initial_state', ts: 1, data: {
       nodes: [{ id: 'fixture' }], packets: [], messages: [], viable_links: [{ weight: 1 }],
