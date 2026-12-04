@@ -113,7 +113,7 @@ browserTest('owner refresh failure retains data and changing node cannot show th
     await expect(page.getByText('Packet content', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Retry Live packets', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'temporarily unavailable' })).toHaveCount(0);
-    await page.locator(`article[data-canonical-id="${second}"]`).click();
+    await page.getByRole('button', { name: 'View Second repeater', exact: true }).click();
     await expect(page.getByText('Loading Live packets…', { exact: true })).toBeVisible();
     await expect(page.getByText('Packet content', { exact: true })).toHaveCount(0);
     await expect.poll(() => Boolean(pendingSecond)).toBe(true);
@@ -156,7 +156,7 @@ browserTest('a completed A write cannot replace B settings or its next destinati
     await expect(page.getByRole('switch', { name: 'Share packets with RelayLens' })).not.toBeChecked();
     await page.getByTitle('Turn packet sharing on for RelayLens').click();
     await expect.poll(() => Boolean(pending)).toBe(true);
-    await page.locator(`article[data-canonical-id="${second}"]`).click();
+    await page.getByRole('button', { name: 'View Second repeater', exact: true }).click();
     await expect(page.getByRole('switch', { name: 'Share packets with Another site' })).toBeChecked();
     holdBReads = true;
     const response = page.waitForResponse(value => value.url().endsWith('/api/owner/packet-sharing') && value.request().method() === 'POST');
