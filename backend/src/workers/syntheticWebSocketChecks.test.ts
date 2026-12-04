@@ -33,7 +33,7 @@ test('synthetic probes exercise real global sockets and validate bootstrap deliv
     assert.equal(url.searchParams.get('initial_state'), '0');
     assert.equal(url.searchParams.get(INITIAL_STATE_FORMAT_PARAMETER), null);
   });
-  await t.test('full probe requests and decodes the complete global compact format', async () => {
+  await t.test('full probe requests and validates the complete global compact format', async () => {
     assert.equal((await websocketInitialStateCheck(base, 1000)).status, 'ok');
     const url = requests.at(-1)!;
     assert.equal(url.searchParams.get('network'), 'ukmesh');
@@ -42,6 +42,14 @@ test('synthetic probes exercise real global sockets and validate bootstrap deliv
   });
   await t.test('a declared malformed compact frame fails despite its initial_state type', async () => {
     reply = { type: 'initial_state', format: INITIAL_STATE_COLUMNS_FORMAT, data: {}, ts: 1 };
+    assert.equal((await websocketInitialStateCheck(base, 1000)).status, 'failed');
+  });
+  await t.test('a malformed final row fails even when earlier collections are valid', async () => {
+    const state = encodeInitialStateColumns({ type: 'initial_state', ts: 1, data: {
+      nodes: [{ id: 'fixture' }], packets: [], messages: [], viable_links: [{ weight: 1 }],
+    } });
+    state.data.viable_links.rows.push([0]);
+    reply = state;
     assert.equal((await websocketInitialStateCheck(base, 1000)).status, 'failed');
   });
   await t.test('close before bootstrap is a failure', async () => {

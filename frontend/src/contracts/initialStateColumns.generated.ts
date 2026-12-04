@@ -55,8 +55,9 @@ function object(value: unknown): value is Row {
     && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 }
 function dense(value: unknown): value is unknown[] {
-  return Array.isArray(value) && Object.keys(value).length === value.length
-    && Object.keys(value).every((key, index) => key === String(index));
+  if (!Array.isArray(value)) return false;
+  const indices = Object.keys(value);
+  return indices.length === value.length && indices.every((key, index) => key === String(index));
 }
 function keys(value: unknown, expected: readonly string[]): value is Row {
   return object(value) && Object.keys(value).length === expected.length
@@ -64,15 +65,15 @@ function keys(value: unknown, expected: readonly string[]): value is Row {
 }
 
 /** Parsed producer wire only: JSON.parse owns nested JSON values. Validate the
- * column structure here; assemble own properties so __proto__ remains data. */
-export function decodeInitialStateColumns(value: unknown): InitialState {
+ * complete column structure before constructing or accepting a snapshot. */
+function validateInitialStateColumns(value: unknown): asserts value is ColumnState & { cursor?: string } {
   const hasCursor = object(value) && Object.prototype.hasOwnProperty.call(value, 'cursor');
   if (hasCursor && !validPacketCursor(value['cursor'])) invalid();
   if (!keys(value, hasCursor ? ['type', 'format', 'data', 'ts', 'cursor'] : ['type', 'format', 'data', 'ts']) || value['type'] !== 'initial_state'
     || value['format'] !== INITIAL_STATE_COLUMNS_FORMAT || typeof value['ts'] !== 'number'
     || !Number.isSafeInteger(value['ts']) || value['ts'] < 0 || !keys(value['data'], collections)) invalid();
   const source = value['data'];
-  const data = Object.fromEntries(collections.map(name => {
+  for (const name of collections) {
     const collection = source[name];
     if (!keys(collection, ['shapes', 'rows']) || !dense(collection['shapes']) || !dense(collection['rows'])) invalid();
     const shapes: string[][] = [], signatures = new Set<string>();
@@ -84,18 +85,34 @@ export function decodeInitialStateColumns(value: unknown): InitialState {
       signatures.add(signature); shapes.push(shape);
     }
     const used = new Set<number>();
-    const rows = collection['rows'].map(row => {
+    for (const row of collection['rows']) {
       if (!dense(row) || typeof row[0] !== 'number' || !Number.isSafeInteger(row[0])
         || row[0] < 0 || row[0] >= shapes.length) invalid();
       const shape = shapes[row[0]]!;
       if (row.length !== shape.length + 1) invalid();
       used.add(row[0]);
-      return Object.fromEntries(shape.map((key, index) => [key, row[index + 1]]));
-    });
+    }
     if (used.size !== shapes.length) invalid();
-    return [name, rows];
+  }
+}
+
+/** Delivery probes validate every compact row without retaining a second copy of the graph. */
+export function isInitialStateMessage(value: unknown): boolean {
+  if (!object(value) || value['type'] !== 'initial_state') return false;
+  if (Object.prototype.hasOwnProperty.call(value, 'format')) validateInitialStateColumns(value);
+  return true;
+}
+
+export function decodeInitialStateColumns(value: unknown): InitialState {
+  validateInitialStateColumns(value);
+  const data = Object.fromEntries(collections.map(name => {
+    const { rows, shapes } = value.data[name];
+    return [name, rows.map(row => {
+      const shape = shapes[row[0] as number]!;
+      return Object.fromEntries(shape.map((key, index) => [key, row[index + 1]]));
+    })];
   })) as Record<Collection, Row[]>;
-  return { type: 'initial_state', data, ts: value['ts'], ...(hasCursor ? { cursor: value['cursor'] as string } : {}) };
+  return { type: 'initial_state', data, ts: value.ts, ...(value.cursor === undefined ? {} : { cursor: value.cursor }) };
 }
 
 /** Legacy and live envelopes pass through; an advertised compact frame must decode. */
