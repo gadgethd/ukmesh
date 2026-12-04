@@ -78,3 +78,14 @@ ${publishPid} setInterval(() => {}, 1000);`);
   await assert.rejects(running, error => error === reason);
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
+
+test('completed units extend the stall deadline but never the absolute deadline', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ukmesh-region-units-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = path.join(directory, 'child.mjs');
+  await writeFile(script, `process.send('scoped-packets'); let unit = 0;
+    setInterval(() => { process.send({regionUnit: ++unit}); if (unit === 8) process.exit(0); }, 200);`);
+  const opts = {script: pathToFileURL(script), timeoutMs: 1100, killGraceMs: 50};
+  assert.equal(await runRegionSnapshotChild(new AbortController().signal, opts), 'completed');
+  await assert.rejects(runRegionSnapshotChild(new AbortController().signal, {...opts, totalTimeoutMs: 1200}), /REGION_SNAPSHOT_DEADLINE/);
+});

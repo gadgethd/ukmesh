@@ -26,7 +26,7 @@
  *   MESHCORE_CHANNEL_SECRETS     extra channel secrets for the decoder keyStore
  *   REGION_SCOPE_DRY_RUN=1       compute + log but do not write
  *   REGION_SCOPE_ALLOW_EMPTY=1   publish a complete empty corpus (worker sets it)
- *   REGION_SCOPE_MAX_PACKETS     distinct scoped packet cap (default 550000)
+ *   REGION_SCOPE_MAX_PACKETS     upper bound on distinct hashes per SQL unit (default 550000)
  *   REGION_SCOPE_MAX_NODES       node cap (default 100000)
  *   REGION_SCOPE_STATEMENT_TIMEOUT_MS SQL deadline (default 120000)
  *   REGION_SCOPE_WORK_MEM_KB     per-operation PostgreSQL scratch memory (default 16384)
@@ -130,18 +130,23 @@ async function rebuildWithAdmission(
   try {
     return await admit({ pool, workload: 'region-snapshot', task: async publisher => {
     let ownsLock = false;
+    let reader: pg.PoolClient | undefined;
     let taskError: { value: unknown } | undefined;
     try {
     ownsLock = (await publisher.query<{ locked: boolean }>(
       "SELECT pg_try_advisory_lock(hashtext('meshcore-region-snapshot-publish')) AS locked",
     )).rows[0]?.locked === true;
     if (!ownsLock) throw new Error('REGION_SNAPSHOT_PUBLISHER_BUSY');
-    const visibilityGeneration = await readPublicResponseGeneration((sql) => publisher.query(sql));
+    reader = await pool.connect();
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const source = reader;
+    const visibilityGeneration = await readPublicResponseGeneration(sql => source.query(sql));
+    const { rows: [window] } = await source.query<{cutoff: string}>('SELECT transaction_timestamp()::text AS cutoff');
     const startedAt = Date.now();
     console.log(`[regions] probe list: ${probeNames.length} names; window ${windowDays}d${dryRun ? ' (dry run)' : ''}`);
 
     reportStage('nodes');
-    const { rows: nodeRows } = await pool.query<NodeMetaRow>(
+    const { rows: nodeRows } = await source.query<NodeMetaRow>(
       `SELECT DISTINCT ON (node_id) node_id, role, name, lat, lon
          FROM core.nodes
         WHERE network IN (${UKMESH_NETWORK_SQL_LIST})
@@ -194,7 +199,7 @@ async function rebuildWithAdmission(
       return probeRegion(compat.decoded?.payloadType, compat.decoded?.payload?.raw,
         transportCode0Of(compat.transportCodes));
     });
-    const scopedPacketCount = await readScopedPackets(pool, settings, row => {
+    const scopedPacketCount = await readScopedPackets(source, settings, row => {
       const region = row.raw ? decodeCache.resolve(row.raw) : null;
       if (region) {
         decodedCount += 1;
@@ -241,7 +246,7 @@ async function rebuildWithAdmission(
         }
         unattributed.add({ hash: row.packet_hash, nodes: locatedNodes, firstSeen: row.t0, lastSeen: row.t1 });
       }
-    }).finally(() => decodeCache.close());
+    }, unit => process.send?.({ regionUnit: unit })).finally(() => decodeCache.close());
     nodeInfo.clear();
     console.log(`[regions] scoped packets: ${scopedPacketCount} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
     if (scopedPacketCount === 0 && !settings.allowEmpty) throw new Error('no scoped packets found in window; refusing to wipe tables');
@@ -257,18 +262,23 @@ async function rebuildWithAdmission(
     console.log(`[regions] element stats: ${JSON.stringify(Object.fromEntries([...elementStats.entries()].sort()))}`);
 
     reportStage('unscoped-relays');
-    const { rows: unscopedRows } = await pool.query<UnscopedElementRow>(
+    await source.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
+    const { rows: unscopedRows } = await source.query<UnscopedElementRow>(
       `SELECT e, count(DISTINCT p.packet_hash) AS c
          FROM mesh.packets p, unnest(p.path_hashes) AS e
         WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
           AND ${publicPacketPrivacySql('p')}
           AND p.route_type = 1
           AND p.path_hash_size_bytes >= 2
-          AND p.time > now() - interval '7 days'
+          AND p.time > transaction_timestamp() - interval '7 days'
+          AND p.time <= transaction_timestamp()
           AND length(e) >= 4
         GROUP BY e
         LIMIT $1`, [settings.maxNodes * 3 + 1],
     );
+    await source.query('COMMIT');
+    reader.release();
+    reader = undefined;
     if (unscopedRows.length > settings.maxNodes * 3) throw new Error('REGION_SCOPE_ELEMENT_CAPACITY');
     const unscoped = new Map<string, number>();
     for (const row of unscopedRows) {
@@ -446,8 +456,8 @@ async function rebuildWithAdmission(
 
       await client.query(
         `INSERT INTO core.region_scope_run (id, finished_at, window_days, scoped_packets, decoded_packets, visibility_generation, network)
-         VALUES (TRUE, now(), $1, $2, $3, $4, 'ukmesh')`,
-        [windowDays, scopedPacketCount, decodedCount, visibilityGeneration],
+         VALUES (TRUE, $5::timestamptz, $1, $2, $3, $4, 'ukmesh')`,
+        [windowDays, scopedPacketCount, decodedCount, visibilityGeneration, window!.cutoff],
       );
       if (await readPublicResponseGeneration((sql) => client.query(sql)) !== visibilityGeneration) {
         throw new Error('REGION_SNAPSHOT_VISIBILITY_CHANGED');
@@ -473,6 +483,7 @@ async function rebuildWithAdmission(
       taskError = { value: error };
       throw error;
     } finally {
+      reader?.release(true);
       if (ownsLock) {
         try {
           const released = await publisher.query<{ pg_advisory_unlock: boolean }>(

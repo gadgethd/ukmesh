@@ -6,6 +6,7 @@ import { REGION_SNAPSHOT_DEFERRED_EXIT_CODE, REGION_SNAPSHOT_TRY_ADMISSION_ARG,
 /** Deadline/abort applies to SQL, decode and publication, including a stuck child. */
 export function runRegionSnapshotChild(signal: AbortSignal, options: {
   timeoutMs: number;
+  totalTimeoutMs?: number;
   script?: URL;
   env?: NodeJS.ProcessEnv;
   killGraceMs?: number;
@@ -20,9 +21,15 @@ export function runRegionSnapshotChild(signal: AbortSignal, options: {
     });
     let output = '', timedOut = false, ended = false;
     let stage: string = 'startup';
+    let completedUnits = 0;
     child.on('message', message => {
       const known = REGION_SNAPSHOT_STAGES.find(value => value === message);
       if (known) stage = known;
+      if (stage === 'scoped-packets' && message && typeof message === 'object'
+        && 'regionUnit' in message && message.regionUnit === completedUnits + 1 && !timedOut) {
+        completedUnits++;
+        deadline.refresh();
+      }
     });
     let hardKill: NodeJS.Timeout | undefined;
     const capture = (data: Buffer) => { output = (output + data.toString('utf8')).slice(-8_192); };
@@ -32,9 +39,11 @@ export function runRegionSnapshotChild(signal: AbortSignal, options: {
       child.kill('SIGTERM');
       if (!hardKill) hardKill = setTimeout(() => { if (!ended) child.kill('SIGKILL'); }, options.killGraceMs ?? 2_000);
     };
-    const deadline = setTimeout(() => { timedOut = true; stop(); }, options.timeoutMs);
+    const expire = () => { timedOut = true; stop(); };
+    const deadline = setTimeout(expire, options.timeoutMs);
+    const totalDeadline = setTimeout(expire, options.totalTimeoutMs ?? 4 * options.timeoutMs);
     const cleanup = () => {
-      ended = true; clearTimeout(deadline); if (hardKill) clearTimeout(hardKill);
+      ended = true; clearTimeout(deadline); clearTimeout(totalDeadline); if (hardKill) clearTimeout(hardKill);
       signal.removeEventListener('abort', stop);
     };
     signal.addEventListener('abort', stop, { once: true });

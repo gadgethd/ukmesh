@@ -65,12 +65,12 @@ test('region repair follows real privacy convergence, certifies complete empty r
   });
   const query = (sql: string, params?: unknown[]) => pool.query(sql, params);
   const certificate = async () => (await pool.query(`SELECT visibility_generation::text, scoped_packets, decoded_packets, window_days FROM core.region_scope_run WHERE id`)).rows[0];
-  const fingerprint = async () => (await pool.query(`SELECT md5(COALESCE(string_agg(value, '' ORDER BY value),'')) AS value FROM (
+  const fingerprint = async (logical = false) => (await pool.query(`SELECT md5(COALESCE(string_agg(CASE WHEN $1 THEN (value::jsonb - 'computed_at' - 'finished_at' - 'updated_at')::text ELSE value END, '' ORDER BY value),'')) AS value FROM (
     SELECT to_jsonb(r)::text AS value FROM core.region_scope_stats r
     UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_members r
     UNION ALL SELECT to_jsonb(r)::text FROM core.repeater_scope_status r
     UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_unattributed r
-    UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_run r) rows`)).rows[0].value;
+    UNION ALL SELECT to_jsonb(r)::text FROM core.region_scope_run r) rows`, [logical])).rows[0].value;
   let runs = 0;
   const refresher = new RegionSnapshotRefresher({ query, settings: regionRebuildSettings(), run: async () => { runs++; await rebuildRegionParticipation(); return 'completed'; } });
   const signal = new AbortController().signal;
@@ -91,10 +91,11 @@ test('region repair follows real privacy convergence, certifies complete empty r
   assert.equal((await certificate()).visibility_generation, String(firstGeneration));
   assert.equal(Number((await certificate()).scoped_packets), 13);
   process.env['REGION_SCOPE_BITMAP_SCAN'] = '0';
+  const unpaged = await fingerprint(true);
+  process.env['REGION_SCOPE_MAX_PACKETS'] = '2';
+  await rebuildRegionParticipation();
+  assert.equal(await fingerprint(true), unpaged, 'multiple small units preserve every classification, member, cluster and packet count');
   const beforeCapacity = await fingerprint();
-  process.env['REGION_SCOPE_MAX_PACKETS'] = '12';
-  await assert.rejects(rebuildRegionParticipation(), /PACKET_CAPACITY/);
-  assert.equal(await fingerprint(), beforeCapacity, 'capacity rejection preserves every committed snapshot table');
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
   const publisher = await pool.connect();
   try {
