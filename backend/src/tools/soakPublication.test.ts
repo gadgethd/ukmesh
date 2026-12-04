@@ -66,10 +66,22 @@ test('an interrupted socket rehearsal retains the latest confirmed counts withou
   const file = path.join(dir, 'socket-progress.json');
   const read = async () => JSON.parse(await readFile(file, 'utf8'));
   assert.equal((await read()).acknowledged, 2000);
-  writeSoakSocketProgress(dir, token, 54000, 3999, 1, [{ ...socket, received: 3997 }]);
+  assert.equal((await read()).http, undefined);
+  const failedRead = { name: 'history', burstOrdinal: 4, ms: 123, status: 503,
+    failureKind: 'private upstream message', url: '/private-request-url' };
+  writeSoakSocketProgress(dir, token, 54000, 3999, 1, [{ ...socket, received: 3997 }], {
+    scheduled: 3840, attempted: 8, reads: [failedRead],
+  });
   const latest = await read();
   assert.equal(latest.invocationToken, token);
   assert.equal(latest.phase, 'publication-progress');
+  assert.deepEqual(latest.http, {
+    demand: { scheduled: 3840, attempted: 8, completed: 1 },
+    latency: [{ name: 'history', requests: 1, failures: 1,
+      firstFailure: { burstOrdinal: 4, status: 503, kind: 'other' },
+      p50Ms: 123, p95Ms: 123, p99Ms: 123 }],
+  });
+  assert.doesNotMatch(JSON.stringify(latest), /private/);
   assert.equal(latest.acknowledged, 3999);
   assert.equal(latest.publishErrors, 1);
   assert.equal(latest.planned, 54000);
