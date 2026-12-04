@@ -187,7 +187,7 @@ for (const width of [390, 1280]) {
     await assertContiguous(page);
     await scrollList(page, 100_000);
     await expect.poll(() => list.locator('article').last().getAttribute('aria-label')).toContain('A30');
-    await expect.poll(() => list.locator('article').last().evaluate(element => element.getBoundingClientRect().bottom)).toBeLessThan(651);
+    await expect.poll(() => list.locator('article').last().evaluate(element => element.getBoundingClientRect().bottom)).toBeLessThan(-1);
     await page.getByPlaceholder(/search/i).fill('new arrival');
     await expect(list.locator('article')).toHaveCount(1);
     await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0);
