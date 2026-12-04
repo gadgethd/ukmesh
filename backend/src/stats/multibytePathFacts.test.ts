@@ -21,6 +21,9 @@ test('multibyte fact backfill keys every observation row instead of packet hashe
   assert.doesNotMatch(sql, /ON CONFLICT \(packet_hash\)/);
   assert.match(sql, /identity_nodes AS MATERIALIZED/);
   assert.match(sql, /node_prefixes AS MATERIALIZED/);
+  assert.match(sql, /SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit/);
+  assert.match(sql, /decoded AS MATERIALIZED/);
+  assert.match(sql, /LEFT JOIN decoded USING \(network, endpoints, path_hashes, path_hash_size_bytes, hop_limit\)/);
   assert.match(sql, /FROM unnest\(trimmed\.hops\) WITH ORDINALITY/);
   assert.doesNotMatch(sql, /source_rows AS MATERIALIZED|hop_eval AS MATERIALIZED/);
   assert.doesNotMatch(sql, /meshcore_decode_multibyte_path/);

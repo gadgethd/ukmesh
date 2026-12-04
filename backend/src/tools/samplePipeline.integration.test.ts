@@ -186,6 +186,50 @@ test('synthetic loader and derived-state preparation work on the complete migrat
   assert.equal((await pool.query(`SELECT COUNT(*)::int AS n FROM mesh.packets p WHERE ${publicPacketPrivacySql('p')}`)).rows[0].n, 25);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM mesh.multibyte_path_facts WHERE fully_decoded AND visibility_ok')).rows[0].n, 25);
   assert.ok(await readPublicResponseGeneration((sql) => pool.query(sql)) > 0);
+  await t.test('reused path decoding preserves each observation and its own privacy scope', async () => {
+    const client = await pool.connect();
+    const at = new Date('2031-01-01T00:00:00Z');
+    try {
+      await client.query('BEGIN');
+      const receiver = '0102' + '11'.repeat(30);
+      const restricted = 'AABB' + '22'.repeat(30);
+      // Use a one-byte private prefix with two-byte paths so this fixture can
+      // distinguish the private source identity from the path hashes themselves.
+      await client.query(`INSERT INTO core.private_node_prefixes (node_id, network, prefix_size_bytes, prefix)
+        VALUES ($1, 'test', 1, 'AA')`, [restricted]);
+      const inputs = [
+        ['test', null, null, true, true],
+        ['test', null, null, true, true],
+        ['test', restricted, null, false, true],
+        ['ukmesh', restricted, null, true, true],
+        ['ukmesh', restricted, 1, true, false],
+        ['ukmesh', restricted, -1, true, false],
+      ] as const;
+      for (const [i, [network, source, hops]] of inputs.entries()) {
+        await client.query(`INSERT INTO mesh.packet_paths (time, packet_hash, rx_node_id, src_node_id,
+          topic, network, path_hashes, path_hash_size_bytes, hop_count, observation_id)
+          VALUES ($1,$2,$3,$4,$5,$6,ARRAY['AABB','CCDD'],2,$7,gen_random_uuid())`,
+        [at, 'fixture-group-' + i, receiver, source, 'fixture/topic/' + i, network, hops]);
+      }
+      const generation = Number((await client.query(
+        'SELECT generation FROM ops.public_visibility_state WHERE singleton',
+      )).rows[0]!.generation);
+      const result = await backfillMultibytePathFacts((sql, params) => client.query(sql, params),
+        { windowStart: at, cutoff: at, visibilityGeneration: generation });
+      assert.equal(result.affectedRows, inputs.length);
+      const rows = await client.query(`SELECT p.packet_hash, f.topic, f.visibility_ok, f.is_private,
+          f.fully_decoded, f.decoded_hops, f.decoded_node_ids, f.visibility_generation::int AS generation
+        FROM mesh.packet_paths p JOIN mesh.multibyte_path_facts f USING (observation_id)
+        WHERE p.time=$1 ORDER BY p.packet_hash`, [at]);
+      assert.deepEqual(rows.rows, inputs.map(([, , , visible, decoded], i) => ({
+        packet_hash: 'fixture-group-' + i, topic: 'fixture/topic/' + i, visibility_ok: visible,
+        is_private: !visible, fully_decoded: decoded, decoded_hops: decoded ? 2 : null,
+        decoded_node_ids: decoded ? [restricted, 'CCDD' + '33'.repeat(30)] : null, generation,
+      })));
+    } finally {
+      try { await client.query('ROLLBACK'); } finally { client.release(); }
+    }
+  });
   await t.test('bounded fixture facts preserve tied timestamps, counts and rollback', async () => {
     const start = new Date('2031-02-01T00:00:00Z');
     const end = new Date(start.getTime() + 1000);
