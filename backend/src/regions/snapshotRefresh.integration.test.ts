@@ -13,6 +13,7 @@ import { prepareSampleDataset } from '../tools/prepareSampleDataset.js';
 import { rebuildRegionParticipation } from '../tools/rebuildRegionParticipation.js';
 import { assertLocalDatabaseUrl } from '../tools/sampleData.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
+import { readScopedPackets, type ScopedPacketRow } from './scopedPackets.js';
 import { regionRebuildSettings } from './rebuildSettings.js';
 import { RegionSnapshotRefresher } from './snapshotRefresh.js';
 import { runRegionSnapshotChild } from './snapshotChild.js';
@@ -97,6 +98,44 @@ test('region repair follows real privacy convergence, certifies complete empty r
   assert.equal(await fingerprint(true), unpaged, 'multiple small units preserve every classification, member, cluster and packet count');
   const beforeCapacity = await fingerprint();
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
+  await t.test('same-hash receptions cross aliases and page limits; late arrivals first appear on the next refresh', async () => {
+    const reader = await pool.connect();
+    const insert = (network: string, hash: string, element: string, age: string, visible = true) => pool.query(
+      `INSERT INTO mesh.packets (time, network, packet_hash, topic, route_type, path_hashes,
+          rx_node_id, raw_hex, visibility_ok, is_private, observation_id)
+        VALUES (now() - $4::interval,$1,$2,'synthetic/region',0,ARRAY[$3::text],
+          $3,$3,$5,NOT $5,gen_random_uuid())`, [network, hash, element, age, visible]);
+    const read = async () => {
+      const result: ScopedPacketRow[] = [];
+      await readScopedPackets(reader, { ...regionRebuildSettings(), maxPackets: 1 },
+        row => { if (row.packet_hash.startsWith('REGION-FIXTURE-')) result.push(row); }, () => {});
+      return result;
+    };
+    try {
+      const shared = 'REGION-FIXTURE-M';
+      await insert('ukmesh', shared, 'A1', '2 days');
+      await insert('teesside', shared, 'B2', '1 day');
+      await insert('northeast', shared, 'C3', '3 days');
+      await insert('northeast', shared, 'D4', '1 hour', false);
+      await insert('test', shared, 'E5', '1 hour');
+      await insert('ukmesh', 'REGION-FIXTURE-OLD', 'F6', '93 days');
+      await insert('ukmesh', 'REGION-FIXTURE-FUTURE', 'F7', '-1 day');
+      await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await reader.query('SELECT transaction_timestamp()');
+      await insert('ukmesh', 'REGION-FIXTURE-Z', 'F8', '1 hour');
+      const snapshot = await read();
+      assert.deepEqual(snapshot.map(row => row.packet_hash), [shared]);
+      assert.deepEqual(snapshot[0]!.elems, ['A1', 'B2', 'C3']);
+      assert.deepEqual(snapshot[0]!.observers, ['A1', 'B2', 'C3']);
+      assert.equal(snapshot[0]!.raw, 'B2');
+      await reader.query('COMMIT');
+      await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      assert.deepEqual((await read()).map(row => row.packet_hash), [shared, 'REGION-FIXTURE-Z']);
+    } finally {
+      await reader.query('ROLLBACK'); reader.release();
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-FIXTURE-%'");
+    }
+  });
   const publisher = await pool.connect();
   try {
     await publisher.query("SELECT pg_advisory_lock(hashtext('meshcore-region-snapshot-publish'))");
