@@ -128,7 +128,7 @@ async function rebuildWithAdmission(
   });
 
   try {
-    return await admit({ pool, workload: 'region-snapshot', task: async publisher => {
+    return await admit({ pool, workload: 'region-snapshot', task: async (publisher, yieldAtCheckpoint) => {
     let ownsLock = false;
     let reader: pg.PoolClient | undefined;
     let taskError: { value: unknown } | undefined;
@@ -246,7 +246,10 @@ async function rebuildWithAdmission(
         }
         unattributed.add({ hash: row.packet_hash, nodes: locatedNodes, firstSeen: row.t0, lastSeen: row.t1 });
       }
-    }, unit => process.send?.({ regionUnit: unit })).finally(() => decodeCache.close());
+    }, async unit => {
+      process.send?.({ regionUnit: unit });
+      await yieldAtCheckpoint(paused => process.send?.({ regionHandoff: unit, paused }));
+    }).finally(() => decodeCache.close());
     nodeInfo.clear();
     console.log(`[regions] scoped packets: ${scopedPacketCount} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
     if (scopedPacketCount === 0 && !settings.allowEmpty) throw new Error('no scoped packets found in window; refusing to wipe tables');

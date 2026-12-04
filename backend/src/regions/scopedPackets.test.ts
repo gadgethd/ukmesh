@@ -21,7 +21,7 @@ test('units advance on the last indexed hash even if all observations in that ra
     {first: 'b', last: 'b', observations: 2}, {first: 'z', last: 'z', observations: 1}],
     [['', 'a'], [], ['z']]);
   const visits: string[] = [], units: number[] = [];
-  assert.equal(await readScopedPackets(client, settings, row => visits.push(row.packet_hash), unit => units.push(unit)), 3);
+  assert.equal(await readScopedPackets(client, settings, row => visits.push(row.packet_hash), unit => { units.push(unit); }), 3);
   assert.deepEqual(visits, ['', 'a', 'z']);
   assert.deepEqual(units, [1, 2, 3]);
   assert.deepEqual(calls.filter(x => x.text.includes('AS observations FROM')).map(x => x.values),

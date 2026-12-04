@@ -213,15 +213,6 @@ test('region repair follows real privacy convergence, certifies complete empty r
   assert.equal(await refresher.runOnce(signal), 'rebuilt');
   assert.equal(Number((await certificate()).scoped_packets), 13);
   assert.equal(Number((await pool.query('SELECT COUNT(*) AS n FROM core.region_scope_members')).rows[0].n), 2);
-  // Corrupting the decode inputs must not convert a nonempty corpus into a
-  // successful empty publication, even with the automatic empty-result opt-in.
-  const previousSnapshot = await fingerprint();
-  await pool.query("UPDATE mesh.packets SET raw_hex='FF' WHERE route_type IN (0,3)");
-  await assert.rejects(rebuildRegionParticipation(), /no scoped packets decoded/);
-  assert.equal(await fingerprint(), previousSnapshot);
-  assert.equal(await refresher.runOnce(signal), 'fresh');
-
-
   const waitFor = async (read: () => Promise<boolean>, description: string) => {
     const deadline = Date.now() + 5_000;
     while (Date.now() < deadline) {
@@ -237,6 +228,55 @@ test('region repair follows real privacy convergence, certifies complete empty r
     FROM pg_stat_activity activity
     WHERE activity.datname = current_database() AND activity.application_name = 'meshcore-regions-rebuild'
   `)).rows;
+  await t.test('a queued cold chart acquires between complete region units without losing the region snapshot', async () => {
+    const baseline = await fingerprint(true);
+    const stamp = await fingerprint();
+    const barrier = await pool.connect();
+    let permit!: () => void;
+    const held = new Promise<void>(resolve => { permit = resolve; });
+    let region: Promise<unknown> | undefined, chart: Promise<unknown> | undefined;
+    let chartOwns = false;
+    process.env['REGION_SCOPE_MAX_PACKETS'] = '2';
+    try {
+      await barrier.query('BEGIN');
+      await barrier.query('LOCK mesh.packets IN ACCESS EXCLUSIVE MODE');
+      region = rebuildRegionParticipation().then(() => true, error => error);
+      await waitFor(async () => {
+        const active = await regionActivity();
+        return active.some(s => s.claims === 2) && active.some(s => s.waiting);
+      }, 'region owns the shared claim and its own publisher fence before the chart arrives');
+      chart = withHeavyWorkAdmission({ pool, workload: 'chart-refresh:ukmesh', coldChart: true,
+        task: async () => { chartOwns = true; await held; } }).then(() => true, error => error);
+      await waitFor(async () => (await pool.query(`SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+          AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+      ) AS waiting`)).rows[0].waiting, 'urgent chart is queued in PostgreSQL');
+      await barrier.query('ROLLBACK');
+      await waitFor(async () => chartOwns, 'cold chart receives the shared claim');
+      assert.equal(await fingerprint(), stamp, 'the region has not published partial output');
+      const active = await regionActivity();
+      assert.ok(active.some(row => row.claims === 1), 'pinned region publisher survives the handoff');
+      assert.ok(active.every(row => row.claims < 2), 'the chart and region never hold the heavy claim together');
+      permit();
+      assert.equal(await chart, true);
+      assert.equal(await region, true);
+      assert.equal(await fingerprint(true), baseline, 'all packet ranges publish together after the handoff');
+    } finally {
+      permit();
+      await barrier.query('ROLLBACK'); barrier.release();
+      await Promise.all([region, chart]);
+      delete process.env['REGION_SCOPE_MAX_PACKETS'];
+    }
+  });
+  // Corrupting the decode inputs must not convert a nonempty corpus into a
+  // successful empty publication, even with the automatic empty-result opt-in.
+  const previousSnapshot = await fingerprint();
+  await pool.query("UPDATE mesh.packets SET raw_hex='FF' WHERE route_type IN (0,3)");
+  await assert.rejects(rebuildRegionParticipation(), /no scoped packets decoded/);
+  assert.equal(await fingerprint(), previousSnapshot);
+  assert.equal(await refresher.runOnce(signal), 'fresh');
+
+
   const childScript = path.join(directory, 'region-child.mjs');
   // Existing snapshotChild.script seam; execute the actual source export through
   // the installed loader without requiring an unrelated stale dist build.

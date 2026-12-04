@@ -151,15 +151,22 @@ done
 # and released the persistent broker identity. Already split services can start independently.
 legacy=$(legacy_backend_id)
 if [[ -n $legacy ]]; then "${compose[@]}" stop backend; fi
-mapfile -t resident_services < <("${compose[@]}" config --services | grep -Ev '^(db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|cloudflared)$')
+mapfile -t resident_services < <("${compose[@]}" config --services | grep -Ev '^(db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared)$')
 "${compose[@]}" up -d --wait --wait-timeout 240 "${resident_services[@]}"
+# Ingress and privacy workers are live. Give cold release charts the first
+# analytical slot before launching a new regional rebuild. An existing region
+# worker keeps running and can yield at the next completed packet range.
+chart_status=0
+"${compose[@]}" run --rm --no-deps -T backend node dist/tools/prepareChartSnapshots.js || chart_status=$?
+"${compose[@]}" up -d --wait --wait-timeout 240 --no-deps region-snapshot-worker
 "${compose[@]}" up -d --no-deps link-backfill-worker
 "${compose[@]}" wait link-backfill-worker
 backfill_container=$("${compose[@]}" ps -a -q link-backfill-worker)
 [[ -n $backfill_container ]] || { echo 'Link backfill container is missing' >&2; exit 1; }
 backfill_state=$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$backfill_container")
 [[ $backfill_state == exited:0 ]] || { echo 'Link backfill job failed or did not complete' >&2; exit 1; }
-# Exercise the same pre-traffic preparation as a backend release, with the
-# selected fixture and the running backend's role and analytical pool settings.
-"${compose[@]}" run --rm --no-deps -T backend node dist/tools/prepareChartSnapshots.js
+if (( chart_status != 0 )); then
+  echo 'Public chart preparation failed' >&2
+  exit "$chart_status"
+fi
 printf 'UKMesh http://127.0.0.1:5173\nDashboard http://127.0.0.1:3003\nHealth Check http://127.0.0.1:3090\nGrafana http://127.0.0.1:3010\n'

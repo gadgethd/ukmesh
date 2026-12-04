@@ -47,9 +47,14 @@ if args[:1]==['compose']:
         if (Path.cwd()/'fail-broker-image').exists():
             print('fixture broker image build failed',file=sys.stderr);sys.exit(43)
     elif sample and 'up' in args: called('INFRA_UP')
-    elif not sample and 'up' in args: called('MAIN_UP:'+args[-1])
+    elif not sample and 'up' in args:
+        if 'region-snapshot-worker' in args and 'mqtt-ingest' in args: sys.exit(93)
+        called('MAIN_UP:'+args[-1])
+    elif args[-2:]==['node','dist/tools/prepareChartSnapshots.js']:
+        called('CHART_PREFLIGHT')
+        if (Path.cwd()/'fail-chart').exists(): sys.exit(42)
     elif not sample and 'stop' in args: called('MAIN_STOP:'+args[-1])
-if 'config' in args and '--services' in args: print('backend\\nlink-backfill-worker\\ndb-migrate\\nmqtt-ingest')
+if 'config' in args and '--services' in args: print('backend\\nregion-snapshot-worker\\nlink-backfill-worker\\ndb-migrate\\nmqtt-ingest')
 if 'ps' in args and ('--status' not in args or (Path.cwd()/'running-backend-layout').exists()):
     print('owned-'+args[-1]+'-container')
 if 'logs' in args: print(args[-1]+' retained output')
@@ -82,6 +87,18 @@ if args and args[0]=='inspect':
                         self.assertNotIn('UKMesh http://', result.stdout)
                     self.assertEqual((root / 'access-called').exists(), stage!='migration' or state=='exited:0')
                     self.assertIn('db-migrate retained output', (root / 'plans/lean-runtime/runtime/migrate.log').read_text())
+
+            (root / 'fail-chart').touch()
+            (root / 'calls').write_text('')
+            result = subprocess.run(['bash', str(tools / 'control.sh'), 'start'], cwd=root,
+                                    env=environment, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            calls = (root / 'calls').read_text().splitlines()
+            self.assertLess(calls.index('MAIN_UP:mqtt-ingest'), calls.index('CHART_PREFLIGHT'))
+            self.assertLess(calls.index('CHART_PREFLIGHT'), calls.index('MAIN_UP:region-snapshot-worker'))
+            self.assertIn('MAIN_UP:link-backfill-worker', calls)
+            self.assertNotIn('UKMesh http://', result.stdout)
+            (root / 'fail-chart').unlink()
 
             layout = root / 'running-backend-layout'
             layout.write_text('legacy')

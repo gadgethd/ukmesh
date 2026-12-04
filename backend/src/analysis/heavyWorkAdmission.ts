@@ -13,7 +13,8 @@ type AdmissionPool = Pick<Pool, 'connect'>;
 export type HeavyWorkAdmissionOptions<T> = {
   pool: AdmissionPool;
   workload: string;
-  task: (session: Pick<PoolClient, 'query'>) => Promise<T>;
+  task: (session: Pick<PoolClient, 'query'>, yieldAtCheckpoint: (reportPause?: (paused: boolean) => void) => Promise<void>) => Promise<T>;
+  coldChart?: boolean;
   signal?: AbortSignal;
   retryMs?: number;
   log?: Pick<Console, 'log' | 'warn'>;
@@ -47,6 +48,38 @@ async function tryAcquire(client: AdmissionClient): Promise<boolean> {
     throw new Error('INVALID_HEAVY_WORK_ADMISSION_RESULT');
   }
   return result.rows[0].acquired;
+}
+
+// Only a chart without a usable snapshot (or release preflight) advertises
+// a PostgreSQL waiter. Release the pool slot between bounded waits so the
+// current owner can issue ordinary queries even on a two-client pool.
+async function queueColdChart(client: AdmissionClient): Promise<boolean> {
+  await client.query('BEGIN');
+  try {
+    await client.query("SET LOCAL lock_timeout = '2s'");
+    // Catch ordinary lock contention on the server. It is an admission
+    // outcome, so it should not emit an ERROR in PostgreSQL's runtime log.
+    await client.query(`DO $admission$
+      BEGIN
+        PERFORM pg_advisory_lock(${HEAVY_WORK_LOCK_CLASS}, ${HEAVY_WORK_LOCK_KEY});
+        PERFORM set_config('meshcore.cold_chart_acquired','yes',true);
+      EXCEPTION WHEN lock_not_available THEN
+        PERFORM set_config('meshcore.cold_chart_acquired','no',true);
+      END $admission$`);
+    const result = await client.query<{ acquired: boolean }>(
+      "SELECT current_setting('meshcore.cold_chart_acquired') = 'yes' AS acquired");
+    await client.query('COMMIT');
+    return result.rows[0]?.acquired === true;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
+}
+
+async function releaseClaim(client: AdmissionClient): Promise<boolean> {
+  const unlock = await client.query<QueryResultRow>('SELECT pg_advisory_unlock($1, $2) AS unlocked',
+    [HEAVY_WORK_LOCK_CLASS, HEAVY_WORK_LOCK_KEY]);
+  return unlock.rows[0]?.['unlocked'] === true;
 }
 
 export async function withHeavyWorkAdmission<T>(
@@ -83,6 +116,7 @@ async function runAdmission<T>(
       client = await options.pool.connect() as AdmissionClient;
       options.signal?.throwIfAborted();
       acquired = await tryAcquire(client);
+      if (!acquired && options.coldChart && wait) acquired = await queueColdChart(client);
       if (acquired) break;
       options.signal?.throwIfAborted();
       if (!wait) return { acquired: false };
@@ -95,29 +129,47 @@ async function runAdmission<T>(
         logger.log(`[db-admission] workload=${options.workload} waiting`);
         waitingLogged = true;
       }
-      await sleep(retryMs, options.signal);
+      // The cold path already waited on the server and returned its client.
+      if (!options.coldChart) await sleep(retryMs, options.signal);
     }
     const acquiredAt = Date.now();
     logger.log(
       `[db-admission] workload=${options.workload} acquired waitMs=${acquiredAt - waitingStartedAt}`,
     );
+    const owner = client;
+    const yieldAtCheckpoint = async (reportPause?: (paused: boolean) => void): Promise<void> => {
+      const result = await owner.query<{ waiting: boolean }>(`SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND classid = $1::oid AND objid = $2::oid AND objsubid = 2
+      ) AS waiting`, [HEAVY_WORK_LOCK_CLASS, HEAVY_WORK_LOCK_KEY]);
+      if (!result.rows[0]?.waiting) return;
+      if (!await releaseClaim(owner)) throw new Error('HEAVY_WORK_ADMISSION_UNLOCK_FAILED');
+      acquired = false;
+      reportPause?.(true);
+      logger.log(`[db-admission] workload=${options.workload} yielded at checkpoint`);
+      // The queued PostgreSQL lock request gets the claim on unlock. Preserve
+      // the region's independent publisher lock and source snapshot meanwhile.
+      for (;;) {
+        options.signal?.throwIfAborted();
+        acquired = await tryAcquire(owner);
+        if (acquired) { reportPause?.(false); return; }
+        await sleep(retryMs, options.signal);
+      }
+    };
     let taskFailure: { value: unknown } | undefined;
     try {
       options.signal?.throwIfAborted();
-      return { acquired: true, value: await options.task(client) };
+      return { acquired: true, value: await options.task(client, yieldAtCheckpoint) };
     } catch (error) {
       taskFailure = { value: error };
       discard = true;
       throw error;
     } finally {
       let unlockFailure: { value: unknown } | undefined;
-      let unlocked = false;
+      let unlocked = !acquired;
       try {
-        const unlock = await client.query<QueryResultRow>(
-          'SELECT pg_advisory_unlock($1, $2) AS unlocked',
-          [HEAVY_WORK_LOCK_CLASS, HEAVY_WORK_LOCK_KEY],
-        );
-        unlocked = unlock.rows[0]?.['unlocked'] === true;
+        if (acquired) unlocked = await releaseClaim(client);
       } catch (error) {
         unlockFailure = { value: error };
         logger.warn(

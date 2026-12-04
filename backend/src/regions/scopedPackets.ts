@@ -57,7 +57,7 @@ export async function readScopedPackets(
   client: Pick<pg.PoolClient, 'query'>,
   settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs'>,
   visit: (row: ScopedPacketRow) => void,
-  completedUnit: (unit: number) => void,
+  completedUnit: (unit: number) => void | Promise<void>,
 ): Promise<number> {
   // Choose bounds from the narrow (packet_hash, time) index. Counting raw
   // observations needs no global distinct sort and bounds distinct groups
@@ -99,7 +99,7 @@ export async function readScopedPackets(
     await read('CLOSE scoped_region_packets');
     previous = bounds.last;
     count += groups;
-    completedUnit(++unit);
+    await completedUnit(++unit);
     if (bounds.observations < pageSize) return count;
   }
 }

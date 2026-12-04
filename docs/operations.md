@@ -97,6 +97,15 @@ to one CPU and 1 GiB without swap; parent/child V8 heaps are capped at
 128/640 MiB. Source row caps do not promise a fixed byte size: pathological
 rows can still exhaust the child, which fails without publishing partial data.
 
+A cold public chart request and the signed release chart preflight can take
+the shared analytics slot after the region worker finishes a packet range.
+During that handoff the region worker keeps its source snapshot, reducer and
+publisher lock. Its per-unit timer resumes when it reacquires the slot. The
+12-minute total deadline includes the handoff. Ordinary chart refreshes can
+serve an existing same-generation snapshot while they wait. Full DEV startup
+starts ingress first and prepares charts before starting a new region worker.
+A chart preflight failure still starts the worker and leaves startup failed.
+
 Failures retry with exponential backoff, capped at five minutes; a newer
 ready generation can retry immediately. Capacity/decode failures retain the
 last committed snapshot. If its privacy certificate is old, APIs continue to
