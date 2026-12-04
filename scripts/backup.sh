@@ -200,7 +200,10 @@ docker exec -i "$redis_container" \
   tar -C /data -czf - . >"$payload_dir/redis-state.tgz"
 
 echo "Flushing and capturing Mosquitto credentials, ACL, and persistence..."
-docker exec -i "$mosquitto_container" sh -c \
+# Preserve the actual broker ABI, including a locally built enrollment plugin.
+mosquitto_image_id="$(docker inspect --format '{{.Image}}' "$mosquitto_container")"
+docker image save "$mosquitto_image_id" | gzip -1 >"$payload_dir/mosquitto-image.tar.gz"
+docker exec -i "$mosquitto_container" sh -ec \
   'kill -USR1 1; sleep 1; tar -C /mosquitto/data -czf - .' \
   >"$payload_dir/mosquitto-state.tgz"
 mosquitto_config_stage="$tmp_dir/mosquitto-configuration"
@@ -229,7 +232,7 @@ tar -C "$project_dir" -czf "$payload_dir/configuration.tgz" \
   scripts/lib/analytics-snapshot.sh scripts/lib/analytics-baseline.sql \
   scripts/lib/restore-owner-grants.sql scripts/lib/restore-owner-session.mjs \
   scripts/bootstrap-backend-roles.sql scripts/bootstrap-reader-roles.sql \
-  scripts/lib/restore-receipt-key.sh scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
+  scripts/lib/restore-mqtt.cjs scripts/lib/restore-receipt-key.sh scripts/lib/infra-compose.sh scripts/unify-networks.sh scripts/relabel-packets-per-chunk.sh \
   scripts/bootstrap-mosquitto.sh vacuum-compressed-chunks.sh
 infra_configuration_stage="$tmp_dir/infra-configuration"
 mkdir -p "$infra_configuration_stage"
@@ -267,6 +270,7 @@ jq -n \
   --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   --slurpfile baseline "$tmp_dir/analytics-baseline.json" \
+  --arg mosquitto_image_id "$mosquitto_image_id" \
   --arg owner_layout "$owner_layout" \
   --argjson files "$manifest_files" \
   '{
@@ -278,6 +282,7 @@ jq -n \
     schema_version: $schema_version,
     datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
     analytics_baseline: $baseline[0],
+    mosquitto_image_id: $mosquitto_image_id,
     owner_layout: $owner_layout,
     database_acls: true,
     files: $files

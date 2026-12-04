@@ -4,8 +4,15 @@ WORKDIR /app
 
 # The hosted amd64 CI workers can use Ubuntu's Azure mirror for the same signed suites.
 ARG USE_AZURE_UBUNTU_MIRROR=false
+# A hosted Azure replica can lack an update/security index during sync. APT
+# tries the original signed Ubuntu suite if a file is missing on that replica.
 RUN if [ "$USE_AZURE_UBUNTU_MIRROR" = true ]; then \
-      sed -i -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu#https://azure.archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources; \
+      set -e; \
+      for archive in archive security; do \
+        mirrors="/etc/apt/ubuntu-$archive.mirrors"; \
+        printf 'https://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://%s.ubuntu.com/ubuntu/\tpriority:2\n' "$archive" > "$mirrors"; \
+        sed -i -E "s#https?://$archive[.]ubuntu[.]com/ubuntu/?#mirror+file:$mirrors#g" /etc/apt/sources.list.d/ubuntu.sources; \
+      done; \
     fi
 
 RUN apt-get -o APT::Update::Error-Mode=any update && apt-get install -y --no-install-recommends \

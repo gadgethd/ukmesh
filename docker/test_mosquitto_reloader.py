@@ -182,7 +182,10 @@ def hup(*_):
 signal.signal(signal.SIGHUP,hup)
 signal.signal(signal.SIGTERM,lambda *_: sys.exit(17))
 signal.signal(signal.SIGINT,lambda *_: sys.exit(19))
-Path(os.environ['BROKER_TEST_READY']).write_text(str(os.getpid()))
+ready = Path(os.environ['BROKER_TEST_READY'])
+staged = ready.with_suffix('.tmp')
+staged.write_text(str(os.getpid()))
+staged.replace(ready)
 if os.environ.get('BROKER_TEST_EXIT'): time.sleep(.1); sys.exit(int(os.environ['BROKER_TEST_EXIT']))
 while True: time.sleep(.05)
 ''')
@@ -286,6 +289,27 @@ class ConfigOwnershipTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), content)
                 self.assertEqual(path.stat().st_mode & 0o777, 0o640)
             self.assertEqual(sorted(path.name for path in Path(directory).iterdir()), ['acl', 'passwd'])
+
+    def test_password_normalisation_holds_the_manual_account_directory_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            password = Path(directory) / 'passwd'
+            password.write_bytes(b'fixture credential bytes')
+            lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            replace = os.replace
+
+            def checked_replace(source: str, target: str) -> None:
+                with self.assertRaises(BlockingIOError):
+                    reloader.fcntl.flock(lock, reloader.fcntl.LOCK_EX | reloader.fcntl.LOCK_NB)
+                replace(source, target)
+
+            try:
+                with mock.patch.object(reloader, 'ACL_PATH', str(Path(directory) / 'acl')), \
+                     mock.patch.object(reloader, 'PASSWD_PATH', str(password)), \
+                     mock.patch.object(reloader.os, 'getuid', return_value=os.getuid() + 1), \
+                     mock.patch.object(reloader.os, 'replace', side_effect=checked_replace):
+                    reloader.ensure_config_ownership()
+            finally:
+                os.close(lock)
 
     def test_failed_replace_preserves_original_and_removes_temporary_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
