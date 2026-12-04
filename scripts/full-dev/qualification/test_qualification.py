@@ -609,6 +609,50 @@ class ExecutableInventory(unittest.TestCase):
 
 
 class ResourceAcceptance(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('TEST_SAMPLE_DATABASE_URL'), 'isolated PostgreSQL fixture required')
+    def test_lookup_receipt_selects_only_tagged_http_statements(self):
+        fixture = """WITH pg_database(oid, datname) AS (VALUES (1, current_database())),
+          pg_roles(oid, rolname) AS (VALUES (2, 'meshcore_api')),
+          pg_stat_statements_info(stats_reset, dealloc) AS (VALUES ('test', 0)),
+          pg_stat_statements AS (
+            SELECT sample.*, 1 AS calls, 4 AS total_exec_time, 3 AS shared_blks_hit,
+                   1 AS shared_blks_read, 0 AS temp_blks_read, 0 AS temp_blks_written
+            FROM (VALUES
+              (1, 1, 2, true, '/* ukmesh:node-history */ WITH aliases AS (...)'),
+              (2, 1, 2, true, '/* ukmesh:node-map */ SELECT core.node_literal_search_text'),
+              (3, 1, 2, true, '/* ukmesh:node-map */ SELECT STRPOS(LOWER(COALESCE(n.name'),
+              (4, 1, 2, true, '/* ukmesh:node-map */ SELECT map_fields'),
+              (5, 1, 2, true, '/* ukmesh:node-history-extra */ SELECT other_fields'),
+              (6, 1, 2, true, 'SELECT 1 /* ukmesh:node-history */'),
+              (7, 1, 3, true, '/* ukmesh:node-history */ SELECT different_role'),
+              (8, 2, 2, true, '/* ukmesh:node-history */ SELECT different_database'),
+              (9, 1, 2, false, '/* ukmesh:node-history */ SELECT nested_query')
+            ) sample(queryid, dbid, userid, toplevel, query)) """
+        driver = """
+          import pg from 'pg';
+          import { readFileSync } from 'node:fs';
+          const db = new pg.Client({connectionString: process.env.TEST_SAMPLE_DATABASE_URL});
+          await db.connect();
+          try {
+            const result = await db.query(readFileSync(0, 'utf8'));
+            console.log(JSON.stringify(result.rows[0].json_build_object));
+          } finally { await db.end(); }
+        """
+
+        def run_fixture(_container, _database, _role, statement, *, timeout):
+            return subprocess.check_output(
+                ['node', '--input-type=module', '-e', driver], cwd=common.REPO / 'backend',
+                input=fixture + statement, text=True, timeout=timeout,
+            )
+
+        with patch.object(resources, 'sql', side_effect=run_fixture):
+            receipt = resources.lookup_query_counters('test')
+        self.assertEqual({key: row['shape'] for key, row in receipt['statements'].items()},
+                         {'1': 'node-history', '2': 'indexed-search',
+                          '3': 'short-search', '4': 'map-or-cursor'})
+        for row in receipt['statements'].values():
+            self.assertEqual(set(row), {'shape', *resources.LOOKUP_COUNTERS})
+
     def test_lookup_counters_keep_only_completed_role_statements(self):
         query = {**dict.fromkeys(resources.LOOKUP_COUNTERS, 0), 'shape': 'short-search'}
         generation = {'stats_reset': 'original', 'deallocations': 0}
