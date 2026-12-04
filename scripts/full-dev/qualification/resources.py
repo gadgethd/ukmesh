@@ -256,12 +256,13 @@ LOOKUP_COUNTERS = ('calls', 'total_exec_time', 'shared_blks_hit', 'shared_blks_r
 
 
 def lookup_query_counters(database: str) -> dict:
-    """Observe only the selected fixture's application-role map and search SQL."""
+    """Observe only the selected fixture's application-role map, search and history SQL."""
     try:
         return json.loads(sql('ukmesh-sample-db', database, 'meshcore', """SELECT json_build_object(
           'stats_reset', info.stats_reset, 'deallocations', info.dealloc,
           'statements', (SELECT coalesce(jsonb_object_agg(queryid::text, jsonb_build_object(
-            'shape', CASE WHEN strpos(query, 'core.node_literal_search_text') > 0 THEN 'indexed-search'
+            'shape', CASE WHEN query LIKE '/* ukmesh:node-history */ %' THEN 'node-history'
+                          WHEN strpos(query, 'core.node_literal_search_text') > 0 THEN 'indexed-search'
                           WHEN strpos(query, 'STRPOS(LOWER(COALESCE(n.name') > 0 THEN 'short-search'
                           ELSE 'map-or-cursor' END,
             'calls', calls, 'total_exec_time', total_exec_time, 'shared_blks_hit', shared_blks_hit,
@@ -270,7 +271,8 @@ def lookup_query_counters(database: str) -> dict:
           FROM pg_stat_statements
           WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
             AND userid = (SELECT oid FROM pg_roles WHERE rolname = 'meshcore_api')
-            AND toplevel AND query LIKE '/* ukmesh:node-map */ %'))
+            AND toplevel AND (query LIKE '/* ukmesh:node-map */ %'
+                              OR query LIKE '/* ukmesh:node-history */ %')))
           FROM pg_stat_statements_info info""", timeout=5))
     except (subprocess.SubprocessError, ValueError, OSError) as error:
         return {'error': type(error).__name__}
