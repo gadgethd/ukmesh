@@ -24,7 +24,16 @@ static int scope_session(int event, void *data, void *unused)
     struct mosquitto_evt_basic_auth *auth = data;
     const char *id = mosquitto_client_id(auth->client);
     const char *user = auth->username;
-    if (!id || !strncmp(id, PREFIX, sizeof(PREFIX) - 1)) return MOSQ_ERR_AUTH;
+    if (!id) return MOSQ_ERR_AUTH;
+    if (!strncmp(id, PREFIX, sizeof(PREFIX) - 1)) {
+        // Mosquitto rechecks connected clients on SIGHUP using their rewritten
+        // ID. Only the broker's registered connection may reuse that identity.
+        const char *owner = id + sizeof(PREFIX) - 1;
+        if (!user || mosquitto_client(id) != auth->client) return MOSQ_ERR_AUTH;
+        size_t len = strlen(user);
+        if (strncmp(owner, user, len) || owner[len] != '/') return MOSQ_ERR_AUTH;
+        return MOSQ_ERR_PLUGIN_DEFER;  // Revalidate via the current password file.
+    }
     if (!user) return MOSQ_ERR_PLUGIN_DEFER;
     const int legacy = !strncmp(user, "obs-", 4) && strlen(user) == 28
             && strspn(user + 4, "0123456789abcdef") == 24;

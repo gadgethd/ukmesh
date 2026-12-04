@@ -133,6 +133,10 @@ jobs:
         run: timeout 240s npm run test:sample-integration
       - name: Qualify node and timeline delivery and region repair across privacy changes
         run: timeout 240s node --import tsx --test --test-concurrency=1 src/api/routes/nodePrivacy.integration.test.ts src/api/routes/activityTimeline.integration.test.ts src/repositories/nodeLookup.integration.test.ts src/repositories/pathEvidence.integration.test.ts src/regions/snapshotRefresh.integration.test.ts
+      - name: Verify broker enrollment and existing TCP sessions across reloads
+        run: |
+          ../scripts/test-enrollment-broker.sh
+          node scripts/test-enrollment-continuity.mjs
       - name: Qualify broker framing and bounded offline replay
         run: ../scripts/test-mqtt-broker-fixture.sh
       - run: npm run build
@@ -425,8 +429,6 @@ jobs:
         run: python scripts/ci-retry.py build docker build --build-arg USE_AZURE_UBUNTU_MIRROR=true -f viewshed-worker/Dockerfile -t meshcore-viewshed-worker:test viewshed-worker
       - name: Test retained observed-link worker image
         run: scripts/test-worker-fixtures.sh
-      - name: Verify MQTT enrollment broker session isolation
-        run: scripts/test-enrollment-broker.sh
       - name: Bootstrap clean Mosquitto credentials
         env:
           MOSQUITTO_CONFIG_DIR: /tmp/meshcore-ci-mosquitto
