@@ -57,7 +57,7 @@ class LocalMemoryPolicy(unittest.TestCase):
 
     def test_corescope_packet_store_fits_the_same_dev_and_production_budget(self):
         dev = compose('scripts/companion-dev/compose.yml')['corescope']
-        live = compose('docker-compose.yml', 'docker-compose.companions.yml',
+        live = compose('docker-compose.yml', 'docker-compose.live.yml', 'docker-compose.companions.yml',
                        CORESCOPE_RELEASE_IMAGE='fixture-core:local', CORESCOPE_ASSET_REVISION='fixture',
                        CORESCOPE_PUBLIC_CONFIG='/fixture/core.json', CORESCOPE_PUBLIC_DATA='/fixture/core',
                        BEACON_WEB_RELEASE_IMAGE='fixture-web:local', BEACON_SERVER_RELEASE_IMAGE='fixture-beacon:local',
