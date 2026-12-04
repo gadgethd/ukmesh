@@ -5,7 +5,7 @@ set -euo pipefail
 config=$(docker compose -f docker-compose.yml -f scripts/full-dev/compose.yml config \
   --no-consistency --no-interpolate --format json)
 mapfile -t probe < <(jq -er '.services["external-test"].healthcheck.test[]' <<<"$config")
-[[ ${probe[0]} == CMD && ${#probe[@]} -gt 1 ]]
+[[ ${probe[0]} == CMD && ${probe[1]} == wget ]]
 docker run --rm --network none --read-only --cap-drop ALL --memory 64m --memory-swap 64m \
   -v "$PWD/scripts/full-dev/external-test.mjs:/dev-tools/external-test.mjs:ro" \
   --entrypoint sh "${APP_IMAGE:?backend image required}" -eu -c '
