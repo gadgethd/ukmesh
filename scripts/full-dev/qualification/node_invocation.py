@@ -18,6 +18,14 @@ PROFILE_KEYS = ("DATABASE_POOL_MAX", "DATABASE_STATEMENT_TIMEOUT_MS", "DATABASE_
     "DATABASE_ANALYTICS_EFFECTIVE_CACHE_SIZE", "STATS_DB_QUERY_CONCURRENCY")
 
 
+def node_runtime_options(tool):
+    options = ["--max-old-space-size=512"]
+    if tool == "soakDatabaseLookups":
+        # Discard short-lived HTTP and packet objects sooner on the shared DEV host.
+        options.extend(["--max-semi-space-size=2", "--optimize-for-size"])
+    return options
+
+
 def tool_category(tool):
     if tool in READ_TOOLS:
         return "application-read"
