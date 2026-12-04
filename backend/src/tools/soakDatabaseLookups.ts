@@ -306,7 +306,7 @@ try {
         { format: 'scoped', received: receipts.size, duplicates: receipts.duplicates,
           outOfOrder: receipts.outOfOrder, errors: wsErrors, unexpectedCloses: wsUnexpectedCloses },
         ...publicSockets.map(client => client.snapshot()),
-      ]);
+      ], productionReads ? { scheduled: plannedBursts * 8, attempted: attemptedReads, reads } : undefined);
     };
     const ackWork = auxiliaryTraffic
       ? replayPairedSoakPackets(directory, broker, count, rate, recordSocketProgress)
