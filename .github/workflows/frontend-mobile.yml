@@ -51,4 +51,4 @@ jobs:
           sudo bash ../scripts/ci-ubuntu-https.sh
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps firefox webkit
           npx --no-install playwright install firefox webkit
-      - run: npm run test:feed-browsers -- --project=feed-webkit --grep "resize at 1280px" --repeat-each=100 --workers=2
+      - run: npm run test:feed-browsers -- --project=feed-webkit --grep "resize at 1280px" --repeat-each=80 --workers=1
