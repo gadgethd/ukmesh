@@ -1,6 +1,7 @@
 name: Frontend mobile
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'frontend/**'

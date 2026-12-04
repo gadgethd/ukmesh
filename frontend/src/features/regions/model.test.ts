@@ -4,6 +4,9 @@ import {
   confidenceFor,
   convexHull,
   isEstablished,
+  isRegionSummaryPayload,
+  isRegionRepeatersPayload,
+  isUnattributedPayload,
   memberIdSet,
   regionColor,
   regionRing,
@@ -135,4 +138,17 @@ test('regionRing excludes universal bridge members from the hull', () => {
     member('C', 2, 53.8, -1.4, 5, true),
   ]));
   assert.equal(allBridges, null);
+});
+
+test('region snapshots accept a fresh empty database and reject malformed nested rows', () => {
+  const empty = { generatedAt: null, windowDays: null };
+  assert.equal(isRegionSummaryPayload({ ...empty, regions: [] }), true);
+  assert.equal(isRegionRepeatersPayload({ ...empty, repeaters: [] }), true);
+  const totals = { clusters: 0, nodes: 0, packets: 0 };
+  assert.equal(isUnattributedPayload({ ...empty, totals, clusters: [] }), true);
+
+  assert.equal(isRegionSummaryPayload({ ...empty, regions: [null] }), false);
+  assert.equal(isRegionRepeatersPayload({ ...empty, repeaters: [{ regions: [] }] }), false);
+  assert.equal(isUnattributedPayload({ ...empty, clusters: [] }), false);
+  assert.equal(isUnattributedPayload({ ...empty, totals, clusters: [{ topNodes: [null] }] }), false);
 });

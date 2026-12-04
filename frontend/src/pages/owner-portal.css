@@ -762,13 +762,12 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-panel-alt);
-  cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
-.owner-node-identity:hover {
+.owner-node-identity:focus-within {
   border-color: var(--text-secondary);
 }
-.owner-node-identity:focus-visible {
+.owner-node-identity button:focus-visible {
   outline: 2px solid rgba(0, 196, 255, 0.55);
   outline-offset: 2px;
 }
@@ -783,8 +782,8 @@
   position: absolute;
   top: 10px;
   right: 10px;
-  width: 22px;
-  height: 22px;
+  width: 44px;
+  height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -811,24 +810,34 @@
   border-color: rgba(0, 196, 255, 0.35);
 }
 .owner-node-identity:has(.owner-node-identity__compare) .owner-node-identity__head {
-  padding-right: 28px;
+  padding-right: 48px;
 }
 .owner-node-identity__head {
   display: flex;
   justify-content: space-between;
   gap: 12px;
 }
-.owner-node-identity__head strong {
+.owner-node-identity__view {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+  cursor: pointer;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
 .owner-node-identity__head span {
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
 }
 .owner-node-identity__canonical {
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   margin: 6px 0 0;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
@@ -850,7 +859,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--text-primary);
-  font-size: 10px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .owner-map-wrap {

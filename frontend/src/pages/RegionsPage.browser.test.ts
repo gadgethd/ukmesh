@@ -19,10 +19,10 @@ async function mockApi(page: Page): Promise<void> {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     const json = path === '/api/regions/summary'
-      ? { windowDays: 92, regions: [{ name: 'northwest', packetsTotal: 100, memberCount: 3,
+      ? { generatedAt: null, windowDays: 92, regions: [{ name: 'northwest', packetsTotal: 100, memberCount: 3,
           repeaterMemberCount: 3, confidence: 'confirmed', firstSeen: null, lastSeen: null, members }] }
       : path === '/api/regions/repeaters'
-        ? { repeaters: members.map((member, index) => ({ ...member,
+        ? { generatedAt: null, repeaters: members.map((member, index) => ({ ...member,
             status: index === 0 ? 'red' : 'green', scopedPackets: index === 0 ? 0 : 40,
             unscopedPackets7d: 10, regions: { northwest: 40 }, evidence: 'scoped' })) }
         : path === '/api/regions/unattributed'

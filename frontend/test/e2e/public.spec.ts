@@ -498,3 +498,122 @@ test('navigation groups support keyboard opening, Escape and mobile focus restor
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {
+  await page.clock.install();
+  let counts: unknown = { packetsDay: null };
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: url.pathname === '/api/stats' ? counts : publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/');
+  const stats = page.locator('.site-stats-section');
+  await expect(stats).toContainText('Network counts are unavailable.');
+  await expect(stats.getByText('International contacts')).toHaveCount(0);
+  counts = { packetsDay: 42, totalNodes: 6, internationalNodes: 0 };
+  await stats.getByRole('button', { name: 'Retry network stats' }).click();
+  await expect(stats.locator('.site-stat').filter({ hasText: 'International contacts' })).toHaveText('0International contacts');
+  counts = {};
+  await page.clock.fastForward(331_000);
+  await expect(stats).toContainText('Showing the last network counts');
+  await expect(stats).toContainText('42');
+});
+
+test('companion activity distinguishes an outage from a quiet day', async ({ page }) => {
+  let failed = true;
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/companion-activity') return route.fulfill({ status: failed ? 503 : 200, json: [] });
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/companion');
+  await expect(page.getByText('Companion activity is unavailable.')).toBeVisible();
+  failed = false;
+  await page.getByRole('button', { name: 'Retry companion activity' }).click();
+  await expect(page.getByText('No public companion messages in the last 24 hours.')).toBeVisible();
+});
+
+test('install guide links work on a direct phone visit with 200% text', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await page.goto('/install');
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  const guides = page.getByRole('navigation', { name: 'Setup guides' });
+  const radio = guides.getByRole('link', { name: 'Set up a companion radio' });
+  const observer = guides.getByRole('link', { name: 'Connect an MQTT observer' });
+  await expect(radio).toBeVisible();
+  for (const link of [radio, observer]) {
+    const box = await link.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+  }
+  await radio.focus();
+  await page.keyboard.press('Tab');
+  await expect(observer).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#mqtt-observer$/);
+  await expect(page.locator('#mqtt-observer h2').first()).toBeInViewport();
+});
+
+test('regions recover from malformed required and optional snapshots independently', async ({ page }) => {
+  let invalid = '/api/regions/summary';
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: url.pathname === invalid ? {} : publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/regions');
+  await expect(page.getByRole('alert')).toContainText('Could not load the regions list.');
+  invalid = '/api/regions/unattributed';
+  await page.getByRole('button', { name: 'Retry regions' }).click();
+  await expect(page.getByText('Unnamed footprints are unavailable.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'MeshCore regions' })).toBeVisible();
+  await expect(page.getByLabel('Filter by region').getByRole('option', { name: 'synthetic-region' })).toBeAttached();
+  invalid = '';
+  await page.getByRole('button', { name: 'Retry footprints' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Unnamed footprints' })).toBeEnabled();
+});
+
+test('Spam Watch retains incident reports when WebGL is unavailable', async ({ page }) => {
+  const at = '2026-01-01T00:00:00Z';
+  const incident = {
+    id: 'fixture-incident', network: 'ukmesh', status: 'active', firstSeen: at, lastSeen: at,
+    messageCount: 10, observerCount: 3, usernameVariants: 1, channels: ['Public'],
+    similarUsernames: ['Invented relay'], sampleMessage: 'Invented message', spamMarker: false,
+    confidence: 0.9, reasons: [], origin: { region: 'Invented region', confidence: 0.7, level: 'medium',
+      observerCount: 3, reasons: [], zone: { lat: 52, lon: -1, radiusKm: 20 } },
+  };
+  await page.addInitScript(() => {
+    const nativeGet = HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      value(type: string, ...args: unknown[]) {
+        return /webgl/i.test(type) ? null : Reflect.apply(nativeGet, this, [type, ...args]);
+      },
+    });
+    localStorage.setItem('meshcore-cookie-consent-v1', '1');
+  });
+  let fail = true;
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/spam/messages/incidents') return route.fulfill({ status: fail ? 503 : 200,
+      json: { filters: { status: 'all', minConfidence: 0, limit: 200, offset: 0 }, returned: 1, incidents: [incident] } });
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/spam');
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(page.getByText('Nothing active.', { exact: false })).toHaveCount(0);
+  fail = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText('The origin map is unavailable on this device. Incident reports are listed below.')).toBeVisible();
+  const card = page.locator('#spam-incident-fixture-incident');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: /Estimated origin/ }).click();
+  await expect(card.getByText('The origin map is unavailable on this device.')).toBeVisible();
+});

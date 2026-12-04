@@ -47,6 +47,7 @@ export const UKCompanionPage: React.FC = () => {
   const requestScope = useMemo(() => ({ network, observer }), [network, observer]);
   const scopeKey = publicScopeKey({ network, observer, privacyGeneration });
   const [entries, setEntries] = useState<CompanionEntry[]>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [liveCount, setLiveCount] = useState(0);
@@ -54,19 +55,21 @@ export const UKCompanionPage: React.FC = () => {
 
   useEffect(() => {
     setEntries([]);
+    setFailed(false);
     setLoading(true);
     setLastUpdated(null);
     setLiveCount(0);
     seenHashes.current.clear();
   }, [scopeKey]);
 
-  useVisibilityPoll(async (signal) => {
+  const retry = useVisibilityPoll(async (signal) => {
     const data = await fetchJson<CompanionEntry[]>(
       withScopeParams('/api/companion-activity', requestScope),
       { cache: 'no-store', signal },
       { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, validate: isCompanionEntries },
     );
     if (signal.aborted) return;
+    setFailed(false);
     setEntries(data.slice(0, 2_000));
     setLastUpdated(new Date());
     setLoading(false);
@@ -78,7 +81,7 @@ export const UKCompanionPage: React.FC = () => {
     scopeKey: `companion-activity:${scopeKey}`,
     intervalMs: 60_000,
     timeoutMs: 15_000,
-    onError: () => setLoading(false),
+    onError: () => { setFailed(true); setLoading(false); },
   });
 
   const handleMessage = useCallback((msg: WSMessage) => {
@@ -123,7 +126,7 @@ export const UKCompanionPage: React.FC = () => {
           <div className="site-home__intro">
             <h1 className="site-home__title">Companion Activity</h1>
             <p className="site-home__body">
-              Most active companions on the UK MeshCore network — ranked by unique messages sent in the last 24 hours across all decryptable channels.
+              Companion radios ranked by the number of unique messages heard on public channels in the last 24 hours.
             </p>
           </div>
         </div>
@@ -131,11 +134,18 @@ export const UKCompanionPage: React.FC = () => {
 
       <section className="site-section site-section--dark companion-page">
         <div className="site-content">
-          {loading ? (
+          {(failed || privacyGeneration < 1) && <div role="status">
+            <p>{lastUpdated ? 'Showing the last activity update. The latest refresh failed.' : 'Companion activity is unavailable.'}</p>
+            <button className="site-btn site-btn--ghost" type="button"
+              onClick={() => privacyGeneration < 1 ? window.location.reload() : retry()}>Retry companion activity</button>
+          </div>}
+          {privacyGeneration > 0 && loading && (
             <LoadingIndicator label="Loading companion activity..." variant="block" />
-          ) : entries.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '48px 0' }}>No data available.</p>
-          ) : (
+          )}
+          {privacyGeneration > 0 && !loading && !failed && entries.length === 0 && (
+            <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '48px 0' }}>No public companion messages in the last 24 hours.</p>
+          )}
+          {privacyGeneration > 0 && entries.length > 0 && (
             <>
               <div className="companion-leaderboard__legend" aria-label="Activity bars are relative to number one">
               <span>Activity scale</span>

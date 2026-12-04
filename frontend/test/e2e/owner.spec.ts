@@ -118,7 +118,7 @@ test('linked owner sees a recent default-root denial and the hint clears on sess
   await expect(page.getByRole('link', { name: 'Open Health Check' }))
     .toHaveAttribute('href', '/health-check');
   await expect(page.getByRole('button', { name: 'Retry RF Link Health' })).toBeVisible();
-  await expect(page.locator('.owner-node-identity[aria-pressed="true"]')).toContainText('Alpha Repeater');
+  await expect(page.getByRole('button', { name: 'View Alpha Repeater', pressed: true })).toBeVisible();
   showDiagnostic = false;
   const before = requests;
   await page.clock.fastForward(17_001);
@@ -248,4 +248,26 @@ test('owner map construction remains one across repeated live polls', async ({ p
     (window as typeof window & { __ownerMapLifecycle: { constructions: number } })
       .__ownerMapLifecycle.constructions
   ))).toBe(initialCanvasCreations);
+});
+
+test('keyboard operators can compare repeaters and select one independently', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  const second = 'B'.repeat(64);
+  await page.route('**/api/owner/session', route => route.fulfill({ json: {
+    ok: true, mqttUsername: 'test-owner', dashboard: { nodes: [dashboard.nodes[0],
+      { ...dashboard.nodes[0], node_id: second, canonicalId: second, members: [second], name: 'Bravo Repeater' }] },
+  } }));
+  await page.goto('/login');
+  const alpha = page.getByRole('button', { name: 'View Alpha Repeater' });
+  const bravo = page.getByRole('button', { name: 'View Bravo Repeater' });
+  const compare = page.getByRole('button', { name: 'Add Bravo Repeater to the RX strength comparison' });
+  await expect(alpha).toHaveAttribute('aria-pressed', 'true');
+  await compare.focus();
+  await page.keyboard.press('Space');
+  await expect(alpha).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Remove Bravo Repeater from the RX strength comparison' })).toHaveAttribute('aria-pressed', 'true');
+  await bravo.focus();
+  await page.keyboard.press('Enter');
+  await expect(bravo).toHaveAttribute('aria-pressed', 'true');
+  await expect(alpha).toHaveAttribute('aria-pressed', 'false');
 });

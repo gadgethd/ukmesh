@@ -7,7 +7,7 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
-import { measuredRowRange, rowAtOffset, rowOffsets } from './measuredVirtualRows.js';
+import { firstVisibleRow, measuredRowRange, restoredRowPosition, rowOffsets } from './measuredVirtualRows.js';
 
 function readViewport(container: HTMLDivElement) {
   const internal = container.scrollHeight > container.clientHeight + 1;
@@ -132,7 +132,7 @@ export function useMeasuredVirtualRows(
     const old = previous.current;
     if (container && old.offsets !== offsets) {
       // Preserve the first visible packet through prepends and row remeasurement.
-      const oldIndex = rowAtOffset(old.offsets, scroll.current);
+      const oldIndex = firstVisibleRow(old.offsets, scroll.current);
       const anchor = old.keys[oldIndex];
       const newIndex = anchor === undefined ? -1 : keys.indexOf(anchor);
       if (scroll.current > 1) {
@@ -143,11 +143,7 @@ export function useMeasuredVirtualRows(
           ? 0
           : atBottom
             ? newTotal - viewport.height
-            : offsets[newIndex]!
-              + Math.min(
-                scroll.current - old.offsets[oldIndex]!,
-                offsets[newIndex + 1]! - offsets[newIndex]! - 1,
-              );
+            : restoredRowPosition(offsets[newIndex]!, offsets[newIndex + 1]!, scroll.current - old.offsets[oldIndex]!);
         writeScroll(container, Math.max(0, position));
       }
     }
