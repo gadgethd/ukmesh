@@ -52,14 +52,45 @@ test('identity refresh publishes a validated generation and reuses only fresh, m
   await pool.query('UPDATE ops.public_visibility_state SET generation=2');
   const changed = await refreshNodeIdentityAliases(pool, {maxAgeMs:1800000});
   assert.equal(changed.reusedRecentRefresh,undefined);
-  // A privacy transition after the read snapshot must reject publication.
-  let changedDuringRead=false;
-  const intercepted={connect:async()=>{const client=await pool.connect();return {query:async (sql:string,params?:unknown[])=>{
-    const result=await client.query(sql,params);
-    if(sql.includes('FROM core.nodes')&&!changedDuringRead){changedDuringRead=true;await pool.query('UPDATE ops.public_visibility_state SET generation=3');}
-    return result;
-  },release:(destroy?:boolean)=>client.release(destroy)};}};
-  await assert.rejects(refreshNodeIdentityAliases(intercepted),/visibility changed/);
+  // Hold the refresh open after an actual evidence write. Another session can
+  // persist a packet under the ingest visibility fence, then advance privacy.
+  await pool.query(`INSERT INTO core.nodes(node_id,name,role,network)
+    VALUES($1,'Unambiguous fixture',2,'ukmesh')`, ['B'.repeat(64)]);
+  await pool.query(`INSERT INTO core.node_identity_match_evidence
+    (node_a_id,node_b_id,source_kind,updated_at) VALUES ($1,$2,'automatic',NOW()-INTERVAL '1 day')`,
+    ['C'.repeat(64),'D'.repeat(64)]);
+  let stagedEvidence = false;
+  const intercepted = {connect: async () => {
+    const client = await pool.connect();
+    return {
+      query: async (sql: string, params?: unknown[]) => {
+        const result = await client.query(sql, params);
+        if (sql.includes('INSERT INTO core.node_identity_match_evidence') && !stagedEvidence) {
+          stagedEvidence = true;
+          const writer = await pool.connect();
+          try {
+            await writer.query('BEGIN');
+            await writer.query('SELECT generation FROM ops.public_visibility_state WHERE singleton FOR SHARE NOWAIT');
+            await writer.query(`INSERT INTO mesh.packets(rx_node_id,packet_type,time) VALUES ('fixture',4,NOW())`);
+            await writer.query('COMMIT');
+            await writer.query('UPDATE ops.public_visibility_state SET generation=3');
+          } catch (error) {
+            await writer.query('ROLLBACK');
+            throw error;
+          } finally {
+            writer.release();
+          }
+        }
+        return result;
+      },
+      release: (destroy?: boolean) => client.release(destroy),
+    };
+  }};
+  await assert.rejects(refreshNodeIdentityAliases(intercepted), /visibility changed/);
+  assert.equal(stagedEvidence, true);
+  assert.deepEqual((await pool.query('SELECT node_a_id,node_b_id FROM core.node_identity_match_evidence')).rows,
+    [{node_a_id: 'C'.repeat(64),node_b_id: 'D'.repeat(64)}]);
+  assert.equal((await pool.query(`SELECT COUNT(*)::int AS n FROM mesh.packets WHERE rx_node_id='fixture'`)).rows[0].n,1);
   assert.equal((await pool.query('SELECT visibility_generation::text generation FROM core.node_identity_refresh_state')).rows[0].generation,'2');
   assert.equal((await pool.query("SELECT COUNT(*)::int n FROM pg_locks WHERE locktype='advisory' AND pid<>pg_backend_pid() AND objid = ((hashtext('meshcore-node-identity-refresh')::bigint & 4294967295)::oid) AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n,0);
 });

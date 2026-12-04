@@ -807,13 +807,6 @@ export async function refreshNodeIdentityAliases(
     // Manual writers take this relation lock before their visibility trigger;
     // use the same order so their decisions cannot be overwritten or deadlock.
     await client.query('LOCK TABLE core.node_identity_aliases IN SHARE ROW EXCLUSIVE MODE');
-    const currentGeneration = (await client.query<{ generation: string }>(
-      'SELECT generation::text FROM ops.public_visibility_state WHERE singleton = TRUE FOR UPDATE',
-    )).rows[0]?.generation;
-    if (currentGeneration !== generation) {
-      throw new Error('Identity refresh visibility changed; discard stale evidence and retry');
-    }
-
     const storedAliases = await client.query<StoredIdentityAlias>(
       `SELECT source_node_id, canonical_node_id, confidence, reason, evidence, source_kind
          FROM core.node_identity_aliases
@@ -827,38 +820,6 @@ export async function refreshNodeIdentityAliases(
     const effectiveAliases = grouped.aliases.filter((alias) => !manualSourceIds.has(alias.sourceNodeId));
     const automaticAliases = storedAliases.rows.filter((alias) => alias.source_kind === 'automatic');
     const aliasRewriteSkipped = automaticIdentityAliasSetsEqual(automaticAliases, effectiveAliases);
-
-    if (!aliasRewriteSkipped) {
-      await client.query(`DELETE FROM core.node_identity_aliases WHERE source_kind = 'automatic'`);
-    }
-    if (!aliasRewriteSkipped && effectiveAliases.length > 0) {
-      const params: unknown[] = [];
-      const values = effectiveAliases.map((alias, index) => {
-        const offset = index * 6;
-        params.push(
-          alias.sourceNodeId,
-          alias.canonicalNodeId,
-          alias.confidence,
-          alias.reason,
-          JSON.stringify(alias.evidence),
-          refreshStartedAt,
-        );
-        return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}::jsonb, 'automatic', $${offset + 6})`;
-      }).join(', ');
-      await client.query(
-        `INSERT INTO core.node_identity_aliases
-           (source_node_id, canonical_node_id, confidence, reason, evidence, source_kind, updated_at)
-         VALUES ${values}
-         ON CONFLICT (source_node_id) DO UPDATE SET
-           canonical_node_id = EXCLUDED.canonical_node_id,
-           confidence = EXCLUDED.confidence,
-           reason = EXCLUDED.reason,
-           evidence = EXCLUDED.evidence,
-           updated_at = EXCLUDED.updated_at
-         WHERE core.node_identity_aliases.source_kind = 'automatic'`,
-        params,
-      );
-    }
 
     await client.query(
       `DELETE FROM core.node_identity_match_evidence
@@ -906,6 +867,48 @@ export async function refreshNodeIdentityAliases(
           params,
         );
       }
+    }
+
+    // Evidence and aliases publish in this same transaction. Bulk evidence
+    // writes can take minutes; ingest only needs to wait for the final
+    // generation check and alias publication. A stale generation rolls it all back.
+    const currentGeneration = (await client.query<{ generation: string }>(
+      'SELECT generation::text FROM ops.public_visibility_state WHERE singleton = TRUE FOR UPDATE',
+    )).rows[0]?.generation;
+    if (currentGeneration !== generation) {
+      throw new Error('Identity refresh visibility changed; discard stale evidence and retry');
+    }
+
+    if (!aliasRewriteSkipped) {
+      await client.query(`DELETE FROM core.node_identity_aliases WHERE source_kind = 'automatic'`);
+    }
+    if (!aliasRewriteSkipped && effectiveAliases.length > 0) {
+      const params: unknown[] = [];
+      const values = effectiveAliases.map((alias, index) => {
+        const offset = index * 6;
+        params.push(
+          alias.sourceNodeId,
+          alias.canonicalNodeId,
+          alias.confidence,
+          alias.reason,
+          JSON.stringify(alias.evidence),
+          refreshStartedAt,
+        );
+        return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}::jsonb, 'automatic', $${offset + 6})`;
+      }).join(', ');
+      await client.query(
+        `INSERT INTO core.node_identity_aliases
+           (source_node_id, canonical_node_id, confidence, reason, evidence, source_kind, updated_at)
+         VALUES ${values}
+         ON CONFLICT (source_node_id) DO UPDATE SET
+           canonical_node_id = EXCLUDED.canonical_node_id,
+           confidence = EXCLUDED.confidence,
+           reason = EXCLUDED.reason,
+           evidence = EXCLUDED.evidence,
+           updated_at = EXCLUDED.updated_at
+         WHERE core.node_identity_aliases.source_kind = 'automatic'`,
+        params,
+      );
     }
 
     const result: IdentityRefreshResult = {
