@@ -473,6 +473,10 @@ docker run --rm \
   "$application_image" \
   node dist/tools/migrate.js >/dev/null
 
+if [[ "$owner_db" != meshcore ]]; then
+  docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
+    --single-transaction -f - < "$project_dir/backend/src/db/owner-auth.sql" >/dev/null
+fi
 docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
   < "$project_dir/scripts/lib/restore-owner-grants.sql" >/dev/null
 docker run --rm --network "$network_name" -e "OWNER_DATABASE_URL=$owner_database_url" \
