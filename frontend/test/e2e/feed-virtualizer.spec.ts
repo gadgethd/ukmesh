@@ -155,22 +155,21 @@ for (const width of [390, 1280]) {
       await assertContiguous(page);
       await expect.poll(async () => (await readAnchor(page))?.label).toBe(beforeModeSwitch.label);
     }
-    const timeline: string[] = [];
-    page.on('console', message => {
-      if (message.text().startsWith('feed-geometry ')) timeline.push(message.text());
-    });
     await list.evaluate(container => {
+      const timeline: unknown[] = [];
+      Object.assign(window, { feedTimeline: timeline });
       function record(event: string) {
         const rect = container.getBoundingClientRect();
         const rows = container.querySelectorAll('article');
-        console.log('feed-geometry ' + JSON.stringify({
+        if (timeline.length >= 80) timeline.shift();
+        timeline.push({
           event, t: performance.now(), width: innerWidth, height: innerHeight,
           scrollY, docHeight: document.documentElement.scrollHeight,
           listTop: rect.top, listBottom: rect.bottom, clientHeight: container.clientHeight,
           scrollHeight: container.scrollHeight, listScroll: container.scrollTop,
           tailBottom: rows[rows.length - 1]?.getBoundingClientRect().bottom,
           bottomSpacer: container.lastElementChild?.getBoundingClientRect().height,
-        }));
+        });
       }
       record('initial');
       window.addEventListener('resize', () => record('resize'));
@@ -186,7 +185,7 @@ for (const width of [390, 1280]) {
     try {
       await expect.poll(() => list.locator('article').last().evaluate(element => element.getBoundingClientRect().bottom)).toBeLessThan(651);
     } catch (error) {
-      console.log(timeline.slice(-100).join('\n'));
+      console.log('feed-geometry ' + JSON.stringify(await page.evaluate(() => (window as unknown as { feedTimeline: unknown[] }).feedTimeline)));
       throw error;
     }
     await page.getByPlaceholder(/search/i).fill('new arrival');
