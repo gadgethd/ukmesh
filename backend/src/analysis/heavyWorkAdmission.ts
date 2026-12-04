@@ -26,16 +26,15 @@ export type HeavyWorkAdmissionResult<T> =
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('HEAVY_WORK_ADMISSION_ABORTED'));
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
     const onAbort = () => {
       clearTimeout(timer);
       reject(signal?.reason ?? new Error('HEAVY_WORK_ADMISSION_ABORTED'));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
-    if (signal) {
-      const cleanup = () => signal.removeEventListener('abort', onAbort);
-      setTimeout(cleanup, ms);
-    }
   });
 }
 
@@ -73,18 +72,25 @@ async function runAdmission<T>(
   }
   const retryMs = Math.max(1, Math.min(30_000, Math.trunc(options.retryMs ?? DEFAULT_RETRY_MS)));
   const logger = options.log ?? console;
-  const client = await options.pool.connect() as AdmissionClient;
+  let client: AdmissionClient | undefined;
   const waitingStartedAt = Date.now();
   let acquired = false;
   let waitingLogged = false;
   let discard = false;
   try {
-    while (!acquired) {
+    for (;;) {
+      options.signal?.throwIfAborted();
+      client = await options.pool.connect() as AdmissionClient;
       options.signal?.throwIfAborted();
       acquired = await tryAcquire(client);
       if (acquired) break;
       options.signal?.throwIfAborted();
       if (!wait) return { acquired: false };
+      // No advisory lock is held. Let the lock holder and ordinary requests
+      // borrow this slot during the retry delay, even on a two-client pool.
+      const idle = client;
+      client = undefined;
+      idle.release();
       if (!waitingLogged) {
         logger.log(`[db-admission] workload=${options.workload} waiting`);
         waitingLogged = true;
@@ -137,6 +143,6 @@ async function runAdmission<T>(
   } finally {
     // A failed task may retain transaction or nested session-lock state even
     // after our explicit unlock. This owner alone reclaims that session.
-    client.release(acquired || discard ? new Error('HEAVY_WORK_ADMISSION_RELEASE') : undefined);
+    client?.release(acquired || discard ? new Error('HEAVY_WORK_ADMISSION_RELEASE') : undefined);
   }
 }

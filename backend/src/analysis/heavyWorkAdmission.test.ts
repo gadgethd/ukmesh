@@ -39,7 +39,7 @@ test('heavy work admission waits, runs once, and releases the session claim', as
     },
   });
   assert.equal(value, 42);
-  assert.deepEqual(fake.calls, ['connect', 'try', 'try', 'task', 'unlock', 'release']);
+  assert.deepEqual(fake.calls, ['connect', 'try', 'release', 'connect', 'try', 'task', 'unlock', 'release']);
   assert.ok(logs.some((line) => line.includes('waiting')));
   assert.ok(logs.some((line) => line.includes('released')));
 });
@@ -183,4 +183,21 @@ test('an abort racing successful acquisition cannot dispatch the task and reclai
   }), error => error === reason);
   assert.equal(entered, false);
   assert.deepEqual(fake.calls, ['connect', 'try', 'unlock', 'destroy']);
+});
+
+test('cancellation between lock attempts leaves the returned pool slot usable', async () => {
+  const fake = fakeAdmission([false, true]);
+  const shutdown = new AbortController();
+  let waiting!: () => void;
+  const betweenAttempts = new Promise<void>(resolve => { waiting = resolve; });
+  const run = withHeavyWorkAdmission({
+    pool: fake.pool as never, workload: 'chart-refresh:test', retryMs: 30000, signal: shutdown.signal,
+    log: { log: () => waiting(), warn() {} },
+    task: async () => { assert.fail('cancelled wait must never dispatch'); },
+  });
+  await betweenAttempts;
+  assert.deepEqual(fake.calls, ['connect', 'try', 'release']);
+  shutdown.abort(new Error('stop waiting'));
+  await assert.rejects(run, /stop waiting/);
+  assert.deepEqual(fake.calls, ['connect', 'try', 'release']);
 });
