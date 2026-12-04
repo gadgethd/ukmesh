@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset,
+import { createRequire } from 'node:module';
+import { serialize } from 'pg-protocol';
+import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakHashArrayParameter, soakWorkset,
   SOAK_HASH_AUDIT_SQL, SOAK_LARGE_HASH_AUDIT_SQL } from './soakWorksetCounts.js';
 
 test('workset retains every ACK and auxiliary canonical hash once with an exact shared digest',()=>{
@@ -44,5 +46,24 @@ test('the independent audit selects its packet scan at the full workload size', 
       assert.equal(params[0], input);
       return { rows: [{ packets: 0, paths: 0, facts: 0, ledger: 0, mismatch_count: 0, mismatches: [] }] };
     }, input, [], []);
+  }
+});
+
+test('large worksets preserve the canonical digest and exact pg text-array bind bytes', () => {
+  const prepareValue = createRequire(import.meta.url)('pg/lib/utils').prepareValue;
+  const bind = (array: string[] | string) => serialize.bind({ values: [array, null], valueMapper: prepareValue });
+  for (const count of [0, 1, 255, 256, 257, 72000]) {
+    const ack = Array.from({ length: count }, (_, id) => (count - id).toString(16).padStart(64, '0'));
+    const extra = ack.length ? [ack[0]!, ack[0]!.toUpperCase(), 'F'.repeat(64)] : [];
+    const expected = [...new Set([...ack, ...extra].map(hash => hash.toUpperCase()))].sort();
+    const workset = soakWorkset(ack, extra);
+    assert.deepEqual(workset.hashes, expected);
+    assert.equal(workset.countsScope.sha256, createHash('sha256').update(JSON.stringify(expected)).digest('hex'));
+    // Also exercise independent order, lower-case values and duplicates at the driver boundary.
+    assert.deepEqual(bind(soakHashArrayParameter(ack)), bind(ack));
+    assert.deepEqual(bind(soakHashArrayParameter(extra)), bind(extra));
+  }
+  for (const invalid of ['A'.repeat(63), 'A'.repeat(65), 'A'.repeat(63) + '"', 'A'.repeat(63) + ',']) {
+    assert.throws(() => soakHashArrayParameter([invalid]), /invalid soak workset/);
   }
 });

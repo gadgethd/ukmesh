@@ -102,15 +102,58 @@ export const SOAK_LARGE_HASH_AUDIT_SQL = auditSQL(globalAuditCounts(
 ));
 
 
+const hashPattern = /^[0-9A-Fa-f]{64}$/;
+
+function sortedDistinct(hashes: string[]): string[] {
+  hashes.sort();
+  let size = 0;
+  for (const hash of hashes) {
+    if (!size || hashes[size - 1] !== hash) hashes[size++] = hash;
+  }
+  hashes.length = size;
+  return hashes;
+}
+
+function canonicalHashes(hashes: string[]): string[] {
+  return sortedDistinct(hashes.map(hash => {
+    if (!hashPattern.test(hash)) throw new Error('invalid soak workset packet hash');
+    return hash.toUpperCase();
+  }));
+}
+
+function worksetDigest(hashes: string[]): string {
+  const digest = createHash('sha256').update('[');
+  for (let offset = 0; offset < hashes.length; offset += 256) {
+    if (offset) digest.update(',');
+    digest.update('"' + hashes.slice(offset, offset + 256).join('","') + '"');
+  }
+  return digest.update(']').digest('hex');
+}
+
+// pg builds a quoted text[] parameter one element at a time. Fixed-width
+// hexadecimal IDs need no escaping. Keep its exact wire text in one allocation.
+export function soakHashArrayParameter(hashes: readonly string[]): string {
+  if (!hashes.length) return '{}';
+  const bytes = Buffer.allocUnsafe(67 * hashes.length + 1);
+  let pos = 0;
+  bytes[pos++] = 123; // {
+  for (const hash of hashes) {
+    if (typeof hash !== 'string' || !hashPattern.test(hash)) throw new Error('invalid soak workset packet hash');
+    if (pos > 1) bytes[pos++] = 44; // ,
+    bytes[pos++] = 34; // "
+    pos += bytes.write(hash, pos, 64, 'ascii');
+    bytes[pos++] = 34;
+  }
+  bytes[pos] = 125; // }
+  return bytes.toString('ascii');
+}
+
 export function soakWorkset(ackHashes: string[], auxiliaryHashes: string[] = []) {
-  const normalized = (values: string[]) => [...new Set(values.map(value => {
-    if (!/^[a-fA-F0-9]{64}$/.test(value)) throw new Error('invalid soak workset packet hash');
-    return value.toUpperCase();
-  }))].sort();
-  const ack=normalized(ackHashes),auxiliary=normalized(auxiliaryHashes),hashes=auxiliary.length ? [...new Set([...ack,...auxiliary])].sort() : ack;
+  const ack = canonicalHashes(ackHashes), auxiliary = canonicalHashes(auxiliaryHashes);
+  const hashes = auxiliary.length ? sortedDistinct(ack.concat(auxiliary)) : ack;
   return { hashes, ackHashes: ack, countsScope: { kind:'owned-packet-derived-observation-workset-v1',
     hashCount:hashes.length,ackHashCount:ack.length,auxiliaryHashCount:auxiliary.length,
-    sha256:createHash('sha256').update(JSON.stringify(hashes),'utf8').digest('hex'),
+    sha256:worksetDigest(hashes),
     description:'All packet observations for owned ACK and auxiliary hashes; paths by distinct natural key; facts/ledger by parent observation UUID plus hash/network. Independent orphan UUID rows without packet parents are outside this scope. Not global totals.' } };
 }
 
