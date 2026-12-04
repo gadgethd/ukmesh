@@ -51,3 +51,11 @@ jobs:
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps firefox webkit
           npx --no-install playwright install firefox webkit
       - run: npm run test:feed-browsers
+      - name: Keep feed geometry on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: feed-layout-geometry
+          path: frontend/test-results/**/feed-geometry.json
+          if-no-files-found: ignore
+          retention-days: 7

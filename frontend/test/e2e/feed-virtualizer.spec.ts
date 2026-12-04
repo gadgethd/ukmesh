@@ -1,8 +1,36 @@
+import { writeFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { installMapRoutes, installTerrainRoutes } from './mapFixtures.js';
 
 // Keep renderer/detail faults under page routing; cache cutover has its own lane.
 test.use({ serviceWorkers: 'block' });
+
+// Capture numerical geometry only, after a failure so observation cannot change
+// scroll scheduling. Keep page content and network traffic out of CI artifacts.
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus || page.isClosed()) return;
+  const geometry = await page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>('.uk-feed-packets-list');
+    const rows = list?.querySelectorAll('article');
+    function box(element: Element | null | undefined) {
+      if (!element) return null;
+      const { top, bottom, height } = element.getBoundingClientRect();
+      return { top, bottom, height };
+    }
+    return {
+      viewport: { width: innerWidth, height: innerHeight },
+      document: { scrollY, scrollHeight: document.scrollingElement?.scrollHeight },
+      list: list && {
+        ...box(list), clientHeight: list.clientHeight, scrollHeight: list.scrollHeight,
+        scrollTop: list.scrollTop, scrollOwner: list.scrollHeight > list.clientHeight + 1 ? 'list' : 'document',
+      },
+      renderedRows: rows?.length ?? 0,
+      firstRow: box(rows?.[0]), lastRow: box(rows?.[rows.length - 1]),
+      topSpacer: box(list?.firstElementChild), bottomSpacer: box(list?.lastElementChild),
+    };
+  });
+  await writeFile(testInfo.outputPath('feed-geometry.json'), JSON.stringify(geometry, null, 2));
+});
 
 async function assertContiguous(page: Page) {
   const geometry = await page.locator('.uk-feed-packets-list').evaluate(container => {
