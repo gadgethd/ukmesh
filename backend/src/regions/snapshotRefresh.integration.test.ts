@@ -102,9 +102,9 @@ test('region repair follows real privacy convergence, certifies complete empty r
     const reader = await pool.connect();
     const insert = (network: string, hash: string, element: string, age: string, visible = true) => pool.query(
       `INSERT INTO mesh.packets (time, network, packet_hash, topic, route_type, path_hashes,
-          rx_node_id, raw_hex, visibility_ok, is_private, observation_id)
+          rx_node_id, raw_hex, path_hash_size_bytes, visibility_ok, is_private, observation_id)
         VALUES (now() - $4::interval,$1,$2,'synthetic/region',0,ARRAY[$3::text],
-          $3,$3,$5,NOT $5,gen_random_uuid())`, [network, hash, element, age, visible]);
+          $3,$3,CASE WHEN $5 THEN 1 ELSE 2 END,$5,NOT $5,gen_random_uuid())`, [network, hash, element, age, visible]);
     const read = async () => {
       const result: ScopedPacketRow[] = [];
       await readScopedPackets(reader, { ...regionRebuildSettings(), maxPackets: 1 },
