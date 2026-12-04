@@ -760,7 +760,14 @@ services:
     healthcheck:
       # The upstream app has no /healthz route; its SPA fallback returns 200
       # there even when the API is unavailable. Probe a real JSON endpoint.
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3090/api/bootstrap').then(r=>process.exit(r.ok && (r.headers.get('content-type') || '').includes('application/json') ? 0 : 1)).catch(()=>process.exit(1))\""]
+      test:
+        - CMD-SHELL
+        - >-
+          headers=$$(wget -qS -O /dev/null http://127.0.0.1:3090/api/bootstrap 2>&1) &&
+          printf '%s\n' "$$headers" | awk '
+            $$1 ~ /^HTTP\// { ok = ($$2 >= 200 && $$2 < 300); json = 0 }
+            tolower($$1) == "content-type:" && index(tolower($$0), "application/json") { json = 1 }
+            END { exit !(ok && json) }'
       interval: 30s
       timeout: 10s
       retries: 6
