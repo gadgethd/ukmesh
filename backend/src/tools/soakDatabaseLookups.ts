@@ -18,7 +18,7 @@ import { publishFullStackTraffic, readFullStackTraffic } from './fullStackTraffi
 import { SoakPacketReceipts, auxiliaryObservationIndex, auxiliarySocketObservations, readReplayInput, resumingPublicSocket, soakSocketUrl, socketCloseDetails, waitForInitialState } from './soakSocket.js';
 import { parseReaderFailure, runScheduledReadBursts, summarizeSoakReadLatency } from './soakReadSchedule.js';
 import { waitForSoakDrain } from './soakDrain.js';
-import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
+import { auditSoakWorksetHashes, auditSoakWorksetParents, countSoakWorkset, soakHashArrayParameter, soakWorkset, SOAK_COUNTER_DEADLINE_MS } from './soakWorksetCounts.js';
 import { SoakPublication, soakInvocationToken, writeSoakSocketProgress } from './soakPublication.js';
 
 const publication = new SoakPublication();
@@ -140,7 +140,8 @@ async function counts(since?: Date) {
   return countSoakWorkset(queryCounts, workset.hashes, since ? { since } : {});
 }
 function queryCounts(text:string,values:unknown[]) {
-  const config:pg.QueryConfig & {query_timeout:number}={text,values,query_timeout:SOAK_COUNTER_DEADLINE_MS};
+  const config:pg.QueryConfig & {query_timeout:number}= {text, values:values.map(value => Array.isArray(value) ? soakHashArrayParameter(value) : value),
+    query_timeout:SOAK_COUNTER_DEADLINE_MS};
   return pool.query(config);
 }
 
