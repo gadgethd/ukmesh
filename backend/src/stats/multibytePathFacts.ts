@@ -164,11 +164,18 @@ export const MULTIBYTE_FACT_INPUT = `p.time >= $1::timestamptz
       AND COALESCE(cardinality(p.path_hashes), 0) > 0
       AND p.observation_id IS NOT NULL`;
 
-export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'): string {
+export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-page' = 'time'): string {
   // Fixture batches may end within a group of observations at the same time.
   const observationBounds = range === 'observations' ? `
       AND ($4::uuid IS NULL OR (p.time, p.observation_id) > ($1::timestamptz, $4::uuid))
       AND ($5::uuid IS NULL OR (p.time, p.observation_id) <= ($2::timestamptz, $5::uuid))` : '';
+  const paged = range === 'next-page';
+  // Carry PostgreSQL's timestamp text through the driver to preserve microseconds.
+  // Select keys before decoding so a dense time interval cannot enlarge a write.
+  const page = paged ? `
+    AND p.time >= COALESCE($4::timestamptz, $1::timestamptz)
+    AND ($4::timestamptz IS NULL OR (p.time, p.observation_id) > ($4::timestamptz, $5::uuid))
+    ORDER BY p.time, p.observation_id LIMIT 16000` : '';
   const publicVisibility = publicPacketPathPrivacySql('p');
   // Keep observations streaming through the final write. Decode and classify
   // repeated paths once per complete input, including network and endpoints.
@@ -189,13 +196,19 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
         AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width
       GROUP BY widths.width, UPPER(LEFT(node.node_id, widths.width))
     ) candidates
-  ), observations AS NOT MATERIALIZED (
+  ), ${paged ? 'page AS MATERIALIZED' : 'observations AS NOT MATERIALIZED'} (
     SELECT p.*, ARRAY[p.rx_node_id, p.src_node_id] AS endpoints,
            GREATEST(COALESCE(p.hop_count, cardinality(p.path_hashes)), 0) AS hop_limit
     FROM mesh.packet_paths p
     WHERE ${MULTIBYTE_FACT_INPUT}
-      ${observationBounds}
-  ), path_inputs AS (
+      ${observationBounds}${page}
+  )${paged ? `, observations AS MATERIALIZED (
+    SELECT p.* FROM page p
+    WHERE NOT EXISTS (
+      SELECT 1 FROM mesh.multibyte_path_facts f
+      WHERE f.observation_id = p.observation_id AND f.visibility_generation = $3::bigint
+    )
+  )` : ''}, path_inputs AS (
     SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit
     FROM observations
   ), decoded AS MATERIALIZED (
@@ -276,8 +289,13 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
       decoded_path = EXCLUDED.decoded_path,
       decoded_node_ids = EXCLUDED.decoded_node_ids,
       updated_at = NOW()
+    WHERE mesh.multibyte_path_facts.visibility_generation <= EXCLUDED.visibility_generation
     RETURNING 1
-  ), state AS (
+  )${paged ? `
+  SELECT (SELECT COUNT(*)::integer FROM written) AS affected_rows,
+         (SELECT COUNT(*)::integer FROM page) AS page_rows,
+         last.time::text AS cursor_time, last.observation_id AS cursor_id
+  FROM (SELECT time, observation_id FROM page ORDER BY time DESC, observation_id DESC LIMIT 1) last` : `, state AS (
     INSERT INTO mesh.multibyte_path_fact_state (
       singleton, visibility_generation, covered_from, covered_through, row_count, updated_at
     )
@@ -297,9 +315,10 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' = 'time'
       END,
       row_count = EXCLUDED.row_count,
       updated_at = NOW()
+    WHERE mesh.multibyte_path_fact_state.visibility_generation <= EXCLUDED.visibility_generation
     RETURNING row_count
   )
-  SELECT row_count::integer AS affected_rows FROM state`;
+  SELECT row_count::integer AS affected_rows FROM state`}`;
 }
 
 export async function backfillMultibytePathFacts(
@@ -352,6 +371,42 @@ export async function ensureMultibyteFactsCoverWindow(
   if (await multibyteFactsCoverWindow(query, input)) {
     return { backfilled: false, affectedRows: 0 };
   }
-  const result = await backfillMultibytePathFacts(query, input);
-  return { backfilled: true, affectedRows: result.affectedRows };
+  const bounds = [input.windowStart.toISOString(), input.cutoff.toISOString(), input.visibilityGeneration];
+  let cursorTime: string | null = null;
+  let cursorId: string | null = null;
+  let affectedRows = 0;
+  let coveredRows = 0;
+  for (;;) {
+    const page: { rows: { affected_rows: number; page_rows: number; cursor_time: string; cursor_id: string }[] } =
+      await query(multibyteFactBackfillSql('next-page'), [...bounds, cursorTime, cursorId]);
+    const last = page.rows[0];
+    if (!last) break;
+    if (!last.cursor_time || !last.cursor_id || (cursorTime === last.cursor_time && cursorId === last.cursor_id)) {
+      throw new Error('INVALID_MULTIBYTE_FACT_CURSOR');
+    }
+    cursorTime = last.cursor_time;
+    cursorId = last.cursor_id;
+    affectedRows += last.affected_rows;
+    coveredRows += last.page_rows;
+  }
+
+  // Only advertise the entire requested window after the last page and a fresh
+  // policy check. Ingestion maintains facts for rows inserted behind the cursor.
+  const published = await query(`INSERT INTO mesh.multibyte_path_fact_state
+    (singleton, visibility_generation, covered_from, covered_through, row_count, updated_at)
+    SELECT TRUE, $3::bigint, $1::timestamptz, $2::timestamptz, $4::bigint, NOW()
+    FROM ops.public_visibility_state v JOIN ops.packet_visibility_materialization_state m USING (singleton)
+    WHERE v.singleton AND v.generation = $3 AND m.visibility_generation = v.generation
+      AND NOT EXISTS (SELECT 1 FROM ops.privacy_rematerialization_queue WHERE status IN ('pending','processing','failed'))
+    ON CONFLICT (singleton) DO UPDATE SET
+      visibility_generation = EXCLUDED.visibility_generation,
+      covered_from = CASE WHEN mesh.multibyte_path_fact_state.visibility_generation = EXCLUDED.visibility_generation
+        THEN LEAST(mesh.multibyte_path_fact_state.covered_from, EXCLUDED.covered_from) ELSE EXCLUDED.covered_from END,
+      covered_through = CASE WHEN mesh.multibyte_path_fact_state.visibility_generation = EXCLUDED.visibility_generation
+        THEN GREATEST(mesh.multibyte_path_fact_state.covered_through, EXCLUDED.covered_through) ELSE EXCLUDED.covered_through END,
+      row_count = EXCLUDED.row_count, updated_at = EXCLUDED.updated_at
+    WHERE mesh.multibyte_path_fact_state.visibility_generation <= EXCLUDED.visibility_generation
+    RETURNING singleton`, [...bounds, coveredRows]);
+  if (!published.rows.length) throw new Error('MULTIBYTE_FACT_VISIBILITY_CHANGED');
+  return { backfilled: true, affectedRows };
 }
