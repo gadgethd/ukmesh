@@ -41,13 +41,25 @@ export async function reactivateHistoricPathNodes(
   // evidence that the listed relay actually handled this packet.
   if ((routeType !== 0 && routeType !== 1) || (sizeBytes !== 2 && sizeBytes !== 3)) return [];
 
+  return reactivateHistoricPathNodeBatch(query, {
+    hints: new Map(pathHashes.map(hash => [hash, seenAt.getTime()])),
+    sizeBytes, network,
+  });
+}
+
+/** Apply the latest observation for each relay prefix from a committed batch. */
+export async function reactivateHistoricPathNodeBatch(
+  query: QueryFn,
+  { hints, sizeBytes, network }: { hints: ReadonlyMap<string, number>; sizeBytes: 2 | 3; network?: string },
+): Promise<HistoricPathNode[]> {
   const prefixLength = sizeBytes * 2;
-  const hashes = Array.from(new Set(
-    pathHashes
-      .map((hash) => String(hash).trim().toUpperCase())
-      .filter((hash) => hash.length === prefixLength && /^[0-9A-F]+$/.test(hash)),
-  ));
-  if (hashes.length === 0) return [];
+  const latest = new Map<string, number>();
+  for (const [rawHash, seenAt] of hints) {
+    const hash = String(rawHash).trim().toUpperCase();
+    if (hash.length !== prefixLength || !/^[0-9A-F]+$/.test(hash)) continue;
+    latest.set(hash, Math.max(latest.get(hash) ?? seenAt, seenAt));
+  }
+  if (latest.size === 0) return [];
 
   const networkScope = network === 'test'
     ? "n.network = 'test'"
@@ -55,11 +67,11 @@ export async function reactivateHistoricPathNodes(
   // prefixLength is restricted above to 4 or 6, allowing the matching
   // functional indexes to be used without interpolating caller input.
   const result = await query<HistoricPathNode>(
-    `WITH input(hash) AS (
-       SELECT UNNEST($1::text[])
+    `WITH input AS (
+       SELECT hash, seen_at FROM unnest($1::text[], $2::timestamptz[]) AS hints(hash, seen_at)
      ),
      matched AS (
-       SELECT hit.node_id
+       SELECT hit.node_id, i.seen_at
        FROM input i
        CROSS JOIN LATERAL (
          SELECT MIN(relay.node_id) AS node_id
@@ -81,17 +93,17 @@ export async function reactivateHistoricPathNodes(
      -- This live-map hint is best-effort. A busy relay is retried by later
      -- traffic; waiting here can deadlock with the authoritative ingest writer.
      locked AS MATERIALIZED (
-       SELECT n.node_id
+       SELECT n.node_id, m.seen_at
        FROM core.nodes n
        JOIN matched m ON m.node_id = n.node_id
        WHERE n.last_path_evidence_at IS NULL
-          OR n.last_path_evidence_at < $2::timestamptz
+          OR n.last_path_evidence_at < m.seen_at
        ORDER BY n.node_id
        FOR UPDATE OF n SKIP LOCKED
      ),
      updated AS (
        UPDATE core.nodes n
-       SET last_path_evidence_at = $2::timestamptz
+       SET last_path_evidence_at = locked.seen_at
        FROM locked
        WHERE n.node_id = locked.node_id
        RETURNING
@@ -110,7 +122,7 @@ export async function reactivateHistoricPathNodes(
          n.network
      )
      SELECT * FROM updated ORDER BY node_id`,
-    [hashes, seenAt.toISOString()],
+    [[...latest.keys()], Array.from(latest.values(), time => new Date(time).toISOString())],
   );
   return result.rows;
 }
