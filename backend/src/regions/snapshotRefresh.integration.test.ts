@@ -13,7 +13,7 @@ import { prepareSampleDataset } from '../tools/prepareSampleDataset.js';
 import { rebuildRegionParticipation } from '../tools/rebuildRegionParticipation.js';
 import { assertLocalDatabaseUrl } from '../tools/sampleData.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
-import { readScopedPackets, type ScopedPacketRow } from './scopedPackets.js';
+import { holdScopedPackets, readHeldScopedPackets, readScopedPackets, type ScopedPacketRow } from './scopedPackets.js';
 import { regionRebuildSettings } from './rebuildSettings.js';
 import { RegionSnapshotRefresher } from './snapshotRefresh.js';
 import { runRegionSnapshotChild } from './snapshotChild.js';
@@ -136,6 +136,54 @@ test('region repair follows real privacy convergence, certifies complete empty r
     } finally {
       await reader.query('ROLLBACK'); reader.release();
       await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-FIXTURE-%'");
+    }
+  });
+  await t.test('held regional rows retain ordered privacy parity after releasing the source snapshot', async () => {
+    const reader = await pool.connect();
+    try {
+      await pool.query(`INSERT INTO mesh.packets(time,packet_hash,topic,network,route_type,raw_hex,
+          rx_node_id,path_hashes,path_hash_size_bytes,is_private,visibility_ok)
+        SELECT now()-interval '7 days'+i*interval '1 second',
+          'REGION-HELD-'||md5((i%48_000)::text),'synthetic/held','ukmesh',
+          CASE WHEN i%3=0 THEN 1 ELSE 0 END,md5(i::text),left(md5((i%2000)::text),12),
+          ARRAY['AABB',(i%17)::text],1,i%11=0,i%11<>0
+        FROM generate_series(1, 80000) i`);
+      await pool.query('ANALYZE mesh.packets');
+      await reader.query("SET temp_file_limit = '384MB'");
+      await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await reader.query("SET LOCAL random_page_cost = 4");
+      await reader.query("SET LOCAL effective_cache_size = '512MB'");
+      await reader.query('SET LOCAL ROLE meshcore_worker');
+      const settings = regionRebuildSettings();
+      const expected: ScopedPacketRow[] = [], actual: ScopedPacketRow[] = [];
+      await readScopedPackets(reader, { ...settings, autoPacketBitmap: false },
+        row => { expected.push(row); }, () => {});
+      const maxRows = await holdScopedPackets(reader, { ...settings, maxPackets: 16_384 });
+      assert.ok(maxRows !== undefined && maxRows > expected.length && expected.length > 20_000);
+      const before = await reader.query("SELECT current_setting('temp_file_limit') AS cap, pg_backend_pid() AS pid");
+      assert.equal(before.rows[0].cap, '384MB', 'a stricter operator cap is preserved');
+      await reader.query('COMMIT');
+      const state = await pool.query('SELECT backend_xmin FROM pg_stat_activity WHERE pid=$1', [before.rows[0].pid]);
+      assert.equal(state.rows[0].backend_xmin, null);
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-HELD-%'");
+      assert.equal(await readHeldScopedPackets(reader, maxRows, row => { actual.push(row); }, () => {}), expected.length);
+      assert.deepEqual(actual, expected, 'a later deletion cannot alter the held public workset');
+      await reader.query('RESET temp_file_limit');
+      await reader.query('BEGIN');
+      await reader.query('SET LOCAL ROLE meshcore_worker');
+      await reader.query('SELECT ops.cap_region_cursor_temp()');
+      assert.equal((await reader.query('SHOW temp_file_limit')).rows[0].temp_file_limit, '512MB');
+      await reader.query('COMMIT');
+      assert.equal((await reader.query('SHOW temp_file_limit')).rows[0].temp_file_limit, '-1');
+      const grants = await reader.query(`SELECT
+        has_function_privilege('meshcore_api','ops.cap_region_cursor_temp()','execute') AS api,
+        has_function_privilege('meshcore_worker','ops.cap_region_cursor_temp()','execute') AS worker`);
+      assert.deepEqual(grants.rows[0], { api: false, worker: true });
+    } finally {
+      await reader.query('ROLLBACK');
+      await reader.query('RESET temp_file_limit');
+      reader.release(true);
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'REGION-HELD-%'");
     }
   });
   await t.test('unknown packets from successive hash ranges contribute to the same published cluster', async () => {

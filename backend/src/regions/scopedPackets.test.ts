@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type pg from 'pg';
-import { readScopedPackets } from './scopedPackets.js';
+import { holdScopedPackets, readScopedPackets } from './scopedPackets.js';
 
 const settings = { windowDays: 92, maxPackets: 2, autoPacketBitmap: false, statementTimeoutMs: 120_000 };
 function source(bounds: { first: string; last: string; observations: number }[], batches: string[][]) {
@@ -54,4 +54,26 @@ test('automatic bitmap planning applies only to grouped reads and restores befor
   }).filter(text => !text.startsWith('SELECT set_config'));
   const unit = ['boundary', 'SET LOCAL enable_bitmapscan = on', 'declare', 'fetch', 'close', 'SET LOCAL enable_bitmapscan = off'];
   assert.deepEqual(sequence, ['SHOW enable_bitmapscan', ...unit, ...unit]);
+});
+
+test('a full sort above chronological runs reverts temporary planner settings before fallback', async () => {
+  const calls: string[] = [];
+  const start = '2026-08-01 01:00:00.111112+00', split = '2026-08-01 02:00:00.222223+00';
+  const until = '2026-08-15 00:00:00+00';
+  const bounds = [{ last: split, n: 2 }, { last: split, n: 1 }];
+  const client = { query: async (query: string, args?: unknown[]) => {
+    calls.push(query);
+    if (query.includes(' AS through')) return { rows: [{ from: start, through: until }] };
+    if (query.includes('AS bounded')) return { rows: [bounds.shift()] };
+    if (query.startsWith('EXPLAIN')) {
+      assert.deepEqual(args, [start, split, split, until]);
+      assert.match(query, /WHERE p.time > \$1::timestamptz AND p.time < \$2::timestamptz/);
+      assert.match(query, /WHERE p.time >= \$3::timestamptz AND p.time <= \$4::timestamptz/);
+      return { rows: [{ 'QUERY PLAN': [{ Plan: { 'Node Type': 'Sort', Plans: [{ 'Node Type': 'Merge Append' }] } }] }] };
+    }
+    return { rows: [] };
+  }} as unknown as pg.PoolClient;
+  assert.equal(await holdScopedPackets(client, { ...settings, workMemKb: 16_384 }), undefined);
+  assert.deepEqual(calls.slice(-2), ['ROLLBACK TO SAVEPOINT scoped_packet_plan', 'RELEASE SAVEPOINT scoped_packet_plan']);
+  assert.ok(!calls.some(query => query.startsWith('DECLARE')));
 });

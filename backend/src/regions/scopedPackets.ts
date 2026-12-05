@@ -12,18 +12,19 @@ export interface ScopedPacketRow {
   observers: string[] | null;
 }
 
-// Keep each packet's path union local instead of globally sorting expanded paths.
-// Native array text round-trips variable lengths, dimensions, nulls and escaping.
-const SCOPED_PACKETS_SQL = `WITH scoped_observations AS (
-  SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
+function scopedObservations(range: string): string {
+  return `SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
     FROM mesh.packets p
-   WHERE p.time > transaction_timestamp() - make_interval(days => $1)
-     AND p.time <= transaction_timestamp()
-     AND p.packet_hash BETWEEN $2 AND $3
+   WHERE ${range}
      AND p.network IN (${UKMESH_NETWORK_SQL_LIST})
      AND ${publicPacketPrivacySql('p')}
-     AND p.route_type IN (0, 3)
-), packet_observation_groups AS (
+     AND p.route_type IN (0, 3)`;
+}
+
+// Keep each packet's path union local instead of globally sorting expanded paths.
+// Native array text round-trips variable lengths, dimensions, nulls and escaping.
+function groupScopedObservations(observations: string): string {
+  return `WITH scoped_observations AS (${observations}), packet_observation_groups AS (
   SELECT p.packet_hash,
          array_agg(p.path_hashes::text) AS paths,
          min(p.time) AS t0,
@@ -49,8 +50,110 @@ SELECT observations.packet_hash, observations.t0, observations.t1,
   FROM packet_observation_groups observations
  ORDER BY observations.packet_hash
 `;
+}
+
+const SCOPED_PACKETS_SQL = groupScopedObservations(scopedObservations(
+  `p.time > transaction_timestamp() - make_interval(days => $1)
+     AND p.time <= transaction_timestamp()
+     AND p.packet_hash BETWEEN $2 AND $3`,
+));
 
 const PACKET_BATCH_SIZE = 2_048;
+const HELD_CURSOR = 'held_region_packets';
+const MAX_TIME_RUNS = 16;
+const OBSERVATIONS_PER_RUN = 262_144;
+
+interface PlanNode {
+  'Node Type': string;
+  'Parent Relationship'?: string;
+  Plans?: PlanNode[];
+}
+
+function hasBoundedMerge(plan: PlanNode): boolean {
+  if (plan['Node Type'] === 'Sort' || plan['Node Type'] === 'Append' || plan['Node Type'] === 'Gather') return false;
+  if (plan['Node Type'] === 'Merge Append') return true;
+  return plan.Plans?.some(child => child['Parent Relationship'] !== 'InitPlan'
+    && child['Parent Relationship'] !== 'SubPlan' && hasBoundedMerge(child)) ?? false;
+}
+
+/**
+ * Materialize ordered packet groups from one repeatable-read snapshot. A held
+ * cursor releases the snapshot on COMMIT, before path decoding or any handoff.
+ * Return undefined before executing the query if the planner or data cannot
+ * use bounded chronological runs.
+ */
+export async function holdScopedPackets(
+  client: Pick<pg.PoolClient, 'query'>,
+  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs' | 'workMemKb'>,
+): Promise<number | undefined> {
+  const runSize = Math.min(settings.maxPackets, OBSERVATIONS_PER_RUN);
+  const cutoff = (await client.query<{ from: string; through: string }>(
+    `SELECT (transaction_timestamp() - make_interval(days => $1))::text AS "from",
+            transaction_timestamp()::text AS through`, [settings.windowDays],
+  )).rows[0]!;
+  const values: string[] = [], runs: string[] = [];
+  let lower = cutoff.from, count = 0;
+  for (;;) {
+    const comparison = runs.length ? '>=' : '>';
+    const bounds = (await client.query<{ last: string | null; n: number }>(
+      `SELECT max(time)::text AS last, count(*)::int AS n FROM (
+           SELECT time FROM mesh.packets WHERE time ${comparison} $1 AND time <= $2
+           ORDER BY time LIMIT $3
+         ) AS bounded`, [lower, cutoff.through, runSize],
+    )).rows[0]!;
+    if (!bounds.last) break;
+    if (runs.length === MAX_TIME_RUNS || (bounds.n === runSize && bounds.last === lower)) return undefined;
+    const final = bounds.n < runSize;
+    // Assign all boundary-time ties to the next run. A non-advancing boundary
+    // uses the hash reader, which does not depend on distinct timestamps.
+    count += bounds.n;
+    values.push(lower, final ? cutoff.through : bounds.last);
+    const scan = scopedObservations(
+      `p.time ${comparison} $${values.length - 1}::timestamptz AND p.time ${final ? '<=' : '<'} $${values.length}::timestamptz`,
+    );
+    runs.push(`(WITH time_band AS MATERIALIZED (${scan}) SELECT * FROM time_band ORDER BY packet_hash)`);
+    if (final) break;
+    lower = bounds.last;
+  }
+  if (runs.length < 2) return undefined;
+
+  await client.query('SAVEPOINT scoped_packet_plan');
+  await client.query('SELECT ops.cap_region_cursor_temp()');
+  await client.query("SELECT set_config('work_mem', $1, true)", [`${Math.max(64, Math.floor(settings.workMemKb / runs.length))}kB`]);
+  await client.query('SET LOCAL enable_bitmapscan = on');
+  await client.query('SET LOCAL max_parallel_workers_per_gather = 0');
+  await client.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
+  const ordered = `SELECT * FROM (${runs.join(' UNION ALL ')}) AS time_runs ORDER BY packet_hash`;
+  const statement = `DECLARE ${HELD_CURSOR} NO SCROLL CURSOR WITH HOLD FOR ${groupScopedObservations(ordered)}`;
+  const plan = await client.query<{ 'QUERY PLAN': Array<{ Plan: PlanNode }> }>(
+    `EXPLAIN (FORMAT JSON) ${statement}`, values,
+  );
+  if (!hasBoundedMerge(plan.rows[0]!['QUERY PLAN'][0]!.Plan)) {
+    await client.query('ROLLBACK TO SAVEPOINT scoped_packet_plan');
+    await client.query('RELEASE SAVEPOINT scoped_packet_plan');
+    return undefined;
+  }
+  await client.query(statement, values);
+  await client.query('RELEASE SAVEPOINT scoped_packet_plan');
+  return count;
+}
+
+export async function readHeldScopedPackets(
+  client: Pick<pg.PoolClient, 'query'>, maxRows: number,
+  visit: (row: ScopedPacketRow) => void, completedUnit: (unit: number) => void | Promise<void>,
+): Promise<number> {
+  let count = 0, unit = 0;
+  for (;;) {
+    const { rows } = await client.query<ScopedPacketRow>(`FETCH FORWARD ${PACKET_BATCH_SIZE} FROM ${HELD_CURSOR}`);
+    count += rows.length;
+    if (count > maxRows) throw new Error('REGION_SCOPE_PACKET_CAPACITY');
+    for (const row of rows) visit(row);
+    if (rows.length < PACKET_BATCH_SIZE) break;
+    await completedUnit(++unit);
+  }
+  await client.query(`CLOSE ${HELD_CURSOR}`);
+  return count;
+}
 
 /** All reads use the caller's single read-only, repeatable-read snapshot. */
 export async function readScopedPackets(
