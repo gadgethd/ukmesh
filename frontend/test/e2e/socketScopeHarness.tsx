@@ -21,6 +21,7 @@ class FixtureSocket {
   onmessage: ((event: MessageEvent<string>) => void) | null = null;
   onclose: ((event?: CloseEvent) => void) | null = null;
   onerror: (() => void) | null = null;
+  closeCode?: number;
   constructor(readonly url: string, protocols?: string | string[]) {
     if (!new URL(url).searchParams.get('network')?.startsWith('socket-fixture-')) {
       return new NativeWebSocket(url, protocols) as unknown as FixtureSocket;
@@ -29,7 +30,11 @@ class FixtureSocket {
   }
   open() { this.readyState = FixtureSocket.OPEN; this.onopen?.(); }
   emit(data: string) { this.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'packet', data, ts: 1 }) })); }
-  close() { this.readyState = FixtureSocket.CLOSED; this.onclose?.(); }
+  close(code?: number) {
+    this.closeCode = code;
+    this.readyState = FixtureSocket.CLOSED;
+    this.onclose?.(code === undefined ? undefined : new CloseEvent('close', { code }));
+  }
 }
 function Probe() {
   const [scope, setScope] = useState('A');
@@ -75,8 +80,13 @@ export function applySnapshot(cursor: string) {
   socket.open();
   socket.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'initial_state', data: {}, ts: 1, cursor }) }));
 }
+export function applyResume(cursor: string) {
+  const socket = sockets.at(-1)!;
+  socket.open();
+  socket.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'packet_resume', format: 'columns-v1', cursor }) }));
+}
 export function commitB() { flushSync(() => select('B')); return closedAtBoundary; }
-export function snapshot() { return sockets.map(socket => ({ url: socket.url, readyState: socket.readyState })); }
+export function snapshot() { return sockets.map(socket => ({ url: socket.url, readyState: socket.readyState, closeCode: socket.closeCode })); }
 export function unmount() {
   root?.unmount(); container?.remove(); root = undefined; container = undefined;
   window.WebSocket = NativeWebSocket;

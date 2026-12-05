@@ -156,8 +156,9 @@ test('public qualification reconnects at the last processed line in each negotia
         starts.push(q.get('cursor'));
         assert.equal(q.get('observer'), null);
         assert.equal(q.get('initial_state_format') ?? 'legacy', format);
+        assert.equal(q.get('initial_state'), q.has('cursor') ? 'resume' : null);
         const start = Number(q.get('cursor') ?? 0);
-        ws.send(JSON.stringify({type: 'initial_state', cursor: String(start),
+        ws.send(JSON.stringify({type: q.has('cursor') ? 'packet_resume' : 'initial_state', cursor: String(start),
           ...(format === 'legacy' ? {} : {format})}));
         const events = [...[...hashes].map(hash => ({packetHash: hash})),
           {packetHash: 'channel', rxNodeId: 'AA'}, {packetHash: 'channel', rxNodeId: 'BB'}];
@@ -171,7 +172,7 @@ test('public qualification reconnects at the last processed line in each negotia
         while (Date.now() < end && !client.complete) await delay(10);
         assert.deepEqual(starts, [null, '2']);
         assert.deepEqual(client.snapshot(), {format, received: 5, missing: 0, duplicates: 0,
-          outOfOrder: 0, auxiliaryExpected: 2, auxiliaryReceived: 2, auxiliaryDuplicates: 0, snapshots: 2, interrupted: true, errors: 0, unexpectedCloses: 0, passed: true});
+          outOfOrder: 0, auxiliaryExpected: 2, auxiliaryReceived: 2, auxiliaryDuplicates: 0, snapshots: 1, resumes: 1, interrupted: true, errors: 0, unexpectedCloses: 0, passed: true});
       } finally {
         client.stop();
         await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -217,7 +218,8 @@ test('receipt faults after reconnect fail only the affected public client', asyn
           const format = q.get('initial_state_format') ?? 'legacy';
           const resume = q.get('cursor');
           const broken = badFormat === format;
-          ws.send(JSON.stringify({type: 'initial_state', cursor: broken && fault === 'resume-cursor' ? '0' : resume ?? '0',
+          ws.send(JSON.stringify({type: resume === null ? 'initial_state' : 'packet_resume',
+            cursor: broken && fault === 'resume-cursor' ? '0' : resume ?? '0',
             ...(format === 'legacy' ? {} : {format})}));
           if (resume === null) {
             ws.send(JSON.stringify({type: 'packet', cursor: '1', data: {packetHash: 'one'}}));
@@ -245,7 +247,8 @@ test('receipt faults after reconnect fail only the affected public client', asyn
           assert.equal(completed.size, 2);
           for (const client of clients) {
             const row = client.snapshot();
-            assert.equal(row.snapshots, 2);
+            assert.equal(row.snapshots, 1);
+            assert.equal(row.resumes, row.format === badFormat && fault === 'resume-cursor' ? 0 : 1);
             assert.equal(row.interrupted, true);
             assert.equal(row.passed, row.format !== badFormat);
             if (row.format !== badFormat) continue;
@@ -254,7 +257,8 @@ test('receipt faults after reconnect fail only the affected public client', asyn
             if (fault === 'reorder') assert.equal(row.outOfOrder, 2);
             if (fault === 'aux-loss') assert.equal(row.auxiliaryReceived, 1);
             if (fault === 'aux-repeat') assert.equal(row.auxiliaryDuplicates, 1);
-            if (fault === 'wrong-receiver' || fault === 'resume-cursor') assert.equal(row.errors, 1);
+            if (fault === 'wrong-receiver') assert.equal(row.errors, 1);
+            if (fault === 'resume-cursor') assert.ok(row.errors > 0);
           }
         } finally {
           for (const client of clients) client.stop();

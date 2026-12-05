@@ -75,7 +75,7 @@ test('a scope commit closes its old socket before passive cleanup and rejects bu
   }
 });
 
-test('packet replay marks an expired interval through snapshot recovery and clears at a scope change', async ({ page }) => {
+test('packet replay preserves current state on resume and marks an expired interval through snapshot recovery', async ({ page }) => {
   await fixtures(page); await vectorRoutes(page, () => false);
   const harness = '/test/e2e/socketScopeHarness.tsx';
   await page.goto('/');
@@ -93,10 +93,24 @@ test('packet replay marks an expired interval through snapshot recovery and clea
       (s: { url: string }) => new URL(s.url).searchParams.get('cursor')), harness);
     expect(await urls()).toEqual([null, '42']);
     await expect(gap).toHaveCount(0);
+    expect(await page.evaluate(async path => {
+      const { url } = (await import(/* @vite-ignore */ path)).snapshot().at(-1)!;
+      return new URL(url).searchParams.get('initial_state');
+    }, harness)).toBe('resume');
+    await page.evaluate(async path => {
+      const probe = await import(/* @vite-ignore */ path);
+      probe.applyResume('42');
+      probe.emitCurrent('replayed');
+    }, harness);
+    await expect(page.getByTestId('fixture-socket-messages')).toHaveText('A:1:snapshot,A:1:replayed');
+    await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).applyResume('41'); }, harness);
+    expect(await page.evaluate(async path => (await import(/* @vite-ignore */ path)).snapshot().at(-1)!.closeCode, harness)).toBe(4002);
+    await page.clock.fastForward(4050);
+    expect(await urls()).toEqual([null, '42', '42']);
     await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).closeCurrent(4009); }, harness);
     await expect(gap).toContainText('Reconnecting for a fresh snapshot');
     await page.clock.fastForward(6050);
-    expect(await urls()).toEqual([null, '42', null]);
+    expect(await urls()).toEqual([null, '42', '42', null]);
     await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).applySnapshot('80'); }, harness);
     await expect(gap).toContainText('Snapshot restored at');
     await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).commitB(); }, harness);

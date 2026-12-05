@@ -539,10 +539,19 @@ export function initWebSocketServer(
     // Synthetic handshake probes explicitly opt out of the expensive initial
     // state. The WebSocket control-frame ping/pong still proves the full HTTP
     // upgrade and bidirectional socket path without touching PostgreSQL.
-    const skipInitialState = reqUrl.searchParams.get('initial_state') === '0';
+    const initialStateMode = reqUrl.searchParams.get('initial_state');
+    const skipInitialState = initialStateMode === '0';
     const columnInitialState = reqUrl.searchParams.get(INITIAL_STATE_FORMAT_PARAMETER) === INITIAL_STATE_COLUMNS_FORMAT;
+    const resumePackets = snapshotCursor !== undefined && reqUrl.searchParams.has('cursor')
+      && initialStateMode === 'resume' && !observer && !region;
     if (skipInitialState) {
       // No application payload is required for a control-frame probe.
+    } else if (resumePackets) {
+      // A client that already has a snapshot can resume from the journal.
+      ws.send(JSON.stringify({
+        type: 'packet_resume', cursor: snapshotCursor,
+        ...(columnInitialState ? { format: INITIAL_STATE_COLUMNS_FORMAT } : {}),
+      }));
     } else if (WS_INITIAL_STATE_ENABLED) {
       const disconnected = new AbortController();
       const onClose = () => disconnected.abort();

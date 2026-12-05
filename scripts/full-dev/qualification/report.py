@@ -20,7 +20,7 @@ def production_public_sockets_pass(receipts: object) -> bool:
         return False
     if sorted(str(row.get('format')) for row in receipts) != ['columns-v1', 'legacy']:
         return False
-    return all(row.get('received') == 72000 and row.get('snapshots') == 2
+    return all(row.get('received') == 72000 and row.get('snapshots') == 1 and row.get('resumes') == 1
                and row.get('auxiliaryExpected') == 160 and row.get('auxiliaryReceived') == 160
                and row.get('interrupted') is True and row.get('passed') is True
                and all(type(row.get(key)) is int and row[key] == 0
