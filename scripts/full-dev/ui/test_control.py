@@ -1,10 +1,39 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import call, patch
 
 import control
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_forecast_mount_exists_before_switching_a_readonly_website(self):
+        entry = next(service for service in control.SERVICES if service[1] == 'website-ukmesh')
+        with TemporaryDirectory() as tmp, patch.object(control, 'ARTIFACTS', Path(tmp)):
+            release = Path(tmp) / 'release'
+            site = release / 'website'
+            site.mkdir(parents=True)
+            (site / 'index.html').write_text('<html>')
+            digest = control.fingerprint(site)
+            mount = site / 'tropo' / 'data'
+
+            def stop_before_compose(*args, **kwargs):
+                self.assertTrue(mount.is_dir())
+                raise RuntimeError('checked mount')
+
+            with patch.object(control.subprocess, 'run', side_effect=stop_before_compose):
+                for _ in range(2):
+                    with self.assertRaisesRegex(RuntimeError, 'checked mount'):
+                        control.switch('release', entry)
+            self.assertEqual(control.fingerprint(site), digest)
+
+            mount.rmdir()
+            (site / 'tropo').rmdir()
+            (site / 'tropo').symlink_to(Path(tmp))
+            with self.assertRaisesRegex(ValueError, 'forecast mountpoint'):
+                control.switch('release', entry)
+            self.assertFalse((Path(tmp) / 'data').exists())
+
     @patch.object(control, 'write_json')
     @patch.object(control, 'switch')
     @patch.object(control, 'require_originals')
