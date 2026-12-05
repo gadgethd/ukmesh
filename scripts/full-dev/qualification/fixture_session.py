@@ -36,7 +36,13 @@ def restore_lease():
 
 def run_controller(script: str, args: list[str], cancellation: dict, **options) -> int:
     inherited, descriptors = child_context()
-    command = docker_group_command(['bash', str(REPO / script), *args])
+    if script == 'scripts/qualify-full-stack.sh' and args[:1] == ['soak'] and descriptors:
+        # The fixture session already holds the verified target lease. Keep it
+        # inherited by the timed command without a second controller process.
+        argv = [sys.executable, str(Path(__file__).with_name('cli.py')), *args]
+    else:
+        argv = ['bash', str(REPO / script), *args]
+    command = docker_group_command(argv)
     return run_session(command, cwd=REPO,
                        env={**clean_environment(), **inherited}, pass_fds=descriptors,
                        cancellation=cancellation, **options)
