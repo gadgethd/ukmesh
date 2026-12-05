@@ -58,26 +58,25 @@ export async function reactivateHistoricPathNodes(
     `WITH input(hash) AS (
        SELECT UNNEST($1::text[])
      ),
-     candidates AS (
-       SELECT n.node_id, i.hash
-       FROM core.nodes n
-       JOIN input i ON UPPER(LEFT(n.node_id, ${prefixLength})) = i.hash
-       WHERE (n.role = 2 OR n.role IS NULL)
-         AND ${networkScope}
-         AND n.lat BETWEEN -90 AND 90
-         AND n.lon BETWEEN -180 AND 180
-         AND NOT (ABS(n.lat) < 1e-9 AND ABS(n.lon) < 1e-9)
-     ),
-     unique_hashes AS (
-       SELECT hash
-       FROM candidates
-       GROUP BY hash
-       HAVING COUNT(*) = 1
-     ),
      matched AS (
-       SELECT c.node_id
-       FROM candidates c
-       JOIN unique_hashes u ON u.hash = c.hash
+       SELECT hit.node_id
+       FROM input i
+       CROSS JOIN LATERAL (
+         SELECT MIN(relay.node_id) AS node_id
+         FROM (
+           SELECT n.node_id
+           FROM core.nodes n
+           WHERE UPPER(LEFT(n.node_id, ${prefixLength})) = i.hash
+             AND (n.role = 2 OR n.role IS NULL)
+             AND ${networkScope}
+             AND n.lat BETWEEN -90 AND 90
+             AND n.lon BETWEEN -180 AND 180
+             AND NOT (ABS(n.lat) < 1e-9 AND ABS(n.lon) < 1e-9)
+           -- A second eligible relay makes the prefix ambiguous.
+           LIMIT 2
+         ) relay
+         HAVING COUNT(*) = 1
+       ) hit
      ),
      -- This live-map hint is best-effort. A busy relay is retried by later
      -- traffic; waiting here can deadlock with the authoritative ingest writer.

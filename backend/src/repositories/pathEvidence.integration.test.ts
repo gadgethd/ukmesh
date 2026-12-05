@@ -40,4 +40,22 @@ test('best-effort historic reactivation skips busy relays and resumes after the 
   });
   assert.deepEqual(second.map(node => node.node_id), [busy,free]);
   assert.ok(second.every(node => new Date(node.last_seen!).getTime() === seenAt.getTime()+1));
+
+  const ambiguous = 'AABB' + '44'.repeat(30);
+  const offNetwork = 'CCDD' + '55'.repeat(30);
+  await pool.query(`INSERT INTO core.nodes (node_id,lat,lon,role,network) VALUES
+    ($1,52,-1,2,'ukmesh'), ($2,52,-1,2,'test')`, [ambiguous, offNetwork]);
+  const evidence = { seenAt: new Date(seenAt.getTime()+2), routeType: 0, network: 'ukmesh' };
+  const unique = await reactivateHistoricPathNodes(pool.query.bind(pool), {
+    ...evidence, pathHashes: ['AABB','CCDD','CCDD'], sizeBytes: 2,
+  });
+  assert.deepEqual(unique.map(node => node.node_id), [free]);
+  const precise = await reactivateHistoricPathNodes(pool.query.bind(pool), {
+    ...evidence, pathHashes: ['AABB22','AABB44'], sizeBytes: 3,
+  });
+  assert.deepEqual(precise.map(node => node.node_id), [busy, ambiguous]);
+  assert.deepEqual(await reactivateHistoricPathNodes(pool.query.bind(pool), {
+    ...evidence, pathHashes: ['AABB22','AABB44'], sizeBytes: 3,
+  }), []);
+
 });
