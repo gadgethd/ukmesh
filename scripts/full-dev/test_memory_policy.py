@@ -183,7 +183,7 @@ class LocalMemoryPolicy(unittest.TestCase):
         self.assertNotIn('effective_cache_size', database)
         for service, value in before.items():
             if service == 'region-snapshot-worker':
-                self.assertEqual(value['environment']['REGION_SCOPE_BITMAP_SCAN'], '0')
+                self.assertEqual(value['environment']['REGION_SCOPE_BITMAP_SCAN'], 'auto')
             else:
                 self.assertNotIn('REGION_SCOPE_BITMAP_SCAN', value.get('environment', {}))
         regional = compose(*files, REGION_SCOPE_BITMAP_SCAN='1')

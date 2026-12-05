@@ -15,6 +15,10 @@ test('region tuning keeps finite source, execution and poll limits', () => {
   assert.equal(regionRebuildSettings({ REGION_SCOPE_MAX_PACKETS: '1e99' }).maxPackets, 2_000_000);
   assert.equal(settings.workMemKb, 16_384);
   assert.equal(settings.bitmapScan, false);
+  assert.equal(settings.autoPacketBitmap, true);
+  for (const override of ['0', '1']) {
+    assert.equal(regionRebuildSettings({REGION_SCOPE_BITMAP_SCAN: override}).autoPacketBitmap, false);
+  }
   assert.equal(regionRebuildSettings({ REGION_SCOPE_BITMAP_SCAN: '1' }).bitmapScan, true);
   assert.equal(regionRebuildSettings({ REGION_SCOPE_BITMAP_SCAN: '0' }).bitmapScan, false);
   assert.equal(regionRebuildSettings({ REGION_SCOPE_WORK_MEM_KB: '32768' }).workMemKb, 32_768);

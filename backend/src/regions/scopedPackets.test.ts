@@ -3,12 +3,13 @@ import test from 'node:test';
 import type pg from 'pg';
 import { readScopedPackets } from './scopedPackets.js';
 
-const settings = { windowDays: 92, maxPackets: 2, statementTimeoutMs: 120_000 };
+const settings = { windowDays: 92, maxPackets: 2, autoPacketBitmap: false, statementTimeoutMs: 120_000 };
 function source(bounds: { first: string; last: string; observations: number }[], batches: string[][]) {
   const calls: {text: string; values?: unknown[]}[] = [];
   const client = { query: async (query: pg.QueryConfig | string, args?: unknown[]) => {
     const {text, values} = typeof query === 'string' ? {text: query, values: args} : query;
     calls.push({text, values});
+    if (text === 'SHOW enable_bitmapscan') return {rows: [{enable_bitmapscan: 'off'}]};
     if (text.includes('AS observations FROM')) return { rows: [bounds.shift()].filter(Boolean) };
     if (text.startsWith('FETCH')) return {rows: (batches.shift() ?? []).map(packet_hash => ({packet_hash}))};
     return {rows: []};
@@ -36,4 +37,21 @@ test('an incomplete unit never signals progress', async () => {
 test('processing errors escape before unit completion', async () => {
   const {client} = source([{first: 'a', last: 'b', observations: 2}], [['a','b']]);
   await assert.rejects(readScopedPackets(client, settings, () => {throw new Error('interrupted');}, () => assert.fail()), /interrupted/);
+});
+
+test('automatic bitmap planning applies only to grouped reads and restores before each checkpoint', async () => {
+  const {client, calls} = source([{first: 'a', last: 'b', observations: 2},
+    {first: 'd', last: 'd', observations: 1}], [['a'], ['d']]);
+  await readScopedPackets(client, {...settings, autoPacketBitmap: true}, () => {}, () => {
+    assert.equal(calls.at(-1)?.text, 'SET LOCAL enable_bitmapscan = off');
+  });
+  const sequence = calls.map(({text}) => {
+    if (text.includes('AS observations FROM')) return 'boundary';
+    if (text.startsWith('DECLARE')) return 'declare';
+    if (text.startsWith('FETCH')) return 'fetch';
+    if (text.startsWith('CLOSE')) return 'close';
+    return text;
+  }).filter(text => !text.startsWith('SELECT set_config'));
+  const unit = ['boundary', 'SET LOCAL enable_bitmapscan = on', 'declare', 'fetch', 'close', 'SET LOCAL enable_bitmapscan = off'];
+  assert.deepEqual(sequence, ['SHOW enable_bitmapscan', ...unit, ...unit]);
 });

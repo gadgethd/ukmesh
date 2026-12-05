@@ -30,7 +30,7 @@
  *   REGION_SCOPE_MAX_NODES       node cap (default 100000)
  *   REGION_SCOPE_STATEMENT_TIMEOUT_MS SQL deadline (default 120000)
  *   REGION_SCOPE_WORK_MEM_KB     per-operation PostgreSQL scratch memory (default 16384)
- *   REGION_SCOPE_BITMAP_SCAN=1   allow bitmap scans (disabled for bulk reads by default)
+ *   REGION_SCOPE_BITMAP_SCAN=auto   allow bitmap scans for bounded packet reads (0/1 override the full session)
  *
  * All five tables are refreshed wholesale inside ONE transaction (delete +
  * insert), so readers never observe an empty or partial state. If the scoped

@@ -104,9 +104,9 @@ test('region repair follows real privacy convergence, certifies complete empty r
           rx_node_id, raw_hex, path_hash_size_bytes, visibility_ok, is_private, observation_id)
         VALUES (now() - $4::interval,$1,$2,'synthetic/region',0,ARRAY[$3::text],
           $3,$3,CASE WHEN $5 THEN 1 ELSE 2 END,$5,NOT $5,gen_random_uuid())`, [network, hash, element, age, visible]);
-    const read = async () => {
+    const read = async (autoPacketBitmap = false) => {
       const result: ScopedPacketRow[] = [];
-      await readScopedPackets(reader, { ...regionRebuildSettings(), maxPackets: 1 },
+      await readScopedPackets(reader, { ...regionRebuildSettings(), maxPackets: 1, autoPacketBitmap },
         row => { if (row.packet_hash.startsWith('REGION-FIXTURE-')) result.push(row); }, () => {});
       return result;
     };
@@ -122,7 +122,10 @@ test('region repair follows real privacy convergence, certifies complete empty r
       await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       await reader.query('SELECT transaction_timestamp()');
       await insert('ukmesh', 'REGION-FIXTURE-Z', 'F8', '1 hour');
-      const snapshot = await read();
+      await reader.query('SET LOCAL enable_bitmapscan = off');
+      const snapshot = await read(true);
+      assert.equal((await reader.query('SHOW enable_bitmapscan')).rows[0].enable_bitmapscan, 'off');
+      assert.deepEqual(await read(false), snapshot, 'automatic and bitmap-disabled planning retain identical public groups');
       assert.deepEqual(snapshot.map(row => row.packet_hash), [shared]);
       assert.deepEqual(snapshot[0]!.elems, ['A1', 'B2', 'C3']);
       assert.deepEqual(snapshot[0]!.observers, ['A1', 'B2', 'C3']);
