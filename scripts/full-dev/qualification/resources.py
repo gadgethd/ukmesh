@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,7 @@ import time
 
 from common import MIN_FREE_BYTES, REPO, docker, safe_error, service_manifest, sql, utc_now, write_json
 from context import phase_context
+from docker_events import lifecycle_events
 from fixtures import current_targets
 
 
@@ -414,33 +414,6 @@ def evaluate(samples: list[dict], *, duration: float, warmup: float,
             "runtime_peak_bytes": memory_peak, "swap_growth_bytes": max(0, swap_growth),
             "disk_min_bytes": disk_min, "unstable_containers": sorted(unstable),
             "effective_limit_mismatches": limit_mismatches}
-
-
-@contextmanager
-def lifecycle_events(run, required):
-    # cgroup counters reset when the process restarts. Subscribe before the first
-    # sample and retain only the public service name, action, time and exit code.
-    path = run / 'container-lifecycle.tsv'
-    args = ['docker', 'events', '--since', str(int(time.time())), '--filter', 'type=container']
-    for name in sorted(required):
-        args.extend(['--filter', 'container=' + name])
-    for action in ('oom', 'die', 'restart', 'start'):
-        args.extend(['--filter', 'event=' + action])
-    args.extend(['--format', '{{.TimeNano}}\t{{.Actor.Attributes.name}}\t{{.Action}}\t{{index .Actor.Attributes "exitCode"}}'])
-    with path.open('x') as stream:
-        path.chmod(0o600)
-        process = subprocess.Popen(args, stdout=stream, stderr=subprocess.DEVNULL)
-        try:
-            yield
-            if process.poll() is not None:
-                raise RuntimeError('container lifecycle subscription ended early')
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
 
 
 def sample(run: Path, *, seconds: int, interval: float, warmup: int,

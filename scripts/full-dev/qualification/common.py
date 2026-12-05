@@ -23,6 +23,7 @@ STATE = REPO / "plans/lean-runtime"
 EVIDENCE = STATE / "qualification"
 MANIFEST = REPO / "scripts/full-dev/services.json"
 MIN_FREE_BYTES = 10 * 2**30
+DOCKER_SOCKET = "/var/run/docker.sock"
 DB_NAME = re.compile(r"lean_(?:verify|fixture|1x|10x|soak|owner|beacon)_[a-z0-9_]{1,38}\Z")
 
 
@@ -33,7 +34,7 @@ def utc_now() -> str:
 def clean_environment() -> dict[str, str]:
     return {"PATH": os.environ.get("PATH", os.defpath),
             "HOME": os.environ.get("HOME", "/tmp"), "LANG": "C.UTF-8",
-            "DOCKER_HOST": "unix:///var/run/docker.sock"}
+            "DOCKER_HOST": f"unix://{DOCKER_SOCKET}"}
 
 
 def command(args: list[str], *, data: bytes | None = None,
@@ -96,7 +97,7 @@ def docker(args: list[str], *, data: bytes | None = None,
            input_stream: BinaryIO | None = None,
            output_stream: BinaryIO | None = None,
            merge_stderr: bool = False) -> subprocess.CompletedProcess[bytes]:
-    return command(docker_group_command(["docker", "--host", "unix:///var/run/docker.sock", *args]),
+    return command(docker_group_command(["docker", "--host", f"unix://{DOCKER_SOCKET}", *args]),
                    data=data, timeout=timeout, check=check,
                    input_stream=input_stream, output_stream=output_stream, merge_stderr=merge_stderr)
 
