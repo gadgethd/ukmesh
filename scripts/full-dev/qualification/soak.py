@@ -23,7 +23,7 @@ from common import REPO, STATE, digest, read_json, safe_error, sql, utc_now, wri
 from context import phase_context
 from probes import inventory
 from loopback_http import http_get
-from resources import sample
+from resources import host_pressure, sample
 from traffic import hex_list, verify_companion_acks, verify_typed
 from health import create_session, verify_session
 from read_transport import recover_reader, start_reader
@@ -239,7 +239,7 @@ def _soak(run, count, health_code, reuse_prepared, acceptance_profile, build):
             resources_result.update(sample(run, seconds=duration, interval=max(.5, min(5, duration / 3)),
                 warmup=min(120, max(0, duration // 4)), stop_event=stop,ready_event=ready, mixed_entrypoint=entrypoint))
         except Exception as error:
-            resources_result.update({"passed": False, "error": safe_error(error)})
+            resources_result.update({"passed": False, "error": safe_error(error), "host_pressure": host_pressure()})
             write_json(run / "resources-failure.json", resources_result)
             ready.set()
     worker = threading.Thread(target=measure, name="whole-vm-qualification", daemon=True)
