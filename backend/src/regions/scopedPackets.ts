@@ -63,24 +63,10 @@ const HELD_CURSOR = 'held_region_packets';
 const MAX_TIME_RUNS = 16;
 const OBSERVATIONS_PER_RUN = 262_144;
 
-interface PlanNode {
-  'Node Type': string;
-  'Parent Relationship'?: string;
-  Plans?: PlanNode[];
-}
-
-function hasBoundedMerge(plan: PlanNode): boolean {
-  if (plan['Node Type'] === 'Sort' || plan['Node Type'] === 'Append' || plan['Node Type'] === 'Gather') return false;
-  if (plan['Node Type'] === 'Merge Append') return true;
-  return plan.Plans?.some(child => child['Parent Relationship'] !== 'InitPlan'
-    && child['Parent Relationship'] !== 'SubPlan' && hasBoundedMerge(child)) ?? false;
-}
-
 /**
  * Materialize ordered packet groups from one repeatable-read snapshot. A held
  * cursor releases the snapshot on COMMIT, before path decoding or any handoff.
- * Return undefined before executing the query if the planner or data cannot
- * use bounded chronological runs.
+ * Return undefined if the data cannot use bounded chronological runs.
  */
 export async function holdScopedPackets(
   client: Pick<pg.PoolClient, 'query'>,
@@ -117,24 +103,16 @@ export async function holdScopedPackets(
   }
   if (runs.length < 2) return undefined;
 
-  await client.query('SAVEPOINT scoped_packet_plan');
   await client.query('SELECT ops.cap_region_cursor_temp()');
-  await client.query("SELECT set_config('work_mem', $1, true)", [`${Math.max(64, Math.floor(settings.workMemKb / runs.length))}kB`]);
+  // Also reserve a share for a final sort if PostgreSQL cannot merge the
+  // ordered runs directly. The temporary-file cap applies to the whole query.
+  await client.query("SELECT set_config('work_mem', $1, true)", [`${Math.max(64, Math.floor(settings.workMemKb / (runs.length + 1)))}kB`]);
   await client.query('SET LOCAL enable_bitmapscan = on');
   await client.query('SET LOCAL max_parallel_workers_per_gather = 0');
   await client.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
   const ordered = `SELECT * FROM (${runs.join(' UNION ALL ')}) AS time_runs ORDER BY packet_hash`;
   const statement = `DECLARE ${HELD_CURSOR} NO SCROLL CURSOR WITH HOLD FOR ${groupScopedObservations(ordered)}`;
-  const plan = await client.query<{ 'QUERY PLAN': Array<{ Plan: PlanNode }> }>(
-    `EXPLAIN (FORMAT JSON) ${statement}`, values,
-  );
-  if (!hasBoundedMerge(plan.rows[0]!['QUERY PLAN'][0]!.Plan)) {
-    await client.query('ROLLBACK TO SAVEPOINT scoped_packet_plan');
-    await client.query('RELEASE SAVEPOINT scoped_packet_plan');
-    return undefined;
-  }
   await client.query(statement, values);
-  await client.query('RELEASE SAVEPOINT scoped_packet_plan');
   return count;
 }
 

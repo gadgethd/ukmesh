@@ -56,7 +56,7 @@ test('automatic bitmap planning applies only to grouped reads and restores befor
   assert.deepEqual(sequence, ['SHOW enable_bitmapscan', ...unit, ...unit]);
 });
 
-test('a full sort above chronological runs reverts temporary planner settings before fallback', async () => {
+test('chronological ranges include boundary ties once and apply the file cap before declaring a cursor', async () => {
   const calls: string[] = [];
   const start = '2026-08-01 01:00:00.111112+00', split = '2026-08-01 02:00:00.222223+00';
   const until = '2026-08-15 00:00:00+00';
@@ -65,15 +65,18 @@ test('a full sort above chronological runs reverts temporary planner settings be
     calls.push(query);
     if (query.includes(' AS through')) return { rows: [{ from: start, through: until }] };
     if (query.includes('AS bounded')) return { rows: [bounds.shift()] };
-    if (query.startsWith('EXPLAIN')) {
+    if (query.startsWith('DECLARE')) {
       assert.deepEqual(args, [start, split, split, until]);
       assert.match(query, /WHERE p.time > \$1::timestamptz AND p.time < \$2::timestamptz/);
       assert.match(query, /WHERE p.time >= \$3::timestamptz AND p.time <= \$4::timestamptz/);
-      return { rows: [{ 'QUERY PLAN': [{ Plan: { 'Node Type': 'Sort', Plans: [{ 'Node Type': 'Merge Append' }] } }] }] };
     }
     return { rows: [] };
   }} as unknown as pg.PoolClient;
+  assert.equal(await holdScopedPackets(client, { ...settings, workMemKb: 16_384 }), 3);
+  assert.match(calls.at(-1)!, /^DECLARE held_region_packets NO SCROLL CURSOR WITH HOLD/);
+  assert.ok(calls.slice(0, -1).includes('SELECT ops.cap_region_cursor_temp()'));
+  bounds.push({ last: split, n: 2 }, { last: split, n: 2 });
+  calls.length = 0;
   assert.equal(await holdScopedPackets(client, { ...settings, workMemKb: 16_384 }), undefined);
-  assert.deepEqual(calls.slice(-2), ['ROLLBACK TO SAVEPOINT scoped_packet_plan', 'RELEASE SAVEPOINT scoped_packet_plan']);
-  assert.ok(!calls.some(query => query.startsWith('DECLARE')));
+  assert.ok(!calls.includes('SELECT ops.cap_region_cursor_temp()'));
 });

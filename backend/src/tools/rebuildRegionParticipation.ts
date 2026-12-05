@@ -209,8 +209,12 @@ async function rebuildWithAdmission(
     );
 
     reportStage('scoped-packets');
+    const scopedReadStarted = Date.now();
     const heldRows = settings.autoPacketBitmap ? await holdScopedPackets(source, settings) : undefined;
-    if (heldRows !== undefined) await source.query('COMMIT');
+    if (heldRows !== undefined) {
+      await source.query('COMMIT');
+      console.log(`[regions] released source snapshot before packet decoding in ${Date.now() - scopedReadStarted}ms`);
+    }
     const decodeCache = createRegionDecodeCache(process.env['REGION_DECODE_CACHE_FILE'], probeNames, channelSecrets, raw => {
       const compat = decodePacketCompat(raw, keyStore);
       if (!compat.metadataValid || !compat.transportCodes) return null;
