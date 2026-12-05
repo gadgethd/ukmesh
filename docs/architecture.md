@@ -37,9 +37,20 @@ container's private readiness endpoint.
 In durable mode the intake process acknowledges QoS 1 only after the existing
 PostgreSQL commit boundary. It publishes bounded live events to Redis after
 persistence. The ingest publisher and WebSocket server both apply privacy
-checks. WebSocket clients reconnect to a fresh database snapshot after an API
-restart. Compact post-commit notices also let the API invalidate and warm its
-own resolver cache, independently of the ingest database work.
+checks. New WebSocket subscribers receive an `initial_state` snapshot. A
+network-wide subscriber that has applied a snapshot can reconnect with
+`packet_cursor=1&cursor=<last-applied>&initial_state=resume`. The server
+acknowledges the cursor with `packet_resume` and replays subsequent committed
+public packets in journal order, without querying or serializing the map
+snapshot. Both legacy and `initial_state_format=columns-v1` support resume.
+The acknowledgment includes the requested cursor and the format for column
+clients. On close code 4009, the subscriber records the history gap and
+requests a fresh snapshot. Subscribers can omit `initial_state=resume` to
+request a full snapshot. Node and link updates outside the packet journal
+remain live events.
+
+Compact post-commit notices also let the API invalidate and warm its own
+resolver cache, independently of the ingest database work.
 With channel-scoped Redis ACLs, allow the existing `meshcore:live` channel and
 the private `meshcore:path-observation` channel for both processes.
 

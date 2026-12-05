@@ -67,7 +67,10 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
       const params = new URLSearchParams();
       params.set(INITIAL_STATE_FORMAT_PARAMETER, INITIAL_STATE_COLUMNS_FORMAT);
       params.set('packet_cursor', '1');
-      if (owner.cursor) params.set('cursor', owner.cursor);
+      const requestedCursor = owner.cursor;
+      const canResume = requestedCursor !== undefined && !owner.scope.observer && !owner.scope.region;
+      if (requestedCursor !== undefined) params.set('cursor', requestedCursor);
+      if (canResume) params.set('initial_state', 'resume');
       if (owner.scope.network) params.set('network', owner.scope.network);
       if (owner.scope.observer) params.set('observer', owner.scope.observer);
       if (owner.scope.region) params.set('region', owner.scope.region);
@@ -80,6 +83,7 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
       }, { intervalMs: POLLING.socketStatus });
       owner.timestamps = timestamps;
       owner.socket = ws;
+      let awaitingResume = canResume;
       setReadyState('connecting');
 
       ws.onopen = () => {
@@ -95,6 +99,15 @@ export function useWebSocket(onMessage: MessageHandler, scope: ApiScope = {}, sc
           for (const line of lines) {
             if (!isCurrent()) return;
             const parsed: unknown = JSON.parse(line);
+            const envelope = parsed as { type?: unknown; cursor?: unknown; format?: unknown } | null;
+            if (envelope?.type === 'packet_resume') {
+              if (!awaitingResume || envelope.cursor !== requestedCursor
+                  || envelope.format !== INITIAL_STATE_COLUMNS_FORMAT) throw new TypeError('Invalid packet resume');
+              awaitingResume = false;
+              timestamps.record(Date.now());
+              continue;
+            }
+            awaitingResume = false;
             const decoded = decodeInitialStateMessage(parsed);
             const msg = { ...(decoded as WSMessage), scopeEpoch: owner.scopeEpoch };
             const carriesCursor = msg.type === 'packet' || msg.type === 'initial_state';

@@ -135,8 +135,10 @@ export function socketFailureDetails(error: unknown) {
   return {webSocketClose:socketCloseDetails(value.code,value.reason)};
 }
 
-/** Subscription authorization and the initial snapshot finish after WS open. */
-export function waitForInitialState(socket: Pick<WebSocket, 'on' | 'off'>, timeoutMs = 15000): Promise<void> {
+/** Subscription readiness comes from a real snapshot or journal resume acknowledgment. */
+export function waitForInitialState(socket: Pick<WebSocket, 'on' | 'off'>, timeoutMs = 15000,
+  expected: 'initial_state' | 'packet_resume' = 'initial_state'): Promise<void> {
+  const description = expected === 'initial_state' ? 'initial state' : 'packet resume';
   return new Promise((resolve, reject) => {
     const finish = (error?: Error) => {
       clearTimeout(timer);
@@ -145,16 +147,16 @@ export function waitForInitialState(socket: Pick<WebSocket, 'on' | 'off'>, timeo
     };
     const message = (bytes: RawData) => {
       try {
-        if (bytes.toString().split('\n').filter(Boolean).some(line => JSON.parse(line).type === 'initial_state')) finish();
-      } catch { finish(new Error('WebSocket initial state was not valid JSON')); }
+        if (bytes.toString().split('\n').filter(Boolean).some(line => JSON.parse(line).type === expected)) finish();
+      } catch { finish(new Error('WebSocket readiness frame was not valid JSON')); }
     };
     const failed = (error: Error) => finish(error);
     const closed = (code: number, reason: Buffer) => {
       const detail=socketCloseDetails(code,reason);
-      finish(Object.assign(new Error(`WebSocket closed before its initial state (code ${detail.code ?? 'unknown'}: ${detail.reason})`),
+      finish(Object.assign(new Error(`WebSocket closed before its ${description} (code ${detail.code ?? 'unknown'}: ${detail.reason})`),
         {webSocketClose:detail}));
     };
-    const timer = setTimeout(() => finish(new Error('WebSocket initial state deadline exceeded')), timeoutMs);
+    const timer = setTimeout(() => finish(new Error(`WebSocket ${description} deadline exceeded`)), timeoutMs);
     socket.on('message', message); socket.on('error', failed); socket.on('close', closed);
   });
 }
@@ -207,17 +209,21 @@ export function resumingPublicSocket(
   let active: WebSocket | undefined;
   let retry: NodeJS.Timeout | undefined;
   let stopped = false, interrupted = false;
-  let snapshots = 0, errors = 0, unexpectedCloses = 0;
+  let snapshots = 0, resumes = 0, errors = 0, unexpectedCloses = 0;
   let cursor: string | undefined;
 
   const connect = async () => {
     const url = soakSocketUrl(base, {network: 'ukmesh', observer: null, ackRows: expected.size});
     url.searchParams.set('packet_cursor', '1');
     if (format === INITIAL_STATE_COLUMNS_FORMAT) url.searchParams.set(INITIAL_STATE_FORMAT_PARAMETER, format);
-    if (cursor !== undefined) url.searchParams.set('cursor', cursor);
+    const requestedCursor = cursor;
+    if (requestedCursor !== undefined) {
+      url.searchParams.set('cursor', requestedCursor);
+      url.searchParams.set('initial_state', 'resume');
+    }
     const client = new WebSocket(url, {origin: 'http://127.0.0.1:5173'});
     active = client;
-    let intentionalClose = false;
+    let intentionalClose = false, ready = false;
     client.on('error', () => { if (!stopped) errors++; });
     client.on('close', () => {
       if (stopped) return;
@@ -231,14 +237,25 @@ export function resumingPublicSocket(
       try {
         for (const line of bytes.toString().split('\n').filter(Boolean)) {
           const event = JSON.parse(line);
-          if (event.type !== 'packet' && event.type !== 'initial_state') continue;
+          if (event.type !== 'packet' && event.type !== 'initial_state' && event.type !== 'packet_resume') continue;
           if (typeof event.cursor !== 'string' || !/^\d+$/.test(event.cursor)) {
             errors++; continue;
           }
-          if (event.type === 'initial_state') {
-            if ((event.format ?? 'legacy') !== format || (cursor !== undefined && event.cursor !== cursor)) errors++;
-            snapshots++;
+          if (event.type === 'initial_state' || event.type === 'packet_resume') {
+            const resume = event.type === 'packet_resume';
+            if (ready || (event.format ?? 'legacy') !== format || resume !== (requestedCursor !== undefined)
+                || (resume && event.cursor !== requestedCursor)) {
+              errors++;
+              continue;
+            }
+            ready = true;
+            if (resume) resumes++;
+            else snapshots++;
           } else {
+            if (!ready) {
+              errors++;
+              continue;
+            }
             if (cursor !== undefined && BigInt(event.cursor) <= BigInt(cursor)) errors++;
             const hash = event.data?.packetHash;
             receipts.receiveHash(hash);
@@ -260,7 +277,7 @@ export function resumingPublicSocket(
         }
       } catch { errors++; }
     });
-    await waitForInitialState(client, 30_000);
+    await waitForInitialState(client, 30_000, requestedCursor === undefined ? 'initial_state' : 'packet_resume');
   };
 
   return {
@@ -271,8 +288,8 @@ export function resumingPublicSocket(
       const received = receipts.size, missing = expected.size - received;
       return { format, received, missing, duplicates: receipts.duplicates, outOfOrder: receipts.outOfOrder,
         auxiliaryExpected, auxiliaryReceived, auxiliaryDuplicates,
-        snapshots, interrupted, errors, unexpectedCloses,
-        passed: complete() && auxiliaryDuplicates === 0 && snapshots === 2 && interrupted && errors === 0 && unexpectedCloses === 0
+        snapshots, resumes, interrupted, errors, unexpectedCloses,
+        passed: complete() && auxiliaryDuplicates === 0 && snapshots === 1 && resumes === 1 && interrupted && errors === 0 && unexpectedCloses === 0
           && receipts.duplicates === 0 && receipts.outOfOrder === 0 };
     },
     stop() {

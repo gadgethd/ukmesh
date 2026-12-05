@@ -115,14 +115,45 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await pub.publish('meshcore:live', packet('revoked-path', { rxNodeId: source, path: ['BBBB'], pathHashSizeBytes: 2 }));
     await delay(150);
     assert.equal(seen.some((hash) => hash.startsWith('revoked-')), false, 'privacy changes must fence queued/live data');
-    let failedCheckouts = 0;
-    t.mock.method(analyticsPool, 'connect', async () => {
-      failedCheckouts++;
-      throw new Error('Connection terminated due to connection timeout');
-    }, { times: 1 });
+    const blocked = t.mock.method(analyticsPool, 'connect', async () => {
+      throw new Error('Snapshot reads are unavailable');
+    });
     const reconnectURL = new URL(socketURL);
     reconnectURL.searchParams.set('cursor', resumeCursor);
     reconnectURL.searchParams.set('packet_cursor', '1');
+    reconnectURL.searchParams.set('initial_state', 'resume');
+    try {
+      for (const format of [undefined, INITIAL_STATE_COLUMNS_FORMAT]) {
+        const url = new URL(reconnectURL);
+        if (format) url.searchParams.set(INITIAL_STATE_FORMAT_PARAMETER, format);
+        const resumed = new WebSocket(url);
+        clients.push(resumed);
+        const events: Array<Record<string, unknown>> = [];
+        resumed.on('message', raw => {
+          for (const line of raw.toString().split('\n')) events.push(JSON.parse(line));
+        });
+        for (let i = 0; i < 120 && !events.some(event => event.type === 'packet'); i++) await delay(25);
+        const frames = events.filter(event => ['packet_resume', 'initial_state', 'packet'].includes(String(event.type)));
+        assert.deepEqual(frames.map(event => event.type), ['packet_resume', 'packet']);
+        assert.deepEqual(frames[0], { type: 'packet_resume', cursor: resumeCursor, ...(format ? { format } : {}) });
+        assert.equal((frames[1]!.data as { packetHash: string }).packetHash, missed,
+          'resume is exclusive and checks current privacy');
+        resumed.terminate();
+      }
+      const invalid = new URL(reconnectURL);
+      invalid.searchParams.set('cursor', (BigInt(resumeCursor) + 1_000_000n).toString());
+      const outOfRange = new WebSocket(invalid);
+      clients.push(outOfRange);
+      const [code] = await once(outOfRange, 'close');
+      assert.equal(code, 4009, 'out-of-range cursors still require a fresh snapshot');
+      assert.equal(blocked.mock.callCount(), 0);
+    } finally {
+      blocked.mock.restore();
+    }
+    const transient = t.mock.method(analyticsPool, 'connect', async () => {
+      throw new Error('Connection terminated due to connection timeout');
+    }, { times: 1 });
+    reconnectURL.searchParams.delete('initial_state');
     reconnectURL.searchParams.set(INITIAL_STATE_FORMAT_PARAMETER, INITIAL_STATE_COLUMNS_FORMAT);
     const resumed = new WebSocket(reconnectURL);
     clients.push(resumed);
@@ -136,7 +167,7 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
       }
     });
     for (let i = 0; i < 120 && !replay.includes(missed); i++) await delay(25);
-    assert.equal(failedCheckouts, 1);
+    assert.equal(transient.mock.callCount() >= 1, true);
     assert.deepEqual(snapshots, [[INITIAL_STATE_COLUMNS_FORMAT, resumeCursor]]);
     assert.deepEqual(replay, [missed], 'one same-socket recovery resumes exclusively under current privacy');
     resumed.terminate();
