@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import copy
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -80,7 +81,12 @@ class EffectiveMemoryEvidence(unittest.TestCase):
             (group/'memory.swap.max').write_text('512')
             item={'Name':'/api','Id':'id','RestartCount':0,'State':{'Pid':123,'OOMKilled':False,'StartedAt':'now'},
                   'HostConfig':{'Memory':1024,'MemorySwap':1024}}
-            def docker(args):return type('Result',(),{'stdout':b'id\n' if args==['ps','-q'] else json.dumps([item]).encode()})()
+            def docker(args):
+                if args == ['ps', '-q']:
+                    return type('Result', (), {'stdout': b'id\n'})()
+                self.assertEqual(args, ['inspect', '--type', 'container', '--format',
+                                        resources.CONTAINER_SAMPLE_TEMPLATE, 'id'])
+                return type('Result', (), {'stdout': (json.dumps(item) + '\n').encode()})()
             with patch.object(resources,'docker',side_effect=docker),patch.object(resources,'container_cgroup',return_value=group):
                 row=resources.container_samples()[0]
             self.assertEqual(row['working_bytes'],90)
@@ -133,10 +139,42 @@ class EffectiveMemoryEvidence(unittest.TestCase):
                 self.assertEqual(resources.process_family({1}, proc_root=root), {1, 3})
             self.assertEqual(resources.process_family(set(), proc_root=root / 'absent'), set())
 
+    def test_host_pressure_reports_linux_averages_and_tolerates_unavailable_counters(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(resources.host_pressure(root), {})
+            (root/'io').write_text('some avg10=5.67 avg60=25.60 avg300=11.34 total=91234567890\n'
+                                   'full avg10=0.01 avg60=0.10 avg300=0.06 total=727\n')
+            (root/'memory').write_text('full avg10=bad total=0\n')
+            self.assertEqual(resources.host_pressure(root), {'io': {
+                'some': {'avg10': 5.67, 'avg60': 25.60, 'avg300': 11.34, 'total_us': 91234567890},
+                'full': {'avg10': 0.01, 'avg60': 0.10, 'avg300': 0.06, 'total_us': 727}}})
+
+    def test_resource_failures_name_the_probe_and_withhold_command_arguments(self):
+        private = 'synthetic-private-argument'
+        timeout = subprocess.TimeoutExpired([private], 120, output=private.encode())
+        with patch.object(resources, 'docker', side_effect=timeout), self.assertRaises(RuntimeError) as listing:
+            resources.container_samples()
+        self.assertEqual(str(listing.exception), 'Docker resident listing failed (subprocess exceeded 120s)')
+
+        ok = subprocess.CompletedProcess([], 0, stdout=b'first\nsecond\n')
+        failed = subprocess.CalledProcessError(17, [private], stderr=private.encode())
+        with patch.object(resources, 'docker', side_effect=[ok, failed]), self.assertRaises(RuntimeError) as inspecting:
+            resources.container_samples()
+        self.assertIn('Docker resident inspection failed', str(inspecting.exception))
+        self.assertIn('exit 17', str(inspecting.exception))
+        self.assertNotIn(private, str(inspecting.exception))
+
+        for label, replies in [('ukmesh', [timeout]), ('beacon', ['{}', timeout])]:
+            with self.subTest(label=label), patch.object(resources, 'sql', side_effect=replies):
+                with self.assertRaises(RuntimeError) as database:
+                    resources.database_samples({'ukmesh': private, 'beacon': private})
+                self.assertEqual(str(database.exception), f'{label} database counters failed (subprocess exceeded 120s)')
+
     def test_process_exit_still_fails_required_resident_coverage(self):
         item = {'Name': '/api', 'State': {'Pid': 123}}
         def docker(args):
-            output = b'id\n' if args == ['ps', '-q'] else json.dumps([item]).encode()
+            output = b'id\n' if args == ['ps', '-q'] else (json.dumps(item) + '\n').encode()
             return type('Result', (), {'stdout': output})()
 
         with patch.object(resources, 'docker', side_effect=docker), patch.object(

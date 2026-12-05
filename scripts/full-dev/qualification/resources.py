@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from common import MIN_FREE_BYTES, REPO, docker, service_manifest, sql, utc_now, write_json
+from common import MIN_FREE_BYTES, REPO, docker, safe_error, service_manifest, sql, utc_now, write_json
 from context import phase_context
 from fixtures import current_targets
 
@@ -85,6 +85,27 @@ def key_values(path: Path) -> dict[str, int]:
     return result
 
 
+def host_pressure(directory: Path = Path('/proc/pressure')) -> dict:
+    pressure = {}
+    for resource in ('io', 'memory'):
+        try:
+            lines = (directory / resource).read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if not fields or fields[0] not in ('some', 'full'):
+                continue
+            values = dict(field.split('=', 1) for field in fields[1:] if '=' in field)
+            try:
+                counters = {'avg10': float(values['avg10']), 'avg60': float(values['avg60']),
+                            'avg300': float(values['avg300']), 'total_us': int(values['total'])}
+            except (KeyError, ValueError):
+                continue
+            pressure.setdefault(resource, {})[fields[0]] = counters
+    return pressure
+
+
 def host_sample() -> dict:
     memory = key_values(Path("/proc/meminfo"))
     vm = key_values(Path("/proc/vmstat"))
@@ -96,7 +117,7 @@ def host_sample() -> dict:
             "swap_out_bytes_total": vm["pswpout"] * page_size,
             "disk_free_bytes": shutil.disk_usage(REPO).free,
             "disk_device": REPO.stat().st_dev,
-            "load_average": list(os.getloadavg()),
+            "load_average": list(os.getloadavg()), "pressure": host_pressure(),
             "cpu_ticks": [int(value) for value in Path("/proc/stat").read_text().splitlines()[0].split()[1:]]}
 
 
@@ -177,13 +198,36 @@ def mixed_client_memory(harness, entrypoint, *, proc_root=Path('/proc')):
 
 
 
+def resource_probe(label, probe, *args):
+    try:
+        return probe(*args)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        # Commands and stderr can include database credentials or private data.
+        raise RuntimeError(f"{label} failed ({safe_error(error)})") from None
+
+
+CONTAINER_SAMPLE_TEMPLATE = (
+    '{"Name":{{json .Name}},"Id":{{json .Id}},"RestartCount":{{json .RestartCount}},'
+    '"State":{"Pid":{{json .State.Pid}},"OOMKilled":{{json .State.OOMKilled}},'
+    '"StartedAt":{{json .State.StartedAt}},'
+    '"Health":{{with index .State "Health"}}{"Status":{{json .Status}}}{{else}}{}{{end}}},'
+    '"HostConfig":{"Memory":{{json .HostConfig.Memory}},"MemorySwap":{{json .HostConfig.MemorySwap}}},'
+    '"CoreScopeData":['
+    '{{if and (eq (index .Config.Labels "com.docker.compose.project") "ukmesh-companions") '
+    '(eq (index .Config.Labels "com.docker.compose.service") "corescope")}}'
+    '{{range .Mounts}}{{if eq .Destination "/data"}}{{json .Source}},{{end}}{{end}}{{end}}null]}'
+)
+
+
 def container_samples() -> list[dict]:
-    ids = docker(["ps", "-q"]).stdout.decode().split()
+    ids = resource_probe("Docker resident listing", docker, ["ps", "-q"]).stdout.decode().split()
     if not ids:
         return []
-    inspected = json.loads(docker(["inspect", *ids]).stdout)
+    inspected = resource_probe("Docker resident inspection", docker,
+                               ["inspect", "--type", "container", "--format", CONTAINER_SAMPLE_TEMPLATE, *ids])
     result = []
-    for item in inspected:
+    for line in inspected.stdout.splitlines():
+        item = json.loads(line)
         pid = item["State"]["Pid"]
         # A resident can exit between Docker's process list and cgroup reads.
         # Its absence remains visible to the required coverage and stability gates.
@@ -191,12 +235,9 @@ def container_samples() -> list[dict]:
             continue
         try:
             resident = running_container_sample(item, container_cgroup(pid))
-            labels = item.get("Config", {}).get("Labels", {})
-            if labels.get("com.docker.compose.project") == "ukmesh-companions" \
-                    and labels.get("com.docker.compose.service") == "corescope":
-                mounts = [Path(mount["Source"]) for mount in item.get("Mounts", []) if mount["Destination"] == "/data"]
-                if len(mounts) == 1 and mounts[0].resolve().is_relative_to(REPO / "plans"):
-                    resident["sqlite"] = sqlite_sizes(mounts[0])
+            mounts = [Path(source) for source in item.get("CoreScopeData", []) if source is not None]
+            if len(mounts) == 1 and mounts[0].resolve().is_relative_to(REPO / "plans"):
+                resident["sqlite"] = sqlite_sizes(mounts[0])
             result.append(resident)
         except (FileNotFoundError, ProcessLookupError):
             continue
@@ -242,7 +283,7 @@ def database_samples(targets: dict) -> list[dict]:
     records = []
     for label, container, user in (("ukmesh", "ukmesh-sample-db", "meshcore"),
                                     ("beacon", "ukmesh-companions-beacon-db-1", "beacon_dev")):
-        value = sql(container, targets[label], user, """SELECT json_build_object(
+        value = resource_probe(f"{label} database counters", sql, container, targets[label], user, """SELECT json_build_object(
           'connections', (SELECT count(*) FROM pg_stat_activity),
           'max_connections', current_setting('max_connections')::integer,
           'active', (SELECT count(*) FROM pg_stat_activity WHERE state='active'),
