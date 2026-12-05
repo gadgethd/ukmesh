@@ -109,8 +109,7 @@ test('completed canonical charts are reused while observer-scoped charts are nev
     repository,
     getPublicVisibilityGeneration: async () => 1,
     maskDecodedPathNodes: () => [],
-    runHeavyWork: async (workload, task, coldChart) => {
-      assert.equal(coldChart, true);
+    runHeavyWork: async (workload, task) => {
       assert.equal(workload, 'chart-refresh:ukmesh');
       admittedChartRefreshes += 1;
       return task();
@@ -191,7 +190,7 @@ test('cold chart readers use the current durable result published by another pro
   const service = createStatsService({ statsCache: new Map(), statsCacheTtlMs: 60_000,
     chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
     getPublicVisibilityGeneration: async () => 4, maskDecodedPathNodes: () => [],
-    runHeavyWork: async (_workload, task, coldChart) => { assert.ok(coldChart); admitted = true; return task(); },
+    runHeavyWork: async (_workload, task) => { admitted = true; return task(); },
     repository: {
       loadChartSnapshot: async () => admitted ? { scope_key: 'ukmesh', visibility_generation: 4,
         schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: generatedAt, payload } : null,
@@ -435,6 +434,9 @@ test('expired persisted canonical charts are served while one refresh runs in th
     ttlMs: 60_000,
   });
   const chartsInflight = new Map<string, Promise<unknown>>();
+  let admissions = 0;
+  let grant!: () => void;
+  const regionCheckpoint = new Promise<void>(resolve => { grant = resolve; });
   const service = createStatsService({
     statsCache: new Map(),
     statsCacheTtlMs: 60_000,
@@ -442,7 +444,11 @@ test('expired persisted canonical charts are served while one refresh runs in th
     chartsCacheTtlMs: 1_000,
     chartsSnapshotStaleTtlMs: 6 * 60 * 60_000,
     chartsInflight,
-    runHeavyWork: async (_name, task, coldChart) => { assert.equal(coldChart, false); return task(); },
+    runHeavyWork: async (_name, task) => {
+      admissions++;
+      await regionCheckpoint;
+      return task();
+    },
     repository,
     getPublicVisibilityGeneration: async () => 1,
     maskDecodedPathNodes: () => [],
@@ -450,12 +456,46 @@ test('expired persisted canonical charts are served while one refresh runs in th
 
   assert.equal(await service.getCharts('ukmesh', undefined), stale);
   assert.equal(await service.getCharts('ukmesh', undefined), stale);
+  assert.equal(admissions, 1);
+  assert.equal(chartCalls, 0, 'both callers receive cached data while the same refresh waits');
+  grant();
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(chartCalls, 1);
 
   resolveRefresh(emptyChartsData());
   await chartsInflight.get('ukmesh');
   assert.notEqual(chartsCache.get('ukmesh:v1')?.data, stale);
   chartsCache.shutdown();
+});
+
+test('an expired chart refresh reuses a peer publication made before the region handoff', async () => {
+  const prior = new Date(Date.now() - 120_000).toISOString();
+  const current = new Date().toISOString();
+  const payload = (generatedAt: string) => ({
+    snapshot: { status: 'complete', scope: 'ukmesh', visibilityGeneration: 4, generatedAt },
+  });
+  const chartsInflight = new Map<string, Promise<unknown>>();
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let published = prior;
+  const service = createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000, chartsCache: new Map(), chartsCacheTtlMs: 60_000,
+    chartsInflight, getPublicVisibilityGeneration: async () => 4, maskDecodedPathNodes: () => [],
+    runHeavyWork: async (_name, task) => { await waiting; return task(); },
+    repository: {
+      loadChartSnapshot: async () => ({ scope_key: 'ukmesh', visibility_generation: 4,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: published, payload: payload(published) }),
+      fetchChartsData: async () => { throw new Error('redundant rebuild'); },
+    } as unknown as StatsRepository,
+  });
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), payload(prior));
+  const queued = chartsInflight.get('ukmesh');
+  assert.ok(queued);
+  published = current;
+  release();
+  assert.deepEqual(await queued, payload(current));
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), payload(current));
+  service.close();
 });
 
 test('startup chart work waits for the lightweight summary warmup', async () => {

@@ -14,7 +14,7 @@ export type HeavyWorkAdmissionOptions<T> = {
   pool: AdmissionPool;
   workload: string;
   task: (session: Pick<PoolClient, 'query'>, yieldAtCheckpoint: (reportPause?: (paused: boolean) => void) => Promise<void>) => Promise<T>;
-  coldChart?: boolean;
+  requestRegionHandoff?: boolean;
   signal?: AbortSignal;
   retryMs?: number;
   log?: Pick<Console, 'log' | 'warn'>;
@@ -50,10 +50,9 @@ async function tryAcquire(client: AdmissionClient): Promise<boolean> {
   return result.rows[0].acquired;
 }
 
-// Only a chart without a usable snapshot (or release preflight) advertises
-// a PostgreSQL waiter. Release the pool slot between bounded waits so the
-// current owner can issue ordinary queries even on a two-client pool.
-async function queueColdChart(client: AdmissionClient): Promise<boolean> {
+// A due canonical chart advertises a waiter at region checkpoints. Release the
+// pool slot between bounded waits so the owner can issue ordinary queries.
+async function queueChartRefresh(client: AdmissionClient): Promise<boolean> {
   await client.query('BEGIN');
   try {
     await client.query("SET LOCAL lock_timeout = '2s'");
@@ -62,12 +61,12 @@ async function queueColdChart(client: AdmissionClient): Promise<boolean> {
     await client.query(`DO $admission$
       BEGIN
         PERFORM pg_advisory_lock(${HEAVY_WORK_LOCK_CLASS}, ${HEAVY_WORK_LOCK_KEY});
-        PERFORM set_config('meshcore.cold_chart_acquired','yes',true);
+        PERFORM set_config('meshcore.chart_admission_acquired','yes',true);
       EXCEPTION WHEN lock_not_available THEN
-        PERFORM set_config('meshcore.cold_chart_acquired','no',true);
+        PERFORM set_config('meshcore.chart_admission_acquired','no',true);
       END $admission$`);
     const result = await client.query<{ acquired: boolean }>(
-      "SELECT current_setting('meshcore.cold_chart_acquired') = 'yes' AS acquired");
+      "SELECT current_setting('meshcore.chart_admission_acquired') = 'yes' AS acquired");
     await client.query('COMMIT');
     return result.rows[0]?.acquired === true;
   } catch (error) {
@@ -116,7 +115,7 @@ async function runAdmission<T>(
       client = await options.pool.connect() as AdmissionClient;
       options.signal?.throwIfAborted();
       acquired = await tryAcquire(client);
-      if (!acquired && options.coldChart && wait) acquired = await queueColdChart(client);
+      if (!acquired && options.requestRegionHandoff && wait) acquired = await queueChartRefresh(client);
       if (acquired) break;
       options.signal?.throwIfAborted();
       if (!wait) return { acquired: false };
@@ -129,8 +128,8 @@ async function runAdmission<T>(
         logger.log(`[db-admission] workload=${options.workload} waiting`);
         waitingLogged = true;
       }
-      // The cold path already waited on the server and returned its client.
-      if (!options.coldChart) await sleep(retryMs, options.signal);
+      // The chart already waited on the server and returned its client.
+      if (!options.requestRegionHandoff) await sleep(retryMs, options.signal);
     }
     const acquiredAt = Date.now();
     logger.log(

@@ -245,7 +245,7 @@ test('region repair follows real privacy convergence, certifies complete empty r
         const active = await regionActivity();
         return active.some(s => s.claims === 2) && active.some(s => s.waiting);
       }, 'region owns the shared claim and its own publisher fence before the chart arrives');
-      chart = withHeavyWorkAdmission({ pool, workload: 'chart-refresh:ukmesh', coldChart: true,
+      chart = withHeavyWorkAdmission({ pool, workload: 'chart-refresh:ukmesh', requestRegionHandoff: true,
         task: async () => { chartOwns = true; await held; } }).then(() => true, error => error);
       await waitFor(async () => (await pool.query(`SELECT EXISTS (
         SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted

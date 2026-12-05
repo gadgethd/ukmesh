@@ -235,7 +235,7 @@ export function createApiRuntime(healthRuntime: HealthRuntime, pathResolution: R
     analyticsQuery,
     getPublicVisibilityGeneration: getPublicResponseGeneration,
     maskDecodedPathNodes,
-    runHeavyWork: (workload, task, coldChart) => withHeavyWorkAdmission({ pool, workload, task, coldChart }),
+    runHeavyWork: (workload, task) => withHeavyWorkAdmission({ pool, workload, task, requestRegionHandoff: true }),
   });
   registerTelemetryRoutes(router, { query });
   registerSpamRoutes(router, { expensiveLimiter: EXPENSIVE_LIMITER, getPublicVisibilityGeneration: getPublicResponseGeneration });

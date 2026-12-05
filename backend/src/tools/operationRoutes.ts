@@ -41,7 +41,7 @@ export async function withOperationServer<T>(source: string, work: (port: number
         expensiveLimiter: limiters.EXPENSIVE_LIMITER, statsChartsLimiter: limiters.STATS_CHARTS_LIMITER,
         query: readOnly(runtime.query), analyticsQuery: readOnly(runtime.analyticsQuery), networkFilters, maskDecodedPathNodes,
         getPublicVisibilityGeneration: () => readPublicResponseGeneration(runtime.query),
-        runHeavyWork: (workload: string, task: () => Promise<unknown>, coldChart: boolean) => withHeavyWorkAdmission({ pool: runtime.pool, workload, task, coldChart, signal: stopping.signal }),
+        runHeavyWork: (workload: string, task: () => Promise<unknown>) => withHeavyWorkAdmission({ pool: runtime.pool, workload, task, requestRegionHandoff: true, signal: stopping.signal }),
       });
       ownRoutes(async () => {
         stopping.abort();
