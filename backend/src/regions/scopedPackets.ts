@@ -96,6 +96,31 @@ export async function holdScopedPackets(
   return MAX_HELD_GROUPS;
 }
 
+/** Retry with a fresh consistent snapshot if the held result exceeds its cap. */
+export async function prepareScopedPacketSnapshot<T>(
+  client: Pick<pg.PoolClient, 'query'>,
+  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs' | 'autoPacketBitmap'>,
+  readMetadata: () => Promise<T>,
+): Promise<{ metadata: T; heldRows?: number; snapshotMs?: number }> {
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const metadata = await readMetadata();
+  if (!settings.autoPacketBitmap) return { metadata };
+
+  const started = performance.now();
+  try {
+    const heldRows = await holdScopedPackets(client, settings);
+    if (heldRows === undefined) return { metadata };
+    await client.query('COMMIT');
+    return { metadata, heldRows, snapshotMs: performance.now() - started };
+  } catch (error) {
+    // PostgreSQL reports a temp_file_limit overflow as configuration_limit_exceeded.
+    if (!(error instanceof Error) || !('code' in error) || error.code !== '53400') throw error;
+    await client.query('ROLLBACK');
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    return { metadata: await readMetadata() };
+  }
+}
+
 export async function readHeldScopedPackets(
   client: Pick<pg.PoolClient, 'query'>, maxRows: number,
   visit: (row: ScopedPacketRow) => void, completedUnit: (unit: number) => void | Promise<void>,

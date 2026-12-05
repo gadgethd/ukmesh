@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type pg from 'pg';
-import { holdScopedPackets, readScopedPackets } from './scopedPackets.js';
+import { holdScopedPackets, prepareScopedPacketSnapshot, readScopedPackets } from './scopedPackets.js';
 
 const settings = { windowDays: 92, maxPackets: 2, autoPacketBitmap: false, statementTimeoutMs: 120_000 };
 function source(bounds: { first: string; last: string; observations: number }[], batches: string[][]) {
@@ -79,4 +79,24 @@ test('the held cursor applies the temp cap before declaring a single physical re
   large = false;
   assert.equal(await holdScopedPackets(client, settings), undefined);
   assert.equal(calls.length, 1);
+});
+
+test('a spill-cap failure reloads metadata in the legacy reader snapshot before any row is decoded', async () => {
+  const statements: string[] = [];
+  let observedGeneration = 10;
+  let failureCode = '53400';
+  const client = { query: async (statement: string) => {
+    statements.push(statement);
+    if (statement.includes(' AS large')) return { rows: [{ large: true }] };
+    if (statement === 'COMMIT') throw Object.assign(new Error('read failed'), { code: failureCode });
+    return { rows: [] };
+  }} as unknown as pg.PoolClient;
+  const run = () => prepareScopedPacketSnapshot(client, { ...settings, autoPacketBitmap: true },
+    async () => ({ generation: ++observedGeneration }));
+  assert.deepEqual(await run(), { metadata: { generation: 12 } });
+  assert.deepEqual(statements.slice(-3), ['COMMIT', 'ROLLBACK', 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY']);
+  assert.equal(statements.filter(query => query.startsWith('DECLARE')).length, 1);
+  failureCode = '57014';
+  await assert.rejects(run(), { code: '57014' });
+  assert.equal(observedGeneration, 13);
 });
