@@ -55,7 +55,7 @@ const PACKET_BATCH_SIZE = 2_048;
 /** All reads use the caller's single read-only, repeatable-read snapshot. */
 export async function readScopedPackets(
   client: Pick<pg.PoolClient, 'query'>,
-  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs'>,
+  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs' | 'autoPacketBitmap'>,
   visit: (row: ScopedPacketRow) => void,
   completedUnit: (unit: number) => void | Promise<void>,
 ): Promise<number> {
@@ -63,6 +63,10 @@ export async function readScopedPackets(
   // observations needs no global distinct sort and bounds distinct groups
   // even when the last hash has more observations than fit in a unit.
   const pageSize = Math.min(settings.maxPackets, 32_768);
+  // The hash-only boundary benefits from index order. For the grouped range,
+  // bitmap heap scans can read the same packet pages in physical order.
+  const switchBitmap = settings.autoPacketBitmap &&
+    (await client.query<{ enable_bitmapscan: string }>('SHOW enable_bitmapscan')).rows[0]?.enable_bitmapscan === 'off';
   let previous: string | undefined;
   let count = 0, unit = 0;
   while (true) {
@@ -86,6 +90,7 @@ export async function readScopedPackets(
       ) indexed_observations`, values);
     if (!bounds || bounds.first === null || bounds.last === null) return count;
     if (bounds.last === previous) throw new Error('REGION_SCOPE_CURSOR_STALLED');
+    if (switchBitmap) await read('SET LOCAL enable_bitmapscan = on');
     await read(`DECLARE scoped_region_packets NO SCROLL CURSOR FOR ${SCOPED_PACKETS_SQL}`,
       [settings.windowDays, bounds.first, bounds.last]);
     let groups = 0;
@@ -97,6 +102,7 @@ export async function readScopedPackets(
       if (rows.length < PACKET_BATCH_SIZE) break;
     }
     await read('CLOSE scoped_region_packets');
+    if (switchBitmap) await read('SET LOCAL enable_bitmapscan = off');
     previous = bounds.last;
     count += groups;
     await completedUnit(++unit);
