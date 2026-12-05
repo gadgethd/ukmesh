@@ -60,60 +60,40 @@ const SCOPED_PACKETS_SQL = groupScopedObservations(scopedObservations(
 
 const PACKET_BATCH_SIZE = 2_048;
 const HELD_CURSOR = 'held_region_packets';
-const MAX_TIME_RUNS = 16;
-const OBSERVATIONS_PER_RUN = 262_144;
+const HELD_READ_THRESHOLD = 262_144;
+const MAX_HELD_GROUPS = 4_194_304;
 
 /**
- * Materialize ordered packet groups from one repeatable-read snapshot. A held
- * cursor releases the snapshot on COMMIT, before path decoding or any handoff.
- * Return undefined if the data cannot use bounded chronological runs.
+ * Read the physical time window once and materialize its ordered packet
+ * groups. COMMIT releases the source snapshot before decoding or handoff.
  */
 export async function holdScopedPackets(
   client: Pick<pg.PoolClient, 'query'>,
-  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs' | 'workMemKb'>,
+  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs'>,
 ): Promise<number | undefined> {
-  const runSize = Math.min(settings.maxPackets, OBSERVATIONS_PER_RUN);
-  const cutoff = (await client.query<{ from: string; through: string }>(
-    `SELECT (transaction_timestamp() - make_interval(days => $1))::text AS "from",
-            transaction_timestamp()::text AS through`, [settings.windowDays],
-  )).rows[0]!;
-  const values: string[] = [], runs: string[] = [];
-  let lower = cutoff.from, count = 0;
-  for (;;) {
-    const comparison = runs.length ? '>=' : '>';
-    const bounds = (await client.query<{ last: string | null; n: number }>(
-      `SELECT max(time)::text AS last, count(*)::int AS n FROM (
-           SELECT time FROM mesh.packets WHERE time ${comparison} $1 AND time <= $2
-           ORDER BY time LIMIT $3
-         ) AS bounded`, [lower, cutoff.through, runSize],
-    )).rows[0]!;
-    if (!bounds.last) break;
-    if (runs.length === MAX_TIME_RUNS || (bounds.n === runSize && bounds.last === lower)) return undefined;
-    const final = bounds.n < runSize;
-    // Assign all boundary-time ties to the next run. A non-advancing boundary
-    // uses the hash reader, which does not depend on distinct timestamps.
-    count += bounds.n;
-    values.push(lower, final ? cutoff.through : bounds.last);
-    const scan = scopedObservations(
-      `p.time ${comparison} $${values.length - 1}::timestamptz AND p.time ${final ? '<=' : '<'} $${values.length}::timestamptz`,
-    );
-    runs.push(`(WITH time_band AS MATERIALIZED (${scan}) SELECT * FROM time_band ORDER BY packet_hash)`);
-    if (final) break;
-    lower = bounds.last;
-  }
-  if (runs.length < 2) return undefined;
+  const threshold = Math.min(settings.maxPackets, HELD_READ_THRESHOLD);
+  const large = (await client.query<{ large: boolean }>(
+    `SELECT EXISTS (
+       SELECT FROM mesh.packets
+       WHERE time > transaction_timestamp() - make_interval(days => $1)
+         AND time <= transaction_timestamp()
+       OFFSET $2 LIMIT 1
+     ) AS large`, [settings.windowDays, threshold],
+  )).rows[0]!.large;
+  if (!large) return undefined;
 
   await client.query('SELECT ops.cap_region_cursor_temp()');
-  // Also reserve a share for a final sort if PostgreSQL cannot merge the
-  // ordered runs directly. The temporary-file cap applies to the whole query.
-  await client.query("SELECT set_config('work_mem', $1, true)", [`${Math.max(64, Math.floor(settings.workMemKb / (runs.length + 1)))}kB`]);
   await client.query('SET LOCAL enable_bitmapscan = on');
+  await client.query('SET LOCAL enable_indexscan = off');
+  await client.query('SET LOCAL enable_indexonlyscan = off');
   await client.query('SET LOCAL max_parallel_workers_per_gather = 0');
   await client.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
-  const ordered = `SELECT * FROM (${runs.join(' UNION ALL ')}) AS time_runs ORDER BY packet_hash`;
-  const statement = `DECLARE ${HELD_CURSOR} NO SCROLL CURSOR WITH HOLD FOR ${groupScopedObservations(ordered)}`;
-  await client.query(statement, values);
-  return count;
+  const observations = scopedObservations(`p.time > transaction_timestamp() - make_interval(days => $1)
+     AND p.time <= transaction_timestamp()`);
+  const statement = `DECLARE ${HELD_CURSOR} NO SCROLL CURSOR WITH HOLD FOR ${groupScopedObservations(observations)}
+    LIMIT ${MAX_HELD_GROUPS + 1}`;
+  await client.query(statement, [settings.windowDays]);
+  return MAX_HELD_GROUPS;
 }
 
 export async function readHeldScopedPackets(

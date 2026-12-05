@@ -56,27 +56,27 @@ test('automatic bitmap planning applies only to grouped reads and restores befor
   assert.deepEqual(sequence, ['SHOW enable_bitmapscan', ...unit, ...unit]);
 });
 
-test('chronological ranges include boundary ties once and apply the file cap before declaring a cursor', async () => {
+test('the held cursor applies the temp cap before declaring a single physical read', async () => {
   const calls: string[] = [];
-  const start = '2026-08-01 01:00:00.111112+00', split = '2026-08-01 02:00:00.222223+00';
-  const until = '2026-08-15 00:00:00+00';
-  const bounds = [{ last: split, n: 2 }, { last: split, n: 1 }];
+  let large = true;
   const client = { query: async (query: string, args?: unknown[]) => {
     calls.push(query);
-    if (query.includes(' AS through')) return { rows: [{ from: start, through: until }] };
-    if (query.includes('AS bounded')) return { rows: [bounds.shift()] };
+    if (query.includes(' AS large')) {
+      assert.deepEqual(args, [92, 2]);
+      return { rows: [{ large }] };
+    }
     if (query.startsWith('DECLARE')) {
-      assert.deepEqual(args, [start, split, split, until]);
-      assert.match(query, /WHERE p.time > \$1::timestamptz AND p.time < \$2::timestamptz/);
-      assert.match(query, /WHERE p.time >= \$3::timestamptz AND p.time <= \$4::timestamptz/);
+      assert.deepEqual(args, [92]);
+      assert.match(query, /WHERE p.time > transaction_timestamp/);
+      assert.doesNotMatch(query, /p.packet_hash BETWEEN/);
     }
     return { rows: [] };
   }} as unknown as pg.PoolClient;
-  assert.equal(await holdScopedPackets(client, { ...settings, workMemKb: 16_384 }), 3);
+  assert.equal(await holdScopedPackets(client, settings), 4_194_304);
   assert.match(calls.at(-1)!, /^DECLARE held_region_packets NO SCROLL CURSOR WITH HOLD/);
   assert.ok(calls.slice(0, -1).includes('SELECT ops.cap_region_cursor_temp()'));
-  bounds.push({ last: split, n: 2 }, { last: split, n: 2 });
   calls.length = 0;
-  assert.equal(await holdScopedPackets(client, { ...settings, workMemKb: 16_384 }), undefined);
-  assert.ok(!calls.includes('SELECT ops.cap_region_cursor_temp()'));
+  large = false;
+  assert.equal(await holdScopedPackets(client, settings), undefined);
+  assert.equal(calls.length, 1);
 });
