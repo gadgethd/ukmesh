@@ -62,6 +62,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
+      - name: Measure held regional snapshot and synthetic hot rows
+        run: node --import tsx src/regions/measureMvcc.mjs
       # These fakes use the backend MQTT package and never start the DEV stack.
       - name: Verify DEV startup and broker protection
         working-directory: .
