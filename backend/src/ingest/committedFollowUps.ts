@@ -1,8 +1,11 @@
-import { reactivateHistoricPathNodes } from '../repositories/pathEvidence.js';
+import { reactivateHistoricPathNodeBatch } from '../repositories/pathEvidence.js';
 import { postPersistDroppedTotal, postPersistInFlightGauge } from '../metrics/ingest.js';
 import { makePathObservation, type PathObservation } from '../path-beta/observation.js';
 import type { DatabaseQueryFn } from '../db/contracts.js';
 import type { IngestEvents } from './events.js';
+
+const RELAY_HINT_BATCH_MS = 100;
+const MAX_IN_FLIGHT = 64;
 
 export type PostPersistFollowUpArgs = {
   finalHash: string;
@@ -19,10 +22,9 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
   emitNodeUpsert: IngestEvents['emitNodeUpsert'];
 }) {
   let active: Promise<void> | undefined;
-  const maxInFlight = 64;
-  type Hint = { hashes: Set<string>; sizeBytes: number; network: string; seenAt: number; count: number };
+  type Hint = { hashes: Map<string, number>; sizeBytes: 2 | 3; network: string; count: number };
   const pending = new Map<string, Hint>();
-  let immediate: NodeJS.Immediate | undefined;
+  let timer: NodeJS.Timeout | undefined;
   let inFlight = 0;
   let closed = false;
 
@@ -32,10 +34,8 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
     for (const [key, hint] of pending) {
       pending.delete(key);
       try {
-        const nodes = await reactivateHistoricPathNodes(query, {
-          pathHashes: [...hint.hashes], sizeBytes: hint.sizeBytes, seenAt: new Date(hint.seenAt),
-          // Flood and TransportFlood both provide observed relay evidence.
-          routeType: 0, network: hint.network,
+        const nodes = await reactivateHistoricPathNodeBatch(query, {
+          hints: hint.hashes, sizeBytes: hint.sizeBytes, network: hint.network,
         });
         for (const node of nodes) emitNodeUpsert({ ...node });
       } catch (error) {
@@ -48,11 +48,11 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
   }
 
   function dispatch(): void {
-    immediate = undefined;
+    timer = undefined;
     if (active || !pending.size) return;
     active = drain().finally(() => {
       active = undefined;
-      if (pending.size && !closed) immediate ??= setImmediate(dispatch);
+      if (pending.size && !closed) timer ??= setTimeout(dispatch, RELAY_HINT_BATCH_MS).unref();
     });
   }
 
@@ -69,31 +69,31 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
     const { decodedPathHashSizeBytes, decodedRouteType, network, path } = args;
     if ((decodedPathHashSizeBytes !== 2 && decodedPathHashSizeBytes !== 3)
       || (decodedRouteType !== 0 && decodedRouteType !== 1) || !path?.length) return;
-    if (inFlight >= maxInFlight) {
+    if (inFlight >= MAX_IN_FLIGHT) {
       postPersistDroppedTotal.inc();
       return;
     }
 
-    // Updates at an identical instant set the same last_path_evidence_at.
-    // Keep different networks, prefix widths and observation times independent.
+    // Keep networks and prefix widths independent. Several arrivals can update
+    // the same relay, but each prefix must keep its own latest observation time.
     const seenAt = Date.now();
-    const key = JSON.stringify([network, decodedPathHashSizeBytes, seenAt]);
+    const key = JSON.stringify([network, decodedPathHashSizeBytes]);
     let hint = pending.get(key);
     if (!hint) {
-      hint = { hashes: new Set(), network, sizeBytes: decodedPathHashSizeBytes, seenAt, count: 0 };
+      hint = { hashes: new Map(), network, sizeBytes: decodedPathHashSizeBytes, count: 0 };
       pending.set(key, hint);
     }
-    for (const hash of path) hint.hashes.add(hash);
+    for (const hash of path) hint.hashes.set(hash, Math.max(hint.hashes.get(hash) ?? seenAt, seenAt));
     hint.count++;
     postPersistInFlightGauge.set(++inFlight);
-    if (!active) immediate ??= setImmediate(dispatch);
+    if (!active) timer ??= setTimeout(dispatch, RELAY_HINT_BATCH_MS).unref();
   }
 
   return {
     schedule,
     async close() {
       closed = true;
-      if (immediate) clearImmediate(immediate);
+      if (timer) clearTimeout(timer);
       do {
         dispatch();
         await active;

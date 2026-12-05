@@ -3,7 +3,7 @@ import test from 'node:test';
 import pg from 'pg';
 import { bootstrapBaseSchemaFixture } from '../db/fixtures/baseSchema.js';
 import { assertLocalDatabaseUrl } from '../tools/sampleData.js';
-import { reactivateHistoricPathNodes } from './pathEvidence.js';
+import { reactivateHistoricPathNodeBatch, reactivateHistoricPathNodes } from './pathEvidence.js';
 
 const endpoint = process.env['TEST_SAMPLE_DATABASE_URL'];
 test('best-effort historic reactivation skips busy relays and resumes after the writer unlocks', {
@@ -58,4 +58,18 @@ test('best-effort historic reactivation skips busy relays and resumes after the 
     ...evidence, pathHashes: ['AABB22','AABB44'], sizeBytes: 3,
   }), []);
 
+  const batch = await reactivateHistoricPathNodeBatch(pool.query.bind(pool), {
+    hints: new Map([
+      ['AABB22', seenAt.getTime()+4],
+      [' aabb22 ', seenAt.getTime()+3],
+      ['AABB44', seenAt.getTime()+5],
+      ['BAD', seenAt.getTime()+8],
+    ]), sizeBytes: 3, network: 'ukmesh',
+  });
+  assert.deepEqual(batch.map(node => [node.node_id, new Date(node.last_seen).getTime()]), [
+    [busy, seenAt.getTime()+4], [ambiguous, seenAt.getTime()+5],
+  ]);
+  assert.deepEqual(await reactivateHistoricPathNodeBatch(pool.query.bind(pool), {
+    hints: new Map([['AABB22', seenAt.getTime()+3]]), sizeBytes: 3, network: 'ukmesh',
+  }), []);
 });

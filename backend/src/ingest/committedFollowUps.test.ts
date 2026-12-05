@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { createCommittedFollowUps, type PostPersistFollowUpArgs } from './committedFollowUps.js';
 import { postPersistDroppedTotal, postPersistInFlightGauge } from '../metrics/ingest.js';
 
@@ -35,7 +35,7 @@ test('durable and RAM commit callers share the same bounded followup capacity an
   assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, 0);
 });
 
-test('relay hints share only matching times, networks and widths while retaining every path notice', async t => {
+test('relay hints batch by network and width, retaining each prefix timestamp and every path notice', async t => {
   const epoch = 1_800_000_000_000;
   let now = epoch;
   t.mock.method(Date, 'now', () => now);
@@ -56,14 +56,15 @@ test('relay hints share only matching times, networks and widths while retaining
   followUps.schedule({ ...input, path: ['FFFF'], decodedRouteType: 2 });
   now++;
   followUps.schedule({ ...input, path: ['AABB'] });
+  now = epoch - 1;
+  followUps.schedule({ ...input, path: [' aabb '] });
   await followUps.close();
-  assert.equal(notices.length, 6);
+  assert.equal(notices.length, 7);
   const time = new Date(epoch).toISOString();
   assert.deepEqual(reads, [
-    { network: 'ukmesh', hashes: ['AABB', 'CCDD'], time },
-    { network: 'test', hashes: ['AABB'], time },
-    { network: 'ukmesh', hashes: ['AABBCC'], time },
-    { network: 'ukmesh', hashes: ['AABB'], time: new Date(now).toISOString() },
+    { network: 'ukmesh', hashes: ['AABB', 'CCDD'], time: [new Date(epoch + 1).toISOString(), time] },
+    { network: 'test', hashes: ['AABB'], time: [time] },
+    { network: 'ukmesh', hashes: ['AABBCC'], time: [time] },
   ]);
 });
 
@@ -88,6 +89,8 @@ test('queued relay updates use one pool slot and drain arrivals during an active
   });
   t.after(async () => { release(); await followUps.close(); });
   followUps.schedule({ ...input, path: ['AAAA'] });
+  await setTimeout(130);
+  assert.deepEqual(calls, [['AAAA']]);
   now++;
   followUps.schedule({ ...input, path: ['BBBB'] });
   await setImmediate();
