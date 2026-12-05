@@ -72,15 +72,20 @@ browserTest('enrollment polls again when the broker is still configuring at clai
     const password = 'x'.repeat(24);
     let claims = 0;
     let pollsAfterFirstClaim = 0;
+    let releaseFirstPoll = () => {};
+    const firstPoll = new Promise<void>(resolve => { releaseFirstPoll = resolve; });
     await page.route('**/api/mqtt-enrollment/options', route => route.fulfill({ json: { enabled: true } }));
-    await page.route('**/api/mqtt-enrollment/status', route => {
+    await page.route('**/api/mqtt-enrollment/status', async route => {
       if (route.request().postDataJSON()?.claim === true) {
         claims++;
         if (claims === 1) return route.fulfill({ status: 200, json: { state: 'configuring' } });
         if (claims === 2) return route.fulfill({ json: { state: 'ready', username, password } });
         return route.fulfill({ status: 409 });
       }
-      if (claims === 1) pollsAfterFirstClaim++;
+      if (claims === 1) {
+        pollsAfterFirstClaim++;
+        await firstPoll;
+      }
       return route.fulfill({ json: claims >= 2 ? { state: 'waiting', username } : { state: 'available' } });
     });
 
@@ -88,10 +93,14 @@ browserTest('enrollment polls again when the broker is still configuring at clai
     const form = page.locator('form.observer-registration');
     const showSettings = form.getByRole('button', { name: 'Show MQTT settings' });
     const passwordNotice = form.getByText('Save your MQTT password now.', { exact: false });
-    await showSettings.click();
-    await expect(form.getByRole('status')).toHaveText('Configuring broker access…');
-    await expect(passwordNotice).toHaveCount(0);
-    await expect(form.locator('code')).toHaveCount(0);
+    try {
+      await showSettings.click();
+      await expect(form.getByRole('status')).toHaveText('Configuring broker access…');
+      await expect(passwordNotice).toHaveCount(0);
+      await expect(form.locator('code')).toHaveCount(0);
+    } finally {
+      releaseFirstPoll();
+    }
     await expect(showSettings).toBeVisible({ timeout: 15_000 });
     assert.ok(pollsAfterFirstClaim > 0);
     assert.equal(claims, 1);
