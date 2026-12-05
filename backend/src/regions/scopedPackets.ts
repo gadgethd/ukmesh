@@ -12,18 +12,19 @@ export interface ScopedPacketRow {
   observers: string[] | null;
 }
 
-// Keep each packet's path union local instead of globally sorting expanded paths.
-// Native array text round-trips variable lengths, dimensions, nulls and escaping.
-const SCOPED_PACKETS_SQL = `WITH scoped_observations AS (
-  SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
+function scopedObservations(range: string): string {
+  return `SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
     FROM mesh.packets p
-   WHERE p.time > transaction_timestamp() - make_interval(days => $1)
-     AND p.time <= transaction_timestamp()
-     AND p.packet_hash BETWEEN $2 AND $3
+   WHERE ${range}
      AND p.network IN (${UKMESH_NETWORK_SQL_LIST})
      AND ${publicPacketPrivacySql('p')}
-     AND p.route_type IN (0, 3)
-), packet_observation_groups AS (
+     AND p.route_type IN (0, 3)`;
+}
+
+// Keep each packet's path union local instead of globally sorting expanded paths.
+// Native array text round-trips variable lengths, dimensions, nulls and escaping.
+function groupScopedObservations(observations: string): string {
+  return `WITH scoped_observations AS (${observations}), packet_observation_groups AS (
   SELECT p.packet_hash,
          array_agg(p.path_hashes::text) AS paths,
          min(p.time) AS t0,
@@ -49,8 +50,93 @@ SELECT observations.packet_hash, observations.t0, observations.t1,
   FROM packet_observation_groups observations
  ORDER BY observations.packet_hash
 `;
+}
+
+const SCOPED_PACKETS_SQL = groupScopedObservations(scopedObservations(
+  `p.time > transaction_timestamp() - make_interval(days => $1)
+     AND p.time <= transaction_timestamp()
+     AND p.packet_hash BETWEEN $2 AND $3`,
+));
 
 const PACKET_BATCH_SIZE = 2_048;
+const HELD_CURSOR = 'held_region_packets';
+const HELD_READ_THRESHOLD = 262_144;
+const MAX_HELD_GROUPS = 4_194_304;
+
+/**
+ * Read the physical time window once and materialize its ordered packet
+ * groups. COMMIT releases the source snapshot before decoding or handoff.
+ */
+export async function holdScopedPackets(
+  client: Pick<pg.PoolClient, 'query'>,
+  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs'>,
+): Promise<number | undefined> {
+  const threshold = Math.min(settings.maxPackets, HELD_READ_THRESHOLD);
+  const large = (await client.query<{ large: boolean }>(
+    `SELECT EXISTS (
+       SELECT FROM mesh.packets
+       WHERE time > transaction_timestamp() - make_interval(days => $1)
+         AND time <= transaction_timestamp()
+       OFFSET $2 LIMIT 1
+     ) AS large`, [settings.windowDays, threshold],
+  )).rows[0]!.large;
+  if (!large) return undefined;
+
+  await client.query('SELECT ops.cap_region_cursor_temp()');
+  await client.query('SET LOCAL enable_bitmapscan = on');
+  await client.query('SET LOCAL enable_indexscan = off');
+  await client.query('SET LOCAL enable_indexonlyscan = off');
+  await client.query('SET LOCAL max_parallel_workers_per_gather = 0');
+  await client.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
+  const observations = scopedObservations(`p.time > transaction_timestamp() - make_interval(days => $1)
+     AND p.time <= transaction_timestamp()`);
+  const statement = `DECLARE ${HELD_CURSOR} NO SCROLL CURSOR WITH HOLD FOR ${groupScopedObservations(observations)}
+    LIMIT ${MAX_HELD_GROUPS + 1}`;
+  await client.query(statement, [settings.windowDays]);
+  return MAX_HELD_GROUPS;
+}
+
+/** Retry with a fresh consistent snapshot if the held result exceeds its cap. */
+export async function prepareScopedPacketSnapshot<T>(
+  client: Pick<pg.PoolClient, 'query'>,
+  settings: Pick<ReturnType<typeof regionRebuildSettings>, 'windowDays' | 'maxPackets' | 'statementTimeoutMs' | 'autoPacketBitmap'>,
+  readMetadata: () => Promise<T>,
+): Promise<{ metadata: T; heldRows?: number; snapshotMs?: number }> {
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  const metadata = await readMetadata();
+  if (!settings.autoPacketBitmap) return { metadata };
+
+  const started = performance.now();
+  try {
+    const heldRows = await holdScopedPackets(client, settings);
+    if (heldRows === undefined) return { metadata };
+    await client.query('COMMIT');
+    return { metadata, heldRows, snapshotMs: performance.now() - started };
+  } catch (error) {
+    // PostgreSQL reports a temp_file_limit overflow as configuration_limit_exceeded.
+    if (!(error instanceof Error) || !('code' in error) || error.code !== '53400') throw error;
+    await client.query('ROLLBACK');
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    return { metadata: await readMetadata() };
+  }
+}
+
+export async function readHeldScopedPackets(
+  client: Pick<pg.PoolClient, 'query'>, maxRows: number,
+  visit: (row: ScopedPacketRow) => void, completedUnit: (unit: number) => void | Promise<void>,
+): Promise<number> {
+  let count = 0, unit = 0;
+  for (;;) {
+    const { rows } = await client.query<ScopedPacketRow>(`FETCH FORWARD ${PACKET_BATCH_SIZE} FROM ${HELD_CURSOR}`);
+    count += rows.length;
+    if (count > maxRows) throw new Error('REGION_SCOPE_PACKET_CAPACITY');
+    for (const row of rows) visit(row);
+    if (rows.length < PACKET_BATCH_SIZE) break;
+    await completedUnit(++unit);
+  }
+  await client.query(`CLOSE ${HELD_CURSOR}`);
+  return count;
+}
 
 /** All reads use the caller's single read-only, repeatable-read snapshot. */
 export async function readScopedPackets(

@@ -43,7 +43,7 @@ import { pathToFileURL } from 'node:url';
 import { analyticsConnectionOptions } from '../platform/config/database.js';
 import { regionRebuildSettings } from '../regions/rebuildSettings.js';
 import { createRegionDecodeCache } from '../regions/decodeCache.js';
-import { readScopedPackets } from '../regions/scopedPackets.js';
+import { prepareScopedPacketSnapshot, readHeldScopedPackets, readScopedPackets, type ScopedPacketRow } from '../regions/scopedPackets.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
 import { UKMESH_NETWORK_SQL_LIST } from '../networks.js';
@@ -138,22 +138,44 @@ async function rebuildWithAdmission(
     )).rows[0]?.locked === true;
     if (!ownsLock) throw new Error('REGION_SNAPSHOT_PUBLISHER_BUSY');
     reader = await pool.connect();
-    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const source = reader;
-    const visibilityGeneration = await readPublicResponseGeneration(sql => source.query(sql));
-    const { rows: [window] } = await source.query<{cutoff: string}>('SELECT transaction_timestamp()::text AS cutoff');
     const startedAt = Date.now();
     console.log(`[regions] probe list: ${probeNames.length} names; window ${windowDays}d${dryRun ? ' (dry run)' : ''}`);
+    const { metadata: { visibilityGeneration, window, nodeRows, unscopedRows }, heldRows, snapshotMs } =
+      await prepareScopedPacketSnapshot(source, settings, async () => {
+        const visibilityGeneration = await readPublicResponseGeneration(sql => source.query(sql));
+        const { rows: [window] } = await source.query<{cutoff: string}>('SELECT transaction_timestamp()::text AS cutoff');
+        reportStage('nodes');
+        const { rows: nodeRows } = await source.query<NodeMetaRow>(
+          `SELECT DISTINCT ON (node_id) node_id, role, name, lat, lon
+             FROM core.nodes
+            WHERE network IN (${UKMESH_NETWORK_SQL_LIST})
+            ORDER BY node_id, last_seen DESC NULLS LAST
+            LIMIT $1`, [settings.maxNodes + 1],
+        );
+        if (nodeRows.length > settings.maxNodes) throw new Error('REGION_SCOPE_NODE_CAPACITY');
+        reportStage('unscoped-relays');
+        await source.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
+        const { rows: unscopedRows } = await source.query<UnscopedElementRow>(
+          `SELECT e, count(DISTINCT p.packet_hash) AS c
+             FROM mesh.packets p, unnest(p.path_hashes) AS e
+            WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
+              AND ${publicPacketPrivacySql('p')}
+              AND p.route_type = 1
+              AND p.path_hash_size_bytes >= 2
+              AND p.time > transaction_timestamp() - interval '7 days'
+              AND p.time <= transaction_timestamp()
+              AND length(e) >= 4
+            GROUP BY e
+            LIMIT $1`, [settings.maxNodes * 3 + 1],
+        );
 
-    reportStage('nodes');
-    const { rows: nodeRows } = await source.query<NodeMetaRow>(
-      `SELECT DISTINCT ON (node_id) node_id, role, name, lat, lon
-         FROM core.nodes
-        WHERE network IN (${UKMESH_NETWORK_SQL_LIST})
-        ORDER BY node_id, last_seen DESC NULLS LAST
-        LIMIT $1`, [settings.maxNodes + 1],
-    );
-    if (nodeRows.length > settings.maxNodes) throw new Error('REGION_SCOPE_NODE_CAPACITY');
+        return { visibilityGeneration, window, nodeRows, unscopedRows };
+      });
+    reportStage('scoped-packets');
+    if (snapshotMs !== undefined) {
+      console.log(`[regions] released source snapshot before packet decoding in ${Math.round(snapshotMs)}ms`);
+    }
     const nodeRoles = new Map<string, number | null>();
     const prefixIndex = new Map<string, string | null>();
     for (const row of nodeRows) {
@@ -192,14 +214,13 @@ async function rebuildWithAdmission(
     const unattributed = createUnattributedClusterer({ radiusKm: 60, minPackets: 10 });
     let decodedCount = 0;
 
-    reportStage('scoped-packets');
     const decodeCache = createRegionDecodeCache(process.env['REGION_DECODE_CACHE_FILE'], probeNames, channelSecrets, raw => {
       const compat = decodePacketCompat(raw, keyStore);
       if (!compat.metadataValid || !compat.transportCodes) return null;
       return probeRegion(compat.decoded?.payloadType, compat.decoded?.payload?.raw,
         transportCode0Of(compat.transportCodes));
     });
-    const scopedPacketCount = await readScopedPackets(source, settings, row => {
+    const visitScopedPacket = (row: ScopedPacketRow) => {
       const region = row.raw ? decodeCache.resolve(row.raw) : null;
       if (region) {
         decodedCount += 1;
@@ -246,10 +267,15 @@ async function rebuildWithAdmission(
         }
         unattributed.add({ hash: row.packet_hash, nodes: locatedNodes, firstSeen: row.t0, lastSeen: row.t1 });
       }
-    }, async unit => {
+    };
+    const completedUnit = async (unit: number) => {
       process.send?.({ regionUnit: unit });
       await yieldAtCheckpoint(paused => process.send?.({ regionHandoff: unit, paused }));
-    }).finally(() => decodeCache.close());
+    };
+    const scopedPacketCount = await (heldRows === undefined
+      ? readScopedPackets(source, settings, visitScopedPacket, completedUnit)
+      : readHeldScopedPackets(source, heldRows, visitScopedPacket, completedUnit))
+      .finally(() => decodeCache.close());
     nodeInfo.clear();
     console.log(`[regions] scoped packets: ${scopedPacketCount} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
     if (scopedPacketCount === 0 && !settings.allowEmpty) throw new Error('no scoped packets found in window; refusing to wipe tables');
@@ -264,22 +290,7 @@ async function rebuildWithAdmission(
       `${unattributedClusters.unlocatedPackets} unlocated)`);
     console.log(`[regions] element stats: ${JSON.stringify(Object.fromEntries([...elementStats.entries()].sort()))}`);
 
-    reportStage('unscoped-relays');
-    await source.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
-    const { rows: unscopedRows } = await source.query<UnscopedElementRow>(
-      `SELECT e, count(DISTINCT p.packet_hash) AS c
-         FROM mesh.packets p, unnest(p.path_hashes) AS e
-        WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
-          AND ${publicPacketPrivacySql('p')}
-          AND p.route_type = 1
-          AND p.path_hash_size_bytes >= 2
-          AND p.time > transaction_timestamp() - interval '7 days'
-          AND p.time <= transaction_timestamp()
-          AND length(e) >= 4
-        GROUP BY e
-        LIMIT $1`, [settings.maxNodes * 3 + 1],
-    );
-    await source.query('COMMIT');
+    if (heldRows === undefined) await source.query('COMMIT');
     reader.release();
     reader = undefined;
     if (unscopedRows.length > settings.maxNodes * 3) throw new Error('REGION_SCOPE_ELEMENT_CAPACITY');

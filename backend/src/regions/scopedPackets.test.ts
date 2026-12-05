@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type pg from 'pg';
-import { readScopedPackets } from './scopedPackets.js';
+import { holdScopedPackets, prepareScopedPacketSnapshot, readScopedPackets } from './scopedPackets.js';
 
 const settings = { windowDays: 92, maxPackets: 2, autoPacketBitmap: false, statementTimeoutMs: 120_000 };
 function source(bounds: { first: string; last: string; observations: number }[], batches: string[][]) {
@@ -54,4 +54,49 @@ test('automatic bitmap planning applies only to grouped reads and restores befor
   }).filter(text => !text.startsWith('SELECT set_config'));
   const unit = ['boundary', 'SET LOCAL enable_bitmapscan = on', 'declare', 'fetch', 'close', 'SET LOCAL enable_bitmapscan = off'];
   assert.deepEqual(sequence, ['SHOW enable_bitmapscan', ...unit, ...unit]);
+});
+
+test('the held cursor applies the temp cap before declaring a single physical read', async () => {
+  const calls: string[] = [];
+  let large = true;
+  const client = { query: async (query: string, args?: unknown[]) => {
+    calls.push(query);
+    if (query.includes(' AS large')) {
+      assert.deepEqual(args, [92, 2]);
+      return { rows: [{ large }] };
+    }
+    if (query.startsWith('DECLARE')) {
+      assert.deepEqual(args, [92]);
+      assert.match(query, /WHERE p.time > transaction_timestamp/);
+      assert.doesNotMatch(query, /p.packet_hash BETWEEN/);
+    }
+    return { rows: [] };
+  }} as unknown as pg.PoolClient;
+  assert.equal(await holdScopedPackets(client, settings), 4_194_304);
+  assert.match(calls.at(-1)!, /^DECLARE held_region_packets NO SCROLL CURSOR WITH HOLD/);
+  assert.ok(calls.slice(0, -1).includes('SELECT ops.cap_region_cursor_temp()'));
+  calls.length = 0;
+  large = false;
+  assert.equal(await holdScopedPackets(client, settings), undefined);
+  assert.equal(calls.length, 1);
+});
+
+test('a spill-cap failure reloads metadata in the legacy reader snapshot before any row is decoded', async () => {
+  const statements: string[] = [];
+  let observedGeneration = 10;
+  let failureCode = '53400';
+  const client = { query: async (statement: string) => {
+    statements.push(statement);
+    if (statement.includes(' AS large')) return { rows: [{ large: true }] };
+    if (statement === 'COMMIT') throw Object.assign(new Error('read failed'), { code: failureCode });
+    return { rows: [] };
+  }} as unknown as pg.PoolClient;
+  const run = () => prepareScopedPacketSnapshot(client, { ...settings, autoPacketBitmap: true },
+    async () => ({ generation: ++observedGeneration }));
+  assert.deepEqual(await run(), { metadata: { generation: 12 } });
+  assert.deepEqual(statements.slice(-3), ['COMMIT', 'ROLLBACK', 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY']);
+  assert.equal(statements.filter(query => query.startsWith('DECLARE')).length, 1);
+  failureCode = '57014';
+  await assert.rejects(run(), { code: '57014' });
+  assert.equal(observedGeneration, 13);
 });
