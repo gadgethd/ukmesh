@@ -21,6 +21,41 @@ import read_transport
 
 
 class FixtureSession(unittest.TestCase):
+    def test_owned_soak_starts_cli_with_its_validated_target_lease(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / 'lease'
+            args = ['soak', '--run', '/owned-run']
+            cancellation = {'signal': None}
+            cutoff = lambda: None
+            with target_lease(path=lock) as lease, \
+                patch.object(fixture_session, 'child_context', side_effect=lambda: child_context(path=lock)), \
+                patch.object(fixture_session, 'docker_group_command', side_effect=lambda argv: argv), \
+                patch.object(fixture_session, 'run_session', return_value=17) as run:
+                self.assertEqual(fixture_session.run_controller(
+                    'scripts/qualify-full-stack.sh', args, cancellation, stop_reason=cutoff), 17)
+                argv, = run.call_args.args
+                self.assertEqual(argv, [sys.executable, str(Path(fixture_session.__file__).with_name('cli.py')), *args])
+                self.assertEqual(run.call_args.kwargs['pass_fds'], (lease,))
+                self.assertEqual(run.call_args.kwargs['env']['UKMESH_TARGET_LEASE_FD'], str(lease))
+                self.assertIs(run.call_args.kwargs['cancellation'], cancellation)
+                self.assertIs(run.call_args.kwargs['stop_reason'], cutoff)
+
+    def test_only_the_leased_soak_uses_the_direct_cli(self):
+        command = 'scripts/qualify-full-stack.sh'
+        cases = [
+            (command, ['soak'], ({}, ())),
+            (command, ['reads', '--paired'], ({'UKMESH_TARGET_LEASE_FD': '4'}, (4,))),
+            ('scripts/dev-all.sh', ['start'], ({'UKMESH_TARGET_LEASE_FD': '4'}, (4,))),
+        ]
+        for script, args, lease in cases:
+            with self.subTest(script=script, args=args), \
+                patch.object(fixture_session, 'child_context', return_value=lease), \
+                patch.object(fixture_session, 'docker_group_command', side_effect=lambda argv: argv), \
+                patch.object(fixture_session, 'run_session', return_value=0) as run:
+                self.assertEqual(fixture_session.run_controller(script, args, {'signal': None}), 0)
+                self.assertEqual(run.call_args.args, (['bash', str(fixture_session.REPO / script), *args],))
+                self.assertEqual(run.call_args.kwargs['pass_fds'], lease[1])
+
     def test_disk_interrupt_settles_only_owned_session_and_releases_lease(self):
         # Fast escalation keeps the test focused on real process/FD semantics.
         from owned_process import settle_session
