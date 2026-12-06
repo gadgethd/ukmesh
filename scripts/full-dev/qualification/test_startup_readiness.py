@@ -187,6 +187,19 @@ class NativeContracts(unittest.TestCase):
         for message,error in (('connection lost, will reconnect',r.Unavailable),('subscribe failed',ValueError)):
             raw=self.logs(f'2026-11-15T10:00:06Z time=x level=WARN msg="{message}" component=ingest broker=mqtt1\n')
             with self.assertRaises(error):r._beacon_events(raw,item,broker,{'mqtt1'})
+    def test_beacon_historical_database_errors_do_not_invalidate_current_onconnect(self):
+        item={'State':{'StartedAt':'2026-11-15T10:00:00Z'}}
+        broker={'started_at':'2026-11-15T10:00:04Z'}
+        def event(message, level='ERROR'):
+            return f'2026-11-15T10:00:06Z time=x level={level} msg="{message}" component=ingest broker=mqtt1\n'
+        database_errors=event('db: update observer status failed for synthetic')+event('path resolution failed')
+        result=r._beacon_events(self.logs(database_errors),item,broker,{'mqtt1'})
+        self.assertEqual(result['mqtt1']['native_onconnect_at'],r.timestamp('2026-11-15T10:00:05Z'))
+        self.assertFalse(result['mqtt1']['suback_or_socket_claim'])
+        for message,level in (('subscribe error','ERROR'),('initial connect failed','ERROR'),
+                              ('ingest queue full, messages dropped','ERROR'),('db: storage failed','FATAL')):
+            with self.subTest(message=message,level=level),self.assertRaises(ValueError):
+                r._beacon_events(self.logs(database_errors+event(message,level)),item,broker,{'mqtt1'})
     def test_actual_stderr_only_native_log_stream_is_merged(self):
         raw=self.logs();value=r._run([sys.executable,'-c','import sys;sys.stderr.buffer.write('+repr(raw)+')'],time.monotonic()+5,merge_stderr=True)
         self.assertEqual(value.returncode,0);self.assertEqual(value.stdout,raw);self.assertEqual(value.stderr,b'')
