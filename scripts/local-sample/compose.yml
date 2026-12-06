@@ -21,10 +21,12 @@ services:
       - sample-db:/var/lib/postgresql/data
       - ../../backend/src/db/schema/base.sql:/docker-entrypoint-initdb.d/010-base.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U meshcore -d meshcore"]
-      interval: 2s
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "meshcore", "-d", "meshcore"]
+      start_period: 10s
+      start_interval: 2s
+      interval: 10s
       timeout: 3s
-      retries: 60
+      retries: 11
   redis:
     logging: *service-journal
     restart: unless-stopped
@@ -35,9 +37,11 @@ services:
     volumes: [sample-redis:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
+      start_period: 10s
+      start_interval: 2s
+      interval: 10s
       timeout: 3s
-      retries: 30
+      retries: 5
     cpus: 1
     mem_limit: &sample-redis-memory 256m
     memswap_limit: *sample-redis-memory
@@ -85,10 +89,12 @@ services:
     depends_on:
       mqtt-log-init: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -t local/health -m ready -q 1"]
-      interval: 2s
+      test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-t", "local/health", "-m", "ready", "-q", "1"]
+      start_period: 10s
+      start_interval: 2s
+      interval: 10s
       timeout: 3s
-      retries: 30
+      retries: 5
     cpus: 1
     mem_limit: &sample-mqtt-memory 256m
     memswap_limit: *sample-mqtt-memory

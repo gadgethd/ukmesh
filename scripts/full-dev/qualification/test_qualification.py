@@ -681,14 +681,19 @@ class ResourceAcceptance(unittest.TestCase):
                     ready_at.append(test_clock['now']);super().set()
             def host():return dict(base['host'],monotonic=test_clock['now'])
             container=dict(base['containers'][0],working_bytes=2000*MIB)
+            (directory/'container-lifecycle.tsv').touch(exist_ok=False)
             with patch.object(resources,'phase_context',return_value={}),patch.object(resources,'current_targets',return_value={}),\
                     patch.object(resources,'service_manifest',return_value={'services':[{'name':'api','required':True}]}),\
                     patch.object(resources.time,'monotonic',side_effect=lambda:test_clock['now']),\
-                    patch.object(resources,'host_sample',side_effect=host),patch.object(resources,'container_samples',return_value=[container]),\
+                    patch.object(resources,'host_sample',side_effect=host),\
+                    patch.object(resources,'lifecycle_events',return_value=nullcontext()),\
+                    patch.object(resources.ResidentContainerSampler,'collect',return_value=[container]) as collect,\
                     patch.object(resources,'native_pss',return_value={'total_bytes':0}),\
                     patch.object(resources,'database_samples',return_value=base['databases']):
                 result=resources.sample(directory,seconds=duration,interval=.5,warmup=0,
                                         stop_event=WorkloadStop(),ready_event=Ready())
+            refresh = [call.kwargs['refresh'] for call in collect.call_args_list]
+            self.assertEqual(refresh,[True]+[False]*(int(finished_at/.5)-1)+[True])
             return result,ready_at
 
     def test_first_sample_barrier_and_sampling_include_actual_workload_drain(self):

@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from common import DOCKER_SOCKET
 
 
-ACTIONS = ('oom', 'die', 'restart', 'start')
+ACTIONS = ('oom', 'die', 'restart', 'start', 'update', 'pause', 'unpause', 'rename')
 MAX_EVENT_BYTES = 64 * 1024
 
 

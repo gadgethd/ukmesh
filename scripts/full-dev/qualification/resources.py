@@ -217,17 +217,20 @@ CONTAINER_SAMPLE_TEMPLATE = (
     '(eq (index .Config.Labels "com.docker.compose.service") "corescope")}}'
     '{{range .Mounts}}{{if eq .Destination "/data"}}{{json .Source}},{{end}}{{end}}{{end}}null]}'
 )
+CONTAINER_LIST_TEMPLATE = '{{.ID}}\t{{.Names}}\t{{.State}}\t{{.Status}}'
+HEALTH_SUFFIX = re.compile(r' \((?:health: )?(healthy|unhealthy|starting|none)\)$')
 
 
-def container_samples() -> list[dict]:
-    ids = resource_probe("Docker resident listing", docker, ["ps", "-q"]).stdout.decode().split()
-    if not ids:
-        return []
+def inspect_resident_containers(ids: list[str]) -> dict[str, dict]:
     inspected = resource_probe("Docker resident inspection", docker,
                                ["inspect", "--type", "container", "--format", CONTAINER_SAMPLE_TEMPLATE, *ids])
+    metadata = [json.loads(line) for line in inspected.stdout.splitlines()]
+    return {item['Id']: item for item in metadata}
+
+
+def read_resident_cgroups(metadata) -> list[dict]:
     result = []
-    for line in inspected.stdout.splitlines():
-        item = json.loads(line)
+    for item in metadata:
         pid = item["State"]["Pid"]
         # A resident can exit between Docker's process list and cgroup reads.
         # Its absence remains visible to the required coverage and stability gates.
@@ -242,6 +245,43 @@ def container_samples() -> list[dict]:
         except (FileNotFoundError, ProcessLookupError):
             continue
     return result
+
+
+class ResidentContainerSampler:
+    """Check current membership and health on every sample, with periodic inspection."""
+
+    def __init__(self):
+        self.metadata = {}
+
+    def collect(self, *, refresh: bool) -> list[dict]:
+        gathered = resource_probe("Docker resident listing", docker, ["ps", "--no-trunc", "--format",
+            CONTAINER_LIST_TEMPLATE])
+        live = {}
+        for line in gathered.stdout.decode().splitlines():
+            container_id, names, state, status = line.split('\t')
+            if state == 'running':
+                health = HEALTH_SUFFIX.search(status)
+                live[container_id] = (names.split(','), health[1] if health else None)
+        check = []
+        for container_id, (names, health) in live.items():
+            previous = self.metadata.get(container_id, {})
+            if refresh or previous.get('Name', '').lstrip('/') not in names or (
+                    health is None and previous.get('State', {}).get('Health')):
+                check.append(container_id)
+        if check:
+            self.metadata.update(inspect_resident_containers(check))
+        self.metadata = {container_id: self.metadata[container_id] for container_id in live}
+        current = []
+        for container_id, (_, health) in live.items():
+            item = self.metadata[container_id]
+            if health is not None and health != 'none':
+                item = {**item, 'State': {**item['State'], 'Health': {'Status': health}}}
+            current.append(item)
+        return read_resident_cgroups(current)
+
+
+def container_samples() -> list[dict]:
+    return ResidentContainerSampler().collect(refresh=True)
 
 
 def sqlite_sizes(directory: Path) -> dict:
@@ -430,13 +470,16 @@ def sample(run: Path, *, seconds: int, interval: float, warmup: int,
     start = time.monotonic()
     next_database_sample = start
     next_harness_sample = start
+    residents = ResidentContainerSampler()
     required = {service.get("container", service["name"]) for service in manifest["services"]
                 if service.get("required", True) and service.get("kind", "container") == "container"}
     with lifecycle_events(run, required), output.open("x") as stream:
         output.chmod(0o600)
         while True:
             host = host_sample()
-            containers = container_samples()
+            database_due = time.monotonic() >= next_database_sample
+            ending = stop_event.is_set() if stop_event else time.monotonic() - start >= seconds
+            containers = residents.collect(refresh=database_due or ending)
             native = native_pss(manifest)
             row = {"host": host, "containers": containers, "native": native,
                    "runtime_working_bytes": sum(item["working_bytes"] for item in containers) + native["total_bytes"]}
@@ -445,7 +488,7 @@ def sample(run: Path, *, seconds: int, interval: float, warmup: int,
                 if mixed_entrypoint:
                     row['mixed_client'] = mixed_client_memory(row['harness'], mixed_entrypoint)
                 next_harness_sample = time.monotonic() + 10
-            if time.monotonic() >= next_database_sample:
+            if database_due:
                 row["databases"] = database_samples(targets)
                 next_database_sample = time.monotonic() + 60
             stream.write(json.dumps(row) + "\n")
