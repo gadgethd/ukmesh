@@ -45,20 +45,32 @@ browserTest('install page guides self-service enrollment and displays a credenti
       return route.fulfill({json:{state:claimed ? 'receiving' : 'available',username:'test-observer'}});
     });
     await page.goto(origin + '/install#mqtt-registration');
-    await page.getByLabel('Choose your MQTT username', {exact:false}).fill('taken');
-    await page.getByLabel('Device public key').fill('a'.repeat(64));
-    await page.getByRole('button', {name:'Get verification challenge'}).click();
-    await expect(page.getByRole('alert')).toHaveText('Invalid username.');
-    await page.getByLabel('Choose your MQTT username', {exact:false}).fill('test-observer');
-    await page.getByRole('button', {name:'Get verification challenge'}).click();
-    await page.getByLabel('Device signature').fill('b'.repeat(128));
-    await page.getByRole('button', {name:'Verify ownership'}).click();
-    await page.getByRole('button', {name:'Show MQTT settings'}).click({timeout:15000});
-    await expect(page.getByText('synthetic-display-only',{exact:true})).toBeVisible();
+    const form = page.locator('form.observer-registration');
+    const username = form.getByLabel('Choose your MQTT username');
+    const publicKey = form.getByLabel('Device public key');
+    const challenge = form.getByRole('button', { name: 'Get verification challenge' });
+    await username.fill('taken');
+    await publicKey.fill('a'.repeat(64));
+    await expect(username).toHaveValue('taken');
+    await expect(publicKey).toHaveValue('a'.repeat(64));
+    const [rejection] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/mqtt-enrollment/start'
+        && response.request().method() === 'POST' && response.request().postDataJSON()?.handle === 'taken',
+      { timeout: 15_000 }),
+      challenge.click(),
+    ]);
+    assert.equal(rejection.status(), 422);
+    await expect(form.getByRole('alert')).toHaveText('Invalid username.');
+    await username.fill('test-observer');
+    await challenge.click();
+    await form.getByLabel('Device signature').fill('b'.repeat(128));
+    await form.getByRole('button', {name:'Verify ownership'}).click();
+    await form.getByRole('button', {name:'Show MQTT settings'}).click({timeout:15000});
+    await expect(form.getByText('synthetic-display-only',{exact:true})).toBeVisible();
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/mqtt-enrollment/status') && response.status() === 200),
       page.reload({waitUntil:'domcontentloaded'})]);
-    await expect(page.getByText('Packet received. Your observer is connected.')).toBeVisible();
-    await expect(page.getByText('synthetic-display-only',{exact:true})).toHaveCount(0);
+    await expect(form.getByText('Packet received. Your observer is connected.')).toBeVisible();
+    await expect(form.getByText('synthetic-display-only',{exact:true})).toHaveCount(0);
   } finally { await browser.close(); }
 });
 

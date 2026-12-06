@@ -61,10 +61,15 @@ function unresolvedPacketRematerialization(alias: string): string {
 export function publicPacketPrivacySql(tableAlias?: string): string {
   const alias = tableAlias || 'packets';
   const prefix = `${alias}.`;
+  // Resolve the idle queue once per statement. The affected-packet checks
+  // use the same database snapshot whenever any rematerialization is active.
   return `(
     ${publicPacketFlags(alias)}
     AND ${packetVisibilityIsCurrent()}
-    AND NOT EXISTS (
+    AND CASE WHEN EXISTS (
+      SELECT 1 FROM ops.privacy_rematerialization_queue queued_remat
+      WHERE ${unresolvedPacketRematerialization('queued_remat')}
+    ) THEN NOT EXISTS (
       SELECT 1
       FROM ops.privacy_rematerialization_queue remat
       WHERE ${unresolvedPacketRematerialization('remat')}
@@ -86,7 +91,7 @@ export function publicPacketPrivacySql(tableAlias?: string): string {
             )
           )
         )
-    )
+    ) ELSE TRUE END
   )`;
 }
 
