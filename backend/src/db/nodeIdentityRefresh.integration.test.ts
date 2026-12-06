@@ -116,4 +116,34 @@ test('identity refresh publishes a validated generation and reuses only fresh, m
   ]);
   assert.deepEqual((await pool.query(`SELECT * FROM ${schema}.evidence_deletions`)).rows,
     [{node_a_id: c, node_b_id: d}]);
+
+  await pool.query(`INSERT INTO core.nodes(node_id,name,role,network)
+    SELECT lpad(to_hex(i),64,'0'),'Batched fixture repeater',2,'ukmesh'
+    FROM generate_series(1,24) i`);
+  const batchSizes: number[] = [];
+  const recordingPool = {
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: async (sql: string, params?: unknown[]) => {
+          const result = await client.query(sql, params);
+          if (sql.includes('INSERT INTO core.node_identity_match_evidence')) {
+            batchSizes.push(params!.length / 9);
+            if (batchSizes.length === 2) {
+              await pool.query('UPDATE ops.public_visibility_state SET generation=4');
+            }
+          }
+          return result;
+        },
+        release: (destroy?: boolean) => client.release(destroy),
+      };
+    },
+  };
+  await assert.rejects(refreshNodeIdentityAliases(recordingPool), /visibility changed/);
+  assert.deepEqual(batchSizes, [250, 27]);
+  assert.equal((await pool.query('SELECT COUNT(*)::int n FROM core.node_identity_match_evidence')).rows[0].n, 2);
+  const published = await refreshNodeIdentityAliases(pool);
+  assert.equal(published.ambiguousPairs, 277);
+  assert.equal(published.acceptedPairs, 0);
+  assert.equal((await pool.query('SELECT COUNT(*)::int n FROM core.node_identity_match_evidence')).rows[0].n, 278);
 });
