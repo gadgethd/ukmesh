@@ -1,6 +1,6 @@
 import { FIXED_PREPARED_STATEMENTS, type FixedPreparedStatementName } from '../db/preparedStatements.js';
 
-export const PUBLIC_RESPONSE_GENERATION_SQL = `SELECT current.generation::text AS generation
+export const PUBLIC_RESPONSE_GENERATION_SQL = `/* ukmesh:public-response-generation */ SELECT current.generation::text AS generation
     FROM ops.public_visibility_state current
     JOIN ops.packet_visibility_materialization_state materialized USING (singleton)
     WHERE current.singleton = TRUE
