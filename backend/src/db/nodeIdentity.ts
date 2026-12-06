@@ -1,3 +1,4 @@
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { networkMatchesScope } from '../networks.js';
 import type pg from 'pg';
 
@@ -427,11 +428,10 @@ export type IdentityGroupingResult = {
   groups: IdentityGroup[];
 };
 
-/** Build accepted components from the candidate evidence graph. */
-export function buildIdentityGroups(
+function* assessIdentityCandidates(
   nodes: IdentityNode[],
   evidence: IdentityEvidenceMaps,
-): IdentityGroupingResult {
+): Generator<{ a: IdentityNode; b: IdentityNode; assessment: IdentityPairAssessment }> {
   const byBucket = new Map<string, IdentityNode[]>();
   for (const node of nodes) {
     if (publicNetworkClass(node.network) == null || !repeaterLike(node)) continue;
@@ -443,82 +443,56 @@ export function buildIdentityGroups(
     byBucket.set(bucket, values);
   }
 
-  const assessments: IdentityPairAssessment[] = [];
-  const edges: IdentityEdge[] = [];
+  const nodeEvidence = (node: IdentityNode): IdentityEvidence => {
+    const status = evidence.statuses.get(node.node_id);
+    const self = evidence.selfAdverts.get(node.node_id);
+    return {
+      statusCount: status?.count ?? 0,
+      statusFirstAt: status?.firstAt ?? null,
+      statusLastAt: status?.lastAt ?? null,
+      selfAdvertCount: self?.count ?? 0,
+      selfFirstAt: self?.firstAt ?? null,
+      selfLastAt: self?.lastAt ?? null,
+      pairAdvertCount: 0,
+      pairPacketCount: 0,
+      pairFirstAt: null,
+      pairLastAt: null,
+    };
+  };
   for (const bucketNodes of byBucket.values()) {
     const activeId = uniqueActiveRepeaterId(bucketNodes);
     for (let left = 0; left < bucketNodes.length; left += 1) {
       for (let right = left + 1; right < bucketNodes.length; right += 1) {
         const a = bucketNodes[left]!;
         const b = bucketNodes[right]!;
-        const evidenceA = evidence.statuses.has(a.node_id)
-          ? {
-              statusCount: evidence.statuses.get(a.node_id)!.count,
-              statusFirstAt: evidence.statuses.get(a.node_id)!.firstAt,
-              statusLastAt: evidence.statuses.get(a.node_id)!.lastAt,
-              selfAdvertCount: evidence.selfAdverts.get(a.node_id)?.count ?? 0,
-              selfFirstAt: evidence.selfAdverts.get(a.node_id)?.firstAt ?? null,
-              selfLastAt: evidence.selfAdverts.get(a.node_id)?.lastAt ?? null,
-              pairAdvertCount: 0,
-              pairPacketCount: 0,
-              pairFirstAt: null,
-              pairLastAt: null,
-            }
-          : {
-              statusCount: 0,
-              statusFirstAt: null,
-              statusLastAt: null,
-              selfAdvertCount: evidence.selfAdverts.get(a.node_id)?.count ?? 0,
-              selfFirstAt: evidence.selfAdverts.get(a.node_id)?.firstAt ?? null,
-              selfLastAt: evidence.selfAdverts.get(a.node_id)?.lastAt ?? null,
-              pairAdvertCount: 0,
-              pairPacketCount: 0,
-              pairFirstAt: null,
-              pairLastAt: null,
-            };
-        const evidenceB = evidence.statuses.has(b.node_id)
-          ? {
-              statusCount: evidence.statuses.get(b.node_id)!.count,
-              statusFirstAt: evidence.statuses.get(b.node_id)!.firstAt,
-              statusLastAt: evidence.statuses.get(b.node_id)!.lastAt,
-              selfAdvertCount: evidence.selfAdverts.get(b.node_id)?.count ?? 0,
-              selfFirstAt: evidence.selfAdverts.get(b.node_id)?.firstAt ?? null,
-              selfLastAt: evidence.selfAdverts.get(b.node_id)?.lastAt ?? null,
-              pairAdvertCount: 0,
-              pairPacketCount: 0,
-              pairFirstAt: null,
-              pairLastAt: null,
-            }
-          : {
-              statusCount: 0,
-              statusFirstAt: null,
-              statusLastAt: null,
-              selfAdvertCount: evidence.selfAdverts.get(b.node_id)?.count ?? 0,
-              selfFirstAt: evidence.selfAdverts.get(b.node_id)?.firstAt ?? null,
-              selfLastAt: evidence.selfAdverts.get(b.node_id)?.lastAt ?? null,
-              pairAdvertCount: 0,
-              pairPacketCount: 0,
-              pairFirstAt: null,
-              pairLastAt: null,
-            };
         const pair = evidence.pairs.get(keyFor(a.node_id, b.node_id)) ?? {
           pairAdvertCount: 0,
           pairPacketCount: 0,
           pairFirstAt: null,
           pairLastAt: null,
         };
-        const assessment = assessIdentityPair(a, b, evidenceA, evidenceB, pair, {
+        const assessment = assessIdentityPair(a, b, nodeEvidence(a), nodeEvidence(b), pair, {
           uniqueActiveRepeaterId: activeId,
         });
-        assessments.push(assessment);
-        if (assessment.accepted) edges.push({ ...assessment, nodeA: a, nodeB: b });
+        yield { a, b, assessment };
       }
     }
   }
+}
 
-  const parent = new Map(nodes.map((node) => [node.node_id, node.node_id]));
+function resolveIdentityComponents(nodes: IdentityNode[], edges: IdentityEdge[]) {
+  const connected = new Set<string>();
+  for (const edge of edges) {
+    connected.add(edge.nodeAId);
+    connected.add(edge.nodeBId);
+  }
+  const parent = new Map<string, string>();
   const groups = new Map<string, IdentityGroup>();
-  for (const node of nodes) groups.set(node.node_id, { members: [node], edges: [] });
+  for (const node of nodes) {
+    if (!connected.has(node.node_id)) continue;
+    parent.set(node.node_id, node.node_id);
+    groups.set(node.node_id, { members: [node], edges: [] });
+  }
 
   const sortedEdges = [...edges].sort((a, b) => {
     const confidenceDiff = Number(b.confidence === 'high') - Number(a.confidence === 'high');
@@ -575,20 +549,25 @@ export function buildIdentityGroups(
     }
   }
 
-  // Mark rejected/uncertain same-name candidates as ambiguous for operator
-  // review, but never make an alias from name similarity alone.
-  const finalAssessments = assessments.map((assessment) => ({
-    ...assessment,
-    accepted: acceptedPairKeys.has(keyFor(assessment.nodeAId, assessment.nodeBId)),
-    confidence: acceptedPairKeys.has(keyFor(assessment.nodeAId, assessment.nodeBId))
-      ? assessment.confidence
-      : 'low' as const,
-  }));
-  return {
-    aliases,
-    assessments: finalAssessments,
-    groups: [...groups.values()].filter((group) => group.members.length > 1),
-  };
+  return { aliases, acceptedPairKeys, groups: [...groups.values()].filter(group => group.members.length > 1) };
+}
+
+function finalAssessment(assessment: IdentityPairAssessment, acceptedPairKeys: Set<string>): IdentityPairAssessment {
+  const accepted = acceptedPairKeys.has(keyFor(assessment.nodeAId, assessment.nodeBId));
+  // Keep uncertain candidates for operator review without turning them into aliases.
+  return { ...assessment, accepted, confidence: accepted ? assessment.confidence : 'low' };
+}
+
+/** Build accepted components from the candidate evidence graph. */
+export function buildIdentityGroups(nodes: IdentityNode[], evidence: IdentityEvidenceMaps): IdentityGroupingResult {
+  const assessments: IdentityPairAssessment[] = [];
+  const edges: IdentityEdge[] = [];
+  for (const { a, b, assessment } of assessIdentityCandidates(nodes, evidence)) {
+    assessments.push(assessment);
+    if (assessment.accepted) edges.push({ ...assessment, nodeA: a, nodeB: b });
+  }
+  const { aliases, groups, acceptedPairKeys } = resolveIdentityComponents(nodes, edges);
+  return { aliases, groups, assessments: assessments.map(row => finalAssessment(row, acceptedPairKeys)) };
 }
 
 type DbClient = {
@@ -632,16 +611,13 @@ export async function refreshNodeIdentityAliases(
       }
     }
 
-    const nodesResult = await client.query<IdentityNode>(
+    const { rows: nodes } = await client.query<IdentityNode>(
       `SELECT node_id, name, lat, lon, role, advert_count, last_seen,
               network, hardware_model, firmware_version
          FROM core.nodes
         WHERE network IS DISTINCT FROM 'test'`,
     );
-    const nodes = nodesResult.rows.map((row) => ({
-      ...row,
-      node_id: row.node_id.toUpperCase(),
-    }));
+    for (const node of nodes) node.node_id = node.node_id.toUpperCase();
     let candidatePairs = 0;
     const candidateIds = new Set<string>();
     const buckets = new Map<string, Array<{ node: IdentityNode; tokens: string[] }>>();
@@ -763,12 +739,79 @@ export async function refreshNodeIdentityAliases(
     // before CPU work, then validate privacy again at atomic publication.
     await client.query('COMMIT');
     transactionOpen = false;
-    const grouped = buildIdentityGroups(nodes, { statuses, selfAdverts, pairs });
+    const evidence = { statuses, selfAdverts, pairs };
+    const edges: IdentityEdge[] = [];
+    const rowsPerWrite = 250;
+    let checked = 0;
+    // Resolve the accepted graph first. The common ambiguous pairs need no
+    // long-lived JS objects, and yielding keeps intake and HTTP work responsive.
+    for (const { a, b, assessment } of assessIdentityCandidates(nodes, evidence)) {
+      if (assessment.accepted) edges.push({ ...assessment, nodeA: a, nodeB: b });
+      if (++checked % rowsPerWrite === 0) await yieldTurn();
+    }
+    const grouped = resolveIdentityComponents(nodes, edges);
 
     await client.query('BEGIN');
     transactionOpen = true;
     await client.query("SET LOCAL lock_timeout = '5s'");
     await client.query("SET LOCAL statement_timeout = '30s'");
+    const chunk: IdentityPairAssessment[] = [];
+    const writeEvidence = async () => {
+      const params: unknown[] = [];
+      const values = chunk.map((assessment, index) => {
+        const [nodeAId, nodeBId] = assessment.nodeAId < assessment.nodeBId
+          ? [assessment.nodeAId, assessment.nodeBId]
+          : [assessment.nodeBId, assessment.nodeAId];
+        const offset = index * 9;
+        params.push(
+          nodeAId,
+          nodeBId,
+          assessment.accepted ? 'accepted' : 'ambiguous',
+          assessment.confidence,
+          assessment.reason,
+          JSON.stringify(assessment.evidence),
+          'automatic',
+          refreshStartedAt,
+          assessment.score,
+        );
+        return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}::jsonb, $${offset + 7}, $${offset + 8}, $${offset + 9})`;
+      }).join(', ');
+      await client.query(
+        `INSERT INTO core.node_identity_match_evidence
+           (node_a_id, node_b_id, decision, confidence, reason, evidence, source_kind, updated_at, score)
+         VALUES ${values}
+         ON CONFLICT (node_a_id, node_b_id) DO UPDATE SET
+           decision = EXCLUDED.decision,
+           confidence = EXCLUDED.confidence,
+           reason = EXCLUDED.reason,
+           evidence = EXCLUDED.evidence,
+           updated_at = EXCLUDED.updated_at,
+           score = EXCLUDED.score
+         WHERE core.node_identity_match_evidence.source_kind = 'automatic'`,
+        params,
+      );
+      chunk.length = 0;
+    };
+    let acceptedPairs = 0;
+    let ambiguousPairs = 0;
+    // Revisit the same immutable evidence in its original order and persist
+    // each bounded batch. The entire publication still rolls back together.
+    for (const { assessment } of assessIdentityCandidates(nodes, evidence)) {
+      const row = finalAssessment(assessment, grouped.acceptedPairKeys);
+      if (row.accepted) acceptedPairs++;
+      else ambiguousPairs++;
+      chunk.push(row);
+      if (chunk.length === rowsPerWrite) await writeEvidence();
+    }
+    if (chunk.length) await writeEvidence();
+    // Refreshed pairs already carry this run's timestamp. Retire only the old
+    // automatic pairs that were absent instead of deleting and rewriting them.
+    await client.query(
+      `DELETE FROM core.node_identity_match_evidence
+        WHERE source_kind = 'automatic' AND updated_at < $1`,
+      [refreshStartedAt],
+    );
+
     // Manual writers take this relation lock before their visibility trigger;
     // use the same order so their decisions cannot be overwritten or deadlock.
     await client.query('LOCK TABLE core.node_identity_aliases IN SHARE ROW EXCLUSIVE MODE');
@@ -785,56 +828,6 @@ export async function refreshNodeIdentityAliases(
     const effectiveAliases = grouped.aliases.filter((alias) => !manualSourceIds.has(alias.sourceNodeId));
     const automaticAliases = storedAliases.rows.filter((alias) => alias.source_kind === 'automatic');
     const aliasRewriteSkipped = automaticIdentityAliasSetsEqual(automaticAliases, effectiveAliases);
-
-    if (grouped.assessments.length > 0) {
-      // Keep each statement well below PostgreSQL's bind-parameter limit. A
-      // common-name bucket can legitimately produce thousands of ambiguous
-      // pairs, all of which are retained as audit evidence.
-      const rowsPerWrite = 250;
-      for (let start = 0; start < grouped.assessments.length; start += rowsPerWrite) {
-        const chunk = grouped.assessments.slice(start, start + rowsPerWrite);
-        const params: unknown[] = [];
-        const values = chunk.map((assessment, index) => {
-          const [nodeAId, nodeBId] = assessment.nodeAId < assessment.nodeBId
-            ? [assessment.nodeAId, assessment.nodeBId]
-            : [assessment.nodeBId, assessment.nodeAId];
-          const offset = index * 9;
-          params.push(
-            nodeAId,
-            nodeBId,
-            assessment.accepted ? 'accepted' : 'ambiguous',
-            assessment.confidence,
-            assessment.reason,
-            JSON.stringify(assessment.evidence),
-            'automatic',
-            refreshStartedAt,
-            assessment.score,
-          );
-          return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}::jsonb, $${offset + 7}, $${offset + 8}, $${offset + 9})`;
-        }).join(', ');
-        await client.query(
-          `INSERT INTO core.node_identity_match_evidence
-             (node_a_id, node_b_id, decision, confidence, reason, evidence, source_kind, updated_at, score)
-           VALUES ${values}
-           ON CONFLICT (node_a_id, node_b_id) DO UPDATE SET
-             decision = EXCLUDED.decision,
-             confidence = EXCLUDED.confidence,
-             reason = EXCLUDED.reason,
-             evidence = EXCLUDED.evidence,
-             updated_at = EXCLUDED.updated_at,
-             score = EXCLUDED.score
-           WHERE core.node_identity_match_evidence.source_kind = 'automatic'`,
-          params,
-        );
-      }
-    }
-    // Refreshed pairs already carry this run's timestamp. Retire only the old
-    // automatic pairs that were absent instead of deleting and rewriting them.
-    await client.query(
-      `DELETE FROM core.node_identity_match_evidence
-        WHERE source_kind = 'automatic' AND updated_at < $1`,
-      [refreshStartedAt],
-    );
 
     // Evidence and aliases publish in this same transaction. Bulk evidence
     // writes can take minutes; ingest only needs to wait for the final
@@ -881,9 +874,9 @@ export async function refreshNodeIdentityAliases(
     const result: IdentityRefreshResult = {
       nodesConsidered: nodes.length,
       candidatePairs,
-      acceptedPairs: grouped.assessments.filter((assessment) => assessment.accepted).length,
+      acceptedPairs,
       aliasesWritten: aliasRewriteSkipped ? 0 : effectiveAliases.length,
-      ambiguousPairs: grouped.assessments.filter((assessment) => !assessment.accepted).length,
+      ambiguousPairs,
       canonicalGroups: grouped.groups.length,
       aliasRewriteSkipped,
     };
