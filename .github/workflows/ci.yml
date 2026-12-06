@@ -71,6 +71,7 @@ jobs:
           python3 -B -m unittest discover -s scripts/full-dev/ui -p 'test_*.py' -v
           node --test scripts/full-dev/replay/disk-reserve.test.mjs
           node --test scripts/local-sample/broker-quiescence.test.mjs scripts/local-sample/broker-quiescence-coherent.test.mjs
+          node --test scripts/lib/restore-mqtt.test.cjs
       - name: Check package and local image release identity
         run: node ../scripts/check-release-identity.mjs
       - name: Check living documentation without executing runbooks

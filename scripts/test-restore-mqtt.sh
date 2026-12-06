@@ -24,6 +24,7 @@ docker run --rm --network none --user 0 --entrypoint sh -e DRILL_USERNAME -e DRI
     printf "user %s\ntopic readwrite restore-drill/%s\n" "$DRILL_USERNAME" "$DRILL_USERNAME" >/fixture/acl
     chmod 755 /fixture
     chown 1883:1883 /fixture/passwd /fixture/acl
+    chmod 0600 /fixture/passwd
   '
 docker run -d --name "$name" --network none \
   -v "$fixture:/mosquitto/config:ro" "$image" >/dev/null
@@ -33,7 +34,13 @@ round_trip() {
     "$app_image" node /app/restore-mqtt.cjs <"$fixture/mosquitto.conf"
 }
 round_trip
-if DRILL_PASSWORD=incorrect round_trip; then
+if rejected="$(DRILL_PASSWORD=incorrect round_trip 2>&1)"; then
   echo "Round trip unexpectedly passed with incorrect credentials" >&2
   exit 1
 fi
+for transport in 'MQTT TCP' WebSockets; do
+  if ! grep -Fxq "Restored broker $transport credentials or topic access rejected" <<<"$rejected"; then
+    echo "Expected authentication rejection on restored broker $transport" >&2
+    exit 1
+  fi
+done
