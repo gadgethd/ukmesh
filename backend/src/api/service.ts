@@ -1,4 +1,3 @@
-import http from 'node:http';
 import express from 'express';
 import compression from 'compression';
 import cors from 'cors';
@@ -34,6 +33,7 @@ import { createHealthRuntime } from '../health/runtime.js';
 import { observeHttpRequest } from '../metrics/http.js';
 import { closeOperatorOperations } from '../operations/operatorOperations.js';
 import { createGlobalApiLimiter } from './bootstrap/limiters.js';
+import { createApiHttpServer } from './bootstrap/httpServer.js';
 import { createHopReachCompatibilityRoutes } from './hopreachCompatibility.js';
 import { createPublicRfProjectionRoutes } from '../rf/publicProjection.js';
 import { createRfVisibilityReader } from '../rf/visibility.js';
@@ -299,7 +299,7 @@ export async function startApiService(options: {
   app.use(apiErrorMiddleware);
 
   // 4. HTTP server + WebSocket
-  const httpServer = http.createServer(app);
+  const httpServer = createApiHttpServer(app);
   let httpClosePromise: Promise<void> | null = null;
   lifecycle.register({
     name: 'http-admission',
