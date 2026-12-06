@@ -719,10 +719,11 @@ signed backup/restore runbook.
 
 If a scheduled Timescale policy logs `failed to start a background worker`,
 compare `SHOW max_worker_processes` with
-`SHOW timescaledb.max_background_workers`. Lean DEV defaults to 28 PostgreSQL
-worker slots and 21 Timescale workers. The Timescale limit covers the launcher,
-16 schedulers and four concurrent jobs on the qualification VM. Count all
-databases with the extension installed and check the scheduled job overlap.
+`SHOW timescaledb.max_background_workers` and `SHOW max_parallel_workers`.
+Lean DEV defaults to 34 PostgreSQL worker slots and 27 Timescale workers. The
+Timescale limit covers the launcher, up to 22 database schedulers and four
+concurrent policy jobs on the qualification VM. Count all databases with the
+extension installed and check the scheduled job overlap.
 Correct the configuration, restart TimescaleDB and require the policy's next
 manual or scheduled run to succeed before closing the incident.
 
