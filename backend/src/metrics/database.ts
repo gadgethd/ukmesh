@@ -40,7 +40,8 @@ export const dbExecutionDuration = new Histogram({
 });
 
 const operations = new Set(['node-map', 'node-links', 'node-history', 'packet-detail',
-  'packets-recent', 'public-response-generation', 'stats-summary', 'observer-activity', 'topology', 'transaction']);
+  'packets-recent', 'public-response-generation', 'stats-summary', 'observer-activity', 'topology',
+  'owner-last-hop-strength', 'transaction']);
 
 /** Labels never contain SQL, bind values, identities or arbitrary statement names. */
 export function databaseOperation(sql: string): string {

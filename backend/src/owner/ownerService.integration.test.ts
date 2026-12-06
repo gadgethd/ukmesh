@@ -102,4 +102,17 @@ test('actual last-hop SQL replaces renamed and newly resolved groups during a wa
   await service.refreshOwnerLastHopStrength(['BB01'], 'BB01', 7, 0);
   assert.deepEqual((await service.getOwnerLastHopStrength(['BB01'], 'BB01')).points, history,
     'an empty refreshed query removes the vanished current groups');
+
+  await db.exec(`
+    INSERT INTO core.node_identity_nodes (node_id, name, role) VALUES ('CC02', 'Viable peer', 2);
+    INSERT INTO core.node_identity_aliases VALUES ('BB02', 'BB01');
+    INSERT INTO core.node_identity_packets VALUES
+      (NOW(), 'aliased-inference', 'BB02', 'BB01', 'AA01', 1, -93, 3, '{CC}', 5);
+    INSERT INTO core.node_identity_links VALUES ('CC02', 'BB01', true, false, NULL);
+  `);
+  const reverse = await repository.fetchLastHopStrength(['BB01'], ['BB01']);
+  assert.deepEqual(reverse.rows.filter(row => row.resolution === 'inferred')
+    .map(row => [row.last_hop_node_id, row.sample_count]), [['CC02', 1]]);
+  await db.exec(`UPDATE core.node_identity_links SET node_a_id = node_b_id, node_b_id = node_a_id`);
+  assert.deepEqual((await repository.fetchLastHopStrength(['BB01'], ['BB01'])).rows, reverse.rows);
 });
