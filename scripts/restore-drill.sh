@@ -278,7 +278,9 @@ docker run -d \
   -e "POSTGRES_PASSWORD=$restore_password" \
   -v "$postgres_volume:/var/lib/postgresql/data" \
   "$timescale_image" \
-  postgres -c autovacuum=off >/dev/null
+  postgres -c autovacuum=off \
+  -c max_parallel_maintenance_workers=0 \
+  -c maintenance_work_mem=512MB >/dev/null
 for _ in $(seq 1 240); do
   postgres_logs="$(docker logs "$postgres_name" 2>&1)"
   if grep -q 'PostgreSQL init process complete' <<<"$postgres_logs" &&
@@ -303,6 +305,26 @@ echo "PostgreSQL datasets restored."
 # level so a restored cluster behaves like the live one.
 docker exec "$postgres_name" psql -U meshcore -d meshcore -q -c \
   "ALTER DATABASE meshcore SET search_path = core, mesh, public"
+
+# pg_isready answers as soon as the postmaster listens, but a cluster that just
+# had two datasets restored is still replaying/checkpointing. Starting the app
+# here gets "Connection terminated due to connection timeout" on its first pool
+# checkout, the process drains on unhandledRejection, and the readiness loop
+# reports "restored backend did not become ready" in under a minute. Prove a
+# real authenticated query works before the app is allowed to start.
+post_restore_ready="false"
+for _ in $(seq 1 240); do
+  if docker exec "$postgres_name" psql -U meshcore -d meshcore -tAc 'select 1' >/dev/null 2>&1; then
+    post_restore_ready="true"
+    break
+  fi
+  sleep 0.5
+done
+if [ "$post_restore_ready" != "true" ]; then
+  echo "restored PostgreSQL did not accept queries after the restore" >&2
+  exit 75
+fi
+
 
 
 echo "Restoring Redis durable state..."
