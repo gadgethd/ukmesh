@@ -38,14 +38,14 @@ def engine(directory, payloads, *, keep_open=True, accepted=True):
                 if not accepted:
                     connection.sendall(b'HTTP/1.1 500 Unavailable\r\nContent-Length: 0\r\n\r\n')
                     return target
-                connection.sendall(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n')
-                for payload in payloads:
-                    connection.sendall(f'{len(payload):x}\r\n'.encode() + payload + b'\r\n')
+                response = b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+                response += b''.join(f'{len(payload):x}\r\n'.encode() + payload + b'\r\n' for payload in payloads)
+                # The client can close as soon as an invalid event is available.
+                # Send the finite response in one write so the mock has no trailing write to race.
+                connection.sendall(response if keep_open else response + b'0\r\n\r\n')
                 if keep_open:
                     if request.read(1) != b'':
                         raise AssertionError('event subscription sent unexpected body data')
-                else:
-                    connection.sendall(b'0\r\n\r\n')
                 return target
 
         exchange = pool.submit(serve)
