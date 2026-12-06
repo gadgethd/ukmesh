@@ -1,5 +1,4 @@
-import { query } from '../db/runtime.js';
-import { analyticsQuery } from '../db/runtime.js';
+import { analyticsQuery, query, withTransaction } from '../db/runtime.js';
 import type { DatabaseQueryFn as QueryFn } from '../db/contracts.js';
 import { channelHashesForName } from '../mqtt/channelRegistry.js';
 import { isPublicChannelName } from '../mqtt/channelRegistry.js';
@@ -77,8 +76,7 @@ export async function getRecentPackets(
   const scope = buildScopePlaceholders(2, network, observer, region);
   const overlapParam = includeObservationIds && overlapHashes.length > 0 ? `$${2 + scope.params.length}` : null;
   const page = recentPageSql('packet_candidates', overlapParam);
-  const res = await readQuery(
-    `/* ukmesh:packets-recent */ WITH visible_observations AS MATERIALIZED (
+  const statement = `/* ukmesh:packets-recent */ WITH visible_observations AS MATERIALIZED (
       SELECT p.time, p.packet_hash, ${packetIdentityKeySql('p')} AS identity_key,
              p.observation_id, p.rx_node_id, p.src_node_id,
              p.iata, p.packet_type, p.hop_count, p.rssi, p.snr,
@@ -137,11 +135,20 @@ export async function getRecentPackets(
     LEFT JOIN observation_tags mt ON mt.identity_key = rp.identity_key
     LEFT JOIN observation_decryptions ids ON ids.identity_key = rp.identity_key
     ORDER BY rp.time DESC, rp.packet_hash
-    LIMIT ${page.limit}`,
-    [limit, ...scope.params, ...(overlapParam ? [overlapHashes] : [])],
-    signal,
-  );
-  return res.rows;
+    LIMIT ${page.limit}`;
+  const parameters = [limit, ...scope.params, ...(overlapParam ? [overlapHashes] : [])];
+  const primaryFeedPage = readQuery === query && network === 'ukmesh' && fields === 'slim'
+    && !observer && !region && !includeObservationIds && limit <= 200;
+  if (!primaryFeedPage) return (await readQuery(statement, parameters, signal)).rows;
+
+  // The unfiltered live feed sorts the whole five-minute observation window.
+  // A 6 MiB minimum keeps the measured 10× slim page from spilling to disk.
+  // Use the same OLTP pool and release the setting at the transaction boundary.
+  return withTransaction(async transactionQuery => {
+    await transactionQuery(`/* ukmesh:transaction */ SELECT set_config('work_mem',
+      GREATEST(pg_size_bytes(current_setting('work_mem')) / 1024, 6144)::text || 'kB', true)`);
+    return (await transactionQuery(statement, parameters, signal)).rows;
+  }, signal);
 }
 
 /**
