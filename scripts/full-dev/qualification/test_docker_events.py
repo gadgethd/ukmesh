@@ -55,12 +55,12 @@ def engine(directory, payloads, *, keep_open=True, accepted=True):
 
 class DockerLifecycleTests(unittest.TestCase):
     def test_selected_events_are_flushed_as_minimal_private_records(self):
-        events = [event('start'), event('die', exit_code='137'), event('restart'), event('oom'),
+        events = [event('start'), event('die', exit_code='137'), event('restart'), event('oom'), event('update'),
                   event('start', name='other'), event('die', kind='network'), event('inspect')]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             expected = ['123456789\tapi\tstart\t', '123456789\tapi\tdie\t137',
-                        '123456789\tapi\trestart\t', '123456789\tapi\toom\t']
+                        '123456789\tapi\trestart\t', '123456789\tapi\toom\t', '123456789\tapi\tupdate\t']
             with engine(root, events) as (path, exchange):
                 with lifecycle_events(root, {'api', 'broker'}, socket_path=path):
                     receipt = root / 'container-lifecycle.tsv'

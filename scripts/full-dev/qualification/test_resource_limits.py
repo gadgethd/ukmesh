@@ -11,6 +11,13 @@ import resources
 from test_qualification import resource_rows
 
 
+LIST_COMMAND = ['ps', '--no-trunc', '--format', resources.CONTAINER_LIST_TEMPLATE]
+
+
+def running_list(*rows):
+    return '\n'.join('\t'.join(row) for row in rows).encode() + (b'\n' if rows else b'')
+
+
 class EffectiveMemoryEvidence(unittest.TestCase):
     def files(self, directory):
         group=Path(directory)
@@ -82,8 +89,8 @@ class EffectiveMemoryEvidence(unittest.TestCase):
             item={'Name':'/api','Id':'id','RestartCount':0,'State':{'Pid':123,'OOMKilled':False,'StartedAt':'now'},
                   'HostConfig':{'Memory':1024,'MemorySwap':1024}}
             def docker(args):
-                if args == ['ps', '-q']:
-                    return type('Result', (), {'stdout': b'id\n'})()
+                if args == LIST_COMMAND:
+                    return subprocess.CompletedProcess(args, 0, running_list(('id','api','running','Up 1 minute')))
                 self.assertEqual(args, ['inspect', '--type', 'container', '--format',
                                         resources.CONTAINER_SAMPLE_TEMPLATE, 'id'])
                 return type('Result', (), {'stdout': (json.dumps(item) + '\n').encode()})()
@@ -92,6 +99,33 @@ class EffectiveMemoryEvidence(unittest.TestCase):
             self.assertEqual(row['working_bytes'],90)
             self.assertEqual(row['effective_swap_max'],512)
             self.assertFalse(resources.memory_limits_match(row))
+
+    def test_resident_samples_check_live_health_and_refresh_metadata_without_reinspecting_each_poll(self):
+        item = {'Id':'first','Name':'/api','State':{'Pid':123,'Health':{'Status':'healthy'}}, 'HostConfig':{}}
+        changed = {**item, 'State': {'Pid': 456, 'Health': {'Status': 'healthy'}}}
+        replacement = {**item, 'Id': 'new', 'State': {'Pid': 789, 'Health': {'Status': 'healthy'}}}
+        sampler = resources.ResidentContainerSampler()
+        replies = iter([
+            running_list(('first','api','running','Up 1 minute (healthy)')),
+            running_list(('first','api','running','Up 1 minute (unhealthy)')),
+            running_list(('first','api','running','Up 1 minute (health: starting)')),
+            running_list(('first','api','running','Up 2 minutes (healthy)')),
+            running_list(('new','api','running','Up 2 seconds (healthy)')),
+            running_list(('new','api','paused','Up 2 seconds (Paused)')),
+        ])
+        with patch.object(resources,'docker', side_effect=lambda _: subprocess.CompletedProcess([],0,next(replies))), \
+                patch.object(resources,'inspect_resident_containers', side_effect=[{'first':item}, {'first':changed},
+                                                                                {'new':replacement}]) as inspect, \
+                patch.object(resources,'read_resident_cgroups', side_effect=list):
+            self.assertEqual(sampler.collect(refresh=True), [item])
+            for status in ('unhealthy','starting'):
+                snapshot = sampler.collect(refresh=False)[0]
+                self.assertEqual(snapshot['State']['Health']['Status'], status)
+                self.assertEqual(snapshot['State']['Pid'], 123)
+            self.assertEqual(sampler.collect(refresh=True), [changed])
+            self.assertEqual(sampler.collect(refresh=False), [replacement])
+            self.assertEqual(sampler.collect(refresh=False), [])
+        self.assertEqual([entry.args[0] for entry in inspect.call_args_list], [['first'],['first'],['new']])
 
     def test_native_swap_pss_is_separate_and_missing_coverage_explicit(self):
         with TemporaryDirectory() as temporary:
@@ -157,7 +191,7 @@ class EffectiveMemoryEvidence(unittest.TestCase):
             resources.container_samples()
         self.assertEqual(str(listing.exception), 'Docker resident listing failed (subprocess exceeded 120s)')
 
-        ok = subprocess.CompletedProcess([], 0, stdout=b'first\nsecond\n')
+        ok = subprocess.CompletedProcess([], 0, running_list(('id','api','running','Up 1 minute')))
         failed = subprocess.CalledProcessError(17, [private], stderr=private.encode())
         with patch.object(resources, 'docker', side_effect=[ok, failed]), self.assertRaises(RuntimeError) as inspecting:
             resources.container_samples()
@@ -172,9 +206,9 @@ class EffectiveMemoryEvidence(unittest.TestCase):
                 self.assertEqual(str(database.exception), f'{label} database counters failed (subprocess exceeded 120s)')
 
     def test_process_exit_still_fails_required_resident_coverage(self):
-        item = {'Name': '/api', 'State': {'Pid': 123}}
+        item = {'Id':'id', 'Name': '/api', 'State': {'Pid': 123}}
         def docker(args):
-            output = b'id\n' if args == ['ps', '-q'] else (json.dumps(item) + '\n').encode()
+            output = running_list(('id','api','running','Up 1 minute')) if args == LIST_COMMAND else (json.dumps(item) + '\n').encode()
             return type('Result', (), {'stdout': output})()
 
         with patch.object(resources, 'docker', side_effect=docker), patch.object(

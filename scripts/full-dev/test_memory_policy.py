@@ -39,6 +39,18 @@ class LocalMemoryPolicy(unittest.TestCase):
         self.check_pairs(compose('scripts/local-sample/compose.yml'),
                          {'db':2048,'redis':256,'mqtt-log-init':16,'mqtt':256})
 
+    def test_sample_healthchecks_probe_startup_quickly_with_bounded_steady_failure_windows(self):
+        services = compose('scripts/local-sample/compose.yml')
+        for service, retries in (('db', 11), ('redis', 5), ('mqtt', 5)):
+            with self.subTest(service=service):
+                check = services[service]['healthcheck']
+                self.assertEqual(check['test'][0], 'CMD')
+                self.assertEqual(check['start_interval'], '2s')
+                self.assertEqual(check['start_period'], '10s')
+                self.assertEqual(check['interval'], '10s')
+                self.assertEqual(check['timeout'], '3s')
+                self.assertEqual(check['retries'], retries)
+
     def test_dev_services_recover_and_initialisation_jobs_remain_one_shot(self):
         groups = [
             (('scripts/local-sample/compose.yml',), ('db', 'redis', 'mqtt'), ('mqtt-log-init',)),
@@ -129,7 +141,7 @@ class LocalMemoryPolicy(unittest.TestCase):
         schema = volumes['/docker-entrypoint-initdb.d/010-base.sql']
         self.assertEqual(Path(schema['source']), ROOT / 'backend/src/db/schema/base.sql')
         self.assertTrue(schema['read_only'])
-        self.assertEqual(database['healthcheck']['test'], ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U meshcore -d meshcore'])
+        self.assertEqual(database['healthcheck']['test'], ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'meshcore', '-d', 'meshcore'])
 
     def test_postgres_cpu_override_preserves_all_other_settings_and_services(self):
         files = ('scripts/local-sample/compose.yml',)
