@@ -47,6 +47,14 @@ test('training keeps its route, time and sampling predicates beside the privacy 
   assert.match(fallback, /LIMIT \$3/);
 });
 
+test('network discovery groups eligible observations without selecting a DISTINCT SkipScan', () => {
+  const sql = pathLearningNetworksSql();
+  assert.match(sql, /^SELECT network\s+FROM mesh\.packets/);
+  assert.match(sql, /network IS NOT NULL/);
+  assert.match(sql, /GROUP BY network\s+ORDER BY network\s+LIMIT 33$/);
+  assert.ok(sql.includes(publicPacketPrivacySql()));
+});
+
 test('publication drops every prior whose prefix resolves onto a private node', () => {
   const privateNodeIds = [PRIVATE_NODE];
   assert.equal(isPrivatePathPrefix(PRIVATE_NODE.slice(0, 2).toLowerCase(), privateNodeIds), true);
