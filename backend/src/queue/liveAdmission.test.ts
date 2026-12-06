@@ -16,6 +16,6 @@ test('live link refusals keep exact counts and rate-limit identifier-free warnin
   reportLiveLinkAdmission({ status: 'full', jobId: null });
   assert.equal(warning.mock.callCount(), 3);
   assert.deepEqual(warning.mock.calls[0]?.arguments, ['[link-queue] live observation not admitted', 'full']);
-  const counts = (await linkLiveAdmissionRefusals.get()).values.map(({ labels, value }) => [labels['reason'], value]);
+  const counts = (await linkLiveAdmissionRefusals.get()).values.map(({ labels, value }) => [labels['status'], value]);
   assert.deepEqual(counts, [['full', 11], ['worker_unavailable', 1]]);
 });

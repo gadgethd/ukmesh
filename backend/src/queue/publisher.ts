@@ -19,7 +19,7 @@ const nextLiveRefusalWarning = new Map<string, number>();
 export function reportLiveLinkAdmission(admission: LinkQueueAdmission | null): void {
   if (!admission || admission.jobId !== null) return;
   const reason = admission.status;
-  linkLiveAdmissionRefusals.inc({ reason });
+  linkLiveAdmissionRefusals.inc({ status: reason });
   const now = Date.now();
   if ((nextLiveRefusalWarning.get(reason) ?? 0) > now) return;
   nextLiveRefusalWarning.set(reason, now + 60_000);

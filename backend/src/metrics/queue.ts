@@ -4,7 +4,7 @@ import { metricsRegistry } from './registry.js';
 export const linkLiveAdmissionRefusals = new Counter({
   name: 'meshcore_link_live_admission_refusals_total',
   help: 'Live link analysis work refused by the bounded queue, by reason.',
-  labelNames: ['reason'] as const,
+  labelNames: ['status'] as const,
   registers: [metricsRegistry],
 });
 
