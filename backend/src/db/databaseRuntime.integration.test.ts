@@ -125,3 +125,27 @@ test('aborting a graph transaction discards the cursor connection and leaves the
   const next = (await runtime.query<{pid: number}>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
   assert.ok(pid && next !== pid);
 });
+
+test('chart backfills raise sort memory only during the analytics transaction', {
+  skip: endpoint ? false : 'owned PostgreSQL fixture required', timeout: 10_000,
+}, async t => {
+  const fixture = await createDisposableDatabase(t, endpoint!, 'chart_backfill_memory');
+  const runtimeFor = (memory: string) => {
+    const url = new URL(fixture.url);
+    url.searchParams.set('options', [url.searchParams.get('options'),
+      `-c work_mem=${memory}`].filter(Boolean).join(' '));
+    const runtime = createDatabaseRuntime({ DATABASE_URL: fixture.url,
+      MESHCORE_WORKER_DATABASE_URL: url.href });
+    fixture.addCleanup(() => runtime.close());
+    return runtime;
+  };
+  const ordinary = runtimeFor('4MB'), raised = runtimeFor('16MB');
+  const setting = "SELECT current_setting('work_mem') AS memory, pg_backend_pid() AS pid";
+  const before = (await ordinary.analyticsQuery(setting)).rows[0]!;
+  assert.equal(before.memory, '4MB');
+  assert.deepEqual((await ordinary.analyticsBackfillQuery(setting)).rows, [{ memory: '8MB', pid: before.pid }]);
+  assert.deepEqual((await ordinary.analyticsQuery(setting)).rows, [before]);
+  await assert.rejects(ordinary.analyticsBackfillQuery("SELECT 'invalid'::integer"), /invalid input syntax/);
+  assert.deepEqual((await ordinary.analyticsQuery(setting)).rows, [before]);
+  assert.equal((await raised.analyticsBackfillQuery(setting)).rows[0]!.memory, '16MB');
+});

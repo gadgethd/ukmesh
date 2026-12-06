@@ -5,13 +5,8 @@ import { createPublicStatsRepository } from '../../stats/statsRepository.js';
 import { createStatsService, StatsWorkOverloadedError } from '../../stats/statsService.js';
 import type { NetworkFilters } from '../../platform/query/networkFilters.js';
 import { normalizeObserverQuery } from '../utils/observer.js';
-import type { QueryResultRow } from 'pg';
+import type { DatabaseQueryFn } from '../../db/contracts.js';
 import { parseChartSections, projectChartSections } from '../../stats/chartSections.js';
-
-type QueryFn = <T extends QueryResultRow = QueryResultRow>(
-  text: string,
-  params?: unknown[],
-) => Promise<{ rows: T[] }>;
 
 import type { MaskDecodedPathNodesFn } from '../../stats/maskDecodedPathNodes.js';
 
@@ -25,8 +20,9 @@ type StatsRouteDeps = {
   expensiveLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
   statsChartsLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
   networkFilters: (network?: string, observer?: string, opts?: { includePrivacy?: boolean }) => NetworkFilters;
-  query: QueryFn;
-  analyticsQuery: QueryFn;
+  query: DatabaseQueryFn;
+  analyticsQuery: DatabaseQueryFn;
+  analyticsBackfillQuery?: DatabaseQueryFn;
   getPublicVisibilityGeneration: () => Promise<number>;
   maskDecodedPathNodes: MaskDecodedPathNodesFn;
   runHeavyWork: <T>(workload: string, task: () => Promise<T>) => Promise<T>;
@@ -40,6 +36,7 @@ export function createPublicStatsService(deps: Omit<StatsRouteDeps, 'expensiveLi
   const chartRepository = createPublicStatsRepository({
     networkFilters: deps.networkFilters,
     query: deps.analyticsQuery,
+    backfillQuery: deps.analyticsBackfillQuery,
   });
 
   return createStatsService({

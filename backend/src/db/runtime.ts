@@ -7,7 +7,7 @@ import { createDatabaseRuntime } from './databaseRuntime.js';
  */
 const database = createDatabaseRuntime(process.env);
 export const {
-  query, namedQuery, analyticsQuery, withTransaction, pool, analyticsPool,
+  query, namedQuery, analyticsQuery, analyticsBackfillQuery, withTransaction, pool, analyticsPool,
   ingestPool, ingestQuery, withIngestTransaction, close: closeDb,
 } = database;
 

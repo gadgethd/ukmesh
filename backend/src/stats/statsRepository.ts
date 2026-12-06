@@ -27,6 +27,7 @@ type QueryLimits = {
 type StatsRepositoryDeps = {
   networkFilters: (network?: string, observer?: string, opts?: { includePrivacy?: boolean }) => NetworkFilters;
   query: QueryFn;
+  backfillQuery?: QueryFn;
   aggregateReadsEnabled?: boolean;
   aggregateShadowEnabled?: boolean;
   aggregateReadNetworks?: readonly string[];
@@ -144,7 +145,7 @@ export function compareAggregateShadowRows(
 }
 
 /** Public chart responses require the packet visibility predicate on every count. */
-export function createPublicStatsRepository(deps: Pick<StatsRepositoryDeps, 'query' | 'networkFilters'>) {
+export function createPublicStatsRepository(deps: Pick<StatsRepositoryDeps, 'query' | 'networkFilters' | 'backfillQuery'>) {
   return createStatsRepository({ ...deps, aggregateReadsEnabled: false });
 }
 
@@ -207,6 +208,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
     text: string,
     params?: unknown[],
     parentSignal?: AbortSignal,
+    execute = deps.query,
   ): Promise<{ rows: T[] }> {
     const controller = new AbortController();
     const startedAt = performance.now();
@@ -223,7 +225,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       await acquireQuerySlot();
       acquired = true;
       controller.signal.throwIfAborted();
-      const result = await deps.query<T>(text, params, controller.signal);
+      const result = await execute<T>(text, params, controller.signal);
       const durationMs = Math.round(performance.now() - startedAt);
       const source = text.match(/\bFROM\s+([a-z_][a-z0-9_.]*)/i)?.[1] ?? 'unknown';
       enforceQueryBudget(source, result.rows.length, durationMs, durationBudgetMs);
@@ -247,7 +249,8 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
     }
   }
   const query: QueryFn = (text, params, signal) => runBoundedQuery(chartLimits, text, params, signal);
-  const backfillQuery: QueryFn = (text, params, signal) => runBoundedQuery(backfillLimits, text, params, signal);
+  const backfillQuery: QueryFn = (text, params, signal) =>
+    runBoundedQuery(backfillLimits, text, params, signal, deps.backfillQuery);
 
   async function loadChartSnapshot(scope: string, visibilityGeneration: number) {
     return loadStoredChartSnapshot(query, scope, visibilityGeneration);

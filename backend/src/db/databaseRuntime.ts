@@ -120,9 +120,14 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
       : queryPool<T>(pool, 'oltp', text, params, signal, statement);
   }
 
-  async function withTransaction<T>(work: (transactionQuery: DatabaseQueryFn) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async function withPoolTransaction<T>(
+    targetPool: pg.Pool,
+    poolName: 'oltp' | 'analytics',
+    work: (transactionQuery: DatabaseQueryFn) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
     signal?.throwIfAborted();
-    const client = await checkoutDatabaseClient(pool, 'oltp');
+    const client = await checkoutDatabaseClient(targetPool, poolName);
     let discarded = false;
     const abort = () => { discarded = true; client.release(true); };
     signal?.addEventListener('abort', abort, {once: true});
@@ -135,7 +140,7 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
           : await client.query<R>(text, params);
       }
       catch (error) { outcome = 'failure'; throw error; }
-      finally { dbExecutionDuration.observe({ pool: 'oltp', operation: databaseOperation(text), outcome },
+      finally { dbExecutionDuration.observe({ pool: poolName, operation: databaseOperation(text), outcome },
         Number(process.hrtime.bigint() - started) / 1e9); }
     };
     const transactionQuery: DatabaseQueryFn = async <R extends pg.QueryResultRow = pg.QueryResultRow>(
@@ -165,6 +170,10 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
     }
   }
 
+  function withTransaction<T>(work: (transactionQuery: DatabaseQueryFn) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return withPoolTransaction(pool, 'oltp', work, signal);
+  }
+
   async function namedQuery<T extends pg.QueryResultRow = pg.QueryResultRow>(
     name: string,
     text: string,
@@ -183,12 +192,21 @@ export function createDatabaseRuntime(env: NodeJS.ProcessEnv) {
     return queryPool<T>(analyticsPool, 'analytics', text, params, signal);
   }
 
+  const analyticsBackfillQuery: DatabaseQueryFn = (text, params, signal) =>
+    withPoolTransaction(analyticsPool, 'analytics', async transactionQuery => {
+      // Keep the measured chart backfill floor local to the analytical
+      // transaction and preserve higher administrator settings.
+      await transactionQuery(`/* ukmesh:transaction */ SELECT set_config('work_mem',
+        GREATEST(pg_size_bytes(current_setting('work_mem')) / 1024, 8192)::text || 'kB', true)`);
+      return transactionQuery(text, params, signal);
+    }, signal);
+
   const ingestPool = new pg.Pool(ingestPoolOptions(env));
   ingestPool.on('error', error => console.error('[ingest-db] unexpected pool error', error.message));
   const ingest = createIngestDatabase(ingestPool);
   let closing: Promise<void> | undefined;
   return {
-    pool, analyticsPool, ingestPool, query, namedQuery, analyticsQuery, withTransaction,
+    pool, analyticsPool, ingestPool, query, namedQuery, analyticsQuery, analyticsBackfillQuery, withTransaction,
     ingestQuery: ingest.query,
     withIngestTransaction: ingest.withTransaction,
     close(): Promise<void> {
