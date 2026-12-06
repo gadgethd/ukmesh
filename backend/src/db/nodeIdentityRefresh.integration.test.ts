@@ -93,4 +93,27 @@ test('identity refresh publishes a validated generation and reuses only fresh, m
   assert.equal((await pool.query(`SELECT COUNT(*)::int AS n FROM mesh.packets WHERE rx_node_id='fixture'`)).rows[0].n,1);
   assert.equal((await pool.query('SELECT visibility_generation::text generation FROM core.node_identity_refresh_state')).rows[0].generation,'2');
   assert.equal((await pool.query("SELECT COUNT(*)::int n FROM pg_locks WHERE locktype='advisory' AND pid<>pg_backend_pid() AND objid = ((hashtext('meshcore-node-identity-refresh')::bigint & 4294967295)::oid) AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n,0);
+
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map(value => value.repeat(64));
+  await pool.query(`INSERT INTO core.node_identity_match_evidence
+    (node_a_id,node_b_id,source_kind,decision,updated_at) VALUES
+      ($1,$2,'automatic','seed',NOW()-INTERVAL '1 day'),
+      ($1,$3,'manual','manual',NOW()-INTERVAL '1 day')`, [a, b, c]);
+  await pool.query(`CREATE TABLE ${schema}.evidence_deletions (node_a_id text, node_b_id text);
+    CREATE FUNCTION ${schema}.record_evidence_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO ${schema}.evidence_deletions VALUES (OLD.node_a_id, OLD.node_b_id);
+        RETURN OLD;
+      END
+    $$;
+    CREATE TRIGGER record_evidence_deletion AFTER DELETE ON core.node_identity_match_evidence
+      FOR EACH ROW EXECUTE FUNCTION ${schema}.record_evidence_deletion()`);
+  await refreshNodeIdentityAliases(pool);
+  assert.deepEqual((await pool.query(`SELECT node_a_id,node_b_id,source_kind,decision
+    FROM core.node_identity_match_evidence ORDER BY node_a_id,node_b_id`)).rows, [
+    {node_a_id: a, node_b_id: b, source_kind: 'automatic', decision: 'ambiguous'},
+    {node_a_id: a, node_b_id: c, source_kind: 'manual', decision: 'manual'},
+  ]);
+  assert.deepEqual((await pool.query(`SELECT * FROM ${schema}.evidence_deletions`)).rows,
+    [{node_a_id: c, node_b_id: d}]);
 });

@@ -154,21 +154,7 @@ function normalizedNameTokens(value: string | null): string[] {
  * Version suffixes (V2/V3/V4) are removed by normalizedNameTokens and are not
  * treated as ordinals here.
  */
-function nameVariantConflict(a: string | null, b: string | null): boolean {
-  const tokens = (value: string | null) => {
-    if (!value) return [] as string[];
-    return value
-      .normalize('NFKC')
-      .toUpperCase()
-      .replace(/V\d+(?:\.\d+)?/g, ' ')
-      .replace(/[^\p{L}\p{N}]+/gu, ' ')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((token) => token === 'RPT' ? 'REPEATER' : token);
-  };
-  const left = tokens(a);
-  const right = tokens(b);
+function nameVariantConflict(left: string[], right: string[]): boolean {
   if (left.length < 2 || right.length < 2 || left.length !== right.length) return false;
   return left.slice(0, -1).join('|') === right.slice(0, -1).join('|')
     && left[left.length - 1] !== right[right.length - 1];
@@ -179,27 +165,15 @@ function identityNameBucket(tokens: string[]): string {
   return (significant.length > 0 ? significant : tokens).slice(0, 2).join('|');
 }
 
-function nameSimilarity(a: string | null, b: string | null): number {
-  const aTokens = normalizedNameTokens(a);
-  const bTokens = normalizedNameTokens(b);
-  if (aTokens.length === 0 || bTokens.length === 0) return 0;
-  const aSet = new Set(aTokens);
-  const bSet = new Set(bTokens);
-  const intersection = [...aSet].filter((token) => bSet.has(token)).length;
-  const union = new Set([...aSet, ...bSet]).size;
-  return union > 0 ? intersection / union : 0;
-}
-
-function namesMatch(a: string | null, b: string | null): boolean {
-  if (!a || !b || a.includes('🚫') || b.includes('🚫')) return false;
-  const aTokens = normalizedNameTokens(a);
-  const bTokens = normalizedNameTokens(b);
-  if (aTokens.length === 0 || bTokens.length === 0) return false;
-  if (identityNameBucket(aTokens) !== identityNameBucket(bTokens)) return false;
-  const similarity = nameSimilarity(a, b);
-  // A one-token name is deliberately permitted only when another independent
-  // identity signal (key, position, or packet evidence) is also present.
-  return similarity >= 0.6;
+function nameSimilarity(left: string[], right: string[]): number {
+  if (left.length === 0 || right.length === 0) return 0;
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  let intersection = 0;
+  for (const token of leftSet) {
+    if (rightSet.has(token)) intersection++;
+  }
+  return intersection / (leftSet.size + rightSet.size - intersection);
 }
 
 function publicNetworkClass(network: string | null): string | null {
@@ -274,29 +248,6 @@ function nodeActivityInterval(node: IdentityNode, evidence: IdentityEvidence): [
   return [first, last];
 }
 
-function evidenceRecord(
-  a: IdentityNode,
-  b: IdentityNode,
-  evidenceA: IdentityEvidence,
-  evidenceB: IdentityEvidence,
-  pair: PairEvidence,
-  details: Record<string, unknown>,
-): Record<string, unknown> {
-  return {
-    node_a: a.node_id,
-    node_b: b.node_id,
-    name_a: a.name,
-    name_b: b.name,
-    name_similarity: nameSimilarity(a.name, b.name),
-    key_nibble_distance: hexNibbleDistance(a.node_id, b.node_id),
-    distance_m: distanceMeters(a, b),
-    status_a: evidenceA,
-    status_b: evidenceB,
-    packet_pair: pair,
-    ...details,
-  };
-}
-
 /**
  * Explain and score one possible identity edge. This is intentionally pure so
  * the merge rule can be tested without a database.
@@ -317,7 +268,11 @@ export function assessIdentityPair(
   const reasons: string[] = [];
   const keyDistance = hexNibbleDistance(a.node_id, b.node_id);
   const distance = distanceMeters(a, b);
-  const nameMatch = namesMatch(a.name, b.name);
+  const aTokens = normalizedNameTokens(a.name);
+  const bTokens = normalizedNameTokens(b.name);
+  const similarity = nameSimilarity(aTokens, bTokens);
+  const nameMatch = similarity >= 0.6 && !a.name?.includes('🚫') && !b.name?.includes('🚫')
+    && identityNameBucket(aTokens) === identityNameBucket(bTokens);
   const samePublicNetwork = publicNetworkClass(a.network) !== null
     && publicNetworkClass(a.network) === publicNetworkClass(b.network);
   const roleMatch = roleCompatible(a, b);
@@ -335,7 +290,7 @@ export function assessIdentityPair(
     && activityGap <= MAX_HANDOVER_GAP_MS
     && ((aEnd != null && bStart != null && aEnd < bStart)
       || (bEnd != null && aStart != null && bEnd < aStart));
-  const variantConflict = nameVariantConflict(a.name, b.name);
+  const variantConflict = nameVariantConflict(aTokens, bTokens);
   const metadataOnlyA = a.role == null && !validPosition(a) && Number(a.advert_count ?? 0) === 0;
   const metadataOnlyB = b.role == null && !validPosition(b) && Number(b.advert_count ?? 0) === 0;
   if (!samePublicNetwork) reasons.push('different-network-family');
@@ -352,7 +307,7 @@ export function assessIdentityPair(
   // A key rotation with matching advert self-reception, or direct observer →
   // advert observations, is stronger than name similarity alone. A one-nibble
   // key match additionally requires the same physical position.
-  const nearKeyAndPositionMatch = nearKeyAndPosition(a, b);
+  const nearKeyAndPositionMatch = keyDistance <= 1 && distance != null && distance <= MAX_NAME_DISTANCE_METERS;
   const acceptedHigh = samePublicNetwork
     && roleMatch
     && nameMatch
@@ -408,13 +363,23 @@ export function assessIdentityPair(
     score,
     reason: accepted ? reasons.join('+') : (reasons.length > 0 ? reasons.join('+') : 'insufficient-evidence'),
     reasons,
-    evidence: evidenceRecord(a, b, evidenceA, evidenceB, pair, {
+    evidence: {
+      node_a: a.node_id,
+      node_b: b.node_id,
+      name_a: a.name,
+      name_b: b.name,
+      name_similarity: similarity,
+      key_nibble_distance: keyDistance,
+      distance_m: distance,
+      status_a: evidenceA,
+      status_b: evidenceB,
+      packet_pair: pair,
       activity_gap_ms: activityGap,
       direct_observer_advert_pair: directAdvertPair,
       temporal_handover: handover,
       name_variant_conflict: variantConflict,
       metadata_only_alias: acceptedMedium,
-    }),
+    },
   };
 }
 
@@ -677,16 +642,16 @@ export async function refreshNodeIdentityAliases(
       ...row,
       node_id: row.node_id.toUpperCase(),
     }));
-    const candidatePairs: Array<[string, string]> = [];
+    let candidatePairs = 0;
     const candidateIds = new Set<string>();
-    const buckets = new Map<string, IdentityNode[]>();
+    const buckets = new Map<string, Array<{ node: IdentityNode; tokens: string[] }>>();
     for (const node of nodes) {
       if (!repeaterLike(node) || !node.name || node.name.includes('🚫')) continue;
       const tokens = normalizedNameTokens(node.name);
       if (tokens.length === 0) continue;
       const bucket = `${publicNetworkClass(node.network)}:${identityNameBucket(tokens)}`;
       const bucketNodes = buckets.get(bucket) ?? [];
-      bucketNodes.push(node);
+      bucketNodes.push({ node, tokens });
       buckets.set(bucket, bucketNodes);
     }
     for (const bucketNodes of buckets.values()) {
@@ -694,10 +659,10 @@ export async function refreshNodeIdentityAliases(
         for (let right = left + 1; right < bucketNodes.length; right += 1) {
           const a = bucketNodes[left]!;
           const b = bucketNodes[right]!;
-          if (!namesMatch(a.name, b.name) || !roleCompatible(a, b)) continue;
-          candidatePairs.push([a.node_id, b.node_id]);
-          candidateIds.add(a.node_id);
-          candidateIds.add(b.node_id);
+          if (nameSimilarity(a.tokens, b.tokens) < 0.6 || !roleCompatible(a.node, b.node)) continue;
+          candidatePairs++;
+          candidateIds.add(a.node.node_id);
+          candidateIds.add(b.node.node_id);
         }
       }
     }
@@ -821,11 +786,6 @@ export async function refreshNodeIdentityAliases(
     const automaticAliases = storedAliases.rows.filter((alias) => alias.source_kind === 'automatic');
     const aliasRewriteSkipped = automaticIdentityAliasSetsEqual(automaticAliases, effectiveAliases);
 
-    await client.query(
-      `DELETE FROM core.node_identity_match_evidence
-        WHERE source_kind = 'automatic' AND updated_at < $1`,
-      [refreshStartedAt],
-    );
     if (grouped.assessments.length > 0) {
       // Keep each statement well below PostgreSQL's bind-parameter limit. A
       // common-name bucket can legitimately produce thousands of ambiguous
@@ -868,6 +828,13 @@ export async function refreshNodeIdentityAliases(
         );
       }
     }
+    // Refreshed pairs already carry this run's timestamp. Retire only the old
+    // automatic pairs that were absent instead of deleting and rewriting them.
+    await client.query(
+      `DELETE FROM core.node_identity_match_evidence
+        WHERE source_kind = 'automatic' AND updated_at < $1`,
+      [refreshStartedAt],
+    );
 
     // Evidence and aliases publish in this same transaction. Bulk evidence
     // writes can take minutes; ingest only needs to wait for the final
@@ -913,7 +880,7 @@ export async function refreshNodeIdentityAliases(
 
     const result: IdentityRefreshResult = {
       nodesConsidered: nodes.length,
-      candidatePairs: candidatePairs.length,
+      candidatePairs,
       acceptedPairs: grouped.assessments.filter((assessment) => assessment.accepted).length,
       aliasesWritten: aliasRewriteSkipped ? 0 : effectiveAliases.length,
       ambiguousPairs: grouped.assessments.filter((assessment) => !assessment.accepted).length,
