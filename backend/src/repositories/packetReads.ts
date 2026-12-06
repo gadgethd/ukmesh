@@ -78,7 +78,7 @@ export async function getRecentPackets(
   const overlapParam = includeObservationIds && overlapHashes.length > 0 ? `$${2 + scope.params.length}` : null;
   const page = recentPageSql('packet_candidates', overlapParam);
   const res = await readQuery(
-    `WITH visible_observations AS MATERIALIZED (
+    `/* ukmesh:packets-recent */ WITH visible_observations AS MATERIALIZED (
       SELECT p.time, p.packet_hash, ${packetIdentityKeySql('p')} AS identity_key,
              p.observation_id, p.rx_node_id, p.src_node_id,
              p.iata, p.packet_type, p.hop_count, p.rssi, p.snr,
