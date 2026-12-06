@@ -41,6 +41,7 @@ import { readAclFile } from '../mqtt/aclManager.js';
 import { parseOwnerGrantConfig } from '../owner/ownerGrantConfig.js';
 import { loadOwnerInventoryBaseline } from '../owner/ownerInventoryBaseline.js';
 import { createOwnerAuthorizationReadiness, publicReadinessPayload } from '../owner/ownerReadiness.js';
+import { withHeavyWorkAdmission } from '../analysis/heavyWorkAdmission.js';
 
 const ALLOWED_ORIGINS = (process.env['ALLOWED_ORIGINS'] ?? '')
   .split(',')
@@ -63,6 +64,8 @@ export async function startApiService(options: {
 }) {
   const { lifecycle, shutdownTimeLeft, combined, setForceClose } = options;
   let nodeIdentityRefreshTimer: NodeJS.Timeout | null = null;
+  let nodeIdentityRefreshActive = false;
+  const stopNodeIdentityRefresh = new AbortController();
   let ownerLastHopPrewarmStop: (() => void) | null = null;
 
   lifecycle.register({
@@ -84,6 +87,7 @@ export async function startApiService(options: {
     close: () => {
       if (nodeIdentityRefreshTimer) clearInterval(nodeIdentityRefreshTimer);
       nodeIdentityRefreshTimer = null;
+      stopNodeIdentityRefresh.abort();
     },
   });
 
@@ -110,14 +114,26 @@ export async function startApiService(options: {
     );
   });
   nodeIdentityRefreshTimer = setInterval(() => {
-    void refreshNodeIdentityAliases(analyticsPool, { maxAgeMs: NODE_IDENTITY_REFRESH_INTERVAL_MS })
-      .then(async (result) => {
+    if (nodeIdentityRefreshActive) return;
+    nodeIdentityRefreshActive = true;
+    const signal = stopNodeIdentityRefresh.signal;
+    void withHeavyWorkAdmission({
+      pool: analyticsPool,
+      workload: 'node-identity-refresh',
+      signal,
+      task: async () => {
+        const result = await refreshNodeIdentityAliases(analyticsPool, { maxAgeMs: NODE_IDENTITY_REFRESH_INTERVAL_MS });
+        signal.throwIfAborted();
         console.log('[node-identity] refreshed', result);
         await refreshNodeMapSuppressions(pool);
-      })
+      },
+    })
       .catch((error: unknown) => {
-        console.error('[node-identity/node-map] refresh failed:', error instanceof Error ? error.message : error);
-      });
+        if (!signal.aborted) {
+          console.error('[node-identity/node-map] refresh failed:', error instanceof Error ? error.message : error);
+        }
+      })
+      .finally(() => { nodeIdentityRefreshActive = false; });
   }, NODE_IDENTITY_REFRESH_INTERVAL_MS);
   nodeIdentityRefreshTimer.unref();
   // Visibility-dependent chart work must pin its generation only after the
