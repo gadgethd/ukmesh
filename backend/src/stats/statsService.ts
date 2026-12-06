@@ -19,6 +19,7 @@ type ChartCacheEntry = {
 
 const FIRST_CHART_RETRY_MS = 60_000;
 const MAX_CHART_RETRY_MS = 5 * 60_000;
+const CHART_VISIBILITY_CHECK_MS = 5_000;
 
 type StatsServiceDeps = {
   statsCache: Map<string, { ts: number; data: unknown }>;
@@ -173,6 +174,13 @@ export function createStatsService(deps: StatsServiceDeps) {
     string,
     Promise<{ ts: number; data: unknown } | undefined>
   >();
+  const requestedChartScopes = new Map<string, {
+    network: string | undefined;
+    generation: number;
+    lastRequestedAt: number;
+    retryAfter: number;
+  }>();
+  let checkingChartVisibility = false;
   let closed = false;
   let warmupStarted = false;
   const warmTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -606,6 +614,40 @@ export function createStatsService(deps: StatsServiceDeps) {
     return refresh;
   }
 
+  async function refreshChartsAfterVisibilityChange(): Promise<void> {
+    if (closed || checkingChartVisibility || !requestedChartScopes.size) return;
+    const now = Date.now();
+    for (const [scope, request] of requestedChartScopes) {
+      if (now - request.lastRequestedAt > chartsCacheTtlMs) requestedChartScopes.delete(scope);
+    }
+    if (!requestedChartScopes.size) return;
+    checkingChartVisibility = true;
+    try {
+      const generation = await getPublicVisibilityGeneration();
+      if (closed) return;
+      for (const [scope, request] of requestedChartScopes) {
+        if (request.generation === generation || request.retryAfter > now || chartsInflight.has(scope)) continue;
+        const key = `${scope}:v${generation}`;
+        if (getCachedCharts(key, generation)) {
+          request.generation = generation;
+          continue;
+        }
+        if (chartsInflight.size >= MAX_UNIQUE_STATS_INFLIGHT) break;
+        request.retryAfter = now + FIRST_CHART_RETRY_MS;
+        // The durable publisher still requires the exact current generation.
+        // Start rebuilding recently requested charts before the next HTTP read.
+        void beginCanonicalChartRefresh(request.network, scope).then(() => {
+          if (getCachedCharts(key, generation)) request.generation = generation;
+        }).catch(() => { /* The publisher records refresh failures. */ });
+      }
+    } catch {
+      // Pending rematerialization closes the authority check. Poll again once
+      // it settles, without attempting to serve charts from the previous policy.
+    } finally {
+      checkingChartVisibility = false;
+    }
+  }
+
   async function getCharts(network: string | undefined, observer: string | undefined, initialGeneration?: number): Promise<unknown> {
     if (observer) {
       if (activeObserverWork >= MAX_UNIQUE_STATS_INFLIGHT) throw new StatsWorkOverloadedError();
@@ -623,6 +665,14 @@ export function createStatsService(deps: StatsServiceDeps) {
     }
     const scope = `${network ?? 'ukmesh'}`;
     const visibilityGeneration = await readInitialVisibilityGeneration(getPublicVisibilityGeneration, initialGeneration);
+    if (!closed) {
+      const request = requestedChartScopes.get(scope);
+      if (request) {
+        request.lastRequestedAt = Date.now();
+      } else if (requestedChartScopes.size < MAX_UNIQUE_STATS_INFLIGHT) {
+        requestedChartScopes.set(scope, { network, generation: visibilityGeneration, lastRequestedAt: Date.now(), retryAfter: 0 });
+      }
+    }
     const key = `${scope}:v${visibilityGeneration}`;
     let cached = getCachedCharts(key, visibilityGeneration);
     if (!cached) {
@@ -700,6 +750,9 @@ export function createStatsService(deps: StatsServiceDeps) {
     const statsTimer = setInterval(() => void warmStats(), statsCacheTtlMs);
     statsTimer.unref();
     warmTimers.add(statsTimer);
+    const chartTimer = setInterval(() => void refreshChartsAfterVisibilityChange(), CHART_VISIBILITY_CHECK_MS);
+    chartTimer.unref();
+    warmTimers.add(chartTimer);
   }
 
   async function computeStatsSummary(network: string | undefined, observer: string | undefined): Promise<unknown> {
@@ -838,6 +891,7 @@ export function createStatsService(deps: StatsServiceDeps) {
       closed = true;
       for (const timer of warmTimers) clearTimeout(timer);
       warmTimers.clear();
+      requestedChartScopes.clear();
       settleInitialDelay?.();
       for (const cache of [channelTrafficCache, observerActivityCache, liveObserverCache]) { cache.shutdown(); cache.clear(); }
       channelTrafficInflight.clear(); observerActivityInflight.clear(); liveObserverInflight.clear(); statsInflight.clear(); chartSnapshotLoads.clear();

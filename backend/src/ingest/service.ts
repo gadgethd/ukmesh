@@ -12,7 +12,7 @@ import { createPacketShareForwarder } from '../owner/packetShareForwarder.js';
 import { createPacketShareRepository } from '../owner/packetShareRepository.js';
 import { createPublicFeedForwarder } from '../owner/publicFeedForwarder.js';
 import { createPublicFeedRepository } from '../owner/publicFeedRepository.js';
-import { closeQueuePublisher, queueLinkJob, stopQueueAdmission } from '../queue/publisher.js';
+import { closeQueuePublisher, queueLinkJob, reportLiveLinkAdmission, stopQueueAdmission } from '../queue/publisher.js';
 import { getRamIngestMode } from '../ram/protocol.js';
 import { createLivePublisher } from '../ws/liveBus.js';
 import type { PathObservation } from '../path-beta/observation.js';
@@ -95,11 +95,8 @@ export function startIngestService(options: {
     // The RAM writer admits link work after commit because the worker reads from PostgreSQL.
     if (!ramMode && packet.path?.length && packet.rxNodeId) {
       void queueLinkJob(packet.packetHash, packet.rxNodeId, packet.srcNodeId, packet.path, packet.hopCount, packet.pathHashSizeBytes)
-        .then((admission) => {
-          if (admission && ['full', 'oversized', 'worker_unavailable'].includes(admission.status)) {
-            console.warn('[link-queue] live observation not admitted', admission.status, packet.packetHash);
-          }
-        }).catch((error: Error) => console.error('[link-queue] live admission failed', error.message));
+        .then(reportLiveLinkAdmission)
+        .catch((error: Error) => console.error('[link-queue] live admission failed', error.message));
     }
   });
   onNodeSeen(live.nodeSeen);

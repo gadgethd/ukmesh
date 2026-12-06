@@ -26,7 +26,8 @@ export async function touchNodesPredictedOnline(nodeIds: string[]): Promise<void
   await pool.query(
     `UPDATE core.nodes
      SET last_predicted_online_at = NOW()
-     WHERE node_id = ANY($1::text[])`,
+     WHERE node_id = ANY($1::text[])
+       AND (last_predicted_online_at IS NULL OR last_predicted_online_at <= NOW() - INTERVAL '15 seconds')`,
     [ids],
   );
 }

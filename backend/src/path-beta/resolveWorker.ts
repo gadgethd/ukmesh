@@ -41,7 +41,9 @@ parentPort.on('message', async (msg: WorkerMessage) => {
   const heldPath = msg.heldPath ?? getHeldPath(msg.packetHash, msg.network);
   // Observation reads and the authority check can outlive the cache entry
   // observed at admission. Only preparation may rebuild a graph for optional work.
-  const options = { heldPath, cachedContextOnly: msg.background };
+  // Background counts are already tracked by the pool. Keep detailed path
+  // diagnostics for interactive resolution and avoid logging each warmup.
+  const options = { heldPath, cachedContextOnly: msg.background, log: !msg.background };
   const run = msg.type === 'resolveLazy'
     ? resolveLazyPathForPacketHash(msg.packetHash, msg.network, options)
     : msg.type === 'resolveMulti'
