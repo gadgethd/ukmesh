@@ -57,7 +57,9 @@ class ClientMemoryTests(unittest.TestCase):
 class ApplicationBoundary(unittest.TestCase):
     def test_exact_tool_categories_and_unknown_refusal(self):
         self.assertEqual(len(owner.READ_TOOLS), 3)
-        self.assertEqual(len(owner.ADMIN_TOOLS), 8)
+        self.assertEqual(owner.ADMIN_TOOLS, {'generateSampleDataset', 'loadSampleDataset', 'prepareSampleDataset',
+            'refreshSampleRecent', 'soakDatabaseLookups', 'checkLookupParity', 'checkPathContext',
+            'fullStackTraffic', 'dataLifecycle'})
         for tool in owner.READ_TOOLS:
             self.assertEqual(owner.tool_category(tool), "application-read")
         for tool in owner.ADMIN_TOOLS:

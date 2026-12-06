@@ -9,7 +9,8 @@ from consumer_refs import describe_consumer
 
 READ_TOOLS = frozenset({"benchmarkLookups", "benchmarkMatchedDemand", "benchmarkOperations"})
 ADMIN_TOOLS = frozenset({"generateSampleDataset", "loadSampleDataset", "prepareSampleDataset",
-    "soakDatabaseLookups", "checkLookupParity", "checkPathContext", "fullStackTraffic", "dataLifecycle"})
+    "refreshSampleRecent", "soakDatabaseLookups", "checkLookupParity", "checkPathContext", "fullStackTraffic", "dataLifecycle"})
+FIXTURE_ADMIN_ENDPOINT = "postgresql://meshcore:meshcore@127.0.0.1:5433/"
 URL_KEYS = ("DATABASE_URL", "MESHCORE_HTTP_DATABASE_URL", "MESHCORE_WORKER_DATABASE_URL",
             "MESHCORE_INGEST_DATABASE_URL", "OWNER_DATABASE_URL")
 PROFILE_KEYS = ("DATABASE_POOL_MAX", "DATABASE_STATEMENT_TIMEOUT_MS", "DATABASE_CONNECTION_TIMEOUT_MS",

@@ -1346,6 +1346,49 @@ class HealthSessionEvidence(unittest.TestCase):
 
 
 
+class FixtureLookupPreparation(unittest.TestCase):
+    def setUp(self):
+        self.fixture = {'kind': '1x', 'ready': True, 'token': 'owned', 'cloned_from': 'retained', 'databases': [
+            {'label': 'ukmesh', 'database': 'lean_1x_owned', 'container': 'ukmesh-sample-db', 'user': 'meshcore'},
+            {'label': 'owner', 'container': 'ukmesh-sample-db'}, {'label': 'beacon'}]}
+        for target in ('target_lease', 'publication_lease'):
+            self.enterContext(patch.object(fixtures, target, side_effect=lambda **_: nullcontext()))
+        self.enterContext(patch('target_safety.require_originals'))
+        self.enterContext(patch.object(fixtures, 'bundle', side_effect=lambda token: (
+            self.fixture if token == 'owned' else {'kind': '1x'})))
+        self.targets = self.enterContext(patch.object(fixtures, 'current_targets', return_value={'ukmesh': 'meshcore'}))
+        self.execute = self.enterContext(patch.object(fixtures, 'command'))
+        self.execute_sql = self.enterContext(patch.object(fixtures, 'sql'))
+        self.enterContext(patch.object(fixtures, 'require_clone_space'))
+
+    def test_expired_observer_gets_verified_overlay_once(self):
+        self.execute_sql.side_effect = ['f', 't', 't']
+        self.assertTrue(fixtures.prepare_lookup_fixture('owned')['overlay_refreshed'])
+        self.assertFalse(fixtures.prepare_lookup_fixture('owned')['overlay_refreshed'])
+        self.execute.assert_called_once()
+        args, kwargs = self.execute.call_args
+        self.assertEqual(Path(args[0][-1]).name, 'refreshSampleRecent.ts')
+        self.assertTrue(kwargs['environment_overrides']['DATABASE_URL'].endswith('/lean_1x_owned'))
+        self.assertTrue(all(call.args[1] == 'lean_1x_owned' for call in self.execute_sql.call_args_list))
+
+    def test_retained_source_and_selected_copy_refuse_without_mutating(self):
+        del self.fixture['cloned_from']
+        with self.assertRaisesRegex(ValueError, 'disposable retained copy'):
+            fixtures.prepare_lookup_fixture('owned')
+        self.fixture['cloned_from'] = 'retained'
+        self.targets.return_value = {'ukmesh': 'lean_1x_owned'}
+        with self.assertRaisesRegex(ValueError, 'inactive owned main store'):
+            fixtures.prepare_lookup_fixture('owned')
+        self.execute.assert_not_called()
+        self.execute_sql.assert_not_called()
+
+    def test_refresh_requires_eligible_observer_readback(self):
+        self.execute_sql.side_effect = ['f', 'f']
+        with self.assertRaisesRegex(RuntimeError, 'overlay did not verify'):
+            fixtures.prepare_lookup_fixture('owned')
+        self.execute.assert_called_once()
+
+
 class FixtureMaintenance(unittest.TestCase):
     def record(self, token='owned', label='ukmesh'):
         return {'token': token, 'label': label, 'database': 'lean_' + ('1x' if label == 'ukmesh' else 'owner') + '_' + token,
