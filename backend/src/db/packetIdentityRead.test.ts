@@ -50,3 +50,32 @@ test('recent readers switch identity authority without changing the public hash 
     else process.env['PACKET_IDENTITY_READ_AUTHORITY'] = previous;
   }
 });
+
+test('the slim public feed scopes its sort memory to the query transaction', async t => {
+  const commands: string[] = [];
+  let failRead = false;
+  mockRuntimeQuery(t, async sql => {
+    commands.push(sql);
+    if (failRead && sql.startsWith('/* ukmesh:packets-recent */')) throw new Error('read failed');
+    return { rows: [] };
+  });
+
+  await getRecentPackets(200, 'ukmesh', undefined, 'slim');
+  assert.equal(commands.length, 4);
+  assert.match(commands[0]!, /BEGIN$/);
+  assert.match(commands[1]!, /set_config\('work_mem',[\s\S]*6144[\s\S]*true\)/);
+  assert.match(commands[2]!, /^\/\* ukmesh:packets-recent \*\//);
+  assert.match(commands[3]!, /COMMIT$/);
+
+  commands.length = 0;
+  failRead = true;
+  await assert.rejects(getRecentPackets(200, 'ukmesh', undefined, 'slim'), /read failed/);
+  assert.match(commands.at(-1)!, /ROLLBACK$/);
+
+  failRead = false;
+  commands.length = 0;
+  await getRecentPackets(200, 'ukmesh', 'synthetic-observer', 'slim');
+  await getRecentPackets(200, 'ukmesh', undefined, 'full');
+  assert.equal(commands.length, 2);
+  assert.ok(commands.every(sql => sql.startsWith('/* ukmesh:packets-recent */')));
+});
