@@ -23,6 +23,14 @@ const measuredPublicRoutes = new Set([
   '/api/observer-activity', '/api/stats',
 ]);
 
+function publicRouteMetricLabel(path: string): string | undefined {
+  if (measuredPublicRoutes.has(path)) return path;
+  const nodeRoute = /^\/api\/nodes\/[a-fA-F0-9]{64}\/(links|history)\/?$/.exec(path);
+  if (nodeRoute) return `/api/nodes/:id/${nodeRoute[1]}`;
+  if (/^\/api\/packets\/[a-fA-F0-9]{1,128}\/?$/.test(path)) return '/api/packets/:hash';
+  return undefined;
+}
+
 export const publicRouteDuration = new Histogram({
   name: 'meshcore_public_route_duration_seconds',
   help: 'Public response latency for a fixed allowlist of website routes; excludes user-supplied path/query values.',
@@ -56,10 +64,9 @@ export function observeHttpRequest(req: Request, res: Response, next: NextFuncti
     const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1e9;
     httpRequestsTotal.inc(labels);
     httpRequestDuration.observe(labels, durationSeconds);
-    const route = req.originalUrl.split('?', 1)[0];
-    if (req.method === 'GET' && measuredPublicRoutes.has(route)) {
-      publicRouteDuration.observe({ route, status_class: labels.status_class }, durationSeconds);
-    }
+    if (req.method !== 'GET') return;
+    const route = publicRouteMetricLabel(req.originalUrl.split('?', 1)[0]);
+    if (route) publicRouteDuration.observe({ route, status_class: labels.status_class }, durationSeconds);
   };
   res.once('finish', observe);
   res.once('close', observe);
