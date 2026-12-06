@@ -43,7 +43,7 @@ test('chart deployment prepares both scopes with runtime privileges on a fresh d
     payload->'snapshot'->>'status' AS status, payload->'snapshot'->>'scope' AS scope,
     payload->'snapshot'->>'visibilityGeneration' = visibility_generation::text AS current
     FROM analytics.stats_chart_snapshot_versions ORDER BY scope_key`).then(result => result.rows);
-  const prepare = () => execute(process.execPath, ['--import', 'tsx', 'src/tools/prepareChartSnapshots.ts'], {
+  const prepare = (...args: string[]) => execute(process.execPath, ['--import', 'tsx', 'src/tools/prepareChartSnapshots.ts', ...args], {
     cwd: new URL('../../', import.meta.url),
     timeout: 45_000,
     env: { ...process.env, DATABASE_ROLE_ENFORCEMENT: 'true', DATABASE_URL: asRole('meshcore_api'),
@@ -62,4 +62,21 @@ test('chart deployment prepares both scopes with runtime privileges on a fresh d
   }
   await prepare();
   assert.deepEqual(await snapshots(), ready);
+
+  const nearExpiry = new Date(Date.now() - 29 * 60_000).toISOString();
+  await admin.query(`UPDATE analytics.stats_chart_snapshot_versions
+    SET generated_at = $1::text::timestamptz,
+        payload = jsonb_set(payload, '{snapshot,generatedAt}', to_jsonb($1::text))`, [nearExpiry]);
+  const aged = await snapshots();
+  await prepare();
+  assert.deepEqual(await snapshots(), aged);
+
+  await prepare('--paired-operations');
+  const renewed = await snapshots();
+  assert.deepEqual(renewed.map(row => row.scope_key), ['test', 'ukmesh']);
+  for (const row of renewed) {
+    assert.ok(+new Date(row.generated_at) > +new Date(nearExpiry));
+    assert.equal(row.current, true);
+    assert.equal(row.status, 'complete');
+  }
 });

@@ -14,7 +14,7 @@ import uuid
 
 from benchmarks import active_fixture, node_tool
 from companion_reads import CompanionReads
-from common import REPO, read_json, utc_now, write_json
+from common import REPO, command, docker_group_command, read_json, utc_now, write_json
 from context import phase_context
 from probes import inventory
 from loopback_http import http_get
@@ -205,13 +205,25 @@ def release_pair(directory: Path, token: str, sources: dict, futures: dict) -> l
     return releases
 
 
+def prepare_pair_chart(directory: Path) -> None:
+    script = ('source scripts/full-dev/runtime.sh; '
+              '"${compose[@]}" run --rm --no-deps -T backend node dist/tools/prepareChartSnapshots.js --paired-operations')
+    with (directory / 'prepare-chart.log').open('xb') as log:
+        result = command(docker_group_command(['bash', '-e', '-c', script]), timeout=660,
+                         check=False, output_stream=log, merge_stderr=True)
+    if result.returncode != 0:
+        raise ValueError('paired operations chart preparation failed')
+
+
 def operations_pair(run: Path) -> dict:
     fixture=active_fixture()
     if fixture['kind'] not in ('1x','10x') or not inventory(run)['passed']:
         raise ValueError('paired operations require the complete stack on a retained lookup fixture')
-    sources=expected_sources();before=phase_context(run)
+    sources=expected_sources()
     token=uuid.uuid4().hex
     directory=run/f"operations-{fixture['kind']}-paired-{token[:8]}";directory.mkdir(mode=0o700)
+    prepare_pair_chart(directory)
+    before=phase_context(run)
     write_json(directory/'pair.json',{'token':token,'fixture_token':fixture['token'],'sources':sources})
     database=next(item['database'] for item in fixture['databases'] if item['label']=='ukmesh')
     companions=CompanionReads(http_get)
