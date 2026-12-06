@@ -137,7 +137,7 @@ class LocalMemoryPolicy(unittest.TestCase):
             'max_parallel_workers_per_gather': '0', 'max_connections': '100',
             'shared_buffers': '128MB', 'maintenance_work_mem': '64MB',
             'autovacuum_work_mem': '16MB', 'work_mem': '4MB', 'autovacuum_max_workers': '4',
-            'max_worker_processes': '28', 'timescaledb.max_background_workers': '21', 'wal_compression': 'lz4',
+            'max_worker_processes': '34', 'timescaledb.max_background_workers': '27', 'wal_compression': 'lz4',
         })
         self.assertEqual(database['image'], 'timescale/timescaledb@sha256:22e8a5ae7aef121d1537afe946dd7cc5deeeb63ab36ce19849d671bd3b663509')
         self.assertEqual(float(database['cpus']), 2.5)
@@ -170,11 +170,13 @@ class LocalMemoryPolicy(unittest.TestCase):
         before = compose('scripts/local-sample/compose.yml')
         after = compose('scripts/local-sample/compose.yml', POSTGRES_SHARED_BUFFERS='512MB',
                         POSTGRES_MAINTENANCE_WORK_MEM='128MB', POSTGRES_AUTOVACUUM_WORK_MEM='64MB',
+                        POSTGRES_MAX_WORKER_PROCESSES='38', POSTGRES_TIMESCALE_BG_WORKERS='30',
                         POSTGRES_WAL_COMPRESSION='off')
         self.assertEqual(set(after), set(before))
         expected = self.postgres_settings(before['db'])
         expected.update(shared_buffers='512MB', maintenance_work_mem='128MB',
-                        autovacuum_work_mem='64MB', wal_compression='off')
+                        autovacuum_work_mem='64MB', max_worker_processes='38', wal_compression='off')
+        expected['timescaledb.max_background_workers'] = '30'
         self.assertEqual(self.postgres_settings(after['db']), expected)
         for service in before:
             if service != 'db':
