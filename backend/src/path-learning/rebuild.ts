@@ -245,7 +245,9 @@ async function publishPathLearningRowsDeltaUnderAdmission(
  * decide which models are built, so this selector carries the same predicate as
  * public packet reads. */
 export function pathLearningNetworksSql(): string {
-  return `SELECT DISTINCT network
+  // Keep this as GROUP BY. TimescaleDB can choose a SkipScan for DISTINCT
+  // that cannot execute under the one-time public privacy predicate.
+  return `SELECT network
      FROM mesh.packets
      WHERE network IS NOT NULL
        AND time > $1::timestamptz
@@ -257,6 +259,7 @@ export function pathLearningNetworksSql(): string {
        AND route_type IN (0, 1)
        AND mod(hashtext(packet_hash)::bigint + 2147483648, 100) < ${TRAINING_SPLIT_PERCENT}
        AND ${publicPacketPrivacySql()}
+     GROUP BY network
      ORDER BY network
      LIMIT 33`;
 }
