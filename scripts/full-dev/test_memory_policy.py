@@ -51,6 +51,20 @@ class LocalMemoryPolicy(unittest.TestCase):
                 self.assertEqual(check['timeout'], '3s')
                 self.assertEqual(check['retries'], retries)
 
+    def test_companion_healthchecks_use_bounded_cadence_and_corescope_readiness(self):
+        services = compose('scripts/companion-dev/compose.yml')
+        core = services['corescope']['healthcheck']
+        self.assertEqual(core['test'], ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1:3000/api/healthz'])
+        for service, startup, retries in (('beacon-db','2s',11), ('beacon-redis','2s',5),
+                                          ('corescope-ingestor','2s',11), ('corescope','3s',17),
+                                          ('beacon','3s',17), ('beacon-web','5s',14)):
+            with self.subTest(service=service):
+                check = services[service]['healthcheck']
+                self.assertEqual(check['start_interval'], startup)
+                self.assertEqual(check['interval'], '10s')
+                self.assertEqual(check['timeout'], '3s')
+                self.assertEqual(check['retries'], retries)
+
     def test_dev_services_recover_and_initialisation_jobs_remain_one_shot(self):
         groups = [
             (('scripts/local-sample/compose.yml',), ('db', 'redis', 'mqtt'), ('mqtt-log-init',)),
