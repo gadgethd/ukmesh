@@ -74,6 +74,59 @@ test('runtime warmup schedules summaries only and stops on close', async t => {
   assert.equal(secondCalls, beforeClose);
 });
 
+test('recently requested charts rebuild as soon as the new visibility generation is ready', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: NOW });
+  let generation = 1;
+  let settled = true;
+  let generationReads = 0;
+  const rebuilt: number[] = [];
+  const stored = { snapshot: { status: 'complete', scope: 'ukmesh', visibilityGeneration: 1,
+    generatedAt: new Date(NOW).toISOString() } };
+  const chartsCache = new Map([['ukmesh:v1', { ts: NOW, data: stored }]]);
+  const service = createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache, chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    getPublicVisibilityGeneration: async () => {
+      generationReads++;
+      if (!settled) throw new Error('PUBLIC_VISIBILITY_GENERATION_UNAVAILABLE');
+      return generation;
+    },
+    repository: {
+      loadChartSnapshot: async () => null,
+      saveChartSnapshot: async () => true,
+      fetchChartsData: async (_network: string, _observer: string, current: number) => {
+        rebuilt.push(current);
+        return emptyChartsData();
+      },
+      fetchChannelTraffic: async () => ({ rows: [] }),
+    } as unknown as StatsRepository,
+    maskDecodedPathNodes: () => [],
+  });
+  t.after(service.close);
+  service.startSummaryWarmup();
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), stored);
+  generation = 2;
+  settled = false;
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(rebuilt, []);
+
+  settled = true;
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(rebuilt, [2]);
+  assert.ok(chartsCache.has('ukmesh:v2'));
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), chartsCache.get('ukmesh:v2')?.data);
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(rebuilt, [2]);
+
+  const readsBeforeClose = generationReads;
+  service.close();
+  t.mock.timers.tick(5_000);
+  assert.equal(generationReads, readsBeforeClose);
+});
+
 test('completed canonical charts are reused while observer-scoped charts are never persisted', async () => {
   let chartCalls = 0;
   let regionSummaryCalls = 0;

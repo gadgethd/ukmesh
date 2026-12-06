@@ -1,5 +1,12 @@
-import { Gauge } from 'prom-client';
+import { Counter, Gauge } from 'prom-client';
 import { metricsRegistry } from './registry.js';
+
+export const linkLiveAdmissionRefusals = new Counter({
+  name: 'meshcore_link_live_admission_refusals_total',
+  help: 'Live link analysis work refused by the bounded queue, by reason.',
+  labelNames: ['status'] as const,
+  registers: [metricsRegistry],
+});
 
 export const linkQueueDepth = new Gauge({
   name: 'meshcore_link_queue_active_jobs',

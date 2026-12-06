@@ -10,7 +10,7 @@ import { getRedisConnectionOptions, getRedisUrl } from '../platform/config/redis
 import { ingestQuery as query, withIngestTransaction as withTransaction } from '../db/runtime.js';
 import { persistEntriesCore, refreshAdmissionPrivacyCache } from '../db/packetBatch.js';
 import type { CommittedFollowUps } from '../ingest/committedFollowUps.js';
-import { queueLinkJob } from '../queue/publisher.js';
+import { queueLinkJob, reportLiveLinkAdmission } from '../queue/publisher.js';
 import { closeRamStore, reconcileRamQueueBytes, refreshPendingStats } from './liveStore.js';
 import {
   getRamBatchSize,
@@ -110,11 +110,8 @@ export function createRamWriterRuntime(deps: {
               input.pathHashes,
               input.hopCount ?? undefined,
               input.pathHashSizeBytes ?? undefined,
-            ).then((admission) => {
-              if (admission && ['full', 'oversized', 'worker_unavailable'].includes(admission.status)) {
-                console.warn('[link-queue] live observation not admitted', admission.status, input.packetHash);
-              }
-            }).catch((error: Error) => console.error('[link-queue] live admission failed', error.message));
+            ).then(reportLiveLinkAdmission)
+              .catch((error: Error) => console.error('[link-queue] live admission failed', error.message));
           }
           schedulePostPersistFollowUps({
             finalHash: input.packetHash,
