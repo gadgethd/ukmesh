@@ -41,3 +41,5 @@ Inspect all jobs in CI, Frontend mobile and Companion source tests. The mobile w
 The [lean runtime handoff](lean-runtime-handoff.md) records earlier measurements and the profile used for them. For a release decision use the candidate's own production-profile report, CI conclusions and workstation rehearsal.
 
 The [4 December 2026 audit](reviews/2026-12-04-ukmesh-dev-production-audit.md) records retained-dataset results and outstanding release checks.
+
+The [6 December 2026 qualification](reviews/2026-12-06-ukmesh-dev-production-qualification.md) records the public socket reconnect trials and the original-store recovery evidence.
