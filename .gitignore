@@ -95,3 +95,9 @@ verification/
 /tropo-data/
 # Local tropo forecast data staged for the frontend dev server.
 /frontend/public/tropo/data/
+
+# Restore-verification receipt: written on the host by scripts/restore-drill.sh.
+# While it was tracked, every deploy restored the committed copy over the fresh
+# one, so the BackupStale gauge re-aged to the commit date after each release.
+/backup-receipts/latest.json
+/backup-receipts/latest.json.sig
