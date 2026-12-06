@@ -17,7 +17,7 @@ from loopback_http import http_get
 from source_identity import expected_sources, identify, validate_measurements
 from read_protocol import IDENTITY, PROFILE, STEPS
 from read_measurements import native_evidence, native_read_comparison, read_comparison, validate_read_batches
-from node_invocation import node_runtime_options, tool_category, tool_environment
+from node_invocation import FIXTURE_ADMIN_ENDPOINT, node_runtime_options, tool_category, tool_environment
 from resources import lookup_query_counters, lookup_query_deltas
 
 
@@ -39,7 +39,7 @@ def node_tool(tool: str, args: list[str], database: str, log: Path, *, timeout: 
     else:
         # Existing owned fixture administrator definition; no second password
         # registry and no fallback from an application permission failure.
-        endpoint = "postgresql://meshcore:meshcore@127.0.0.1:5433/" + database
+        endpoint = FIXTURE_ADMIN_ENDPOINT + database
         settings, configuration = tool_environment(tool, database, fixture, admin_endpoint=endpoint)
     options = node_runtime_options(tool)
     if tool == 'soakDatabaseLookups':

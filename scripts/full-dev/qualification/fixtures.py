@@ -15,7 +15,8 @@ import tempfile
 import uuid
 
 from backups import ORIGINALS, SQLITE, sqlite_backup
-from common import DB_NAME, MIN_FREE_BYTES, REPO, STATE, digest, docker, owned_run, read_json, safe_error, sql, utc_now, write_json
+from common import DB_NAME, MIN_FREE_BYTES, REPO, STATE, command, digest, docker, owned_run, read_json, safe_error, sql, utc_now, write_json
+from node_invocation import FIXTURE_ADMIN_ENDPOINT, node_runtime_options, tool_environment
 
 
 FIXTURES = STATE / "runtime/fixtures"
@@ -212,6 +213,43 @@ def clone_bundle(token: str) -> dict:
         result.update(corescope_data_dir=str(corescope), corescope_snapshot_sha256=snapshot["sha256"], ready=True)
         write_json(path / "manifest.json", result)
         return result
+
+
+def prepare_lookup_fixture(token: str) -> dict:
+    """Give an inactive retained copy a current observer when its history has aged out."""
+    from target_safety import require_originals
+
+    with target_lease(exclusive=True), publication_lease():
+        require_originals()
+        fixture = bundle(token)
+        source = fixture.get('cloned_from', '')
+        scale = fixture['kind']
+        if scale not in ('1x', '10x') or not isinstance(source, str) or not TOKEN.fullmatch(source) or source == token:
+            raise ValueError('lookup preparation requires a disposable retained copy')
+        if bundle(source)['kind'] != scale:
+            raise ValueError('retained lookup source scale differs')
+        store = next(row for row in fixture['databases'] if row['label'] == 'ukmesh')
+        database = store['database']
+        if database != fixture_database('ukmesh', scale, token) or database in current_targets().values():
+            raise ValueError('lookup preparation requires an inactive owned main store')
+
+        # Match the paired reader's window and public observer eligibility.
+        eligible = """SELECT EXISTS (SELECT 1 FROM mesh.packets p
+          WHERE p.visibility_ok IS TRUE AND p.is_private IS NOT TRUE AND p.rx_node_id IS NOT NULL
+            AND p.network <> 'test' AND p.time > NOW() - INTERVAL '7 days')"""
+        if sql(store['container'], database, store['user'], eligible) == 't':
+            return {'passed': True, 'fixture_token': token, 'overlay_refreshed': False}
+
+        require_clone_space(0)
+        tool = 'refreshSampleRecent'
+        settings, _ = tool_environment(tool, database, fixture, admin_endpoint=FIXTURE_ADMIN_ENDPOINT + database)
+        command(['node', *node_runtime_options(tool), '--import',
+                 str(REPO / 'backend/node_modules/tsx/dist/loader.mjs'),
+                 str(REPO / f'backend/src/tools/{tool}.ts')], timeout=90, environment_overrides=settings)
+        if sql(store['container'], database, store['user'], eligible) != 't':
+            raise RuntimeError('retained lookup observer overlay did not verify')
+        require_originals()
+        return {'passed': True, 'fixture_token': token, 'overlay_refreshed': True}
 
 
 def write_targets(values: dict[str, str]) -> None:
@@ -427,7 +465,7 @@ def stagger_fixture_maintenance():
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("create", "clone", "switch", "restore", "status", "stagger-maintenance"))
+    parser.add_argument("action", choices=("create", "clone", "prepare-lookup", "switch", "restore", "status", "stagger-maintenance"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--run")
     args = parser.parse_args()
@@ -438,6 +476,8 @@ def main() -> int:
             else:
                 result = clone_bundle(args.name or "")
             result['fixture_maintenance'] = stagger_fixture_maintenance()
+        elif args.action == "prepare-lookup":
+            result = prepare_lookup_fixture(args.name or "")
         elif args.action == "switch":
             result = switch(args.name or "")
         elif args.action == "restore":
