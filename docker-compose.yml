@@ -1005,7 +1005,7 @@ services:
     memswap_limit: *prometheus-memory
     command:
       - --config.file=/etc/prometheus/prometheus.yml
-      - --auto-gomemlimit.ratio=${PROMETHEUS_GOMEMLIMIT_RATIO:-0.70}
+      - --auto-gomemlimit.ratio=${PROMETHEUS_GOMEMLIMIT_RATIO:-0.60}
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=8GB
     read_only: true
@@ -1055,6 +1055,7 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD required}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GOMEMLIMIT: ${GRAFANA_GOMEMLIMIT:-80MiB}
     volumes:
       - ./logging/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./logging/grafana/dashboards:/etc/grafana/dashboards:ro

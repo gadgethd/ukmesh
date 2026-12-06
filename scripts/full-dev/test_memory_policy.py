@@ -233,19 +233,27 @@ class LocalMemoryPolicy(unittest.TestCase):
                 self.assertEqual(int(before['mqtt-ingest']['cpu_shares']), 2048)
                 self.assertEqual(before['loki']['environment']['GOMEMLIMIT'], '112MiB')
                 prometheus = before['prometheus']['command']
-                self.assertEqual(prometheus.count('--auto-gomemlimit.ratio=0.70'), 1)
+                self.assertEqual(prometheus.count('--auto-gomemlimit.ratio=0.60'), 1)
                 self.assertEqual(int(before['loki']['mem_limit']), 192 * MIB)
                 self.assertEqual(int(before['prometheus']['mem_limit']), 192 * MIB)
+                self.assertEqual(int(before['prometheus']['memswap_limit']), 192 * MIB)
+                self.assertEqual(before['grafana']['environment']['GOMEMLIMIT'], '80MiB')
+                self.assertEqual(int(before['grafana']['mem_limit']), 192 * MIB)
+                self.assertEqual(int(before['grafana']['memswap_limit']), 192 * MIB)
 
                 after = compose(*files, BACKEND_CPU_SHARES='3072', MQTT_INGEST_CPU_SHARES='1536',
-                                LOKI_GOMEMLIMIT='140MiB', PROMETHEUS_GOMEMLIMIT_RATIO='0.85')
+                                LOKI_GOMEMLIMIT='140MiB', PROMETHEUS_GOMEMLIMIT_RATIO='0.85',
+                                GRAFANA_GOMEMLIMIT='104MiB')
                 expected = dict(before)
                 expected['backend'] = dict(before['backend'], cpu_shares=3072)
                 expected['mqtt-ingest'] = dict(before['mqtt-ingest'], cpu_shares=1536)
                 expected['loki'] = dict(before['loki'], environment=dict(before['loki']['environment'],
                                                                         GOMEMLIMIT='140MiB'))
+                expected['grafana'] = dict(before['grafana'], environment=dict(
+                    before['grafana']['environment'], GOMEMLIMIT='104MiB',
+                ))
                 expected['prometheus'] = dict(before['prometheus'], command=[
-                    '--auto-gomemlimit.ratio=0.85' if flag == '--auto-gomemlimit.ratio=0.70' else flag
+                    '--auto-gomemlimit.ratio=0.85' if flag == '--auto-gomemlimit.ratio=0.60' else flag
                     for flag in prometheus
                 ])
                 self.assertEqual(after, expected)
