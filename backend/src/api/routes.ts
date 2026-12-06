@@ -14,7 +14,7 @@ import { getMultibytePathSegments } from '../repositories/topologyReads.js';
 import { getNodes, getNodeHistory, getNodeAdverts, getTopAdvertingRepeaters } from '../repositories/nodeReads.js';
 import { getPacketDetail, getChannelMessageHistory, getRecentMessageTags, getRecentPacketEvents, getRecentPackets } from '../repositories/packetReads.js';
 import { readCurrentVisibilityGeneration as getPublicVisibilityGeneration, readReadyVisibilityGeneration as getPublicResponseGeneration } from '../privacy/authority.js';
-import { analyticsQuery, pool, query, withTransaction } from '../db/runtime.js';
+import { analyticsBackfillQuery, analyticsQuery, pool, query, withTransaction } from '../db/runtime.js';
 import {
   autoLinkOwnerNodeIds,
   buildOwnerDashboard,
@@ -233,6 +233,7 @@ export function createApiRuntime(healthRuntime: HealthRuntime, pathResolution: R
     networkFilters,
     query,
     analyticsQuery,
+    analyticsBackfillQuery,
     getPublicVisibilityGeneration: getPublicResponseGeneration,
     maskDecodedPathNodes,
     runHeavyWork: (workload, task) => withHeavyWorkAdmission({ pool, workload, task, requestRegionHandoff: true }),
