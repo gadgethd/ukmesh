@@ -153,7 +153,12 @@ def _beacon_events(raw,item,broker,configured):
             message=str(row.get('msg','')).lower()
             if 'subscribe'in message and('fail'in message or 'error'in message):raise ValueError('Beacon native subscription failed')
             if any(word in message for word in('connection lost','stopped')):raise Unavailable('Beacon native connection lost')
-            if str(row.get('level','')).upper()in('ERROR','FATAL'):raise ValueError('Beacon native connection error')
+            level=str(row.get('level','')).upper()
+            if level=='ERROR' and (message.startswith('db: ') or message=='path resolution failed'):
+                # Packet storage failures do not invalidate a broker OnConnect event.
+                # The separate target-protection probe still checks intake and broker queues.
+                continue
+            if level in('ERROR','FATAL'):raise ValueError('Beacon native connection error')
         events[name]={'native_onconnect_at':rows[index][0],'suback_or_socket_claim':False}
     return events
 
