@@ -97,11 +97,12 @@ export function publicPacketPrivacySql(tableAlias?: string): string {
 
 /** Durable packet paths outlive packet privacy bits. Derive visibility from
  * the current private-prefix tables whenever a retained path is consumed. */
-export function publicPacketPathPrivacySql(alias = 'packet_paths'): string {
+export function publicPacketPathPrivacySql(alias = 'packet_paths', reader: 'default' | 'chart-worker' = 'default'): string {
   const prefix = alias ? `${alias}.` : '';
+  const matchesPrivate = reader === 'chart-worker' ? 'core.chart_path_matches_private' : 'meshcore_path_matches_private';
   return `(
     meshcore_path_is_valid(${prefix}path_hashes, ${prefix}path_hash_size_bytes)
-    AND NOT meshcore_path_matches_private(
+    AND NOT ${matchesPrivate}(
       ${prefix}network,
       ${prefix}rx_node_id,
       ${prefix}src_node_id,
