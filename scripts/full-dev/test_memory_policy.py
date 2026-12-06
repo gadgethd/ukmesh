@@ -221,6 +221,35 @@ class LocalMemoryPolicy(unittest.TestCase):
                 expected['environment'] = dict(expected['environment'], REGION_SCOPE_BITMAP_SCAN='1')
             self.assertEqual(regional[service], expected)
 
+    def test_public_runtime_cpu_weights_and_monitor_heap_budgets_resolve_in_each_profile(self):
+        profiles = [
+            ('docker-compose.yml', 'docker-compose.live.yml'),
+            ('docker-compose.yml', 'scripts/full-dev/compose.yml'),
+        ]
+        for files in profiles:
+            with self.subTest(files=files):
+                before = compose(*files)
+                self.assertEqual(int(before['backend']['cpu_shares']), 4096)
+                self.assertEqual(int(before['mqtt-ingest']['cpu_shares']), 2048)
+                self.assertEqual(before['loki']['environment']['GOMEMLIMIT'], '112MiB')
+                prometheus = before['prometheus']['command']
+                self.assertEqual(prometheus.count('--auto-gomemlimit.ratio=0.70'), 1)
+                self.assertEqual(int(before['loki']['mem_limit']), 192 * MIB)
+                self.assertEqual(int(before['prometheus']['mem_limit']), 192 * MIB)
+
+                after = compose(*files, BACKEND_CPU_SHARES='3072', MQTT_INGEST_CPU_SHARES='1536',
+                                LOKI_GOMEMLIMIT='140MiB', PROMETHEUS_GOMEMLIMIT_RATIO='0.85')
+                expected = dict(before)
+                expected['backend'] = dict(before['backend'], cpu_shares=3072)
+                expected['mqtt-ingest'] = dict(before['mqtt-ingest'], cpu_shares=1536)
+                expected['loki'] = dict(before['loki'], environment=dict(before['loki']['environment'],
+                                                                        GOMEMLIMIT='140MiB'))
+                expected['prometheus'] = dict(before['prometheus'], command=[
+                    '--auto-gomemlimit.ratio=0.85' if flag == '--auto-gomemlimit.ratio=0.70' else flag
+                    for flag in prometheus
+                ])
+                self.assertEqual(after, expected)
+
     def test_statistics_concurrency_default_and_override_preserve_the_complete_runtime(self):
         files = ('docker-compose.yml', 'scripts/full-dev/compose.yml')
         before = compose(*files)

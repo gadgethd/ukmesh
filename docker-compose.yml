@@ -145,6 +145,7 @@ services:
     logging: *service-journal
     mem_limit: &backend-memory "${BACKEND_MEMORY_LIMIT:-512m}"
     memswap_limit: *backend-memory
+    cpu_shares: ${BACKEND_CPU_SHARES:-4096}
     environment:
       <<: [*backend-environment, *analytics-db-env]
       UKMESH_RUNTIME_ROLE: api
@@ -263,6 +264,7 @@ services:
     logging: *service-journal
     mem_limit: &mqtt-ingest-memory "${MQTT_INGEST_MEMORY_LIMIT:-512m}"
     memswap_limit: *mqtt-ingest-memory
+    cpu_shares: ${MQTT_INGEST_CPU_SHARES:-2048}
     environment:
       <<: *backend-environment
       UKMESH_RUNTIME_ROLE: ingest
@@ -924,7 +926,7 @@ services:
     memswap_limit: *loki-memory
     environment:
       GOGC: ${LOKI_GOGC:-50}
-      GOMEMLIMIT: ${LOKI_GOMEMLIMIT:-140MiB}
+      GOMEMLIMIT: ${LOKI_GOMEMLIMIT:-112MiB}
     command: -config.file=/etc/loki/loki.yaml
     read_only: true
     cap_drop:
@@ -1003,6 +1005,7 @@ services:
     memswap_limit: *prometheus-memory
     command:
       - --config.file=/etc/prometheus/prometheus.yml
+      - --auto-gomemlimit.ratio=${PROMETHEUS_GOMEMLIMIT_RATIO:-0.70}
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=8GB
     read_only: true
