@@ -524,6 +524,7 @@ export function createStatsService(deps: StatsServiceDeps) {
   function beginCanonicalChartRefresh(
     network: string | undefined,
     scope: string,
+    maximumAgeMs = chartsCacheTtlMs,
   ): Promise<unknown> {
     const existing = chartsInflight.get(scope);
     if (existing) return existing;
@@ -547,7 +548,7 @@ export function createStatsService(deps: StatsServiceDeps) {
         const key = `${scope}:v${visibilityGeneration}`;
         // Another replica may have refreshed this scope while its slot was queued.
         const durable = await loadPersistedCharts(scope, key, visibilityGeneration);
-        if (durable && Date.now() - durable.ts <= chartsCacheTtlMs) return durable.data;
+        if (durable && Date.now() - durable.ts <= maximumAgeMs) return durable.data;
         console.log(`[stats] chart refresh started scope=${scope} visibilityGeneration=${visibilityGeneration}`);
         const data = await computeChartsData(network, undefined, visibilityGeneration);
         const validated = validateChartSnapshotPayload(
@@ -661,14 +662,18 @@ export function createStatsService(deps: StatsServiceDeps) {
     return result;
   }
 
-  async function prepareChartSnapshot(network: string): Promise<void> {
+  async function prepareChartSnapshot(network: string, minimumRemainingMs = 0): Promise<void> {
+    if (!Number.isSafeInteger(minimumRemainingMs) || minimumRemainingMs < 0 || minimumRemainingMs >= chartsCacheTtlMs) {
+      throw new RangeError('chart preparation freshness reserve must fit inside the snapshot lifetime');
+    }
+    const maximumAgeMs = chartsCacheTtlMs - minimumRemainingMs;
     const generation = await getPublicVisibilityGeneration();
     const cached = await loadPersistedCharts(network, `${network}:v${generation}`, generation);
-    if (cached && Date.now() - cached.ts <= chartsCacheTtlMs && await getPublicVisibilityGeneration() === generation) return;
-    await beginCanonicalChartRefresh(network, network);
+    if (cached && Date.now() - cached.ts <= maximumAgeMs && await getPublicVisibilityGeneration() === generation) return;
+    await beginCanonicalChartRefresh(network, network, maximumAgeMs);
     const latest = await getPublicVisibilityGeneration();
     const stored = await loadPersistedCharts(network, `${network}:v${latest}`, latest);
-    if (!stored || Date.now() - stored.ts > chartsCacheTtlMs || await getPublicVisibilityGeneration() !== latest) {
+    if (!stored || Date.now() - stored.ts > maximumAgeMs || await getPublicVisibilityGeneration() !== latest) {
       throw new Error('current durable chart snapshot is unavailable');
     }
   }

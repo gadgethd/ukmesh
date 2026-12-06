@@ -1266,6 +1266,7 @@ class OperationSourceEvidence(unittest.TestCase):
             fixture={'kind':'1x','token':'owned','databases':[{'label':'ukmesh','database':'lean_1x_owned'}]}
             peer_closed=threading.Event()
             def process(tool,args,database,log,**kwargs):
+                preparation.assert_called_once()
                 self.assertEqual(tool,'benchmarkOperations');self.assertEqual(database,'lean_1x_owned')
                 label=args[args.index('--pair-label')+1]
                 if label=='candidate':return 1
@@ -1275,10 +1276,13 @@ class OperationSourceEvidence(unittest.TestCase):
                     peer_closed.wait(.01)
                 raise AssertionError('peer was not aborted')
             companions=Mock();companions.finish.return_value={name:{'requests':1,'failures':0} for name in ('corescope','beacon')}
+            preparation = Mock()
             with patch.object(operations,'active_fixture',return_value=fixture),patch.object(operations,'inventory',return_value={'passed':True}), \
                  patch.object(operations,'expected_sources',return_value=sources),patch.object(operations,'phase_context',return_value={'stable':True}), \
+                 patch.object(operations,'prepare_pair_chart',preparation), \
                  patch.object(operations,'CompanionReads',return_value=companions),patch.object(operations,'node_tool',side_effect=process):
                 result=operations.operations_pair(directory)
+                preparation.assert_called_once_with(Path(result['attempt']))
                 self.assertFalse(result['passed']);self.assertTrue(peer_closed.is_set())
                 companions.start.assert_called_once();companions.finish.assert_called_once()
                 self.assertTrue((Path(result['attempt'])/'summary.json').is_file())

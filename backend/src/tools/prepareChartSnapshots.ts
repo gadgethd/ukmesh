@@ -5,6 +5,7 @@ import { analyticsQuery, closeDb, pool, query } from '../db/runtime.js';
 import { networkFilters } from '../platform/query/networkFilters.js';
 import { readReadyVisibilityGeneration } from '../privacy/authority.js';
 import { maskDecodedPathNodes } from '../stats/maskDecodedPathNodes.js';
+import { OPERATION_PAIR_POLICY } from './operationPair.js';
 
 const service = createPublicStatsService({
   statsCache: new Map(), statsCacheTtlMs: STATS_CACHE_TTL_MS,
@@ -20,8 +21,11 @@ const service = createPublicStatsService({
 });
 
 try {
+  const minimumRemainingMs = process.argv.includes('--paired-operations')
+    ? OPERATION_PAIR_POLICY.minSnapshotFreshMs + OPERATION_PAIR_POLICY.barrierTimeoutMs
+    : 0;
   for (const network of ['ukmesh', 'test']) {
-    await service.prepareChartSnapshot(network);
+    await service.prepareChartSnapshot(network, minimumRemainingMs);
     console.log(`[stats] durable chart snapshot ready scope=${network}`);
   }
 } catch (error) {

@@ -223,6 +223,14 @@ test('release preparation verifies the durable public snapshot before declaring 
     await service.prepareChartSnapshot('ukmesh');
     await service.prepareChartSnapshot('ukmesh');
     assert.equal(writes, 1);
+    const ready = saved as NonNullable<Awaited<ReturnType<StatsRepository['loadChartSnapshot']>>>;
+    const agedAt = new Date(Date.now() - 45_000).toISOString();
+    saved = { ...ready, generated_at: agedAt,
+      payload: { ...(ready.payload as object), snapshot: { ...(ready.payload as { snapshot: object }).snapshot, generatedAt: agedAt } } };
+    await service.prepareChartSnapshot('ukmesh');
+    assert.equal(writes, 1);
+    await service.prepareChartSnapshot('ukmesh', 30_000);
+    assert.equal(writes, 2);
     saved = null;
     persist = false;
     await assert.rejects(service.prepareChartSnapshot('ukmesh'), /current durable chart snapshot is unavailable/);
