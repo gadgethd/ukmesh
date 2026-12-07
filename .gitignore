@@ -66,6 +66,8 @@ local-vs-github-pr-plan.md
 /.env.bak-*
 /backups/
 /backup-receipts/owner-grants-*.json
+/backup-receipts/latest.json
+/backup-receipts/latest.json.sig
 
 terrain-tiles/
 

@@ -105,12 +105,24 @@ class ReloadAcknowledgementTests(unittest.TestCase):
             cursor = reloader.capture_log_cursor(broker_log.name)
             self.assertFalse(reloader.wait_for_reload_ack(cursor, 0.02, broker_log.name))
 
-    def test_default_transport_still_signals_pid_one(self) -> None:
+    def test_legacy_transport_signals_the_broker_behind_init(self) -> None:
         with tempfile.NamedTemporaryFile() as log, mock.patch.object(reloader, 'RELOAD_FIFO', ''), \
+             mock.patch.object(reloader, 'resolve_broker_pid', return_value=23), \
              mock.patch.object(reloader.os, 'kill') as send, \
              mock.patch.object(reloader, 'wait_for_reload_ack', return_value=True):
             self.assertTrue(reloader.signal_and_wait_for_reload(log.name))
-            send.assert_called_once_with(1, signal.SIGHUP)
+            send.assert_called_once_with(23, signal.SIGHUP)
+
+    def test_legacy_pid_lookup_requires_an_unambiguous_broker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for pid, name in [('1', 'docker-init'), ('23', 'mosquitto'), ('24', 'python3')]:
+                (root / pid).mkdir()
+                (root / pid / 'comm').write_text(name + '\n')
+            self.assertEqual(reloader.resolve_broker_pid(root), 23)
+            (root / '24' / 'comm').write_text('mosquitto\n')
+            with self.assertRaises(RuntimeError):
+                reloader.resolve_broker_pid(root)
 
 
 class FifoTransportTests(unittest.TestCase):

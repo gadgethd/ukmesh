@@ -2,7 +2,7 @@
 
 Fetches NOAA/NCEP GFS 0.25° pressure-level fields for the UK, computes a
 low-level modified-refractivity (M) gradient, and writes one transparent PNG
-per 3-hour forecast step plus `index.json`.
+per 3-hour forecast step through hour 120, plus `index.json`.
 
 Run:
 
@@ -12,8 +12,27 @@ python3 -m venv .venv
 .venv/bin/python tropo-worker/tropo_worker.py --out tropo-data
 ```
 
-The output directory is served at `/tropo/data/` by the website container; in
-production it is bind-mounted read-only into the website container.
+The website serves the output directory at `/tropo/data/` from a read-only
+bind mount. To publish automatically, install the user timer on the website
+host as the account that writes to the mount. Set `release_checkout` to the
+absolute path of the deployed checkout in the following commands.
+
+```bash
+python3 -m venv "$HOME/.local/share/ukmesh-tropo/venv"
+"$HOME/.local/share/ukmesh-tropo/venv/bin/pip" install -r "$release_checkout/tropo-worker/requirements.txt"
+install -d "$HOME/.config/systemd/user" "$HOME/.config/ukmesh" "$release_checkout/tropo-data"
+printf 'UKMESH_TROPO_SCRIPT="%s"\nUKMESH_TROPO_OUTPUT="%s"\n' \
+  "$release_checkout/tropo-worker/tropo_worker.py" "$release_checkout/tropo-data" > "$HOME/.config/ukmesh/tropo.env"
+install -m 644 "$release_checkout"/tropo-worker/systemd/ukmesh-tropo.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now ukmesh-tropo.timer
+systemctl --user start ukmesh-tropo.service
+```
+
+The host must keep that user manager running between logins. After the first
+successful run, verify that the website serves the manifest and at least one
+image referenced by it. Check `systemctl --user list-timers ukmesh-tropo.timer`
+and the service journal if the forecast grows stale.
 
 The index is 0–150:
 

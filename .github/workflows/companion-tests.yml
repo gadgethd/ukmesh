@@ -8,6 +8,8 @@ on:
       - 'third_party/corescope'
       - 'third_party/beacon-server'
       - 'third_party/beacon-web'
+      - 'docker-compose.companions.yml'
+      - 'contracts/**'
       - 'scripts/companion-dev/build.sh'
       - 'scripts/companion-dev/build-corescope.sh'
       - 'scripts/companion-dev/compose.yml'

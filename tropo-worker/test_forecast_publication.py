@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 import os
+import sys
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -48,6 +49,18 @@ class ForecastPublication(unittest.TestCase):
             self.publish()
         self.assertEqual(json.loads((self.root / 'index.json').read_text()), old)
         self.assertTrue(all((self.root / step['file']).is_file() for step in old['steps']))
+
+    def test_default_invocation_publishes_all_five_days(self):
+        with patch.object(sys, 'argv', ['tropo_worker.py', '--out', self.work, '--cycle', self.cycle.isoformat()]):
+            self.assertEqual(forecast.main(), 0)
+        manifest = json.loads((self.root / 'index.json').read_text())
+        self.assertEqual([step['forecast_hour'] for step in manifest['steps']], list(range(0, 121, 3)))
+        self.assertTrue(all((self.root / step['file']).is_file() for step in manifest['steps']))
+
+    def test_late_earlier_cycle_cannot_replace_the_published_forecast(self):
+        newer = self.publish()
+        forecast.run(self.work, self.cycle - dt.timedelta(hours=6), (0, 3))
+        self.assertEqual(json.loads((self.root / 'index.json').read_text()), newer)
 
     def test_failed_second_step_keeps_old_manifest_and_images(self):
         old = self.publish()
