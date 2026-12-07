@@ -40,9 +40,11 @@ When the destination authenticates, set `ALERT_FORWARD_AUTH_HEADER` and
 logged, and a malformed header name is ignored at startup rather than
 dead-lettering every alert. The HermesMind fleet feed uses
 `ALERT_FORWARD_AUTH_HEADER=X-Meshcore-Token`. Every forward also carries the
-structured receipt (`event_type`, `source`, `status`, `alert_names`, `firing`,
+structured receipt (`event_type`, `alert_source`, `status`, `alert_names`, `firing`,
 `resolved`, `received_at`) alongside the Discord-compatible `content`, so a
-non-Discord consumer does not have to parse the human text.
+non-Discord consumer does not have to parse the human text. The field is
+`alert_source` rather than `source` because the fleet feed reads a top-level
+`source` as the producer name and defaults it to `ukmesh`.
 
 If `ALERT_FORWARD_URL` is unset or invalid, the receiver operates in archive-only
 mode. It still archives each receipt, but `POST /alerts` returns 503 with
