@@ -270,6 +270,16 @@ test('public statistics can be reached through Tools on a phone', async ({ page 
   await page.getByRole('tab', { name: 'Signal' }).click();
   await expect(page.getByText('RSSI samples', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+  await page.getByRole('tab', { name: 'Paths' }).click();
+  await page.getByRole('button', { name: 'Fixture A -> Fixture B', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Decoded path map' });
+  const bounds = await dialog.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.width).toBeLessThanOrEqual(375);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(812);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('statistics rejects an out-of-date snapshot and retries', async ({ page }) => {
