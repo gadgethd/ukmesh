@@ -55,6 +55,7 @@ export type ObserverHopHint = {
 export type BetaResolveContext = {
   loadedAt: number;
   visibilityGeneration: number;
+  restrictToBritishIsles?: boolean;
   nodesById: Map<string, MeshNode>;
   /** Shared-decoder candidates with valid coordinates, prefiltered once per context refresh. */
   repeaterNodes: MeshNode[];

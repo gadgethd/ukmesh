@@ -10,7 +10,7 @@ import { pathingConfig } from '../platform/config/pathing.js';
 import { hasCoords } from './geometry.js';
 import type { BetaResolveContext, MeshNode, PathLearningModel } from './types.js';
 import { loadChampionPriors } from './championPriors.js';
-import { expandResolverScope } from '../networks.js';
+import { expandResolverScope, networkMatchesScope } from '../networks.js';
 
 export function resolverScope(network: string): string[] | null {
   return network === 'all' ? null : expandResolverScope(network);
@@ -283,6 +283,7 @@ export async function loadPathContext(
     const context: BetaResolveContext = {
       loadedAt: now,
       visibilityGeneration,
+      restrictToBritishIsles: networkMatchesScope(network, 'ukmesh'),
       nodesById,
       repeaterNodes: [...nodesById.values()].filter(
         (node) => hasCoords(node) && (node.role === null || node.role === 2),
