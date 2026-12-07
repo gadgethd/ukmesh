@@ -11,13 +11,43 @@ import {
   loadStoredChartSnapshot,
   saveStoredChartSnapshot,
 } from './chartSnapshot.js';
-import { ensureMultibyteFactsCoverWindow } from './multibytePathFacts.js';
+import {
+  ensureMultibyteFactsCoverWindow, multibyteFactProjectionSql, multibyteFactsCoverWindow,
+} from './multibytePathFacts.js';
 
 type QueryFn = <T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[],
   signal?: AbortSignal,
 ) => Promise<{ rows: T[] }>;
+
+type MultibyteChartSummaryRow = {
+  latest_multibyte_at: string | null;
+  latest_multibyte_hash: string | null;
+  multibyte_packets_24h: string;
+  fully_decoded_multibyte_24h: string;
+  latest_fully_decoded_at: string | null;
+  latest_fully_decoded_hash: string | null;
+  latest_fully_decoded_hops: string | null;
+  latest_fully_decoded_path: string | null;
+  latest_fully_decoded_nodes: Array<{ ord: number; node_id: string; name: string | null; lat: number | null; lon: number | null; last_seen: string | null; }> | null;
+  longest_fully_decoded_at: string | null;
+  longest_fully_decoded_hash: string | null;
+  longest_fully_decoded_hops: string | null;
+  longest_fully_decoded_path: string | null;
+  longest_fully_decoded_nodes: Array<{ ord: number; node_id: string; name: string | null; lat: number | null; lon: number | null; last_seen: string | null; }> | null;
+};
+
+type MultibyteChartTrendRow = {
+  day: string;
+  multibyte_count: string;
+  fully_decoded_count: string;
+};
+
+type MultibyteChartParts = {
+  summary: MultibyteChartSummaryRow;
+  trend: MultibyteChartTrendRow[];
+};
 
 type QueryLimits = {
   durationBudgetMs: number;
@@ -1271,46 +1301,10 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
       aggregateAsOf.toISOString(),
       visibilityGeneration,
     ];
-    const rebuildStart = performance.now();
     const boundedBackfill = snapshotQuery(backfillQuery);
-    const rebuildTimeout = setTimeout(() => {
-      chartAbort.abort(new Error(`STATS_QUERY_TIMEOUT_${backfillLimits.timeoutMs}MS`));
-    }, backfillLimits.timeoutMs);
-    const coverage = await ensureMultibyteFactsCoverWindow(async (text, params) => {
-      enforceQueryBudget('multibyte fact rebuild', 0, performance.now() - rebuildStart, backfillLimits.durationBudgetMs);
-      return boundedBackfill(text, params);
-    }, {
-      windowStart: new Date(aggregateAsOf.getTime() - (8 * 24 * 60 * 60 * 1_000)),
-      cutoff: aggregateAsOf,
-      visibilityGeneration,
-    }).finally(() => clearTimeout(rebuildTimeout));
-    if (coverage.backfilled) {
-      console.log('[stats-multibyte-facts] bounded backfill complete', {
-        cutoff: aggregateAsOf.toISOString(),
-        visibilityGeneration,
-        affectedRows: coverage.affectedRows,
-      });
-    }
-
-    const fetchMultibyteFactSummary = () => chartQuery<{
-      latest_multibyte_at: string | null;
-      latest_multibyte_hash: string | null;
-      multibyte_packets_24h: string;
-      fully_decoded_multibyte_24h: string;
-      latest_fully_decoded_at: string | null;
-      latest_fully_decoded_hash: string | null;
-      latest_fully_decoded_hops: string | null;
-      latest_fully_decoded_path: string | null;
-      latest_fully_decoded_nodes: Array<{ ord: number; node_id: string; name: string | null; lat: number | null; lon: number | null; last_seen: string | null; }> | null;
-      longest_fully_decoded_at: string | null;
-      longest_fully_decoded_hash: string | null;
-      longest_fully_decoded_hops: string | null;
-      longest_fully_decoded_path: string | null;
-      longest_fully_decoded_nodes: Array<{ ord: number; node_id: string; name: string | null; lat: number | null; lon: number | null; last_seen: string | null; }> | null;
-    }>(
-      `WITH multibyte AS MATERIALIZED (
+    const multibyteSummarySql = (factSource: 'mesh.multibyte_path_facts' | 'projected') => `WITH multibyte AS MATERIALIZED (
          SELECT f.observation_id, f.packet_hash, f.observed_at, f.fully_decoded, f.decoded_hops
-         FROM mesh.multibyte_path_facts f
+         FROM ${factSource} f
          WHERE f.observed_at > ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '24 hours'
            AND f.observed_at <= ${multibyteCutoffPlaceholder}::timestamptz
            AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
@@ -1324,13 +1318,13 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
          FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
                ORDER BY observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
-         JOIN mesh.multibyte_path_facts f USING (observation_id)
+         JOIN ${factSource} f USING (observation_id)
        ),
        longest_fully_decoded AS (
          SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
          FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
                ORDER BY decoded_hops DESC, observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
-         JOIN mesh.multibyte_path_facts f USING (observation_id)
+         JOIN ${factSource} f USING (observation_id)
        ),
        counts AS (
          SELECT COUNT(*)::text AS total,
@@ -1378,16 +1372,9 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
              WITH ORDINALITY decoded(node_id, ord)
            LEFT JOIN core.node_identity_nodes node ON node.node_id = decoded.node_id
          ) AS longest_fully_decoded_nodes
-       FROM counts`,
-      multibyteFactParams,
-    );
+       FROM counts`;
 
-    const fetchMultibyteFactTrend = () => chartQuery<{
-      day: string;
-      multibyte_count: string;
-      fully_decoded_count: string;
-    }>(
-      `WITH buckets AS (
+    const multibyteTrendSql = (factSource: 'mesh.multibyte_path_facts' | 'projected') => `WITH buckets AS (
          SELECT generate_series(
            date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '7 days'),
            date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz),
@@ -1397,7 +1384,7 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
          SELECT time_bucket('1 day', f.observed_at) AS day,
                 COUNT(*)::text AS multibyte_count,
                 COUNT(*) FILTER (WHERE f.fully_decoded IS TRUE)::text AS fully_decoded_count
-         FROM mesh.multibyte_path_facts f
+         FROM ${factSource} f
          WHERE f.observed_at > ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '7 days'
            AND f.observed_at <= ${multibyteCutoffPlaceholder}::timestamptz
            AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
@@ -1410,9 +1397,63 @@ export function createStatsRepository(deps: StatsRepositoryDeps) {
        FROM buckets b
        LEFT JOIN counts c ON c.day = b.day
        GROUP BY b.day
-       ORDER BY b.day`,
-      multibyteFactParams,
-    );
+       ORDER BY b.day`;
+
+    const factsWindow = {
+      windowStart: new Date(aggregateAsOf.getTime() - (8 * 24 * 60 * 60 * 1_000)),
+      cutoff: aggregateAsOf,
+      visibilityGeneration,
+    };
+    let projected: MultibyteChartParts | undefined;
+    const canProject = deps.backfillQuery !== undefined && !observer;
+    const factsReady = canProject && await multibyteFactsCoverWindow(boundedBackfill, factsWindow);
+    if (canProject && !factsReady) {
+      // Compute the same current-generation projection before publishing the
+      // chart. Rewriting the durable facts can block a cold chart read on WAL.
+      const request = bindChartSnapshot(
+        `${multibyteFactProjectionSql(filters.params.length)},
+        chart_summary AS (${multibyteSummarySql('projected')}),
+        chart_trend AS (${multibyteTrendSql('projected')})
+        SELECT (SELECT eligible FROM projection_budget) AS eligible,
+               (SELECT to_jsonb(summary) FROM chart_summary summary) AS summary,
+               (SELECT jsonb_agg(to_jsonb(trend) ORDER BY trend.day) FROM chart_trend trend) AS trend`,
+        multibyteFactParams,
+        aggregateAsOf,
+      );
+      try {
+        const result = await runBoundedQuery<MultibyteChartParts & { eligible: boolean }>(
+          chartLimits, request.text, request.params, chartAbort.signal, deps.backfillQuery,
+        );
+        if (result.rows[0]?.eligible) projected = result.rows[0];
+      } catch (error) {
+        // A server-side resource limit leaves the paged rebuild available.
+        if ((error as { code?: string }).code !== '53400') throw error;
+      }
+    }
+    if (!factsReady && !projected) {
+      const rebuildStart = performance.now();
+      const rebuildTimeout = setTimeout(() => {
+        chartAbort.abort(new Error(`STATS_QUERY_TIMEOUT_${backfillLimits.timeoutMs}MS`));
+      }, backfillLimits.timeoutMs);
+      const coverage = await ensureMultibyteFactsCoverWindow(async (text, params) => {
+        enforceQueryBudget('multibyte fact rebuild', 0, performance.now() - rebuildStart, backfillLimits.durationBudgetMs);
+        return boundedBackfill(text, params);
+      }, factsWindow).finally(() => clearTimeout(rebuildTimeout));
+      if (coverage.backfilled) {
+        console.log('[stats-multibyte-facts] bounded backfill complete', {
+          cutoff: aggregateAsOf.toISOString(),
+          visibilityGeneration,
+          affectedRows: coverage.affectedRows,
+        });
+      }
+    }
+
+    const fetchMultibyteFactSummary = () => projected
+      ? Promise.resolve({ rows: [projected.summary] })
+      : chartQuery<MultibyteChartSummaryRow>(multibyteSummarySql('mesh.multibyte_path_facts'), multibyteFactParams);
+    const fetchMultibyteFactTrend = () => projected
+      ? Promise.resolve({ rows: projected.trend })
+      : chartQuery<MultibyteChartTrendRow>(multibyteTrendSql('mesh.multibyte_path_facts'), multibyteFactParams);
     const aggregatePartsPromise = (aggregateReadsEnabled || aggregateShadowEnabled) && !observer
       ? fetchAggregateChartParts(network, aggregateAsOf, chartAbort.signal)
       : null;

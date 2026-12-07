@@ -158,15 +158,22 @@ export async function backfillMultibyteObservationIds(
   return Number(result.rows[0]?.affected_rows ?? 0);
 }
 
-export const MULTIBYTE_FACT_INPUT = `p.time >= $1::timestamptz
-      AND p.time <= $2::timestamptz
+function multibyteFactInputSql(windowStart: string, cutoff: string): string {
+  return `p.time >= ${windowStart}
+      AND p.time <= ${cutoff}
       AND p.path_hash_size_bytes BETWEEN 2 AND 3
       AND COALESCE(cardinality(p.path_hashes), 0) > 0
       AND p.observation_id IS NOT NULL`;
+}
+
+export const MULTIBYTE_FACT_INPUT = multibyteFactInputSql('$1::timestamptz', '$2::timestamptz');
 
 const INDEXED_LOOKUP_LIMIT_PER_PAGE = 128;
+const CHART_PROJECTION_LIMIT = 64_000;
 
-export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-page' = 'time'): string {
+type FactRange = 'time' | 'observations' | 'next-page';
+
+function multibyteFactSourceSql(range: FactRange | 'chart', cutoff = '$2::timestamptz'): string {
   // Fixture batches may end within a group of observations at the same time.
   const observationBounds = range === 'observations' ? `
       AND ($4::uuid IS NULL OR (p.time, p.observation_id) > ($1::timestamptz, $4::uuid))
@@ -178,14 +185,16 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-
     AND p.time >= COALESCE($4::timestamptz, $1::timestamptz)
     AND ($4::timestamptz IS NULL OR (p.time, p.observation_id) > ($4::timestamptz, $5::uuid))
     ORDER BY p.time, p.observation_id LIMIT 16000` : '';
-  const publicVisibility = publicPacketPathPrivacySql('p', paged ? 'chart-worker' : 'default');
+  const chart = range === 'chart';
+  const indexed = paged || chart;
+  const publicVisibility = publicPacketPathPrivacySql('p', indexed ? 'chart-worker' : 'default');
   // Keep observations streaming through the final write. Decode and classify
   // repeated paths once per complete input, including network and endpoints.
   // Arrays compare null elements as equal, preserving rows with unknown nodes.
   // Automatic rebuild pages often contain repeated paths. Resolve a small
   // working set through the canonical lookup indexes, then use a single view
   // scan for pages that would need many indexed probes.
-  const indexedInputs = paged ? `required_prefixes AS MATERIALIZED (
+  const indexedInputs = indexed ? `required_prefixes AS MATERIALIZED (
     SELECT DISTINCT UPPER(hop.value) AS hash
     FROM path_inputs input
     CROSS JOIN LATERAL unnest(input.path_hashes) WITH ORDINALITY hop(value, ord)
@@ -200,24 +209,33 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-
     SELECT (SELECT COUNT(*) FROM required_prefixes) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE}
       AND (SELECT COUNT(*) FROM required_receivers) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE} AS enabled
   ), ` : '';
-  return `WITH ${paged ? 'page AS MATERIALIZED' : 'observations AS NOT MATERIALIZED'} (
-    SELECT p.*, ARRAY[p.rx_node_id, p.src_node_id] AS endpoints,
+  const input = chart ? multibyteFactInputSql(`${cutoff} - INTERVAL '7 days'`, cutoff) : MULTIBYTE_FACT_INPUT;
+  const columns = chart
+    ? 'p.observation_id, p.time, p.packet_hash, p.network, p.rx_node_id, p.src_node_id, p.topic, p.topic_prefix, p.path_hashes, p.path_hash_size_bytes'
+    : 'p.*';
+  const sourceName = paged ? 'page' : chart ? 'chart_page' : 'observations';
+  return `WITH ${sourceName} AS ${paged || chart ? '' : 'NOT '}MATERIALIZED (
+    SELECT ${columns}, ARRAY[p.rx_node_id, p.src_node_id] AS endpoints,
            GREATEST(COALESCE(p.hop_count, cardinality(p.path_hashes)), 0) AS hop_limit
     FROM mesh.packet_paths p
-    WHERE ${MULTIBYTE_FACT_INPUT}
-      ${observationBounds}${page}
+    WHERE ${input}
+      ${observationBounds}${page}${chart ? `\n      LIMIT ${CHART_PROJECTION_LIMIT + 1}` : ''}
   )${paged ? `, observations AS MATERIALIZED (
     SELECT p.* FROM page p
     WHERE NOT EXISTS (
       SELECT 1 FROM mesh.multibyte_path_facts f
       WHERE f.observation_id = p.observation_id AND f.visibility_generation = $3::bigint
     )
-  )` : ''}, path_inputs AS ${paged ? 'MATERIALIZED ' : ''}(
+  )` : chart ? `, projection_budget AS MATERIALIZED (
+    SELECT COUNT(*) <= ${CHART_PROJECTION_LIMIT} AS eligible FROM chart_page
+  ), observations AS MATERIALIZED (
+    SELECT * FROM chart_page WHERE (SELECT eligible FROM projection_budget)
+  )` : ''}, path_inputs AS ${indexed ? 'MATERIALIZED ' : ''}(
     SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit
     FROM observations
   ), ${indexedInputs}identity_nodes AS MATERIALIZED (
     SELECT node_id, role, lat IS NOT NULL AND lon IS NOT NULL AS positioned
-    FROM core.node_identity_nodes${paged ? `
+    FROM core.node_identity_nodes${indexed ? `
     WHERE NOT (SELECT enabled FROM use_indexed_lookups)
     UNION ALL
     SELECT node.node_id, node.role, node.positioned
@@ -228,9 +246,9 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-
     SELECT UPPER(LEFT(node.node_id, widths.width)) AS hash, node.node_id
     FROM identity_nodes node
     CROSS JOIN (VALUES (4), (6)) AS widths(width)
-    WHERE ${paged ? 'NOT (SELECT enabled FROM use_indexed_lookups) AND ' : ''}
+    WHERE ${indexed ? 'NOT (SELECT enabled FROM use_indexed_lookups) AND ' : ''}
       node.positioned AND (node.role IS NULL OR node.role = 2)
-      AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width${paged ? `
+      AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width${indexed ? `
     UNION ALL
     SELECT prefix.hash, node.node_id
     FROM required_prefixes prefix
@@ -291,20 +309,38 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-
                node_prefixes.by_hash -> hop.hash ->> 'node_id' AS node_id
       ) matched
     ) resolution
-  ), written AS (
+  )`;
+}
+
+function projectedFactSelect(generation: string): string {
+  return `SELECT
+      p.observation_id, p.time AS observed_at, p.packet_hash, network, p.rx_node_id, p.src_node_id,
+      p.topic, p.topic_prefix, path_hashes, path_hash_size_bytes,
+      current_visibility_ok AS visibility_ok, NOT current_visibility_ok AS is_private,
+      ${generation}::bigint AS visibility_generation,
+      fully_decoded, decoded_hops, decoded_path, decoded_node_ids
+    FROM observations p
+    LEFT JOIN decoded USING (network, endpoints, path_hashes, path_hash_size_bytes, hop_limit)`;
+}
+
+export function multibyteFactProjectionSql(scopeParameterCount: number): string {
+  const cutoff = `$${scopeParameterCount + 1}::timestamptz`;
+  const generation = `$${scopeParameterCount + 2}`;
+  return `${multibyteFactSourceSql('chart', cutoff)}, projected AS MATERIALIZED (
+    ${projectedFactSelect(generation)}
+  )`;
+}
+
+export function multibyteFactBackfillSql(range: FactRange = 'time'): string {
+  const paged = range === 'next-page';
+  return `${multibyteFactSourceSql(range)}, written AS (
     INSERT INTO mesh.multibyte_path_facts (
       observation_id, observed_at, packet_hash, network, rx_node_id, src_node_id,
       topic, topic_prefix, path_hashes, path_hash_size_bytes,
       visibility_ok, is_private, visibility_generation,
       fully_decoded, decoded_hops, decoded_path, decoded_node_ids
     )
-    SELECT
-      p.observation_id, p.time, p.packet_hash, network, p.rx_node_id, p.src_node_id,
-      p.topic, p.topic_prefix, path_hashes, path_hash_size_bytes,
-      current_visibility_ok, NOT current_visibility_ok, $3::bigint,
-      fully_decoded, decoded_hops, decoded_path, decoded_node_ids
-    FROM observations p
-    LEFT JOIN decoded USING (network, endpoints, path_hashes, path_hash_size_bytes, hop_limit)
+    ${projectedFactSelect('$3')}
     ON CONFLICT (observation_id) DO UPDATE SET
       observed_at = EXCLUDED.observed_at,
       packet_hash = EXCLUDED.packet_hash,
