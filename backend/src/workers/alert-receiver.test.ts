@@ -59,7 +59,7 @@ async function listenStub(t: TestContext, stub: http.Server): Promise<number> {
   return (stub.address() as AddressInfo).port;
 }
 
-async function receiver(forwardUrl: string, options: { directory?: string; keepFiles?: boolean; queueMax?: number; token?: string } = {}) {
+async function receiver(forwardUrl: string, options: { directory?: string; keepFiles?: boolean; queueMax?: number; token?: string; authHeader?: string; authToken?: string } = {}) {
   const dir = options.directory ?? await mkdtemp(path.join(tmpdir(), 'auditwave-alert-test-'));
   const receipt = path.join(dir, 'alerts.jsonl');
   // Only a local throwaway process receives this environment. Never load the
@@ -68,6 +68,8 @@ async function receiver(forwardUrl: string, options: { directory?: string; keepF
     env: { PATH: process.env['PATH'], ALERT_RECEIVER_PORT: '0', ALERT_RECEIVER_PATH: receipt,
       ALERT_RECEIVER_TOKEN: options.token ?? ALERT_TOKEN, ALERT_FORWARD_URL: forwardUrl, ALERT_FORWARD_MAX_ATTEMPTS: '2',
       ALERT_FORWARD_BACKOFF_BASE_MS: '1', ALERT_FORWARD_BACKOFF_CAP_MS: '1',
+      ...(options.authHeader ? { ALERT_FORWARD_AUTH_HEADER: options.authHeader } : {}),
+      ...(options.authToken ? { ALERT_FORWARD_AUTH_TOKEN: options.authToken } : {}),
       ...(options.queueMax ? { ALERT_FORWARD_QUEUE_MAX: String(options.queueMax) } : {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -125,16 +127,20 @@ test('unconfigured or invalid forwarding logs a startup warning and readiness is
 
 test('Alertmanager and synthetic forwarding both require a successful stub delivery before readiness becomes healthy', { timeout: 10_000 }, async (t) => {
   const received: Array<{ content: string; allowed_mentions: { parse: string[] } }> = [];
+  const authHeaders: Array<string | undefined> = [];
   const stub = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    authHeaders.push(req.headers['x-meshcore-token'] as string | undefined);
     received.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
     res.writeHead(204).end();
   });
   const forwardUrl = `http://127.0.0.1:${await listenStub(t, stub)}/secret-stub-token`;
-  const child = await receiver(forwardUrl);
+  const child = await receiver(forwardUrl, { authHeader: 'X-Meshcore-Token', authToken: 'stub-ingest-token' });
   try {
     assert.match(child.logs(), /forwardConfigured=true/);
+    assert.match(child.logs(), /forwardAuth=header:X-Meshcore-Token/);
+    assert.doesNotMatch(child.logs(), /stub-ingest-token/);
     assert.doesNotMatch(child.logs(), /DEGRADED/);
     assert.equal((await fetch(`${child.base}/readyz`)).status, 503);
     for (const payload of [
@@ -154,6 +160,16 @@ test('Alertmanager and synthetic forwarding both require a successful stub deliv
       assert.deepEqual(payload.allowed_mentions, { parse: [] });
       assert.doesNotMatch(JSON.stringify(payload), /hidden/);
     }
+    // Every forward carries the static credential and the structured receipt.
+    assert.deepEqual(authHeaders, ['stub-ingest-token', 'stub-ingest-token']);
+    const first = received[0] as unknown as Record<string, unknown>;
+    assert.equal(first['event_type'], 'ukmesh_alert');
+    assert.equal(first['source'], 'alertmanager');
+    assert.equal(first['status'], 'firing');
+    assert.deepEqual(first['alert_names'], ['BackendDown']);
+    assert.equal(first['firing'], 1);
+    assert.equal(first['resolved'], 0);
+    assert.match(String(first['received_at']), /^\d{4}-\d{2}-\d{2}T/);
   } finally {
     await child.close();
   }
@@ -229,6 +245,11 @@ test('builds a bounded Discord-compatible payload without mentions or alert deta
   assert.match(payload.content, /Firing: 1 · Resolved: 0/);
   assert.ok(payload.content.length <= 2_000);
   assert.deepEqual(payload.allowed_mentions, { parse: [] });
+  assert.equal(payload.event_type, 'ukmesh_alert');
+  assert.equal(payload.source, 'alertmanager');
+  assert.equal(payload.status, 'firing');
+  assert.deepEqual(payload.alert_names, ['@everyone BackendDown']);
+  assert.equal(payload.received_at, '2026-07-29T12:00:00.000Z');
   assert.equal(JSON.stringify(payload).includes('must-not-be-forwarded'), false);
   assert.equal(JSON.stringify(payload).includes('potentially sensitive detail'), false);
 });

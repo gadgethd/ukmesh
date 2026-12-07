@@ -35,6 +35,15 @@ into `alerts.jsonl.queue` before returning HTTP 202, then retries with bounded
 backoff and moves exhausted deliveries into a `.dead.json` record. Pending items
 and the last successful delivery time survive receiver restarts.
 
+When the destination authenticates, set `ALERT_FORWARD_AUTH_HEADER` and
+`ALERT_FORWARD_AUTH_TOKEN` together; both are required, the token is never
+logged, and a malformed header name is ignored at startup rather than
+dead-lettering every alert. The HermesMind fleet feed uses
+`ALERT_FORWARD_AUTH_HEADER=X-Meshcore-Token`. Every forward also carries the
+structured receipt (`event_type`, `source`, `status`, `alert_names`, `firing`,
+`resolved`, `received_at`) alongside the Discord-compatible `content`, so a
+non-Discord consumer does not have to parse the human text.
+
 If `ALERT_FORWARD_URL` is unset or invalid, the receiver operates in archive-only
 mode. It still archives each receipt, but `POST /alerts` returns 503 with
 `Retry-After: 5` instead of 202 so a producer does not treat the alert as
