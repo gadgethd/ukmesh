@@ -164,6 +164,8 @@ export const MULTIBYTE_FACT_INPUT = `p.time >= $1::timestamptz
       AND COALESCE(cardinality(p.path_hashes), 0) > 0
       AND p.observation_id IS NOT NULL`;
 
+const INDEXED_LOOKUP_LIMIT_PER_PAGE = 128;
+
 export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-page' = 'time'): string {
   // Fixture batches may end within a group of observations at the same time.
   const observationBounds = range === 'observations' ? `
@@ -176,27 +178,29 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-
     AND p.time >= COALESCE($4::timestamptz, $1::timestamptz)
     AND ($4::timestamptz IS NULL OR (p.time, p.observation_id) > ($4::timestamptz, $5::uuid))
     ORDER BY p.time, p.observation_id LIMIT 16000` : '';
-  const publicVisibility = publicPacketPathPrivacySql('p');
+  const publicVisibility = publicPacketPathPrivacySql('p', paged ? 'chart-worker' : 'default');
   // Keep observations streaming through the final write. Decode and classify
   // repeated paths once per complete input, including network and endpoints.
   // Arrays compare null elements as equal, preserving rows with unknown nodes.
-  return `WITH identity_nodes AS MATERIALIZED (
-    SELECT node_id, role, lat IS NOT NULL AND lon IS NOT NULL AS positioned
-    FROM core.node_identity_nodes
-  ), node_prefixes AS MATERIALIZED (
-    SELECT jsonb_object_agg(hash, jsonb_build_object('count', match_count, 'node_id', node_id)) AS by_hash
-    FROM (
-      SELECT UPPER(LEFT(node.node_id, widths.width)) AS hash,
-             COUNT(*)::integer AS match_count,
-             MIN(node.node_id) AS node_id
-      FROM identity_nodes node
-      CROSS JOIN (VALUES (4), (6)) AS widths(width)
-      WHERE node.positioned
-        AND (node.role IS NULL OR node.role = 2)
-        AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width
-      GROUP BY widths.width, UPPER(LEFT(node.node_id, widths.width))
-    ) candidates
-  ), ${paged ? 'page AS MATERIALIZED' : 'observations AS NOT MATERIALIZED'} (
+  // Automatic rebuild pages often contain repeated paths. Resolve a small
+  // working set through the canonical lookup indexes, then use a single view
+  // scan for pages that would need many indexed probes.
+  const indexedInputs = paged ? `required_prefixes AS MATERIALIZED (
+    SELECT DISTINCT UPPER(hop.value) AS hash
+    FROM path_inputs input
+    CROSS JOIN LATERAL unnest(input.path_hashes) WITH ORDINALITY hop(value, ord)
+    WHERE LENGTH(hop.value) = input.path_hash_size_bytes * 2 AND hop.ord <= input.hop_limit
+  ), required_receivers AS MATERIALIZED (
+    SELECT DISTINCT COALESCE(alias.canonical_node_id, UPPER(BTRIM(input.endpoints[1]))) AS node_id
+    FROM path_inputs input
+    LEFT JOIN core.node_identity_aliases alias
+      ON alias.source_node_id = UPPER(BTRIM(input.endpoints[1]))
+    WHERE input.endpoints[1] IS NOT NULL
+  ), use_indexed_lookups AS MATERIALIZED (
+    SELECT (SELECT COUNT(*) FROM required_prefixes) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE}
+      AND (SELECT COUNT(*) FROM required_receivers) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE} AS enabled
+  ), ` : '';
+  return `WITH ${paged ? 'page AS MATERIALIZED' : 'observations AS NOT MATERIALIZED'} (
     SELECT p.*, ARRAY[p.rx_node_id, p.src_node_id] AS endpoints,
            GREATEST(COALESCE(p.hop_count, cardinality(p.path_hashes)), 0) AS hop_limit
     FROM mesh.packet_paths p
@@ -208,9 +212,39 @@ export function multibyteFactBackfillSql(range: 'time' | 'observations' | 'next-
       SELECT 1 FROM mesh.multibyte_path_facts f
       WHERE f.observation_id = p.observation_id AND f.visibility_generation = $3::bigint
     )
-  )` : ''}, path_inputs AS (
+  )` : ''}, path_inputs AS ${paged ? 'MATERIALIZED ' : ''}(
     SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit
     FROM observations
+  ), ${indexedInputs}identity_nodes AS MATERIALIZED (
+    SELECT node_id, role, lat IS NOT NULL AND lon IS NOT NULL AS positioned
+    FROM core.node_identity_nodes${paged ? `
+    WHERE NOT (SELECT enabled FROM use_indexed_lookups)
+    UNION ALL
+    SELECT node.node_id, node.role, node.positioned
+    FROM required_receivers receiver
+    CROSS JOIN LATERAL core.lookup_multibyte_decoder_nodes(receiver.node_id, FALSE) node
+    WHERE (SELECT enabled FROM use_indexed_lookups)` : ''}
+  ), prefix_matches AS (
+    SELECT UPPER(LEFT(node.node_id, widths.width)) AS hash, node.node_id
+    FROM identity_nodes node
+    CROSS JOIN (VALUES (4), (6)) AS widths(width)
+    WHERE ${paged ? 'NOT (SELECT enabled FROM use_indexed_lookups) AND ' : ''}
+      node.positioned AND (node.role IS NULL OR node.role = 2)
+      AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width${paged ? `
+    UNION ALL
+    SELECT prefix.hash, node.node_id
+    FROM required_prefixes prefix
+    CROSS JOIN LATERAL core.lookup_multibyte_decoder_nodes(prefix.hash, TRUE) node
+    WHERE (SELECT enabled FROM use_indexed_lookups)
+      AND node.positioned
+      AND (node.role IS NULL OR node.role = 2)` : ''}
+  ), node_prefixes AS MATERIALIZED (
+    SELECT jsonb_object_agg(hash, jsonb_build_object('count', match_count, 'node_id', node_id)) AS by_hash
+    FROM (
+      SELECT hash, COUNT(*)::integer AS match_count, MIN(node_id) AS node_id
+      FROM prefix_matches
+      GROUP BY hash
+    ) candidates
   ), decoded AS MATERIALIZED (
     SELECT p.network, p.endpoints, p.path_hashes, p.path_hash_size_bytes, p.hop_limit,
       ${publicVisibility} AS current_visibility_ok,

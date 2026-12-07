@@ -10,7 +10,7 @@ import { BASE_SCHEMA_BOOTSTRAP_APPROVAL, BASE_SCHEMA_BOOTSTRAP_ENV, runMigration
 import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
 import { generateSampleDataset } from './generateSampleDataset.js';
 import { loadSampleDataset } from './loadSampleDataset.js';
-import { backfillMultibytePathFacts } from '../stats/multibytePathFacts.js';
+import { backfillMultibytePathFacts, multibyteFactBackfillSql } from '../stats/multibytePathFacts.js';
 import { prepareFixturePathFacts } from './prepareFixturePathFacts.js';
 import { prepareSampleDataset } from './prepareSampleDataset.js';
 import { assertLocalDatabaseUrl } from './sampleData.js';
@@ -217,15 +217,51 @@ test('synthetic loader and derived-state preparation work on the complete migrat
       const result = await backfillMultibytePathFacts((sql, params) => client.query(sql, params),
         { windowStart: at, cutoff: at, visibilityGeneration: generation });
       assert.equal(result.affectedRows, inputs.length);
-      const rows = await client.query(`SELECT p.packet_hash, f.topic, f.visibility_ok, f.is_private,
+      const readFacts = async () => (await client.query(`SELECT p.packet_hash, f.topic, f.visibility_ok, f.is_private,
           f.fully_decoded, f.decoded_hops, f.decoded_node_ids, f.visibility_generation::int AS generation
         FROM mesh.packet_paths p JOIN mesh.multibyte_path_facts f USING (observation_id)
-        WHERE p.time=$1 ORDER BY p.packet_hash`, [at]);
-      assert.deepEqual(rows.rows, inputs.map(([, , , visible, decoded], i) => ({
+        WHERE p.time=$1 ORDER BY p.packet_hash`, [at])).rows;
+      const expected = await readFacts();
+      assert.deepEqual(expected, inputs.map(([, , , visible, decoded], i) => ({
         packet_hash: 'fixture-group-' + i, topic: 'fixture/topic/' + i, visibility_ok: visible,
         is_private: !visible, fully_decoded: decoded, decoded_hops: decoded ? 2 : null,
         decoded_node_ids: decoded ? [restricted, 'CCDD' + '33'.repeat(30)] : null, generation,
       })));
+
+      const { rows: [access] } = await client.query(`SELECT
+        has_function_privilege('meshcore_api', 'core.lookup_multibyte_decoder_nodes(text,boolean)', 'EXECUTE') AS api_can_lookup,
+        has_function_privilege('meshcore_api', 'core.chart_path_matches_private(text,text,text,text[],integer)', 'EXECUTE') AS api_can_check_private,
+        has_table_privilege('meshcore_worker', 'core.nodes', 'SELECT') AS worker_can_read_nodes,
+        has_table_privilege('meshcore_worker', 'core.private_node_prefixes', 'SELECT') AS worker_can_read_prefixes`);
+      assert.deepEqual(access, {
+        api_can_lookup: false, api_can_check_private: false, worker_can_read_nodes: false, worker_can_read_prefixes: false,
+      });
+
+      const rebuildCurrentPage = async (reference: unknown[]) => {
+        await client.query('DELETE FROM mesh.multibyte_path_facts WHERE observed_at=$1', [at]);
+        await client.query('SET LOCAL ROLE meshcore_worker');
+        const rebuilt = await client.query<{ affected_rows: number; page_rows: number }>(
+          multibyteFactBackfillSql('next-page'), [at, at, generation, null, null],
+        );
+        await client.query('RESET ROLE');
+        assert.equal(rebuilt.rows[0]?.affected_rows, reference.length);
+        assert.equal(rebuilt.rows[0]?.page_rows, reference.length);
+        assert.deepEqual(await readFacts(), reference);
+      };
+      await rebuildCurrentPage(expected);
+
+      // A page with many distinct prefixes still matches the full repair query.
+      await client.query(`INSERT INTO mesh.packet_paths (
+          time, packet_hash, rx_node_id, topic, network, path_hashes, path_hash_size_bytes, hop_count, observation_id
+        )
+        SELECT $1, 'fixture-dense-' || value, $2, 'fixture/topic/dense', 'ukmesh',
+          ARRAY[lpad(to_hex(value), 4, '0'), 'CCDD'], 2, 2, gen_random_uuid()
+        FROM generate_series(1, 129) value`, [at, receiver]);
+      await backfillMultibytePathFacts((sql, params) => client.query(sql, params),
+        { windowStart: at, cutoff: at, visibilityGeneration: generation });
+      const dense = await readFacts();
+      assert.equal(dense.length, inputs.length + 129);
+      await rebuildCurrentPage(dense);
     } finally {
       try { await client.query('ROLLBACK'); } finally { client.release(); }
     }
