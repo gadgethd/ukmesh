@@ -164,7 +164,8 @@ test('Alertmanager and synthetic forwarding both require a successful stub deliv
     assert.deepEqual(authHeaders, ['stub-ingest-token', 'stub-ingest-token']);
     const first = received[0] as unknown as Record<string, unknown>;
     assert.equal(first['event_type'], 'ukmesh_alert');
-    assert.equal(first['source'], 'alertmanager');
+    assert.equal(first['alert_source'], 'alertmanager');
+    assert.equal('source' in first, false);
     assert.equal(first['status'], 'firing');
     assert.deepEqual(first['alert_names'], ['BackendDown']);
     assert.equal(first['firing'], 1);
@@ -246,7 +247,8 @@ test('builds a bounded Discord-compatible payload without mentions or alert deta
   assert.ok(payload.content.length <= 2_000);
   assert.deepEqual(payload.allowed_mentions, { parse: [] });
   assert.equal(payload.event_type, 'ukmesh_alert');
-  assert.equal(payload.source, 'alertmanager');
+  assert.equal(payload.alert_source, 'alertmanager');
+  assert.equal('source' in payload, false);
   assert.equal(payload.status, 'firing');
   assert.deepEqual(payload.alert_names, ['@everyone BackendDown']);
   assert.equal(payload.received_at, '2026-07-29T12:00:00.000Z');
