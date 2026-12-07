@@ -22,6 +22,12 @@
       "cls": 0.1,
       "tbtMs": 3000
     },
+    "/stats": {
+      "mobileLcpMs": 5500,
+      "desktopLcpMs": 2000,
+      "cls": 0.1,
+      "tbtMs": 3000
+    },
     "/regions": {
       "mobileLcpMs": 7200,
       "desktopLcpMs": 2000,

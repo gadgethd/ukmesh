@@ -59,8 +59,10 @@ bytes and “gzip” is computed with Node's default gzip settings.
 | Main `App-*` chunk | 900 KiB | 260 KiB |
 | `maplibre-*` renderer chunks (excluding worker entry) | 820 KiB | 225 KiB |
 | Recharts categorical chunk | 400 KiB | 110 KiB |
-| All JavaScript | 2,900 KiB | 850 KiB |
-| All CSS | 230 KiB | 42 KiB |
+| Dashboard JavaScript | 2,900 KiB | 850 KiB |
+| Website JavaScript | 3,000 KiB | 875 KiB |
+| Dashboard CSS | 230 KiB | 42 KiB |
+| Website CSS | 230 KiB | 43 KiB |
 
 Run `npm run budget` after `npm run build`. CSS has a separate structural
 gate: no duplicate selector in the same at-rule/cascade context and no
@@ -74,8 +76,9 @@ two compression passes and ES2020 output, followed by Rolldown's compact
 code generation. Both stages preserve legal notices. A parser removes exact
 duplicate notices within each chunk; every distinct notice remains in that
 chunk, and the complete MapLibre license is also emitted as an asset.
-The previous script's 3,200/900 KiB JavaScript allowance has been corrected to
-the approved 2,900/850 limits above.
+The website allowance includes the restored statistics route. It has its own
+250 KiB gzip script and 9 KiB gzip stylesheet ceilings. The decoded-path map
+loads when a visitor opens it.
 
 MapLibre and the deck overlays use WebGL2. The resolver selects deck.gl 9.4's
 supported `visgl:webgl-only` exports while retaining Vite's default client

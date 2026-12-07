@@ -1,4 +1,4 @@
-import { publicFixture } from '../../scripts/lighthouse-fixtures.mjs';
+import { chartFixture, publicFixture } from '../../scripts/lighthouse-fixtures.mjs';
 import { PUBLIC_ROUTES } from '../../src/config/publicRoutes.js';
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -42,34 +42,6 @@ const repeater = {
   elevation_m: 100,
 };
 
-const fixtureTime = '2026-07-18T12:00:00Z';
-const decodedNodes = [
-  { ord: 1, node_id: NODE_ID, name: 'Fixture A', lat: 54.5, lon: 0 },
-  { ord: 2, node_id: 'B'.repeat(64), name: 'Fixture B', lat: 54.6, lon: 0.1 },
-];
-const chartFixture = {
-  snapshot: { status: 'complete', generatedAt: fixtureTime, scope: 'ukmesh', visibilityGeneration: 1 },
-  summary: { totalPackets24h: 12, totalPackets7d: 12, uniqueRadios24h: 2, peakHour: null, peakHourCount: 0 },
-  packetsPerHour: [{ hour: '2026-07-18 12:00', count: 12 }],
-  packetsPerDay: [{ day: '2026-07-18', count: 12 }],
-  radiosPerHour: [], radiosPerDay: [], packetTypes: [], channelTraffic: [], hopDistribution: [],
-  prefixCollisions: [], routeTypes: [], transportCodes: [], pathDecodeTrend: [],
-  pathHashes: {
-    last24hHops: { one_byte: 0, two_byte: 2, three_byte: 0 },
-    multibytePackets24h: 1, fullyDecodedMultibyte24h: 1,
-    latestMultibyteAt: fixtureTime, latestMultibyteHash: 'fixture-hash',
-    latestFullyDecodedAt: fixtureTime, latestFullyDecodedHash: 'fixture-hash', latestFullyDecodedHops: 2,
-    latestFullyDecodedPath: null, latestFullyDecodedNodes: decodedNodes,
-    longestFullyDecodedAt: null, longestFullyDecodedHash: null, longestFullyDecodedHops: null,
-    longestFullyDecodedPath: null, longestFullyDecodedNodes: [],
-  },
-  observerDiversity: { averageObserversPerPacket: 1, maxObserversPerPacket: 1,
-    totalPackets24h: 12, singleObserverPackets24h: 12, singleObserverPct24h: 100 },
-  observerRegions: [{ iata: 'TST', observers: 2, packets24h: 12, packets7d: 12,
-    series: [{ day: '2026-07-18', count: 12 }] }],
-  signalSummary: { avgRssi: null, medianRssi: null, avgSnr: null, medianSnr: null, rssiSamples24h: 0, snrSamples24h: 0 },
-};
-
 async function fulfillApi(route: Route) {
   const pathname = new URL(route.request().url()).pathname;
   if (pathname.startsWith('/api/regions/')) return route.fulfill({ json: publicFixture(pathname) });
@@ -79,11 +51,9 @@ async function fulfillApi(route: Route) {
   if (pathname === '/api/feed/regions') return route.fulfill({ json: {
     network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'],
   } });
-  if (pathname === '/api/stats/charts') return route.fulfill({ json: chartFixture });
-  if (pathname === '/api/stats/observers/live') return route.fulfill({ json: {
-    generatedAt: fixtureTime, windowMinutes: 15, visibilityGeneration: 1,
-    regions: [{ iata: 'TST', activeObservers: 2, lastPacketAt: fixtureTime }],
-  } });
+  if (pathname === '/api/stats/charts' || pathname === '/api/stats/observers/live') {
+    return route.fulfill({ json: publicFixture(pathname) });
+  }
   if (pathname === '/api/stats') {
     return route.fulfill({
       json: {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   AreaChart, Area, BarChart, Bar,
@@ -31,19 +31,19 @@ import {
   presentDecodedPath,
   type StatsTabId,
 } from '../components/stats/StatsPrimitives.js';
-import {
-  StatsDecodedPathDialog,
-  type DecodedPathSelection,
-} from '../components/stats/StatsDecodedPathDialog.js';
+import type { DecodedPathSelection } from '../components/stats/StatsDecodedPathDialog.js';
 import { Tab, TabList, TabPanel, Tabs } from '../components/ui/Tabs.js';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { getCurrentSite } from '../config/site.js';
 import { useStatsPageData } from '../hooks/useStatsPageData.js';
 import { scopeIsReady, scopeKey, type PublicScope } from '../utils/scope.js';
 import { isStatsPayloadEmpty } from './statsState.js';
-import './path-modal.css';
 import './stats-page.css';
+import './path-modal.css';
 import { fmtAxisDay, fmtAxisTime, fmtPeakHour } from './statsTimeFormat.js';
+
+const StatsDecodedPathDialog = lazy(() => import('../components/stats/StatsDecodedPathDialog.js')
+  .then(({ StatsDecodedPathDialog: Component }) => ({ default: Component })));
 
 export function StatsPage() {
   const { networkFilter: network, observerId: observer } = getCurrentSite();
@@ -663,10 +663,11 @@ function StatsContent({ scope }: { scope: PublicScope }) {
           </Tabs>
         )}
 
-        <StatsDecodedPathDialog
-          selection={data ? selectedDecodedPath : null}
-          onClose={() => setSelectedDecodedPath(null)}
-        />
+        {data && selectedDecodedPath && (
+          <Suspense fallback={<LoadingIndicator label="Loading path map…" variant="block" />}>
+            <StatsDecodedPathDialog selection={selectedDecodedPath} onClose={() => setSelectedDecodedPath(null)} />
+          </Suspense>
+        )}
     </>
   );
 }

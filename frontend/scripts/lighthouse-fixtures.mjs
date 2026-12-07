@@ -17,6 +17,34 @@ export const basemapStyle = { version: 8, glyphs: 'https://tiles.openfreemap.org
   sources: { openmaptiles: { type: 'vector', tiles: ['https://tiles.openfreemap.org/ci/{z}/{x}/{y}.pbf'] } },
   layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#080d14' } }] };
 
+const fixtureTime = '2026-07-18T12:00:00Z';
+const decodedNodes = [
+  { ord: 1, node_id: 'A'.repeat(64), name: 'Fixture A', lat: 54.5, lon: 0 },
+  { ord: 2, node_id: 'B'.repeat(64), name: 'Fixture B', lat: 54.6, lon: 0.1 },
+];
+export const chartFixture = {
+  snapshot: { status: 'complete', generatedAt: fixtureTime, scope: 'ukmesh', visibilityGeneration: 1 },
+  summary: { totalPackets24h: 12, totalPackets7d: 12, uniqueRadios24h: 2, peakHour: null, peakHourCount: 0 },
+  packetsPerHour: [{ hour: '2026-07-18 12:00', count: 12 }],
+  packetsPerDay: [{ day: '2026-07-18', count: 12 }],
+  radiosPerHour: [], radiosPerDay: [], packetTypes: [], channelTraffic: [], hopDistribution: [],
+  prefixCollisions: [], routeTypes: [], transportCodes: [], pathDecodeTrend: [],
+  pathHashes: {
+    last24hHops: { one_byte: 0, two_byte: 2, three_byte: 0 },
+    multibytePackets24h: 1, fullyDecodedMultibyte24h: 1,
+    latestMultibyteAt: fixtureTime, latestMultibyteHash: 'fixture-hash',
+    latestFullyDecodedAt: fixtureTime, latestFullyDecodedHash: 'fixture-hash', latestFullyDecodedHops: 2,
+    latestFullyDecodedPath: null, latestFullyDecodedNodes: decodedNodes,
+    longestFullyDecodedAt: null, longestFullyDecodedHash: null, longestFullyDecodedHops: null,
+    longestFullyDecodedPath: null, longestFullyDecodedNodes: [],
+  },
+  observerDiversity: { averageObserversPerPacket: 1, maxObserversPerPacket: 1,
+    totalPackets24h: 12, singleObserverPackets24h: 12, singleObserverPct24h: 100 },
+  observerRegions: [{ iata: 'TST', observers: 2, packets24h: 12, packets7d: 12,
+    series: [{ day: '2026-07-18', count: 12 }] }],
+  signalSummary: { avgRssi: null, medianRssi: null, avgSnr: null, medianSnr: null, rssiSamples24h: 0, snrSamples24h: 0 },
+};
+
 export function publicFixture(path, query = new URLSearchParams()) {
   const recent = () => messages.map((row, index) => ({ ...row, time: new Date(Date.now() - index * 1000).toISOString() }));
   switch (path) {
@@ -27,6 +55,9 @@ export function publicFixture(path, query = new URLSearchParams()) {
     case '/api/spam/messages/status': return { ongoing: false, activeIncidents: 0, totalIncidents: 0,
       messagesLast24h: 0, observersInvolved: 0, lastIncidentAt: null, updatedAt: at };
     case '/api/feed/regions': return { network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'] };
+    case '/api/stats/charts': return chartFixture;
+    case '/api/stats/observers/live': return { generatedAt: fixtureTime, windowMinutes: 15, visibilityGeneration: 1,
+      regions: [{ iata: 'TST', activeObservers: 2, lastPacketAt: fixtureTime }] };
     case '/api/stats': return { totalNodes: 24, packetsDay: 120, longestHop: 4, internationalNodes: 0 };
     case '/api/regions/summary': return { generatedAt: at, windowDays: 92, regions: [{ name: 'synthetic-region',
       packetsTotal: 1000, memberCount: 24, repeaterMemberCount: 24, confidence: 'confirmed', firstSeen: at,
