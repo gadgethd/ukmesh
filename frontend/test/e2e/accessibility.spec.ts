@@ -42,6 +42,34 @@ const repeater = {
   elevation_m: 100,
 };
 
+const fixtureTime = '2026-07-18T12:00:00Z';
+const decodedNodes = [
+  { ord: 1, node_id: NODE_ID, name: 'Fixture A', lat: 54.5, lon: 0 },
+  { ord: 2, node_id: 'B'.repeat(64), name: 'Fixture B', lat: 54.6, lon: 0.1 },
+];
+const chartFixture = {
+  snapshot: { status: 'complete', generatedAt: fixtureTime, scope: 'ukmesh', visibilityGeneration: 1 },
+  summary: { totalPackets24h: 12, totalPackets7d: 12, uniqueRadios24h: 2, peakHour: null, peakHourCount: 0 },
+  packetsPerHour: [{ hour: '2026-07-18 12:00', count: 12 }],
+  packetsPerDay: [{ day: '2026-07-18', count: 12 }],
+  radiosPerHour: [], radiosPerDay: [], packetTypes: [], channelTraffic: [], hopDistribution: [],
+  prefixCollisions: [], routeTypes: [], transportCodes: [], pathDecodeTrend: [],
+  pathHashes: {
+    last24hHops: { one_byte: 0, two_byte: 2, three_byte: 0 },
+    multibytePackets24h: 1, fullyDecodedMultibyte24h: 1,
+    latestMultibyteAt: fixtureTime, latestMultibyteHash: 'fixture-hash',
+    latestFullyDecodedAt: fixtureTime, latestFullyDecodedHash: 'fixture-hash', latestFullyDecodedHops: 2,
+    latestFullyDecodedPath: null, latestFullyDecodedNodes: decodedNodes,
+    longestFullyDecodedAt: null, longestFullyDecodedHash: null, longestFullyDecodedHops: null,
+    longestFullyDecodedPath: null, longestFullyDecodedNodes: [],
+  },
+  observerDiversity: { averageObserversPerPacket: 1, maxObserversPerPacket: 1,
+    totalPackets24h: 12, singleObserverPackets24h: 12, singleObserverPct24h: 100 },
+  observerRegions: [{ iata: 'TST', observers: 2, packets24h: 12, packets7d: 12,
+    series: [{ day: '2026-07-18', count: 12 }] }],
+  signalSummary: { avgRssi: null, medianRssi: null, avgSnr: null, medianSnr: null, rssiSamples24h: 0, snrSamples24h: 0 },
+};
+
 async function fulfillApi(route: Route) {
   const pathname = new URL(route.request().url()).pathname;
   if (pathname.startsWith('/api/regions/')) return route.fulfill({ json: publicFixture(pathname) });
@@ -50,6 +78,11 @@ async function fulfillApi(route: Route) {
   } });
   if (pathname === '/api/feed/regions') return route.fulfill({ json: {
     network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'],
+  } });
+  if (pathname === '/api/stats/charts') return route.fulfill({ json: chartFixture });
+  if (pathname === '/api/stats/observers/live') return route.fulfill({ json: {
+    generatedAt: fixtureTime, windowMinutes: 15, visibilityGeneration: 1,
+    regions: [{ iata: 'TST', activeObservers: 2, lastPacketAt: fixtureTime }],
   } });
   if (pathname === '/api/stats') {
     return route.fulfill({
@@ -200,17 +233,57 @@ async function expectNoSeriousAxeIssues(page: Page) {
     }))).toEqual([]);
 }
 
-test('old stats links lead to live packets without requesting charts', async ({ page }) => {
+test('public statistics deep links, keyboard tabs, and decoded path details work', async ({ page }) => {
   await installFixtures(page);
-  const chartRequests: string[] = [];
-  page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/stats/charts') chartRequests.push(request.url());
-  });
+  await page.goto('/stats?tab=paths');
+  await expect(page.getByRole('heading', { name: 'Network statistics' })).toBeVisible();
+  const paths = page.getByRole('tab', { name: 'Paths' });
+  await expect(paths).toHaveAttribute('aria-selected', 'true');
+  const openPath = page.getByRole('button', { name: 'Fixture A -> Fixture B', exact: true });
+  await openPath.click();
+  const dialog = page.getByRole('dialog', { name: 'Decoded path map' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Fixture A', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(openPath).toBeFocused();
+
+  await paths.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('tab', { name: 'Observers' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/tab=observers$/);
+  await expect(page.getByText('Active observers by region')).toBeVisible();
+  await expect(page.getByText('2 active')).toBeVisible();
+  await expect(page.getByText('Observer packet history')).toBeVisible();
+});
+
+test('public statistics can be reached through Tools on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await installFixtures(page);
+  await page.goto('/feed/packets');
+  await page.getByRole('button', { name: 'Open menu' }).click();
+  await page.locator('summary').getByText('Tools').click();
+  await page.getByRole('link', { name: 'Statistics', exact: true }).click();
+  await expect(page).toHaveURL(/\/stats$/);
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Observed packets (24h)', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Signal' }).click();
+  await expect(page.getByText('RSSI samples', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('statistics rejects an out-of-date snapshot and retries', async ({ page }) => {
+  await installFixtures(page);
+  let snapshotGeneration = 2;
+  await page.route('**/api/stats/charts?*', route => route.fulfill({
+    json: { ...chartFixture, snapshot: { ...chartFixture.snapshot, visibilityGeneration: snapshotGeneration } },
+  }));
   await page.goto('/stats');
-  await expect(page).toHaveURL(/\/feed\/packets$/);
-  await expect(page.getByRole('button', { name: 'LHR', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Stats', exact: true, includeHidden: true })).toHaveCount(0);
-  expect(chartRequests).toEqual([]);
+  await expect(page.getByText('Stats are unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  snapshotGeneration = 1;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
 });
 
 for (const { path: route } of PUBLIC_ROUTES.filter(definition => definition.component)) {

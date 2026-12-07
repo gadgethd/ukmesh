@@ -139,7 +139,7 @@ export function createStatsService(deps: StatsServiceDeps) {
   // Coordination-only maps have a hard admission cap below and entries are
   // removed in both resolve and reject paths.
   const statsInflight = new Map<string, Promise<unknown>>();
-  const liveObserverCache = new BoundedTtlMap<string, { generatedAt: string; windowMinutes: number;
+  const liveObserverCache = new BoundedTtlMap<string, { generatedAt: string; windowMinutes: number; visibilityGeneration: number;
     regions: Array<{ iata: string; activeObservers: number; lastPacketAt: string }> }>(STATS_CACHE_POLICIES.liveObserverCache);
   const liveObserverInflight = new Map<string, Promise<unknown>>();
 
@@ -153,7 +153,7 @@ export function createStatsService(deps: StatsServiceDeps) {
     if (liveObserverInflight.size >= MAX_UNIQUE_STATS_INFLIGHT) throw new StatsWorkOverloadedError();
     const work = repository.fetchLiveObserverRegions(network, observer).then(async (result) => {
       if (await getPublicVisibilityGeneration() !== generation) throw new Error('observer visibility changed during refresh');
-      const data = { generatedAt: new Date().toISOString(), windowMinutes: 15,
+      const data = { generatedAt: new Date().toISOString(), windowMinutes: 15, visibilityGeneration: generation,
         regions: result.rows.map(row => ({ iata: row.iata,
           activeObservers: Number(row.active_observers), lastPacketAt: new Date(row.last_packet_at).toISOString() })) };
       if (!closed) liveObserverCache.set(key, data);
