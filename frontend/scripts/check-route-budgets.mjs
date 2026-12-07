@@ -23,7 +23,8 @@ if (target !== 'public-website') {
       for (const css of entry.css ?? []) styles.add(css);
       for (const dependency of entry.imports ?? []) visit(dependency);
     };
-    for (const entry of ['index.html', 'src/components/app/PublicWebsite.tsx', 'src/pages/ukmesh/UKLayout.tsx', budget.module]) visit(entry);
+    for (const entry of ['index.html', 'src/components/app/PublicWebsite.tsx', 'src/pages/ukmesh/UKLayout.tsx',
+      budget.module, ...(budget.dependencies ?? [])]) visit(entry);
     const bytes = async (files) => (await Promise.all([...files].map(async (file) => gzipSync(await readFile(path.join(directory, file))).length))).reduce((a, b) => a + b, 0);
     const scriptBytes = await bytes(scripts);
     const cssBytes = await bytes(styles);

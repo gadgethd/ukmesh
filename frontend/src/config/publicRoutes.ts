@@ -13,6 +13,7 @@ export type PublicRouteComponent =
   | 'topology'
   | 'regions'
   | 'tropo'
+  | 'stats'
   | 'contact'
   | 'privacy';
 
@@ -55,6 +56,13 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
   },
   { ...packetFeed, path: '/feed', sitemap: true },
   { ...packetFeed, path: '/feed/packets', sitemap: false },
+  {
+    path: '/stats',
+    component: 'stats',
+    title: 'Network Statistics — UK Mesh Network',
+    description: 'Explore packet traffic, observer activity, decoded paths, and signal quality on the UK MeshCore network.',
+    sitemap: true,
+  },
   {
     path: '/live-map',
     component: 'live-map',
@@ -141,7 +149,6 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
   },
   { path: '/about', redirectTo: '/', sitemap: false },
   { path: '/mqtt', redirectTo: '/install', sitemap: false },
-  { path: '/stats', redirectTo: '/feed/packets', sitemap: false },
 ] as const;
 
 export const PUBLIC_CONTENT_ROUTES = PUBLIC_ROUTES.filter(

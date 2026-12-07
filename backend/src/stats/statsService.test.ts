@@ -302,6 +302,7 @@ test('live observer presence is independent of historical charts and fenced by s
     chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(), repository,
     getPublicVisibilityGeneration: async () => generation, maskDecodedPathNodes: () => [] });
   const first = await service.getLiveObserverRegions('ukmesh', undefined) as any;
+  assert.equal(first.visibilityGeneration, 1);
   assert.equal(first.regions[0].activeObservers, 2);
   assert.equal(first.regions[0].lastPacketAt, '2026-11-01T20:00:00.123Z', 'public timestamps follow RFC 3339 across browsers');
   assert.equal(await service.getLiveObserverRegions('ukmesh', undefined), first);
@@ -311,7 +312,9 @@ test('live observer presence is independent of historical charts and fenced by s
   const isolated = await service.getLiveObserverRegions('test', undefined) as any;
   assert.equal(isolated.regions[0].iata, 'TST');
   generation++;
-  assert.notEqual(await service.getLiveObserverRegions('ukmesh', undefined), first);
+  const next = await service.getLiveObserverRegions('ukmesh', undefined) as any;
+  assert.equal(next.visibilityGeneration, 2);
+  assert.notEqual(next, first);
   assert.equal(calls, 4);
 });
 

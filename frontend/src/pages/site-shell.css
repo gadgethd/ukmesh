@@ -7,6 +7,7 @@
   color: var(--text-primary);
 }
 .site-main { flex: 1; }
+.site-main--statistics { min-block-size: 100svh; }
 .site-tool-frame {
   display: block;
   inline-size: 100%;

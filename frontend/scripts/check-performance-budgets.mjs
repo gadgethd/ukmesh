@@ -45,14 +45,16 @@ const budgets = [
   {
     name: 'all JavaScript',
     measure: await measure((file) => file.endsWith('.js')),
-    raw: 2_900 * KIB,
-    gzip: 850 * KIB,
+    // The two website artifacts also ship the on-demand statistics page.
+    // Its cold graph is checked separately and other route limits still apply.
+    raw: (websiteTarget ? 3_000 : 2_900) * KIB,
+    gzip: (websiteTarget ? 875 : 850) * KIB,
   },
   {
     name: 'all CSS',
     measure: await measure((file) => file.endsWith('.css')),
     raw: 230 * KIB,
-    gzip: 42 * KIB,
+    gzip: (websiteTarget ? 43 : 42) * KIB,
   },
 ];
 

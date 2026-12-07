@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet, useMatch } from 'react-router';
 
 type SiteLayoutProps = {
   brandName: string;
@@ -13,7 +13,7 @@ const primary = [
 ] as const;
 const healthCheckLink = ['/health-check', 'Health Check'] as const;
 const groups = [
-  ['Tools', [['/topology', 'Topology'], ['/tropo', 'Tropo'], ['/companion', 'Companions'], ['/spam', 'Spam']]],
+  ['Tools', [['/stats', 'Statistics'], ['/topology', 'Topology'], ['/tropo', 'Tropo'], ['/companion', 'Companions'], ['/spam', 'Spam']]],
   ['Help', [['/install', 'Install'], ['/docs', 'Docs'], ['/open-source', 'Open Source']]],
 ] as const;
 
@@ -43,6 +43,7 @@ function navClassName({ isActive }: { isActive: boolean }): string {
 }
 
 export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, appUrl, integratedMap }) => {
+  const statisticsRoute = useMatch('/stats');
   const { privacyGeneration } = useRuntimeFeatures();
   const COOKIE_CONSENT_KEY = 'meshcore-cookie-consent-v1';
   const [menuOpen, setMenuOpen] = useState(false);
@@ -197,7 +198,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
         </div>
       </nav>
 
-      <main className="site-main" id="site-main" tabIndex={-1}>
+      <main className={statisticsRoute ? 'site-main site-main--statistics' : 'site-main'} id="site-main" tabIndex={-1}>
         <Outlet />
       </main>
 
