@@ -41,9 +41,11 @@ export type AlertForwardPayload = {
   allowed_mentions: { parse: string[] };
   // Structured mirror of the receipt so a non-Discord consumer (the HermesMind
   // fleet feed, a Hermes webhook) does not have to re-parse the human text.
-  // Discord ignores unknown fields.
+  // Discord ignores unknown fields. `source` is deliberately absent: the fleet
+  // feed reads a top-level `source` as the producer name and defaults it to
+  // ukmesh, so the receipt's own origin belongs in `alert_source`.
   event_type: 'ukmesh_alert';
-  source: string;
+  alert_source: string;
   status: string;
   alert_names: string[];
   firing: number;
@@ -160,7 +162,7 @@ export function buildAlertForwardPayload(receipt: AlertReceipt): AlertForwardPay
     content,
     allowed_mentions: { parse: [] },
     event_type: 'ukmesh_alert',
-    source: receipt.source,
+    alert_source: receipt.source,
     status: receipt.status,
     alert_names: receipt.alert_names,
     firing: receipt.firing,
