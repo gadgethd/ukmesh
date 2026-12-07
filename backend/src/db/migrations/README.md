@@ -71,6 +71,9 @@ records the exact Main file checksum with `retained-legacy-rollup-key` in
 both ledger tables. The runner checks that each ledger agrees with the actual
 key. The packet writer and hourly rebuild use the key that exists. Public
 chart snapshots use privacy-filtered packet reads in both configurations.
+`npm run stats:parity-audit -- --network ukmesh --include-private` compares
+unfiltered hourly counts on either key. The public comparison certifies only
+the expanded key after privacy materialization catches up.
 
 Run `npm run test:migration-integration` with an owned loopback TimescaleDB
 fixture to check clean bootstrap, both histories, ingest, hourly rebuild, and

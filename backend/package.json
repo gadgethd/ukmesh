@@ -11,6 +11,7 @@
     "spam:messages": "node dist/tools/recomputeSpamMessages.js",
     "regions:rebuild": "node dist/tools/rebuildRegionParticipation.js",
     "db:migrate": "node dist/tools/migrate.js",
+    "stats:parity-audit": "node dist/tools/statsParityAudit.js",
     "stats:backfill-rollups": "node dist/tools/backfillStatsRollups.js",
     "stats:backfill-multibyte": "node dist/tools/backfillMultibytePathFacts.js",
     "stats:seed-chart-snapshot": "node dist/tools/seedStatsChartSnapshot.js",

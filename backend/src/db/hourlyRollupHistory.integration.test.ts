@@ -61,8 +61,8 @@ for (const history of ['clean', 'dev', 'main'] as const) {
 
     const timestamp = (await pool.query<{ time: Date }>(`SELECT date_trunc('hour', now()) - interval '30 minutes' AS time`)).rows[0]!.time;
     const prefix = 'rollup-fixture';
-    const input = buildPacketBatchInput({ packetHash: 'rollup-fixture-public', packetType: 3,
-      routeType: 1, hopCount: 0, topic: 'meshcore/TST/fixture/packets', rawHex: '00', network: prefix, time: timestamp });
+    const input = { ...buildPacketBatchInput({ packetHash: 'rollup-fixture-public', packetType: 3,
+      routeType: 1, hopCount: 0, topic: 'meshcore/TST/fixture/packets', rawHex: '00', network: prefix }), time: timestamp };
     const receiver = 'A'.repeat(64);
     await pool.query(`INSERT INTO core.nodes (node_id, name, network) VALUES ($1, 'Fixture 🚫', $2)`, [receiver, prefix]);
     await persistEntriesCore([{ input, observationId: null }, { input: {
@@ -86,6 +86,15 @@ for (const history of ['clean', 'dev', 'main'] as const) {
       env: { PATH: process.env['PATH'], DATABASE_URL: fixture.url }, timeout: 30_000,
     });
     assert.deepEqual((await read()).rows, expected);
+    const auditArgs = ['--import', 'tsx', 'src/tools/statsParityAudit.ts', '--hours', '2', '--network', prefix, '--json'];
+    const auditOptions = { env: { PATH: process.env['PATH'], DATABASE_URL: fixture.url }, timeout: 30_000 };
+    const totals = JSON.parse((await promisify(execFile)(process.execPath,
+      [...auditArgs, '--include-private'], auditOptions)).stdout);
+    assert.equal(totals.layout, layout);
+    assert.equal(totals.mismatched, 0);
+    assert.ok(totals.hours.some((hour: { aggregate: number; legacy: number }) => hour.aggregate === 2 && hour.legacy === 2), JSON.stringify(totals));
+    await assert.rejects(promisify(execFile)(process.execPath, auditArgs, auditOptions),
+      (error: Error & { code?: number; stdout?: string }) => error.code === 1 && JSON.parse(error.stdout!).comparable === false);
 
     // A prior writer uses the conflict target from the schema it shipped with.
     await pool.query(`INSERT INTO mesh.packet_hourly_stats
