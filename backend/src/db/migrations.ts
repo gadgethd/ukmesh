@@ -5,11 +5,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type pg from 'pg';
 import { runOnlineMigration } from './onlineMigration.js';
 import { resolveDbAssetPath } from './assets.js';
+import { readHourlyRollupLayout } from './hourlyRollup.js';
 
 const MIGRATIONS_TABLE = 'public.schema_migrations';
 const MIGRATION_COMPATIBILITY_TABLE = 'public.schema_migration_compatibility';
 const MIGRATION_LOCK_NAME = 'meshcore-analytics-schema-migrations-v1';
 const NON_TRANSACTIONAL_DIRECTIVE = '-- meshcore:migration-mode non-transactional';
+const MAIN_HOURLY_ROLLUP_MIGRATION = '138_rollup_privacy_dimension.sql';
+const MAIN_HOURLY_ROLLUP_CHECKSUM = '57ede37cfdcad71ef98c0efb3f980076e3de6916343394e2096cd83b02d30f75';
+const RETAINED_ROLLUP_MODE = 'retained-legacy-rollup-key';
 // 050 originally contained its own BEGIN/COMMIT, which violated runner
 // atomicity. Accept only that exact shipped checksum while replacing the
 // ledger checksum with the transaction-safe file; every other drift fails.
@@ -189,6 +193,11 @@ const LEGACY_DUPLICATE_PREFIXES = new Map<string, ReadonlySet<string>>([
     '055_message_tags.sql',
     '055_public_feed.sql',
   ])],
+  // Main shipped its radio and owner grant changes as 136 and 137. DEV's
+  // 157 and 158 replay the same idempotent SQL, with different comments.
+  ['136', new Set(['136_node_status_radio.sql', '136_public_snapshot_visibility.sql'])],
+  ['137', new Set(['137_node_lookup_index.sql', '137_owner_role_grants.sql'])],
+  ['138', new Set(['138_indexed_identity_lookup.sql', MAIN_HOURLY_ROLLUP_MIGRATION])],
 ]);
 
 export interface MigrationFile {
@@ -550,16 +559,26 @@ export async function runMigrations(
     const appliedResult = await client.query<{
       name: string;
       checksum_sha256: string | null;
+      execution_mode: string;
     }>(
-      `SELECT name, checksum_sha256 FROM ${MIGRATIONS_TABLE}`,
+      `SELECT name, checksum_sha256, execution_mode FROM ${MIGRATIONS_TABLE}`,
     );
     const applied = new Map(
       appliedResult.rows.map((row) => [row.name, row.checksum_sha256]),
     );
 
     for (const migration of migrations) {
+      if (migration.name === MAIN_HOURLY_ROLLUP_MIGRATION && migration.checksumSha256 !== MAIN_HOURLY_ROLLUP_CHECKSUM) {
+        throw new Error(`migration checksum drift for ${migration.name}: expected the published source`);
+      }
       const recorded = applied.get(migration.name);
       if (recorded === undefined) continue;
+      if (migration.name === MAIN_HOURLY_ROLLUP_MIGRATION) {
+        const existing = appliedResult.rows.find(row => row.name === migration.name);
+        const layout = await readHourlyRollupLayout((sql, params) => client.query(sql, params));
+        const expected = existing?.execution_mode === RETAINED_ROLLUP_MODE ? 'legacy' : 'privacy';
+        if (layout !== expected) throw new Error(`${migration.name} ledger disagrees with the hourly rollup schema`);
+      }
       if (recorded === null) {
         await client.query(
           `UPDATE ${MIGRATIONS_TABLE}
@@ -608,6 +627,35 @@ export async function runMigrations(
     const executed: string[] = [];
     for (const migration of migrations) {
       if (applied.has(migration.name) || !migration.sql) continue;
+
+      if (migration.name === MAIN_HOURLY_ROLLUP_MIGRATION) {
+        // Public charts read authoritative visible packets. Keeping the existing
+        // key allows the previous production writers to run during rollback.
+        await client.query('BEGIN');
+        try {
+          await client.query('LOCK TABLE mesh.packet_hourly_stats IN ACCESS SHARE MODE');
+          const layout = await readHourlyRollupLayout((sql, params) => client.query(sql, params));
+          if (layout !== 'legacy') throw new Error(`${migration.name} has an expanded key without a ledger entry`);
+          await client.query(
+            `INSERT INTO ${MIGRATIONS_TABLE} (name, checksum_sha256, execution_mode) VALUES ($1, $2, $3)`,
+            [migration.name, migration.checksumSha256, RETAINED_ROLLUP_MODE],
+          );
+          await client.query(
+            `INSERT INTO ${MIGRATION_COMPATIBILITY_TABLE}
+               (migration_name, checksum_sha256, disposition, replacement_name, evidence)
+             VALUES ($1, $2, $3, NULL, $4)`,
+            [migration.name, migration.checksumSha256, RETAINED_ROLLUP_MODE,
+              JSON.stringify({ hourlyRollupKey: layout, publicChartSource: 'privacy-filtered-packets' })],
+          );
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+        console.log(`[db-migrate] ${migration.name} recorded with the existing hourly rollup key`);
+        executed.push(migration.name);
+        continue;
+      }
 
       const replacement = EMPTY_DATABASE_SUPERSESSIONS.get(migration.name);
       if (replacement) {

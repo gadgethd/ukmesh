@@ -37,7 +37,9 @@ test('cutover reconciliation closes the completed-checkpoint gap in bounded lock
   assert.match(cutover, /ops.maintenance_backfill_checkpoints/);
   assert.match(cutover, /completed_at IS NOT NULL/);
   assert.match(cutover, /while \(cursor < windowEnd\)/);
-  assert.match(cutover, /LOCK TABLE (?:mesh\.)?packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE/);
-  assert.match(cutover, /p\.time >= \$1::timestamptz/);
-  assert.match(cutover, /p\.time < \$2::timestamptz/);
+  assert.match(cutover, /await rebuildHourlySlice\(client, cursor, sliceEnd\)/);
+  const rebuild = source.slice(source.indexOf('async function rebuildHourlySlice'), source.indexOf('async function backfillHourlyStats'));
+  assert.match(rebuild, /LOCK TABLE (?:mesh\.)?packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE/);
+  assert.match(rebuild, /p\.time >= \$1::timestamptz/);
+  assert.match(rebuild, /p\.time < \$2::timestamptz/);
 });

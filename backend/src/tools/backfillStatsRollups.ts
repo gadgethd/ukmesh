@@ -1,4 +1,6 @@
+import type pg from 'pg';
 import { pool, query } from '../db/runtime.js';
+import { HOURLY_ROLLUP_KEY, HOURLY_ROLLUP_PRIVACY_KEY, readHourlyRollupLayout } from '../db/hourlyRollup.js';
 import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
 
 const PUBLIC_PACKET_PRIVACY_SQL = publicPacketPrivacySql('p');
@@ -61,6 +63,60 @@ async function describeHourlyBackfill(days: number): Promise<void> {
   console.log('[stats-rollup-backfill] hourly dry-run', result.rows[0]);
 }
 
+async function rebuildHourlySlice(client: pg.PoolClient, start: Date, end: Date): Promise<number> {
+  // Serialize replacement rows with the normal writer's aggregate increments.
+  await client.query('LOCK TABLE mesh.packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE');
+  const layout = await readHourlyRollupLayout((sql, params) => client.query(sql, params));
+  const privacyRollup = layout === 'privacy';
+  const key = privacyRollup ? `${HOURLY_ROLLUP_KEY}, ${HOURLY_ROLLUP_PRIVACY_KEY}` : HOURLY_ROLLUP_KEY;
+  const bounds = [start.toISOString(), end.toISOString()];
+  await client.query(
+    `DELETE FROM mesh.packet_hourly_stats
+      WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
+    bounds,
+  );
+  const inserted = await client.query<CountRow>(
+    `WITH source AS (
+       SELECT
+         p.network,
+         date_trunc('hour', p.time) AS hour,
+         COALESCE(p.packet_type, -1) AS packet_type,
+         COALESCE(p.hop_count, -1) AS hop_count,
+         COALESCE(p.route_type, -1) AS route_type,
+         COALESCE(NULLIF(TRIM(p.transport_codes), ''), '') AS transport_code,
+         COALESCE(NULLIF(TRIM(p.region_scope), ''), '') AS region_scope,${privacyRollup ? `
+         p.is_private IS TRUE AS is_private,
+         p.visibility_ok IS TRUE AS visibility_ok,` : ''}
+         COUNT(*)::bigint AS packet_count,
+         COALESCE(SUM(p.rssi), 0)::double precision AS rssi_sum,
+         COUNT(p.rssi)::bigint AS rssi_count,
+         COALESCE(SUM(p.snr), 0)::double precision AS snr_sum,
+         COUNT(p.snr)::bigint AS snr_count
+       FROM mesh.packets p
+       WHERE p.time >= $1::timestamptz
+         AND p.time < $2::timestamptz
+         AND (
+           p.network = 'test'
+           OR COALESCE(NULLIF(p.topic_prefix, ''), split_part(p.topic, '/', 1)) <> 'meshcore-test'
+         )
+       GROUP BY 1, 2, 3, 4, 5, 6, 7${privacyRollup ? ', 8, 9' : ''}
+     ), inserted AS (
+       INSERT INTO mesh.packet_hourly_stats (
+         ${key}${privacyRollup ? ', visibility_generation' : ''}, packet_count,
+         rssi_sum, rssi_count, snr_sum, snr_count, updated_at
+       )
+       SELECT
+         ${key}${privacyRollup ? `, (SELECT visibility_generation FROM ops.packet_visibility_materialization_state WHERE singleton)` : ''},
+         packet_count, rssi_sum, rssi_count, snr_sum, snr_count, NOW()
+       FROM source
+       RETURNING packet_count
+     )
+     SELECT COALESCE(SUM(packet_count), 0)::text AS count FROM inserted`,
+    bounds,
+  );
+  return Number(inserted.rows[0]?.count ?? 0);
+}
+
 async function backfillHourlyStats(days: number, pauseMs: number): Promise<void> {
   const jobName = 'packet-hourly-stats-v1';
   const checkpoint = await query<{
@@ -112,51 +168,7 @@ async function backfillHourlyStats(days: number, pauseMs: number): Promise<void>
       await client.query('BEGIN');
       await client.query(`SET LOCAL lock_timeout = '5s'`);
       await client.query(`SET LOCAL statement_timeout = '2min'`);
-      await client.query(
-        `DELETE FROM mesh.packet_hourly_stats
-          WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      const inserted = await client.query<CountRow>(
-        `WITH source AS (
-           SELECT
-             p.network,
-             date_trunc('hour', p.time) AS hour,
-             COALESCE(p.packet_type, -1) AS packet_type,
-             COALESCE(p.hop_count, -1) AS hop_count,
-             COALESCE(p.route_type, -1) AS route_type,
-             COALESCE(NULLIF(TRIM(p.transport_codes), ''), '') AS transport_code,
-             COALESCE(NULLIF(TRIM(p.region_scope), ''), '') AS region_scope,
-             COUNT(*)::bigint AS packet_count,
-             COALESCE(SUM(p.rssi), 0)::double precision AS rssi_sum,
-             COUNT(p.rssi)::bigint AS rssi_count,
-             COALESCE(SUM(p.snr), 0)::double precision AS snr_sum,
-             COUNT(p.snr)::bigint AS snr_count
-           FROM mesh.packets p
-           WHERE p.time >= $1::timestamptz
-             AND p.time < $2::timestamptz
-             AND (
-               p.network = 'test'
-               OR COALESCE(NULLIF(p.topic_prefix, ''), split_part(p.topic, '/', 1)) <> 'meshcore-test'
-             )
-           GROUP BY 1, 2, 3, 4, 5, 6, 7
-         ), inserted AS (
-           INSERT INTO mesh.packet_hourly_stats (
-             network, hour, packet_type, hop_count, route_type,
-             transport_code, region_scope, packet_count,
-             rssi_sum, rssi_count, snr_sum, snr_count, updated_at
-           )
-           SELECT
-             network, hour, packet_type, hop_count, route_type,
-             transport_code, region_scope, packet_count,
-             rssi_sum, rssi_count, snr_sum, snr_count, NOW()
-           FROM source
-           RETURNING packet_count
-         )
-         SELECT COALESCE(SUM(packet_count), 0)::text AS count FROM inserted`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      processed += Number(inserted.rows[0]?.count ?? 0);
+      processed += await rebuildHourlySlice(client, cursor, sliceEnd);
       const complete = sliceEnd >= bounds.windowEnd;
       await client.query(
         `INSERT INTO ops.maintenance_backfill_checkpoints (
@@ -245,53 +257,9 @@ async function catchUpCurrentHour(): Promise<void> {
       await client.query('BEGIN');
       await client.query(`SET LOCAL lock_timeout = '5s'`);
       await client.query(`SET LOCAL statement_timeout = '30s'`);
-      await client.query('LOCK TABLE mesh.packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE');
-      await client.query(
-        `DELETE FROM mesh.packet_hourly_stats
-          WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      const inserted = await client.query<CountRow>(
-        `WITH source AS (
-           SELECT
-             p.network,
-             date_trunc('hour', p.time) AS hour,
-             COALESCE(p.packet_type, -1) AS packet_type,
-             COALESCE(p.hop_count, -1) AS hop_count,
-             COALESCE(p.route_type, -1) AS route_type,
-             COALESCE(NULLIF(TRIM(p.transport_codes), ''), '') AS transport_code,
-             COALESCE(NULLIF(TRIM(p.region_scope), ''), '') AS region_scope,
-             COUNT(*)::bigint AS packet_count,
-             COALESCE(SUM(p.rssi), 0)::double precision AS rssi_sum,
-             COUNT(p.rssi)::bigint AS rssi_count,
-             COALESCE(SUM(p.snr), 0)::double precision AS snr_sum,
-             COUNT(p.snr)::bigint AS snr_count
-           FROM mesh.packets p
-           WHERE p.time >= $1::timestamptz
-             AND p.time < $2::timestamptz
-             AND (
-               p.network = 'test'
-               OR COALESCE(NULLIF(p.topic_prefix, ''), split_part(p.topic, '/', 1)) <> 'meshcore-test'
-             )
-           GROUP BY 1, 2, 3, 4, 5, 6, 7
-         ), inserted AS (
-           INSERT INTO mesh.packet_hourly_stats (
-             network, hour, packet_type, hop_count, route_type,
-             transport_code, region_scope, packet_count,
-             rssi_sum, rssi_count, snr_sum, snr_count, updated_at
-           )
-           SELECT
-             network, hour, packet_type, hop_count, route_type,
-             transport_code, region_scope, packet_count,
-             rssi_sum, rssi_count, snr_sum, snr_count, NOW()
-           FROM source
-           RETURNING packet_count
-         )
-         SELECT COALESCE(SUM(packet_count), 0)::text AS count FROM inserted`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
+      const count = await rebuildHourlySlice(client, cursor, sliceEnd);
       await client.query('COMMIT');
-      processed += Number(inserted.rows[0]?.count ?? 0);
+      processed += count;
       slices += 1;
     } catch (error) {
       await client.query('ROLLBACK');

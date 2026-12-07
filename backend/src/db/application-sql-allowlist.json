@@ -28,6 +28,10 @@
     "api/routes/regions.ts": [],
     "api/routes/rfValidation.test.ts": [],
     "api/routes/telemetry.ts": [],
+    "db/hourlyRollupHistory.integration.test.ts": [
+      "schema_migration_compatibility",
+      "schema_migrations"
+    ],
     "db/ledgerArchive.integration.test.ts": [],
     "db/legacyMoveReplay.integration.test.ts": [
       "schema_migrations"
