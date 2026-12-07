@@ -51,6 +51,19 @@ test('confirmed identities survive missing coordinates and terrain disagreement'
   assert.equal(result.hops.get(0)?.lon, null);
 });
 
+test('UK scope cannot restore an out-of-area multibyte relay through confirmation or a held path', () => {
+  const relay = meshNode('AA0001', 49.753, 0.361);
+  const observer = entry('RX', ['AA0001']);
+  observer.rx = meshNode('RX', 50.9, 0.3);
+  const ctx = context([relay, observer.rx]);
+  const group = { canonicalHashes: observer.hops, members: [observer] };
+  assert.equal(decodeBetaCanonicalGroup(group, ctx).hops.get(0)?.nodeId, relay.node_id);
+  ctx.restrictToBritishIsles = true;
+  const result = decodeBetaCanonicalGroupWithHeldPath(group, ctx, [relay.node_id]);
+  assert.equal(result.held, false);
+  assert.equal(result.hops.get(0)?.nodeId, null);
+});
+
 test('later evidence can refine a held hop at the beginning of a long route', () => {
   const nodes = ['AA01', 'AA02', 'BB01', 'CC01', 'DD01'].map((id) => meshNode(id, 51, 1));
   const observer = entry('RX', ['AA', 'BB', 'CC', 'DD']);

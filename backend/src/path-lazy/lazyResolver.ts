@@ -66,7 +66,7 @@ import {
   type CandidateNodeEvidence,
   type PathDecoderEvidence,
 } from '../path-core/decoder.js';
-import { expandResolverScope } from '../networks.js';
+import { expandResolverScope, networkMatchesScope } from '../networks.js';
 
 type QueryFn = <T extends Record<string, unknown> = Record<string, unknown>>(
   text: string,
@@ -373,7 +373,9 @@ export async function lazyResolvePath(
       lon: node.lon,
     }));
   }
-  const nodesByHash = indexCandidatesByHash(allUniqueHashes, candidateNodeEvidence, observerBounds);
+  const nodesByHash = indexCandidatesByHash(
+    allUniqueHashes, candidateNodeEvidence, observerBounds, false, networkMatchesScope(network ?? undefined, 'ukmesh'),
+  );
 
   // ── 7. Global cross-group direct anchor map ─────────────────────────────
   // Key: `${position}:${hash}`.  An observer with hop_count = P+1 received

@@ -23,6 +23,7 @@ import {
   OBSERVER_DISTANCE_DECAY_KM,
 } from '../path-shared/scoring.js';
 import { nodePathHash, normalizePathHash } from '../path-hash/utils.js';
+import { isInServiceArea } from '../path-core/ukServiceArea.js';
 import { clamp, hasCoords, isValidMapCoord, linkKey } from './geometry.js';
 import type { BetaResolveContext, MeshNode, PathPacket } from './types.js';
 
@@ -158,13 +159,15 @@ function directAnchorMap(group: BetaCanonicalGroup): Map<number, ObserverAnchor[
 function confirmedMultibyteAssignments(
   group: BetaCanonicalGroup,
   candidates: readonly MeshNode[],
+  restrictToBritishIsles: boolean,
 ): Map<number, string> {
   const evidenceByPosition = new Map<number, Set<string>>();
   for (const member of group.members) {
     for (let position = 0; position < member.hops.length; position++) {
       const hash = normalizePathHash(member.hops[position]);
       if (hash.length < 4) continue;
-      const matches = candidates.filter((node) => nodePathHash(node.node_id, hash) === hash);
+      const matches = candidates.filter(node => nodePathHash(node.node_id, hash) === hash
+        && (!restrictToBritishIsles || !hasCoords(node) || isInServiceArea(node.lat!, node.lon!)));
       if (matches.length !== 1) continue;
       const values = evidenceByPosition.get(position) ?? new Set<string>();
       values.add(matches[0]!.node_id);
@@ -230,8 +233,11 @@ export function decodeBetaCanonicalGroup(
     lon: hasCoords(node) ? node.lon : null,
     elevationM: node.elevation_m,
   }));
-  const candidatesByHash = indexCandidatesByHash(canonicalHashes, candidateEvidence, bounds, Boolean(context.learningModel.champion));
-  const confirmed = confirmedMultibyteAssignments(group, [...context.nodesById.values()]);
+  const restrictToBritishIsles = context.restrictToBritishIsles === true;
+  const candidatesByHash = indexCandidatesByHash(
+    canonicalHashes, candidateEvidence, bounds, Boolean(context.learningModel.champion), restrictToBritishIsles,
+  );
+  const confirmed = confirmedMultibyteAssignments(group, [...context.nodesById.values()], restrictToBritishIsles);
   // A confirmed relay may sit outside the observer-only candidate bound on a
   // long path. Preserve that direct evidence explicitly before locking it.
   for (const [position, nodeId] of confirmed) {
@@ -442,7 +448,8 @@ export function heldPathIsPhysicallyPossible(
     const hash = normalizePathHash(group.canonicalHashes[position]);
     return node && nodePathHash(node.node_id, hash) === hash ? node : null;
   });
-  if (nodes.some((node) => !hasCoords(node))) return false;
+  if (nodes.some(node => !hasCoords(node)
+    || (context.restrictToBritishIsles && !isInServiceArea(node.lat!, node.lon!)))) return false;
   for (let position = 1; position < nodes.length; position++) {
     if (!hardHopPossible(nodes[position - 1]!, nodes[position]!, context)) return false;
   }

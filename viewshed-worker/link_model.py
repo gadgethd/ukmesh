@@ -124,6 +124,8 @@ def compute_planned_links(
                 terrain_candidates.append((dist_km, peer_id, peer))
             except PermanentOutOfScope as exc:
                 log.info(f"Planned link {peer_id[:8]}… is outside terrain scope: {exc}")
+            except InvalidTerrainRequest as exc:
+                log.warning("Planned link skipped because it exceeds terrain limits: %s", exc)
         timings["planned_tile_acquisition"] = round(
             time.monotonic() - tile_started,
             6,
@@ -329,11 +331,14 @@ def process_physical_link_job(
     if not a or not b:
         return []
 
-    obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs = (
-        ensure_physical_link_metrics(
+    try:
+        metrics = ensure_physical_link_metrics(
             db, node_a_id, a, node_b_id, b, topology, context=context
         )
-    )
+    except InvalidTerrainRequest as exc:
+        log.warning("Physical link skipped because it exceeds terrain limits: %s", exc)
+        return []
+    obs_count, path_loss_db, itm_viable, count_a_to_b, count_b_to_a, multibyte_obs = metrics
     if itm_viable:
         topology.include_pair(node_a_id, node_b_id)
     if topology.scope == "public":
@@ -516,16 +521,19 @@ def process_observation_link_job(
         multibyte_obs = row[6] if row else 1
 
         if itm_viable is None:
-            (
-                obs_count,
-                path_loss_db,
-                itm_viable,
-                count_a_to_b,
-                count_b_to_a,
-                multibyte_obs,
-            ) = ensure_physical_link_metrics(
-                db, a_id, a, b_id, b, topology, context=context
-            )
+            try:
+                (
+                    obs_count,
+                    path_loss_db,
+                    itm_viable,
+                    count_a_to_b,
+                    count_b_to_a,
+                    multibyte_obs,
+                ) = ensure_physical_link_metrics(
+                    db, a_id, a, b_id, b, topology, context=context
+                )
+            except InvalidTerrainRequest as exc:
+                log.warning("Observed link retained without terrain metrics: %s", exc)
         if itm_viable:
             topology.include_pair(a_id, b_id)
         if topology.scope == "public":
