@@ -652,7 +652,8 @@ export async function runMigrations(
           await client.query('ROLLBACK');
           throw error;
         }
-        executed.push(`${migration.name} recorded with the existing hourly rollup key`);
+        console.log(`[db-migrate] ${migration.name} recorded with the existing hourly rollup key`);
+        executed.push(migration.name);
         continue;
       }
 
