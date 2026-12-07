@@ -58,6 +58,25 @@ replacement), next to the `superseded-post-move` ledger row written in the same
 transaction. `src/db/migrationSupersession.integration.test.ts` proves both
 paths against a real database.
 
+## Main and DEV migration history
+
+Both branches shipped filenames starting with 136, 137 and 138. The runner
+accepts the exact pairs listed in `migrations.ts`. Main's radio and owner grants
+under 136 and 137 have the same executable SQL as DEV's 157 and 158. Both paths
+can replay those changes safely.
+
+If Main's `138_rollup_privacy_dimension.sql` already ran, the database keeps
+its nine-column hourly rollup key. A seven-column database keeps its key and
+records the exact Main file checksum with `retained-legacy-rollup-key` in
+both ledger tables. The runner checks that each ledger agrees with the actual
+key. The packet writer and hourly rebuild use the key that exists. Public
+chart snapshots use privacy-filtered packet reads in both configurations.
+
+Run `npm run test:migration-integration` with an owned loopback TimescaleDB
+fixture to check clean bootstrap, both histories, ingest, hourly rebuild, and
+the prior writers' conflict targets. The release rehearsal must also start
+the actual previous production images against the restored, upgraded schema.
+
 ### Retained index builds
 
 The runner stages pending migrations 143, 153, 155, 156 and 164 by their original

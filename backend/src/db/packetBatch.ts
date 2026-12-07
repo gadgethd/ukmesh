@@ -12,6 +12,7 @@ import {
 } from '../privacy/privatePrefixCache.js';
 import { diagnosticSqlState, isPermanentPersistenceError } from '../platform/persistenceErrors.js';
 import { observationIdentityKey } from './observationIdentity.js';
+import { HOURLY_ROLLUP_KEY, HOURLY_ROLLUP_LAYOUT_SQL, HOURLY_ROLLUP_PRIVACY_KEY } from './hourlyRollup.js';
 
 const MAX_BATCH_SIZE = 50;
 // Flush without waiting for more traffic. Verified ACK packets from the same
@@ -423,8 +424,14 @@ export async function persistEntriesCore(
     // Read Committed snapshots are taken before row-lock waits. Acquire this
     // fence separately so classification sees a privacy change that just
     // committed; SHARE also conflicts with nonkey prefix-generation updates.
-    await txQuery(`SELECT generation FROM ops.public_visibility_state
+    const fence = await txQuery<{ hourly_rollup_layout: string }>(`
+      SELECT generation, ${HOURLY_ROLLUP_LAYOUT_SQL} AS hourly_rollup_layout FROM ops.public_visibility_state
       WHERE singleton = TRUE FOR SHARE`);
+    const layout = fence.rows[0]?.hourly_rollup_layout;
+    if (layout === 'unsupported') throw new Error('Unsupported primary key or columns on mesh.packet_hourly_stats');
+    const privacyRollup = layout === 'privacy';
+    const hourlyKey = privacyRollup ? `${HOURLY_ROLLUP_KEY}, ${HOURLY_ROLLUP_PRIVACY_KEY}` : HOURLY_ROLLUP_KEY;
+    const hourlyDimensions = privacyRollup ? ', is_private, path_is_valid AND NOT is_private' : '';
     const result = await txQuery<PersistRow>(
       `WITH current_visibility AS MATERIALIZED (
          SELECT generation
@@ -607,8 +614,7 @@ export async function persistEntriesCore(
        ),
        hourly_updates AS (
          INSERT INTO mesh.packet_hourly_stats (
-           network, hour, packet_type, hop_count, route_type,
-           transport_code, region_scope, packet_count,
+           ${hourlyKey}${privacyRollup ? ', visibility_generation' : ''}, packet_count,
            rssi_sum, rssi_count, snr_sum, snr_count, updated_at
          )
          SELECT
@@ -618,7 +624,7 @@ export async function persistEntriesCore(
            COALESCE(hop_count, -1),
            COALESCE(route_type, -1),
            COALESCE(NULLIF(TRIM(transport_codes), ''), ''),
-           COALESCE(NULLIF(TRIM(region_scope), ''), ''),
+           COALESCE(NULLIF(TRIM(region_scope), ''), '')${hourlyDimensions}${privacyRollup ? ', (SELECT generation FROM current_visibility)' : ''},
            COUNT(*)::bigint,
            COALESCE(SUM(rssi), 0)::double precision,
            COUNT(rssi)::bigint,
@@ -634,16 +640,16 @@ export async function persistEntriesCore(
            COALESCE(hop_count, -1),
            COALESCE(route_type, -1),
            COALESCE(NULLIF(TRIM(transport_codes), ''), ''),
-           COALESCE(NULLIF(TRIM(region_scope), ''), '')
+           COALESCE(NULLIF(TRIM(region_scope), ''), '')${hourlyDimensions}
          ON CONFLICT (
-           network, hour, packet_type, hop_count, route_type,
-           transport_code, region_scope
+           ${hourlyKey}
          ) DO UPDATE SET
            packet_count = mesh.packet_hourly_stats.packet_count + EXCLUDED.packet_count,
            rssi_sum = mesh.packet_hourly_stats.rssi_sum + EXCLUDED.rssi_sum,
            rssi_count = mesh.packet_hourly_stats.rssi_count + EXCLUDED.rssi_count,
            snr_sum = mesh.packet_hourly_stats.snr_sum + EXCLUDED.snr_sum,
-           snr_count = mesh.packet_hourly_stats.snr_count + EXCLUDED.snr_count,
+           snr_count = mesh.packet_hourly_stats.snr_count + EXCLUDED.snr_count,${privacyRollup ? `
+           visibility_generation = LEAST(mesh.packet_hourly_stats.visibility_generation, EXCLUDED.visibility_generation),` : ''}
            updated_at = NOW()
          RETURNING 1
        ),
@@ -707,7 +713,7 @@ export async function persistEntriesCore(
        ORDER BY row_id`,
       params,
       undefined,
-      packetWriteStatement(entries.length, idempotent),
+      packetWriteStatement(entries.length, idempotent, privacyRollup),
     );
     if (result.rows.length !== entries.length) throw new Error('PACKET_BATCH_RESULT_MISMATCH');
     return result.rows;
