@@ -43,7 +43,7 @@ USER_AGENT = "ukmesh-tropo/1.0 (ukmesh.com; amateur radio non-commercial)"
 LEVELS = (1000, 975, 950, 925, 900, 850)
 BBOX = {"north": 62.0, "south": 49.0, "west": -12.0, "east": 5.0}
 LAND_BOUNDARY = Path(__file__).with_name("uk-boundary.geojson")
-FORECAST_HOURS = tuple(range(0, 73, 3))
+FORECAST_HOURS = tuple(range(0, 121, 3))
 SCALE = 8  # PNG upscale factor for smooth rendering
 
 # Colour stops: (index, (r, g, b, a))
@@ -343,9 +343,17 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
         directory = os.open(out_dir, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(directory, fcntl.LOCK_EX)
+            manifest_path = Path(out_dir) / 'index.json'
+            try:
+                current_run = json.loads(manifest_path.read_text(encoding='utf-8'))['run']
+            except (FileNotFoundError, ValueError, KeyError, TypeError):
+                current_run = None
+            if isinstance(current_run, str) and current_run > manifest['run']:
+                log('a newer forecast was published while this run was building')
+                return
             os.chmod(staging, 0o755)
             os.rename(staging, published)
-            os.replace(published / "index.json", Path(out_dir) / "index.json")
+            os.replace(published / "index.json", manifest_path)
             cutoff = time.time() - 7 * 86400
             for previous in Path(out_dir).glob("forecast-*"):
                 if (previous != published and re.fullmatch(r"forecast-[0-9a-f]{32}", previous.name)
@@ -362,13 +370,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "tropo-data"))
     parser.add_argument("--cycle", help="explicit cycle, e.g. 2026-11-27T12:00:00Z")
-    parser.add_argument("--hours", default="0-72:3", help="forecast hours, e.g. 0-72:3")
+    parser.add_argument("--hours", help="forecast hours, e.g. 0-72:3 (default: 0-120:3)")
     args = parser.parse_args()
 
-    start_text, _, step_text = args.hours.partition(":")
-    start, end = (int(part) for part in start_text.split("-", 1))
-    step = int(step_text or "3")
-    hours = tuple(range(start, end + 1, step))
+    hours = FORECAST_HOURS
+    if args.hours:
+        start_text, _, step_text = args.hours.partition(":")
+        start, end = (int(part) for part in start_text.split("-", 1))
+        step = int(step_text or "3")
+        hours = tuple(range(start, end + 1, step))
 
     if args.cycle:
         cycle = dt.datetime.fromisoformat(args.cycle.replace("Z", "+00:00"))

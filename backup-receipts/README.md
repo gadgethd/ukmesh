@@ -1,8 +1,8 @@
 # Restore receipt mount
 
 The live backend mounts this directory read-only. Production automation writes
-only these public verification artifacts here after a successful isolated
-restore drill:
+the following verification artifacts here after a successful isolated restore
+drill. The generated files are ignored by Git.
 
 - `latest.json`
 - `latest.json.sig`

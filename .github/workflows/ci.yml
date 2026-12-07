@@ -399,6 +399,8 @@ jobs:
         run: |
           python -m pip install -r tropo-worker/requirements.txt
           python -B -m unittest discover -s tropo-worker -v
+      - name: Test broker reload transport and credential installation
+        run: python -B -m unittest discover -s docker -p test_mosquitto_reloader.py -v
       - name: Compile Python workers
         run: python -m py_compile viewshed-worker/worker.py viewshed-worker/link_queue_v3.py viewshed-worker/viewshed_queue_v2.py viewshed-worker/backfill_profiles.py viewshed-worker/rf/*.py
       - name: Test CI network retries

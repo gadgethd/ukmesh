@@ -324,6 +324,15 @@ restore_database() {
     docker exec -i "$postgres_name" pg_restore \
       -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
   fi
+  for _ in $(seq 1 60); do
+    if docker exec -e 'PGOPTIONS=-c statement_timeout=3000' "$postgres_name" \
+      psql -XqAt -v ON_ERROR_STOP=1 -U meshcore -d "$database" -c 'SELECT 1' >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo 'Restored PostgreSQL did not answer a query' >&2
+  return 75
 }
 restore_database meshcore "$payload_dir/analytics.dump"
 if [[ "$owner_db" == meshcore_owner_auth ]]; then

@@ -144,6 +144,21 @@ def wait_for_reload_ack(
         time.sleep(min(0.05, remaining))
 
 
+def resolve_broker_pid(proc_root: Path = Path('/proc')) -> int:
+    matches = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdecimal() or int(entry.name) == os.getpid():
+            continue
+        try:
+            if (entry / 'comm').read_bytes().strip() == b'mosquitto':
+                matches.append(int(entry.name))
+        except OSError:
+            continue  # A process may exit during enumeration.
+    if len(matches) != 1:
+        raise RuntimeError('Expected one Mosquitto process in the shared PID namespace')
+    return matches[0]
+
+
 def signal_and_wait_for_reload(
     log_path: str = LOG_PATH,
     timeout_seconds: float = RELOAD_ACK_TIMEOUT_SECONDS,
@@ -157,7 +172,7 @@ def signal_and_wait_for_reload(
         finally:
             os.close(descriptor)
     else:
-        os.kill(1, signal.SIGHUP)
+        os.kill(resolve_broker_pid(), signal.SIGHUP)
     return wait_for_reload_ack(cursor, timeout_seconds, log_path)
 
 
