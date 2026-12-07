@@ -4,7 +4,7 @@ import { channelHashesForName } from '../mqtt/channelRegistry.js';
 import { isPublicChannelName } from '../mqtt/channelRegistry.js';
 import { sanitizePublicPacketPayload } from '../mqtt/channelRegistry.js';
 import { getRamIngestMode } from '../ram/protocol.js';
-import { packetDecryptionJoinSql, packetIdentityKeySql } from '../db/packetIdentityRead.js';
+import { packetDecryptionJoinSql, packetIdentityKeySql, packetIdentityReadAuthority } from '../db/packetIdentityRead.js';
 import { buildScopePlaceholders } from '../db/readScope.js';
 import { buildPacketScopeClause } from '../db/readScope.js';
 import { buildPublicPacketPrivacyClause } from '../db/readScope.js';
@@ -76,8 +76,18 @@ export async function getRecentPackets(
   const scope = buildScopePlaceholders(2, network, observer, region);
   const overlapParam = includeObservationIds && overlapHashes.length > 0 ? `$${2 + scope.params.length}` : null;
   const page = recentPageSql('packet_candidates', overlapParam);
-  const statement = `/* ukmesh:packets-recent */ WITH visible_observations AS MATERIALIZED (
-      SELECT p.time, p.packet_hash, ${packetIdentityKeySql('p')} AS identity_key,
+  const authority = packetIdentityReadAuthority();
+  const identityKey = packetIdentityKeySql('p', authority);
+  const ordinarySlimFeed = network === 'ukmesh' && fields === 'slim'
+    && !observer && !region && !includeObservationIds && limit <= 200;
+  const useIndexedPage = ordinarySlimFeed && authority === 'uid' && Number.isSafeInteger(limit) && limit > 0;
+  const visibleScope = `
+        FROM mesh.packets p
+       WHERE p.time > NOW() - INTERVAL '5 minutes'
+         ${buildPacketScopeClause(scope, 'p', network)}
+         ${buildPublicPacketPrivacyClause('p')}`;
+  const observations = `
+      SELECT p.time, p.packet_hash, ${identityKey} AS identity_key,
              p.observation_id, p.rx_node_id, p.src_node_id,
              p.iata, p.packet_type, p.hop_count, p.rssi, p.snr,
              p.payload->>'_summary' AS summary,
@@ -85,29 +95,75 @@ export async function getRecentPackets(
              COALESCE(p.payload->>'direction', 'rx') AS direction,
              p.advert_count, p.path_hashes, p.path_hash_size_bytes, p.network
              ${fields === 'full' ? ', p.topic, p.topic_prefix, p.route_type, p.transport_codes, p.region_scope' : ''}
-        FROM mesh.packets p
-       WHERE p.time > NOW() - INTERVAL '5 minutes'
-         ${buildPacketScopeClause(scope, 'p', network)}
-         ${buildPublicPacketPrivacyClause('p')}
-    ),
-    packet_candidates AS (
+    ${visibleScope}`;
+  const rankCandidates = (source: 'visible_observations' | 'indexed_observations' | 'fallback_observations') => `
       SELECT DISTINCT ON (p.identity_key) p.*
              ${includeObservationIds ? `, (CASE WHEN p.has_app_data THEN 16 ELSE 0 END
                + CASE WHEN p.src_node_id IS NOT NULL THEN 8 ELSE 0 END
                + CASE WHEN p.advert_count IS NOT NULL THEN 4 ELSE 0 END
                + CASE WHEN p.packet_type = 4 THEN 2 ELSE 0 END) AS _representative_rank,
                p.observation_id::text AS _representative_id` : ''}
-        FROM visible_observations p
+        FROM ${source} p
        ORDER BY p.identity_key,
                 CASE WHEN p.has_app_data THEN 1 ELSE 0 END DESC,
                 CASE WHEN p.src_node_id IS NOT NULL THEN 1 ELSE 0 END DESC,
                 CASE WHEN p.advert_count IS NOT NULL THEN 1 ELSE 0 END DESC,
                 CASE WHEN p.packet_type = 4 THEN 1 ELSE 0 END DESC,
-                p.time DESC, p.observation_id DESC NULLS LAST
-    ),
-    recent_packets AS MATERIALIZED (
+                p.time DESC, p.observation_id DESC NULLS LAST`;
+  // An omitted identity has no visible observation newer than the seed floor.
+  // A complete page strictly above that floor is therefore the exact full page.
+  const observationCtes = useIndexedPage ? `
+    seed AS MATERIALIZED (
+      SELECT p.time, ${identityKey} AS identity_key
+      ${visibleScope}
+      ORDER BY p.time DESC
+      LIMIT $1 * 5
+    ), seed_keys AS MATERIALIZED (
+      SELECT DISTINCT identity_key FROM seed
+    ), seed_ready AS MATERIALIZED (
+      SELECT COUNT(*) >= $1 AS enough FROM seed_keys
+    ), indexed_observations AS MATERIALIZED (
+      ${observations}
+      AND (SELECT enough FROM seed_ready)
+      AND p.packet_uid IS NOT NULL
+      AND p.packet_uid = ANY(ARRAY(
+        SELECT decode(identity_key, 'hex') FROM seed_keys
+        WHERE identity_key !~ '[^0123456789ABCDEF]' AND LENGTH(identity_key) % 2 = 0
+      ))
+      UNION ALL
+      ${observations}
+      AND (SELECT enough FROM seed_ready)
+      AND p.packet_uid IS NULL
+      AND UPPER(p.packet_hash) IN (SELECT identity_key FROM seed_keys)
+    ), indexed_candidates AS (
+      ${rankCandidates('indexed_observations')}
+    ), indexed_page AS MATERIALIZED (
+      SELECT * FROM indexed_candidates ORDER BY time DESC, packet_hash LIMIT $1
+    ), page_coverage AS MATERIALIZED (
+      SELECT COUNT(*) = $1 AND COALESCE(MIN(time) > (SELECT MIN(time) FROM seed), FALSE) AS covered
+      FROM indexed_page
+    ), fallback_observations AS MATERIALIZED (
+      ${observations}
+      AND NOT (SELECT covered FROM page_coverage)
+    ), fallback_candidates AS (
+      ${rankCandidates('fallback_observations')}
+    ), recent_packets AS MATERIALIZED (
+      SELECT * FROM indexed_page WHERE (SELECT covered FROM page_coverage)
+      UNION ALL
+      (SELECT * FROM fallback_candidates ORDER BY time DESC, packet_hash LIMIT $1)
+    ), visible_observations AS MATERIALIZED (
+      SELECT * FROM indexed_observations WHERE (SELECT covered FROM page_coverage)
+      UNION ALL
+      SELECT * FROM fallback_observations
+    )` : `
+    visible_observations AS MATERIALIZED (
+      ${observations}
+    ), packet_candidates AS (
+      ${rankCandidates('visible_observations')}
+    ), recent_packets AS MATERIALIZED (
       ${page.selection}
-    ),
+    )`;
+  const statement = `/* ukmesh:packets-recent */ WITH ${observationCtes},
     selected_observations AS MATERIALIZED (
       SELECT p.identity_key, p.packet_hash, p.observation_id, p.rx_node_id, p.iata, p.direction
         FROM visible_observations p
@@ -137,13 +193,10 @@ export async function getRecentPackets(
     ORDER BY rp.time DESC, rp.packet_hash
     LIMIT ${page.limit}`;
   const parameters = [limit, ...scope.params, ...(overlapParam ? [overlapHashes] : [])];
-  const primaryFeedPage = readQuery === query && network === 'ukmesh' && fields === 'slim'
-    && !observer && !region && !includeObservationIds && limit <= 200;
-  if (!primaryFeedPage) return (await readQuery(statement, parameters, signal)).rows;
+  if (readQuery !== query || !ordinarySlimFeed) return (await readQuery(statement, parameters, signal)).rows;
 
-  // The unfiltered live feed sorts the whole five-minute observation window.
-  // A 6 MiB minimum keeps the measured 10× slim page from spilling to disk.
-  // Use the same OLTP pool and release the setting at the transaction boundary.
+  // Keep enough sort memory for the full-window fallback at the measured 10×
+  // rate. Release the setting at the transaction boundary on the OLTP pool.
   return withTransaction(async transactionQuery => {
     await transactionQuery(`/* ukmesh:transaction */ SELECT set_config('work_mem',
       GREATEST(pg_size_bytes(current_setting('work_mem')) / 1024, 6144)::text || 'kB', true)`);
