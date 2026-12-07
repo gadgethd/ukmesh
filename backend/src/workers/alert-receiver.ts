@@ -23,6 +23,13 @@ const RECEIPT_PATH = process.env['ALERT_RECEIVER_PATH'] ?? '/var/lib/meshcore-al
 // receiver and every sender (Alertmanager bearer token).
 const RECEIVER_TOKEN = String(process.env['ALERT_RECEIVER_TOKEN'] ?? '').trim();
 const FORWARD_URL = validForwardUrl(process.env['ALERT_FORWARD_URL']);
+// Optional static credential for the delivery target. Authenticated alert
+// sinks (the HermesMind fleet feed at POST /api/alerts) reject the anonymous
+// Discord-shaped post, and the receiver previously had no way to present one.
+// Both settings are required together; the token is never logged.
+const FORWARD_AUTH_HEADER = validHeaderName(process.env['ALERT_FORWARD_AUTH_HEADER']);
+const FORWARD_AUTH_TOKEN = String(process.env['ALERT_FORWARD_AUTH_TOKEN'] ?? '').trim();
+const FORWARD_AUTH_ENABLED = Boolean(FORWARD_AUTH_HEADER && FORWARD_AUTH_TOKEN);
 const FORWARD_TIMEOUT_MS = boundedInteger(process.env['ALERT_FORWARD_TIMEOUT_MS'], 10_000, 1_000, 60_000);
 const FORWARD_QUEUE_MAX_ITEMS = boundedInteger(process.env['ALERT_FORWARD_QUEUE_MAX'] ?? process.env['ALERT_FORWARD_QUEUE_MAX_ITEMS'], 10_000, 1, 100_000);
 const MAX_FORWARD_ATTEMPTS = boundedInteger(process.env['ALERT_FORWARD_MAX_ATTEMPTS'], 5, 1, 20);
@@ -33,6 +40,16 @@ const FORWARD_QUEUE_DIR = `${RECEIPT_PATH}.queue`;
 export type AlertForwardPayload = {
   content: string;
   allowed_mentions: { parse: string[] };
+  // Structured mirror of the receipt so a non-Discord consumer (the HermesMind
+  // fleet feed, a Hermes webhook) does not have to re-parse the human text.
+  // Discord ignores unknown fields.
+  event_type: 'ukmesh_alert';
+  source: string;
+  status: string;
+  alert_names: string[];
+  firing: number;
+  resolved: number;
+  received_at: string;
 };
 
 function boundedInteger(
@@ -55,6 +72,17 @@ function validForwardUrl(raw: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+// A misconfigured header name would make every forward attempt throw inside
+// fetch and dead-letter the queue, so validate it once at startup and fall
+// back to an unauthenticated post (which an authenticated sink rejects loudly)
+// rather than a poisoned queue.
+function validHeaderName(raw: string | undefined): string {
+  const candidate = String(raw ?? '').trim();
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(candidate)) return '';
+  if (/^(content-type|content-length|host|connection|transfer-encoding)$/i.test(candidate)) return '';
+  return candidate;
 }
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -132,6 +160,13 @@ export function buildAlertForwardPayload(receipt: AlertReceipt): AlertForwardPay
   return {
     content,
     allowed_mentions: { parse: [] },
+    event_type: 'ukmesh_alert',
+    source: receipt.source,
+    status: receipt.status,
+    alert_names: receipt.alert_names,
+    firing: receipt.firing,
+    resolved: receipt.resolved,
+    received_at: receipt.received_at,
   };
 }
 
@@ -173,9 +208,11 @@ async function forward(receipt: AlertReceipt): Promise<void> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
   try {
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (FORWARD_AUTH_ENABLED) headers[FORWARD_AUTH_HEADER] = FORWARD_AUTH_TOKEN;
     const response = await fetch(FORWARD_URL, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify(buildAlertForwardPayload(receipt)),
       signal: controller.signal,
     });
@@ -440,7 +477,7 @@ if (isMain) {
     server.listen(PORT, '0.0.0.0', () => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : PORT;
-      console.log(`[alert-receiver] listening on internal port ${port}; forwardConfigured=${Boolean(FORWARD_URL)}`);
+      console.log(`[alert-receiver] listening on internal port ${port}; forwardConfigured=${Boolean(FORWARD_URL)}; forwardAuth=${FORWARD_AUTH_ENABLED ? `header:${FORWARD_AUTH_HEADER}` : 'none'}`);
     });
   };
   void start().catch((error: unknown) => {
