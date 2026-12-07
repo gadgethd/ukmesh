@@ -53,6 +53,37 @@ test('multibyte fact cutover removes both raw decode scans and binds the privacy
   assert.equal(calls.some((call) => call.text.includes('row_number() OVER () AS obs_id')), false);
 });
 
+test('a projection that exceeds its row or database resource budget uses the paged chart rebuild', async () => {
+  for (const reason of ['row limit', 'database limit'] as const) {
+    let projections = 0;
+    let published = false;
+    const repository = createStatsRepository({
+      networkFilters,
+      query: async <T extends QueryResultRow>(text: string): Promise<{ rows: T[] }> => {
+        if (text.includes('FROM mesh.multibyte_path_facts f')) assert.equal(published, true);
+        return { rows: [] };
+      },
+      backfillQuery: async <T extends QueryResultRow>(text: string, params?: unknown[]): Promise<{ rows: T[] }> => {
+        if (text.includes('projection_budget')) {
+          assert.match(text, /LIMIT 64001/);
+          assert.equal(params?.at(-1), 12);
+          projections++;
+          if (reason === 'database limit') throw Object.assign(new Error('fixture resource limit'), { code: '53400' });
+          return { rows: [{ eligible: false }] as unknown as T[] };
+        }
+        if (text.includes('INSERT INTO mesh.multibyte_path_fact_state')) {
+          published = true;
+          return { rows: [{ singleton: true }] as unknown as T[] };
+        }
+        return { rows: [] };
+      },
+    });
+    await repository.fetchChartsData('ukmesh', undefined, 12);
+    assert.equal(projections, 1);
+    assert.equal(published, true);
+  }
+});
+
 test('a multibyte rebuild can exceed the chart budget while chart queries retain their limit', async (t) => {
   let now = 0;
   let factsReady = false;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
 import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
@@ -7,6 +8,7 @@ import { networkFilters } from '../platform/query/networkFilters.js';
 import { convergePacketVisibility } from '../privacy/convergence.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 import { createStatsRepository } from './statsRepository.js';
+import type { DatabaseQueryFn } from '../db/contracts.js';
 
 const endpoint = process.env['TEST_SAMPLE_DATABASE_URL'];
 
@@ -17,6 +19,7 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
   const pool = new pg.Pool({ connectionString: fixture.url, max: 2, options: POST_MOVE_SEARCH_PATH });
   fixture.addCleanup(() => pool.end());
   await bootstrapBaseSchemaFixture(pool);
+  await pool.query(await readFile(new URL('../../../scripts/bootstrap-main-runtime-grants.sql', import.meta.url), 'utf8'));
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -183,6 +186,47 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     const aliasChart = await repository.fetchChartsData('ukmesh', key('B'), generation);
     assert.deepEqual(aliasChart.orSummaryResult.rows.map(({ iata, packets_7d, observers }) => [iata, packets_7d, observers]),
       [['LHR', '1', '1'], ['UNK', '1', '1']]);
+
+    await t.test('a cold chart projects current paths without touching the durable facts', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      await client.query('DELETE FROM mesh.multibyte_path_facts');
+      await client.query('DELETE FROM mesh.multibyte_path_fact_state');
+      await client.query(`INSERT INTO mesh.packet_paths
+        (time, packet_hash, topic, network, observation_id, path_hashes, path_hash_size_bytes, hop_count)
+        SELECT NOW() - age::interval, hash, topic, network, gen_random_uuid(), hops, 2, cardinality(hops)
+        FROM (VALUES
+          ('1 minute', 'outside', 'meshcore/LHR/a/packets', 'test', ARRAY['7777','FFFF']),
+          ('2 minutes', 'excluded-topic', 'meshcore-test/LHR/a/packets', 'ukmesh', ARRAY['7777','FFFF']),
+          ('3 minutes', 'private-hop', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['7777','8888']),
+          ('4 minutes', 'latest-public', 'meshcore/LHR/a/packets', 'northeast', ARRAY['7777','FFFF']),
+          ('5 minutes', 'unresolved', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['1111','FFFF']),
+          ('2 days', 'older-public', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['7777','FFFF'])
+        ) fixture(age, hash, topic, network, hops)`);
+      let projections = 0;
+      const workerQuery: DatabaseQueryFn = async (sql, params) => {
+        assert.doesNotMatch(sql, /INSERT INTO mesh\.multibyte_path_fact/);
+        if (sql.includes('projection_budget')) projections++;
+        await client.query('SET LOCAL ROLE meshcore_worker');
+        try { return await client.query(sql, params); }
+        finally { await client.query('RESET ROLE'); }
+      };
+      const coldRepository = createStatsRepository({
+        query: (sql, params) => client.query(sql, params), backfillQuery: workerQuery, networkFilters,
+      });
+      const countFacts = async () => (await client.query('SELECT COUNT(*)::int AS total FROM mesh.multibyte_path_facts')).rows[0].total;
+      const rowsBefore = await countFacts();
+      const cold = await coldRepository.fetchChartsData('ukmesh', undefined, generation);
+      assert.equal(projections, 1);
+      assert.equal(await countFacts(), rowsBefore);
+      assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM mesh.multibyte_path_fact_state')).rows[0].n, 0);
+      const persisted = await repository.fetchChartsData('ukmesh', undefined, generation);
+      assert.deepEqual(cold.multibyteSummaryResult.rows, persisted.multibyteSummaryResult.rows);
+      assert.deepEqual(cold.pathDecodeTrendResult.rows, persisted.pathDecodeTrendResult.rows);
+      const summary = cold.multibyteSummaryResult.rows[0];
+      assert.equal(summary?.latest_multibyte_hash, 'latest-public');
+      assert.equal(summary?.latest_fully_decoded_hash, 'latest-public');
+      assert.equal(summary?.multibyte_packets_24h, '2');
+    });
   } finally {
     await client.query('ROLLBACK');
     client.release();
