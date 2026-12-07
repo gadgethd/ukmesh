@@ -416,19 +416,11 @@ test('F06 real PG snapshot and Redis expiry preserve the captured handoff', {
 });
 
 test('F07 historical and compressed observations enter the complete ledger atomically', {
-  skip: databaseUrl ? false : 'TEST_INGEST_DATABASE_URL is not configured',
+  skip: databaseUrl ? false : 'TEST_INGEST_DATABASE_URL is not configured', timeout: 120_000,
 }, async (t) => {
-  const admin = new Pool({ connectionString: databaseUrl, max: 1 });
-  const name = `meshcore_f07_${process.pid}_${Date.now()}`;
-  const url = new URL(databaseUrl as string);
-  url.pathname = `/${name}`;
-  await admin.query(`CREATE DATABASE "${name}"`);
-  const pool = new Pool({ connectionString: url.toString(), max: 3, options: POST_MOVE_SEARCH_PATH });
-  t.after(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-    await admin.end();
-  });
+  const fixture = await createDisposableDatabase(t, databaseUrl!, 'meshcore_f07');
+  const pool = new Pool({ connectionString: fixture.url, max: 3, options: POST_MOVE_SEARCH_PATH });
+  fixture.addCleanup(() => pool.end());
   await applyBaseSchema(pool);
   await provisionOperatorRoles(pool);
   const restoreF07Approval = approveBaseSchemaBootstrap();
@@ -490,7 +482,9 @@ test('F07 historical and compressed observations enter the complete ledger atomi
   } as unknown as pg.Pool;
   const migration = runMigrations(contended);
   try {
-    await entering;
+    await Promise.race([entering, migration.then(() => {
+      throw new Error('migration finished before reaching the ledger fence');
+    })]);
     // Prove the migration is waiting on this exact writer, not a sleep.
     for (let attempt = 0; ; attempt += 1) {
       const blocked = await pool.query('SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked', [migrationPid]);
@@ -501,8 +495,7 @@ test('F07 historical and compressed observations enter the complete ledger atomi
     await holder.query(`INSERT INTO packets (time, packet_hash, topic, network, raw_hex)
       VALUES ($1, 'commit-before-lock-release', 'meshcore/ZZZ/old/packets', 'ukmesh', '00')`, [new Date()]);
   } finally {
-    await holder.query('COMMIT');
-    holder.release();
+    try { await holder.query('COMMIT'); } finally { holder.release(); }
   }
   await migration;
   const copied = await pool.query(`SELECT l.observation_id::text, p.packet_hash
