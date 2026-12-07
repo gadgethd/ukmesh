@@ -108,3 +108,9 @@ regexes = [
   '''3238ea75dcefd77a31ce907037901f61''',  # #marple
   '''22b2eed34b5cc429ce1dc5e88635ff84''',  # #uk
 ]
+
+[[allowlists]]
+description = "Synthetic ed25519 enrollment seed from the MeshCore-MQTT test fixture (bytes 0..31). It is a published test vector for verifyEnrollmentSignature, not a credential; the finding lives in ukmesh-dev history and made every --all scan red."
+regexes = [
+  '''03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8''',
+]
