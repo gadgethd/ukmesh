@@ -16,6 +16,13 @@
     },
     "/stats": {
       "module": "src/pages/StatsPage.tsx",
+      "scriptGzipKiB": 110,
+      "cssGzipKiB": 9,
+      "forbiddenChunks": ["recharts-", "maplibre-", "deck-", "StatsContent", "StatsDecodedPathDialog"]
+    },
+    "/stats charts": {
+      "module": "src/pages/StatsContent.tsx",
+      "dependencies": ["src/pages/StatsPage.tsx"],
       "scriptGzipKiB": 250,
       "cssGzipKiB": 9,
       "forbiddenChunks": ["MapLibreMap", "maplibre-", "deck-", "StatsDecodedPathDialog"]

@@ -76,9 +76,11 @@ two compression passes and ES2020 output, followed by Rolldown's compact
 code generation. Both stages preserve legal notices. A parser removes exact
 duplicate notices within each chunk; every distinct notice remains in that
 chunk, and the complete MapLibre license is also emitted as an asset.
-The website allowance includes the restored statistics route. It has its own
-250 KiB gzip script and 9 KiB gzip stylesheet ceilings. The decoded-path map
-loads when a visitor opens it.
+The website allowance includes the restored statistics route. The statistics
+page starts fetching data while the charts load. Its first render allows
+110 KiB gzip JavaScript, and the graph with charts included allows 250 KiB.
+The stylesheet ceiling is 9 KiB gzip. The decoded-path map loads when a visitor
+opens it.
 
 MapLibre and the deck overlays use WebGL2. The resolver selects deck.gl 9.4's
 supported `visgl:webgl-only` exports while retaining Vite's default client

@@ -67,3 +67,5 @@ export function useStatsPageData(scope: PublicScope) {
     observerError,
   };
 }
+
+export type StatsPageData = ReturnType<typeof useStatsPageData>;
