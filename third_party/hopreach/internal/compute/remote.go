@@ -3,8 +3,10 @@ package compute
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -12,6 +14,27 @@ import (
 	"hopreach/internal/gpujob"
 	"hopreach/internal/propagation"
 )
+
+// defaultMaxGPUWait bounds how long a pass waits for GPU eligibility when
+// the config doesn't say — six hours covers a night-window gap without
+// leaving a parked run hanging indefinitely.
+const defaultMaxGPUWait = 6 * time.Hour
+
+// ErrRemoteParked marks a run that stopped because the remote GPU was not
+// available within its wait budget. main maps it to exit code 3 ("parked,
+// resume next slot") so it isn't mistaken for a real failure.
+var ErrRemoteParked = errors.New("remote GPU unavailable; run parked")
+
+// RemoteUnavailableError is a broker "not now" — night window closed,
+// nightly GPU budget spent, queue full, or no worker connected — as opposed
+// to a genuine job failure. When gpu.remote.require_gpu is set the engine
+// waits RetryAfter and resubmits instead of falling back to the CPU.
+type RemoteUnavailableError struct {
+	Reason     string
+	RetryAfter time.Duration
+}
+
+func (e *RemoteUnavailableError) Error() string { return e.Reason }
 
 // remoteConfigured reports whether a broker address was configured at all —
 // if not, Margins skips the remote branch entirely rather than making a
@@ -138,6 +161,39 @@ func (e *Engine) marginsRemote(grid *demgrid.Grid, sites []propagation.Site, bou
 	}
 }
 
+// remoteMarginsWithPolicy runs marginsRemote under the engine's GPU policy.
+// With gpu.remote.require_gpu set, a broker that answers "not now" (503 +
+// retry_after_seconds: night window closed, nightly budget spent, no worker)
+// is waited out and resubmitted; if the next eligible slot is beyond the
+// wait budget the pass returns ErrRemoteParked so the run stops with its
+// checkpoints intact instead of falling back to the CPU. With require_gpu
+// unset this is a plain one-shot call, preserving the old fallback
+// behaviour for every other deployment.
+func (e *Engine) remoteMarginsWithPolicy(grid *demgrid.Grid, sites []propagation.Site, bounds propagation.Bounds, imageWidth, imageHeight int, rangeKm float64, p propagation.Params, progressFn func(done, total int)) ([]float32, error) {
+	deadline := time.Now().Add(e.maxGPUWait)
+	for {
+		margins, err := e.marginsRemote(grid, sites, bounds, imageWidth, imageHeight, rangeKm, p, progressFn)
+		if err == nil {
+			return margins, nil
+		}
+		if !e.requireGPU {
+			return nil, err
+		}
+		var unavailable *RemoteUnavailableError
+		if !errors.As(err, &unavailable) {
+			// A deterministic job failure, not "not now" — retrying it for
+			// hours would only hide a real problem.
+			return nil, fmt.Errorf("%w: %v", ErrRemoteParked, err)
+		}
+		if time.Now().Add(unavailable.RetryAfter).After(deadline) {
+			return nil, fmt.Errorf("%w: %v (GPU next eligible in %s)", ErrRemoteParked, err, unavailable.RetryAfter.Round(time.Second))
+		}
+		log.Printf("coverage: remote GPU not dispatching yet (%v); waiting %s for the next GPU slot — CPU fallback disabled by gpu.remote.require_gpu",
+			err, unavailable.RetryAfter.Round(time.Second))
+		time.Sleep(unavailable.RetryAfter)
+	}
+}
+
 // submitRemoteJob does the actual blocking POST /gpu/submit call —
 // factored out of marginsRemote so that function can run it in a goroutine
 // and poll progress concurrently while it's outstanding.
@@ -149,12 +205,23 @@ func (e *Engine) submitRemoteJob(body []byte, imageWidth, imageHeight int) ([]by
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var errResp gpujob.Result
-		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		if errResp.Error != "" {
-			return nil, fmt.Errorf("remote GPU: %s", errResp.Error)
+		var errResp struct {
+			Error             string `json:"error"`
+			RetryAfterSeconds int    `json:"retry_after_seconds"`
 		}
-		return nil, fmt.Errorf("remote GPU: broker returned status %d", resp.StatusCode)
+		_ = json.NewDecoder(resp.Body).Decode(&errResp)
+		msg := errResp.Error
+		if msg == "" {
+			msg = fmt.Sprintf("broker returned status %d", resp.StatusCode)
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			after := time.Duration(errResp.RetryAfterSeconds) * time.Second
+			if after <= 0 {
+				after = 60 * time.Second
+			}
+			return nil, &RemoteUnavailableError{Reason: "remote GPU: " + msg, RetryAfter: after}
+		}
+		return nil, fmt.Errorf("remote GPU: %s", msg)
 	}
 
 	data, err := io.ReadAll(resp.Body)

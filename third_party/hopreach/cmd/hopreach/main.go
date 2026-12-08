@@ -18,11 +18,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 
+	"hopreach/internal/compute"
 	yconfig "hopreach/internal/config"
 	"hopreach/internal/sysinfo"
 )
@@ -122,6 +124,13 @@ func main() {
 		return
 	}
 	if err := run(cfg); err != nil {
+		if errors.Is(err, compute.ErrRemoteParked) {
+			// Not a failure: the GPU lane was closed for longer than the
+			// wait budget. Checkpoints are on disk, so the next scheduled
+			// run resumes instead of starting over — never fall back to CPU.
+			log.Printf("hopreach: %v — checkpoints kept; the next scheduled run resumes", err)
+			os.Exit(3)
+		}
 		log.Fatalf("hopreach: %v", err)
 	}
 }

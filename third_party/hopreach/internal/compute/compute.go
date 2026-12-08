@@ -16,6 +16,7 @@ package compute
 import (
 	"log"
 	"sync"
+	"time"
 
 	"hopreach/internal/demgrid"
 	"hopreach/internal/gpucompute"
@@ -38,8 +39,15 @@ type Engine struct {
 
 	brokerAddr     string // e.g. "127.0.0.1:8081"; empty disables the remote-GPU path
 	demTileURLBase string // upstream DEM tile source, passed to the remote worker verbatim
-	jobSeq         int64
-	jobMu          sync.Mutex
+
+	// requireGPU/maxGPUWait: when requireGPU is set the remote path is
+	// mandatory — broker "not now" responses are waited out (up to
+	// maxGPUWait) and the run parks instead of ever computing on the CPU.
+	requireGPU bool
+	maxGPUWait time.Duration
+
+	jobSeq int64
+	jobMu  sync.Mutex
 
 	// progress, if set, lets Margins report which backend is serving the
 	// current pass without needing the progress callback's own signature to
@@ -71,6 +79,20 @@ func (e *Engine) SetProgress(w *progress.Writer) {
 func (e *Engine) SetRemote(brokerAddr, demTileURLBase string) {
 	e.brokerAddr = brokerAddr
 	e.demTileURLBase = demTileURLBase
+}
+
+// SetRemotePolicy makes the remote-GPU path mandatory and bounds how long a
+// pass may wait for GPU eligibility. With requireGPU set, a broker that says
+// "not now" (night window closed, nightly budget spent, no worker) is waited
+// out and retried; when the wait would exceed maxWait the run parks with its
+// checkpoints intact instead of computing on the CPU. A non-positive maxWait
+// means defaultMaxGPUWait.
+func (e *Engine) SetRemotePolicy(requireGPU bool, maxWait time.Duration) {
+	e.requireGPU = requireGPU
+	if maxWait <= 0 {
+		maxWait = defaultMaxGPUWait
+	}
+	e.maxGPUWait = maxWait
 }
 
 // SetChunkBudgetBytes overrides MarginsChunked's automatic per-tile memory
@@ -192,9 +214,14 @@ func (e *Engine) Margins(grid *demgrid.Grid, sites []propagation.Site, bounds pr
 
 	if e.remoteConfigured() {
 		e.reportBackend("remote_gpu")
-		margins, err := e.marginsRemote(grid, sites, bounds, imageWidth, imageHeight, rangeKm, p, progressFn)
+		margins, err := e.remoteMarginsWithPolicy(grid, sites, bounds, imageWidth, imageHeight, rangeKm, p, progressFn)
 		if err == nil {
 			return margins
+		}
+		if e.requireGPU {
+			// gpu.remote.require_gpu: a GPU-less pass is worse than no
+			// pass at all — park rather than touch the CPU.
+			log.Fatalf("coverage: %v", err)
 		}
 		e.remoteLogOnce.Do(func() {
 			log.Printf("coverage: remote GPU worker dispatch failed, falling back to CPU for this pass: %v", err)
