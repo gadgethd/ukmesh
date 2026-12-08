@@ -8,6 +8,7 @@ import sys
 import contextlib
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
 
@@ -21,6 +22,27 @@ import read_transport
 
 
 class FixtureSession(unittest.TestCase):
+    def test_cold_sample_verifies_processes_stop_and_restart(self):
+        services = [fixture_session.BROKER, fixture_session.PROMETHEUS, *fixture_session.RELEASE_SERVICES,
+                    'ukmesh-companions-beacon-1', 'ukmesh-companions-corescope-ingestor-1']
+
+        def state(running, started):
+            return [{'Name': '/' + name, 'State': {'Running': running, 'StartedAt': started}} for name in services]
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(fixture_session, 'images', side_effect=[state(True, 'old'), state(False, 'old'), state(True, 'new')]), \
+             patch.object(fixture_session, 'run_controller', return_value=0) as run:
+            fixture_session.cold_start(Path(directory), {'signal': None})
+            self.assertEqual([item.args[1][0] for item in run.call_args_list], ['stop', 'start'])
+            self.assertTrue(json.loads((Path(directory) / 'cold-start.json').read_text())['passed'])
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(fixture_session, 'images', return_value=state(True, 'old')), \
+             patch.object(fixture_session, 'run_controller', side_effect=[InterruptedError('stop interrupted'), 0]) as run:
+            with self.assertRaises(InterruptedError):
+                fixture_session.cold_start(Path(directory), {'signal': None})
+            self.assertEqual([item.args[1][0] for item in run.call_args_list], ['stop', 'start'])
+
     def test_owned_soak_starts_cli_with_its_validated_target_lease(self):
         with tempfile.TemporaryDirectory() as directory:
             lock = Path(directory) / 'lease'
@@ -295,6 +317,7 @@ with target_lease(path=Path(sys.argv[1])):
                     return 0
 
                 with patch.multiple(fixture_session, STATE=root), \
+                     patch.object(fixture_session.shutil, 'disk_usage', return_value=SimpleNamespace(free=2 * fixture_session.MIN_FREE_BYTES)), \
                      patch.object(fixture_session, 'read_intent', side_effect=lambda: state['intent']), \
                      patch.object(fixture_session, 'selection_files', side_effect=lambda: {'selection': state['selection']}), \
                      patch.object(fixture_session, 'selection_values', side_effect=lambda: state['selection']), \

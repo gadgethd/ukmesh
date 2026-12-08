@@ -19,7 +19,7 @@ import uuid
 from benchmarks import active_fixture, node_tool
 from mixed_client import compile_client
 from companion_reads import CompanionReads
-from common import REPO, STATE, digest, read_json, safe_error, sql, utc_now, write_json
+from common import REPO, STATE, command, digest, docker_group_command, read_json, safe_error, sql, utc_now, write_json
 from context import phase_context
 from probes import inventory
 from loopback_http import http_get
@@ -28,6 +28,7 @@ from traffic import hex_list, verify_companion_acks, verify_typed
 from health import create_session, verify_session
 from read_transport import recover_reader, start_reader
 from runtime_logs import collect_logs
+from runtime_seal import seal_path
 
 SOAK_PHASES = ('publication', 'delivery', 'drain', 'reconciliation')
 SOAK_HELPERS = {'publication': 'soakPublication.ts', 'counts': 'soakWorksetCounts.ts',
@@ -218,7 +219,17 @@ def _soak(run, count, health_code, reuse_prepared, acceptance_profile, build):
         for tool, args, setup_timeout in preparation:
             if node_tool(tool, args, database, run / (tool + ".log"), timeout=setup_timeout):
                 raise RuntimeError(tool + " fixture preparation failed")
-    write_json(run / "soak-preparation.json", {"fixture": fixture["token"], "reuse_prepared": reuse_prepared})
+    preparation_result = {"fixture": fixture["token"], "reuse_prepared": reuse_prepared}
+    if acceptance_profile == 'production' and seal_path(run).is_file():
+        fd = os.open(run / 'soak-chart-preparation.private', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as log:
+            script = REPO / 'scripts/full-dev/prepare-chart-snapshots.sh'
+            charts = command(docker_group_command(['bash', str(script)]), timeout=1800,
+                             check=False, output_stream=log, merge_stderr=True)
+        if charts.returncode:
+            raise RuntimeError('production chart snapshot preparation failed before mixed traffic')
+        preparation_result['charts_prepared'] = True
+    write_json(run / "soak-preparation.json", preparation_result)
     auxiliary = run / "auxiliary-source"
     health = create_session(run, fixture, health_code)
     cycles = max(1, min(40, count // 1800))

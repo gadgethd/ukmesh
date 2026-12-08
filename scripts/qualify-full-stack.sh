@@ -3,6 +3,13 @@
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
+case "${1:-}" in
+  rehearse|resume-cleanup)
+    # The lifecycle acquires and releases its own exclusive target leases.
+    exec python3 "$repo/scripts/full-dev/qualification/cli.py" "$@"
+    ;;
+esac
+
 # Acquire the target lease before the independent controller lock. The live
 # owner frame and inherited FD are verified on every shell re-entry.
 entry_env=(env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8)

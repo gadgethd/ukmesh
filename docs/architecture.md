@@ -16,7 +16,8 @@
 CoreScope, Beacon Server and Beacon Web are independent Git submodules under
 `third_party`. The optional [DEV launcher](companion-development.md) gives them
 separate storage and ports while sharing the local fixture MQTT broker with
-UKMesh. They are outside UKMesh's production Compose and release builds.
+UKMesh. The signed release inventory also includes independently versioned
+CoreScope, Beacon Server and Beacon Web images.
 
 ## Runtime failure boundaries
 
@@ -75,12 +76,11 @@ throughout. Reconnect verifies subscription acknowledgements, session
 resumption and a delivery probe. A broker move also needs a handoff for the
 source broker's retained session and unacknowledged messages.
 
-Independent process restarts for MQTT and HTTP still require moving the live
-event publisher out of the WebSocket server. Reuse the private Redis live
-channel and repair gaps from committed PostgreSQL data. Preserve the publisher
-and consumer privacy checks, post-commit link handling and public feed publish
-authority. Qualify exact observations and live recovery for both restart
-directions before making a separate intake process the default.
+The intake publisher sends post-commit live events on the private Redis
+channel. Network-wide packet replay can recover from the PostgreSQL journal
+while bounded live node and link updates use Redis. The API and durable
+intake can be restarted independently. Test both restart orders using exact
+packet identities and the existing public privacy policy boundaries.
 
 ## HopReach boundary
 

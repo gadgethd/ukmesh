@@ -164,7 +164,7 @@ def require_clone_space(remaining_bytes: int) -> None:
         raise ValueError(f"insufficient free bytes for fixture copy ({remaining_bytes}) and the 10 GiB floor")
 
 
-def clone_bundle(token: str) -> dict:
+def clone_bundle(token: str, *, on_reserved=None) -> dict:
     """Copy a converged, inactive owned fixture without changing its targets."""
     with target_lease(exclusive=True), publication_lease():
         source = bundle(token)
@@ -187,6 +187,8 @@ def clone_bundle(token: str) -> dict:
 
         path, result = reserve_bundle(source["kind"], owned_run(source["backup_run"]))
         result.update(cloned_from=token, source_bytes=required_bytes)
+        if on_reserved is not None:
+            on_reserved(result['token'])
         write_json(path / "manifest.json", result)
         for row in source["databases"]:
             label, container, user = row["label"], row["container"], row["user"]

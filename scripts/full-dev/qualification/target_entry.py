@@ -147,6 +147,10 @@ def main():
         # identities before replay tests whether the originals are applied.
         mark_complete(selection_values())
         return 0
+    if action == 'restoring-originals':
+        from target_safety import read_intent, restoring_originals
+        entry_frame()
+        return 0 if restoring_originals(read_intent()) else 1
     if action=='run':return run(args[0],args[1:])
     if action=='guard':
         validate_fd(int(os.environ[ENV]));print(json.dumps(guard(*args)));return 0

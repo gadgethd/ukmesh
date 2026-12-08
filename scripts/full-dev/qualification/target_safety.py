@@ -218,22 +218,47 @@ def select(values,previous_values,commit,*,snapshot=inspect_snapshot,observe_fn=
         return {'passed':True,'intent_token':intent['token'],'services_restarted':False}
 
 
-def mark_complete(values,*,snapshot=inspect_snapshot,path=INTENT):
-    intent=read_intent(path)
-    if not intent or intent['status']!='pending':return {'passed':True,'transition':'none'}
-    if intent.get('requested_values')!=values:raise ValueError('completion differs from pending selection')
-    current=snapshot();manifest=service_manifest();required={s.get('container',s['name']) for s in manifest['services'] if s.get('required',True)}
-    present=set();healthy=True
-    for s in manifest['services']:
-        if not s.get('required',True):continue
-        name=s.get('container',s['name']);item=current['containers'].get(name)
-        if item is None:healthy=False;continue
-        present.add(name);state=item['State']
-        if s.get('kind')=='oneshot':healthy&=state['Status']=='exited' and state['ExitCode']==0
-        else:healthy&=state['Running'] and state.get('Health',{}).get('Status') in (None,'healthy') and not state['OOMKilled']
-    result=complete_intent(intent,current['consumers'],{'required':required,'present':present,'passed':healthy})
-    result['applied_at']=utc_now();write_intent(path,result)
-    return {'passed':True,'transition':'applied','intent_token':result['token']}
+INDEPENDENT_MONITORS = {'ukmesh-full-prometheus-1', 'ukmesh-full-grafana-1'}
+
+
+def restoring_originals(intent):
+    return bool(intent and intent['status'] == 'pending'
+                and intent.get('requested_selection', {}).get('targets') == 'original')
+
+
+def mark_complete(values, *, snapshot=inspect_snapshot, path=INTENT):
+    intent = read_intent(path)
+    if not intent or intent['status'] != 'pending':
+        return {'passed': True, 'transition': 'none'}
+    if intent.get('requested_values') != values:
+        raise ValueError('completion differs from pending selection')
+    current = snapshot()
+    required, present, deferred = set(), set(), []
+    healthy = True
+    for service in service_manifest()['services']:
+        if not service.get('required', True):
+            continue
+        name = service.get('container', service['name'])
+        item = current['containers'].get(name)
+        state = item['State'] if item else {}
+        if service.get('kind') == 'oneshot':
+            ready = state.get('Status') == 'exited' and state.get('ExitCode') == 0
+        else:
+            ready = state.get('Running') and state.get('Health', {}).get('Status') in (None, 'healthy') and not state['OOMKilled']
+        if (not ready and restoring_originals(intent) and name in INDEPENDENT_MONITORS
+                and not current['consumers'].get(name, {}).get('refs')):
+            deferred.append(name)
+            continue
+        required.add(name)
+        if item:
+            present.add(name)
+        healthy = healthy and bool(ready)
+    result = complete_intent(intent, current['consumers'], {'required': required, 'present': present, 'passed': healthy})
+    result['applied_at'] = utc_now()
+    if deferred:
+        result['monitoring_deferred'] = sorted(deferred)
+    write_intent(path, result)
+    return {'passed': True, 'transition': 'applied', 'intent_token': result['token']}
 
 
 @contextmanager

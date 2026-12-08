@@ -31,11 +31,13 @@ REQUIRED_CHECKS={'three-application-native-commits-before-faults','lost-real-api
     'source-settings-and-fixture-preserved'}
 
 
-def maintenance_proof() -> dict:
-    provenance=read_json(STATE/'maintenance-152-provenance.json')
-    expected={'scripts/full-dev/test-maintenance.mjs',
-              'backend/src/db/migrations/151_bounded_hypertable_maintenance.sql',
-              'backend/src/db/migrations/152_bound_retention_calendar_intervals.sql'}
+def maintenance_proof(run: Path | None = None) -> dict:
+    from maintenance_sample import DEFINITION, SOURCES
+
+    local = run is not None and (run / 'sample-maintenance.json').is_file()
+    proof_path = run / 'sample-maintenance.json' if local else STATE / 'maintenance-152-provenance.json'
+    provenance = read_json(proof_path)
+    expected = SOURCES
     if provenance.get('passed') is not True or set(provenance.get('sources',{}))!=expected \
             or any(digest(REPO/name)!=checksum for name,checksum in provenance['sources'].items()):
         raise ValueError('native maintenance proof source provenance differs')
@@ -47,12 +49,13 @@ def maintenance_proof() -> dict:
     if fixture['kind']!='sample' or main['database']!=provenance['target']:
         raise ValueError('positive maintenance proof must retain its owned small sample target')
     definition=sql(main['container'],main['database'],main['user'],
-        "SELECT pg_get_functiondef('ops.prune_expired_hypertable(regclass,interval)'::regprocedure)")
+        DEFINITION)
     image=json.loads(docker(['inspect','ukmesh-full-backend-1']).stdout)[0]['Image']
     if hashlib.sha256(definition.encode()).hexdigest()!=provenance['installed_function_sha256'] or image!=provenance['backend_image_id']:
         raise ValueError('native maintenance proof installed function or application image changed')
     receipt_path=Path(provenance['receipt']).resolve()
-    if receipt_path.parent!=STATE.resolve() or digest(receipt_path)!=provenance['receipt_sha256']:
+    expected_directory = run.resolve() if local else STATE.resolve()
+    if receipt_path.parent != expected_directory or digest(receipt_path) != provenance['receipt_sha256']:
         raise ValueError('native maintenance receipt ownership or digest differs')
     receipt=read_json(receipt_path)
     required={'compressed-boundary-expired-removed','retained-side-preserved','raw-path-history-preserved',
@@ -60,7 +63,7 @@ def maintenance_proof() -> dict:
     checks=receipt.get('checks',[])
     if receipt.get('passed') is not True or len(set(checks))!=len(checks) or not required.issubset(checks):
         raise ValueError('native maintenance positive behavior proof is incomplete')
-    return {'passed':True,'provenance_sha256':digest(STATE/'maintenance-152-provenance.json'),
+    return {'passed':True,'provenance_sha256':digest(proof_path),
             'receipt_sha256':digest(receipt_path),'fixture_token':fixture['token'],'checks':receipt['checks']}
 
 
@@ -343,7 +346,7 @@ def recovery(run: Path) -> dict:
             database=next(row['database'] for row in fixture['databases'] if row['label']=='ukmesh')
             log=directory/'native-lifecycle-inventory.log'
             code=node_tool('dataLifecycle',[],database,log,timeout=120)
-            evidence=maintenance_proof()
+            evidence=maintenance_proof(run)
             passed=code==0 and '[data-lifecycle] inventory' in log.read_text() and evidence['passed']
             return {'passed':passed,'read_only_inventory':code==0,'positive_cleanup':evidence}
         record('native-readonly-lifecycle-inventory-and-owned-compressed-boundary-proof',lifecycle_inventory)

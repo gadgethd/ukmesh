@@ -1001,7 +1001,7 @@ services:
     image: prom/prometheus@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     restart: always
     logging: *service-journal
-    mem_limit: &prometheus-memory "${PROMETHEUS_MEMORY_LIMIT:-192m}"
+    mem_limit: &prometheus-memory "${PROMETHEUS_MEMORY_LIMIT:-320m}"
     memswap_limit: *prometheus-memory
     command:
       - --config.file=/etc/prometheus/prometheus.yml

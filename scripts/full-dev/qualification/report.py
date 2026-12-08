@@ -28,31 +28,47 @@ def production_public_sockets_pass(receipts: object) -> bool:
                for row in receipts)
 
 
-def production_reads_pass(value: dict) -> bool:
+def production_read_summary(value: dict) -> dict | None:
     from math import ceil, isfinite
     routes = ('map', 'search', 'missing-search', 'observer-map', 'history', 'packet', 'feed', 'links')
     demand = value.get('readDemand', {})
     if demand != {'scheduled': 3840, 'attempted': 3840, 'completed': 3840}:
-        return False
+        return None
     rows = value.get('reads', [])
     if len(rows) != demand['scheduled'] or value.get('readLatency', {}).get('budgetMs') != 1000:
-        return False
+        return None
     slots = set()
-    times = {name: [] for name in routes}
+    times = {name: [] for name in (*routes, 'background-charts')}
     for row in rows:
         burst, slot, name = row.get('burstOrdinal'), row.get('slot'), row.get('name')
         elapsed = row.get('ms')
         if type(burst) is not int or not 1 <= burst <= 480 or type(slot) is not int or not 0 <= slot < 8:
-            return False
+            return None
         expected = 'background-charts' if slot == 7 and burst % 12 == 0 else routes[slot]
         if name != expected or (burst, slot) in slots or row.get('status') != 200 or row.get('failureKind') is not None:
-            return False
+            return None
         if type(elapsed) not in (float, int) or not isfinite(elapsed) or elapsed < 0:
-            return False
+            return None
         slots.add((burst, slot))
-        if name in times:
-            times[name].append(elapsed)
-    return all(values and sorted(values)[ceil(.95 * len(values)) - 1] <= 1000 for values in times.values())
+        times[name].append(elapsed)
+    if not all(times.values()):
+        return None
+    return {name: {'count': len(values), 'p95_ms': sorted(values)[ceil(.95 * len(values)) - 1]}
+            for name, values in times.items()}
+
+
+def production_reads_pass(value: dict) -> bool:
+    summary = production_read_summary(value)
+    return summary is not None and all(group['p95_ms'] <= 1000 for group in summary.values())
+
+
+def production_aggregate(soak: dict, resources: dict) -> dict:
+    socket_counts = ('received', 'missing', 'duplicates', 'outOfOrder', 'errors', 'unexpectedCloses')
+    resource_totals = ('duration_seconds', 'runtime_peak_bytes', 'swap_growth_bytes', 'disk_min_bytes')
+    return {'public_websocket': {row['format']: {key: row[key] for key in socket_counts}
+                                 for row in soak['publicSocketReceipts']},
+            'http': {'demand': soak['readDemand'], 'routes': production_read_summary(soak)},
+            'resources': {key: resources.get(key) for key in resource_totals}}
 
 
 def phase_check(name: str, value: dict, *, acceptance_profile: str = "full-stack") -> tuple[bool, str | None]:
@@ -144,11 +160,14 @@ def report(run: Path, *, acceptance_profile: str = "full-stack") -> dict:
     except Exception:
         current = None
     contexts = {}
+    aggregate_inputs = {}
     for name in REQUIRED:
         path = run / (("reads-native" if name == 'reads' and native_only else name) + ".json")
         try:
             value = read_json(path)
             passed, error = phase_check(name, value, acceptance_profile=acceptance_profile)
+            if acceptance_profile == 'production' and name in ('soak', 'resources'):
+                aggregate_inputs[name] = value
             if name == 'soak' and acceptance_profile == 'mqtt-first':
                 advisory_evidence.append({'name': 'mixed-read-latency', 'path': str(path),
                                           'result': value.get('readLatency'), 'sha256': digest(path)})
@@ -207,7 +226,14 @@ def report(run: Path, *, acceptance_profile: str = "full-stack") -> dict:
               'advisory_evidence': advisory_evidence,
               "passed": all(row["passed"] for row in phases), "phases": phases,
               "failed_phases": [row["phase"] for row in phases if not row["passed"]]}
+    if current:
+        result['context'] = {key: current[key] for key in ('run_id', 'source', 'profile_sha256')}
     report_name = 'report-' + acceptance_profile if native_only else 'report'
+    if acceptance_profile == 'production' and result['passed']:
+        write_json(run / 'production-aggregate.json', {
+            'revision': current['source']['revision'], 'profile_sha256': current['profile_sha256'],
+            'phases_passed': len(phases), **production_aggregate(aggregate_inputs['soak'], aggregate_inputs['resources']),
+        })
     write_json(run / (report_name + '.json'), result)
     lines = ["# " + acceptance_profile.capitalize() + " qualification", "", "Acceptance profile: " + acceptance_profile,
              "Passed: " + str(result["passed"]), "",
