@@ -96,13 +96,13 @@ export const UKHomePage: React.FC = () => {
         </div>
       </section>
 
-      <section className="mesh-home__directory">
+      <nav className="mesh-home__directory" aria-label="Explore the network">
         <div className="site-content mesh-home__choices">
           <Link to="/regions"><strong>Explore the network</strong><span>Browse regions and find the repeaters serving them.</span><span aria-hidden="true">↗</span></Link>
           <Link to="/install"><strong>Set up a radio</strong><span>Flash MeshCore, pair your phone and select the UK profile.</span><span aria-hidden="true">↗</span></Link>
           <Link to="/install#mqtt-registration"><strong>Run an observer</strong><span>Register a device and send your first packet to UK Mesh.</span><span aria-hidden="true">↗</span></Link>
         </div>
-      </section>
+      </nav>
 
       <LiveStatsSection network={scope.network} observer={scope.observer} />
 
