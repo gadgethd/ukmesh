@@ -28,12 +28,6 @@
   border-top: 2px solid var(--accent);
   border-radius: var(--ukmesh-radius);
 }
-.site-home__destinations { display: flex; flex-wrap: wrap; gap: 0 18px; }
-.site-home__destinations a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text-secondary); text-underline-offset: .22em; }
-.site-home__destinations a:is(:hover, :focus-visible) { color: var(--accent); }
-.site-home-feed__head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; column-gap: 16px; }
-.site-home-feed__head h2 { font-size: clamp(1.15rem, 2vw, 1.45rem); margin: 0; }
-.site-home-feed__head a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: .22em; }
 .site-check-steps {
   display: grid;
   gap: 12px;
@@ -115,20 +109,6 @@
 }
 
 /* ── Sections ──────────────────────────────────────────────────────────── */
-.site-home__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 16px;
-}
-.site-home__card {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 20px;
-  display: grid;
-  gap: 12px;
-  transition: border-color var(--transition), background var(--transition);
-}
 .site-card {
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -140,8 +120,7 @@
 }
 .site-card:hover { border-color: var(--border-bright); background: var(--bg-panel-alt); }
 .site-card__icon { display: none; }
-.site-card__title,
-.site-home__card h3 {
+.site-card__title {
   font-size: 18px;
   font-weight: 600;
   color: var(--text-primary);
@@ -153,44 +132,13 @@
   color: var(--text-secondary);
   margin: 0;
 }
-.site-home__card p {
-  font-size: 14px;
-  line-height: 1.65;
-  color: #b4c6d8;
-  margin: 0;
-}
-.site-card__link,
-.site-home__card a:not(.site-btn) {
+.site-card__link {
   font-size: 13px;
   color: var(--accent);
   text-decoration: none;
   font-family: var(--font-mono);
 }
-.site-card__link:hover,
-.site-home__card a:not(.site-btn):hover { text-decoration: underline; }
-.site-home__specs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-}
-.site-home__spec-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 18px;
-  background: #0b121c;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.site-home__spec-row span {
-  color: #b4c6d8;
-  font-size: 13px;
-}
-.site-home__spec-row strong {
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 18px;
-}
+.site-card__link:hover { text-decoration: underline; }
 .site-home__join {
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -204,11 +152,6 @@
 }
 .site-home__join > div:first-child {
   max-width: 760px;
-}
-.site-home__join-actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
 }
 .dev-status-mono {
   font-family: var(--font-mono);
@@ -253,18 +196,9 @@
   }
 
   .site-home__panel,
-  .site-home__card,
-  .site-home__join,
-  .site-card {
+.site-home__join,
+.site-card {
     padding: 16px;
-  }
-
-  .site-home__join-actions {
-    width: 100%;
-  }
-
-  .site-home__join-actions .site-btn {
-    flex: 1 1 100%;
   }
 }
 .observer-registration {
@@ -287,31 +221,6 @@
 @media (max-width: 640px) {
   .observer-registration { grid-template-columns: 1fr; }
 }
-.site-home-feed { min-height: 15rem; }
-.site-home-feed article {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  column-gap: 12px;
-  border-top: 1px solid var(--border);
-  padding: 8px 0;
-}
-.site-home-feed article span {
-  grid-row: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.site-home-feed :is(code, time) {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: .8rem;
-  color: var(--text-secondary);
-}
-.site-home-feed code { grid-row: 2; }
-.site-home-feed time { grid-row: 1; grid-column: 2; }
-.site-home-feed > p { color: var(--text-secondary); }
 .site-stats-section .site-stats-grid { border-block: 1px solid var(--border); gap: 0; }
 .site-stats-section .site-stats-grid .site-stat {
   min-height: 102px;

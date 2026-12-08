@@ -434,7 +434,6 @@
 }
 .site-home__panel h2,
 .site-home__join h2,
-.site-home__support h2,
 .site-section__head h2 {
   font-size: 24px;
   line-height: 1.2;
@@ -442,7 +441,6 @@
 }
 .site-home__panel p,
 .site-home__join p,
-.site-home__support p,
 .site-section__head p {
   color: #b4c6d8;
   line-height: 1.65;
