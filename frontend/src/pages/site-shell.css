@@ -504,3 +504,19 @@
   }
   .site-nav__quick .site-nav__link { justify-content: center; text-align: center; padding-inline: 3px; }
 }
+
+.site-tool-workspace { background: #0d2328; color: #e9f0e7; }
+.site-tool-workspace__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px var(--ukmesh-gutter);
+  border-bottom: 1px solid #55726e;
+}
+.site-tool-workspace__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.site-tool-workspace__actions .site-btn { font-size: .85rem; padding-inline: 10px; }
+.site-tool-workspace__actions span[role="status"] { font-size: .85rem; }
+.site-tool-workspace .site-tool-frame { block-size: max(32rem, calc(100dvh - 125px)); }
+.site-tool-links ~ .site-tool-workspace .site-tool-frame { block-size: max(32rem, calc(100dvh - 170px)); }

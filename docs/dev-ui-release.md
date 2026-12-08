@@ -71,3 +71,13 @@ with their local images.
    release and the active one. On the first apply, it uses the sealed
    `classic` release as the previous release. Keep both sets of files, both
    image sets and the browser verification results.
+
+### HTTPS DEV companion workspaces
+
+Build only the DEV website with `VITE_DEV_TOOL_EMBEDS=true`. Its same-origin
+paths are `/tools/corescope/`, `/tools/beacon/channels.html` and
+`/tools/beacon/packets.html`. Install the companion assets at those paths and
+proxy their allowlisted HTTP reads and WebSocket routes to the isolated DEV
+companion instances. Keep their stores and MQTT connection on the DEV fixture
+network. The HTTPS enrollment origin and broker configuration remain specific
+to that deployment.

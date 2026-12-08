@@ -25,7 +25,7 @@ export default function HealthCheckPage() {
     {key && lookup.status !== 'loading' && !repeater && <p role="status">Repeater details are unavailable. You can still run a check.</p>}
   </>;
 
-  if (site.embeddedTools) return <>
+  if (site.embeddedTools?.healthCheckUrl) return <>
     <h1 className="ui-visually-hidden">Health Check</h1>
     {(key || region) && <div className="site-content site-tool-context">{context}</div>}
     <ToolFrame title="UKMesh Health Check" src={site.embeddedTools.healthCheckUrl} />
