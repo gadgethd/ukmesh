@@ -59,7 +59,7 @@ coverage:
   progressive_publication: true
   publication_tile_size: 1024
   precision_min_free_disk_gb: 8
-  precision_chunk_budget_mb: 128
+  precision_chunk_budget_mb: 1024
   min_recompute_interval_hours: 6
   standard_requires_gpu: false
   calibrated_requires_gpu: false
@@ -79,7 +79,7 @@ calibration:
 gpu:
   mode: remote
   remote:
-    broker_addr: "127.0.0.1:8081"
+    broker_addr: "100.127.15.104:19100"
 
 schedule:
   # Nightly whole-region recomputation. Each tier still skips itself when
