@@ -8,13 +8,10 @@ type SiteLayoutProps = {
   integratedMap?: boolean;
 };
 
-const primary = [
-  ['/repeater', 'Repeaters'], ['/regions', 'Regions'], ['/feed', 'Feed'],
-] as const;
-const healthCheckLink = ['/health-check', 'Health Check'] as const;
 const groups = [
-  ['Tools', [['/stats', 'Statistics'], ['/topology', 'Topology'], ['/tropo', 'Tropo'], ['/companion', 'Companions'], ['/spam', 'Spam']]],
-  ['Help', [['/install', 'Install'], ['/docs', 'Docs'], ['/open-source', 'Open Source']]],
+  ['Explore', [['/repeater', 'Repeaters'], ['/regions', 'Regions']]],
+  ['Setup', [['/install', 'Set up a radio'], ['/install#mqtt-registration', 'Register an observer'], ['/health-check', 'Health Check'], ['/docs', 'Radio guides']]],
+  ['Tools', [['/stats', 'Statistics'], ['/topology', 'Topology'], ['/tropo', 'Tropo forecast'], ['/companion', 'Companion activity'], ['/spam', 'Spam Watch']]],
 ] as const;
 
 import { OWNER_SESSION_EVENT } from '../../utils/appEvents.js';
@@ -137,11 +134,11 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
   };
 
   return (
-    <div className="site-layout">
+    <div className="site-layout site-layout--field">
       <a href="#site-main" className="ui-skip-link">Skip to content</a>
       <nav ref={navRef} className={`site-nav${integratedMap ? ' site-nav--embedded-tools' : ''}`} aria-label="Main navigation">
         <Link to="/" className="site-nav__brand" onClick={closeMenu}>
-          <span className="site-nav__icon">◈</span>
+          <img src="/favicon.svg" className="site-nav__icon" alt="" width={24} height={24} />
           <span className="site-nav__name">{brandName}</span>
         </Link>
 
@@ -157,7 +154,6 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
               Live Map <span className="site-nav__external-icon" aria-hidden="true">↗</span>
           </a>
         )}
-        {integratedMap && renderLink(healthCheckLink)}
 
         <button
           ref={menuTrigger}
@@ -174,8 +170,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
           id="site-navigation"
           className={`site-nav__links${menuOpen ? ' site-nav__links--open' : ''}`}
         >
-          {primary.map(renderLink)}
-          {!integratedMap && renderLink(healthCheckLink)}
+          {renderLink(['/feed', 'Feed'])}
           {groups.map(([label, items]) => (
             <details className="site-nav__group" key={label} onToggle={event => {
               if (event.currentTarget.open) navRef.current?.querySelectorAll<HTMLDetailsElement>('details[open]').forEach(other => {
@@ -193,8 +188,16 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
             onClick={closeMenu}
             className={({ isActive }) => isActive ? 'site-nav__app-btn site-nav__app-btn--active' : 'site-nav__app-btn'}
           >
-            {ownerLabel ?? 'Login'}
+            {ownerLabel ?? 'Owner portal'}
           </NavLink>
+        </div>
+        <div className="site-nav__quick">
+          {integratedMap
+            ? renderLink(['/live-map', 'Map'])
+            : <a href={appUrl} className="site-nav__link" aria-label="Live Map (external app)">Map</a>}
+          {renderLink(['/feed', 'Feed'])}
+          {renderLink(['/install', 'Setup'])}
+          {renderLink(['/login', 'Owner portal'])}
         </div>
       </nav>
 
