@@ -529,6 +529,7 @@
 .setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }
 
 .enrollment-progress {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
@@ -538,7 +539,7 @@
 }
 .enrollment-progress li { border-top: 2px solid var(--border); padding-top: 6px; color: var(--text-secondary); font-size: .8rem; }
 .enrollment-progress li[aria-current="step"] { border-color: var(--accent); color: var(--text-primary); font-weight: 700; }
-.enrollment-credentials { display: grid; gap: 8px; margin: 4px 0; }
+.enrollment-credentials { grid-column: 1 / -1; display: grid; gap: 8px; margin: 4px 0; }
 .enrollment-credentials div { display: grid; gap: 4px; border-inline-start: 2px solid var(--border); padding-inline-start: 10px; }
 .enrollment-credentials dt { font-size: .8rem; color: var(--text-secondary); font-weight: 700; }
 .enrollment-credentials dd { margin: 0; overflow-wrap: anywhere; }

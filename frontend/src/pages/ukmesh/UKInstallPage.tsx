@@ -2,6 +2,7 @@ import '../docs-pages.css';
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
+import { getCurrentSite } from '../../config/site.js';
 
 const HARDWARE = [
   { id: 'v4', name: 'Heltec WiFi LoRa 32 V4', detail: 'ESP32-S3 · 868 MHz · OLED · USB-C · Li-Po', usb: 'USB-C', boot: 'Hold PRG while tapping RST if Web Serial cannot find the board.' },
@@ -16,6 +17,8 @@ export const UKInstallPage: React.FC = () => {
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
   }, [hash]);
+  const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
+  const broker = new URL(mqttEnrollmentUrl);
   const hardware = HARDWARE.find((entry) => entry.id === hardwareId)!;
   return (
   <>
@@ -179,8 +182,8 @@ export const UKInstallPage: React.FC = () => {
           During setup, enable packet logging, choose the correct IATA code for your location, and add one extra broker with:
         </p>
         <div className="code-block" tabIndex={0} aria-label="Observer service command example">
-          <pre>{`Server hostname/IP: mqtt.ukmesh.com
-Port [1883]: 443
+          <pre>{`Server hostname/IP: ${broker.hostname}
+Port [1883]: ${broker.port || '443'}
 Use WebSockets transport? [y/N]: y
 Use TLS/SSL encryption? [y/N]: y
 Verify TLS certificates? [Y/n]: y
@@ -188,11 +191,9 @@ Choose authentication method [1-3] [1]: 1
 Username: <your username>
 Password: <your password>`}</pre>
         </div>
-        <p className="prose-note">
-          Topic format:
-        </p>
+        <p className="prose-note">Broker URL <code>{mqttEnrollmentUrl}</code></p>
         <div className="code-block" tabIndex={0} aria-label="Observer verification command example">
-          <pre>{'meshcore/<IATA>/{PUBLIC_KEY}/packets'}</pre>
+          <pre>{mqttEnrollmentTopic}</pre>
         </div>
         <div className="prose-note">
           <strong>Alternative: no Raspberry Pi?</strong> Use the{' '}
@@ -203,11 +204,11 @@ Password: <your password>`}</pre>
         <p>
           The firmware default <code>meshcore</code> is incomplete for this broker. Your MQTT login may succeed
           while the broker denies every publish, leaving the device invisible on the dashboard.
-          In the flasher, read the device settings and select the broker slot for <code>mqtt.ukmesh.com</code>.
+          In the flasher, read the device settings and select the broker slot for <code>{broker.hostname}</code>.
           Set <strong>IATA</strong> to your location code and <strong>Topic root</strong> to:
         </p>
         <div className="code-block" tabIndex={0} aria-label="Firmware MQTT topic root">
-          <pre>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</pre>
+          <pre>{mqttEnrollmentTopic}</pre>
         </div>
         <p>
           Keep the braces: the firmware inserts your configured IATA and full node public key.
@@ -217,7 +218,7 @@ Password: <your password>`}</pre>
         </p>
         <div className="code-block" tabIndex={0} aria-label="Firmware MQTT topic root repair commands">
           <pre>{`set mqtt.1.iata NCL
-set mqtt.1.topic.root meshcore/{IATA}/{PUBLIC_KEY}/packets
+set mqtt.1.topic.root ${mqttEnrollmentTopic}
 get mqtt.1.iata
 get mqtt.1.topic.root`}</pre>
         </div>

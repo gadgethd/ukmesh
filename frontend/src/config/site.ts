@@ -56,7 +56,10 @@ const mqttEnrollmentDefaults = {
   mqttEnrollmentUrl: 'wss://mqtt.ukmesh.com:443',
   mqttEnrollmentTopic: 'meshcore/{IATA}/{PUBLIC_KEY}/packets',
 };
-const devMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
+const configuredDevMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
+const devMqttUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
+  ? configuredDevMqttUrl
+  : mqttEnrollmentDefaults.mqttEnrollmentUrl;
 
 const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
   ukmesh: {
