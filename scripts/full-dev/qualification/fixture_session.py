@@ -13,7 +13,7 @@ from common import (MIN_FREE_BYTES, REPO, STATE, clean_environment, docker_group
 from fixtures import bundle, original_values, restore_originals, selection_files, selection_values, switch
 from owned_process import cancellation_scope, run_session
 from read_transport import recover_reader
-from runtime_seal import seal_path, verify_run
+from runtime_seal import BROKER, PROMETHEUS, RELEASE_SERVICES, images, seal_path, verify_run
 from target_lease import child_context, target_lease
 from target_observation import IntakeNotQuiescentError
 from target_safety import InactiveChangingConsumerError, read_intent
@@ -52,6 +52,33 @@ def run_controller(script: str, args: list[str], cancellation: dict, **options) 
 def require_running(cancellation: dict) -> None:
     if cancellation['signal'] is not None:
         raise InterruptedError('fixture session was interrupted')
+
+
+def cold_start(evidence: Path, cancellation: dict) -> None:
+    controller = 'scripts/dev-all.sh'
+    services = [BROKER, PROMETHEUS, *RELEASE_SERVICES,
+                'ukmesh-companions-beacon-1', 'ukmesh-companions-corescope-ingestor-1']
+    states = lambda: {item['Name'].lstrip('/'): item['State'] for item in images(services)}
+    before = states()
+    if set(before) != set(services) or any(not item['Running'] for item in before.values()):
+        raise RuntimeError('cold start requires the running sealed sample stack')
+    started = time.monotonic()
+    try:
+        if run_controller(controller, ['stop'], cancellation):
+            raise RuntimeError('cold start could not stop the complete sample stack')
+        stopped = states()
+        if set(stopped) != set(before) or any(item['Running'] for item in stopped.values()):
+            raise RuntimeError('a required sample service stayed online during cold start')
+    finally:
+        # Finish startup even if the owner interrupts while the stack is down.
+        if run_controller(controller, ['start'], {'signal': None}):
+            raise RuntimeError('cold sample stack did not restart')
+    after = states()
+    if set(after) != set(before) or any(not item['Running'] or item['StartedAt'] == before[name]['StartedAt']
+                                      for name, item in after.items()):
+        raise RuntimeError('cold start did not start a new process for every required sample service')
+    write_json(evidence / 'cold-start.json', {'passed': True, 'services': len(after),
+                                             'elapsed_seconds': time.monotonic() - started})
 
 
 def restore_when_quiescent() -> None:
@@ -212,6 +239,9 @@ def qualify_batch(token: str, run: Path, phase: str, steps: list[tuple[str, list
                 if status:
                     disk_cutoff()
                     raise RuntimeError(f'canonical fixture start failed (exit {status})')
+                if permit_sample and fixture['kind'] == 'sample':
+                    verify_run(run, live=True)
+                    cold_start(evidence, cancellation)
             if (reason := disk_cutoff()):
                 raise InterruptedError(reason)
             require_running(cancellation)

@@ -40,8 +40,9 @@ reused while its build inputs and image ID match the local build receipt.
 
 Run `scripts/qualify-full-stack.sh seal` and use the reported evidence directory
 for `scripts/qualify-full-stack.sh rehearse --run <run> --retained-fixtures <sample> <1x> <10x>`.
-The launcher owns the disposable copies, uses the sealed runtime, and reserves
-space above the 10 GiB floor for workload and restoration. When a completed or
+The launcher stops and cold-starts the sealed runtime on the small sample, owns
+the disposable scale copies, and reserves space above the 10 GiB floor for
+workload and restoration. When a completed or
 interrupted run needs cleanup, run
 `scripts/qualify-full-stack.sh resume-cleanup --run <run>` from the same runner.
 Check the production report and the separate rehearsal summary. Both must pass.
