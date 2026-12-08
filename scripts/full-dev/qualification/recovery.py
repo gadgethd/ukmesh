@@ -13,8 +13,9 @@ import uuid
 from benchmarks import active_fixture, node_tool
 from common import REPO, STATE, command, digest, docker, read_json, safe_error, sql, utc_now, write_json
 from context import phase_context
-from probes import inventory
+from probes import inventory, monitor_process_epochs
 from loopback_http import http_get
+from socket_recovery import cursor_head, expected_events, verify_replay
 from traffic import typed_counts, verify_typed
 from fixtures import bundle
 
@@ -30,11 +31,13 @@ REQUIRED_CHECKS={'three-application-native-commits-before-faults','lost-real-api
     'source-settings-and-fixture-preserved'}
 
 
-def maintenance_proof() -> dict:
-    provenance=read_json(STATE/'maintenance-152-provenance.json')
-    expected={'scripts/full-dev/test-maintenance.mjs',
-              'backend/src/db/migrations/151_bounded_hypertable_maintenance.sql',
-              'backend/src/db/migrations/152_bound_retention_calendar_intervals.sql'}
+def maintenance_proof(run: Path | None = None) -> dict:
+    from maintenance_sample import DEFINITION, SOURCES
+
+    local = run is not None and (run / 'sample-maintenance.json').is_file()
+    proof_path = run / 'sample-maintenance.json' if local else STATE / 'maintenance-152-provenance.json'
+    provenance = read_json(proof_path)
+    expected = SOURCES
     if provenance.get('passed') is not True or set(provenance.get('sources',{}))!=expected \
             or any(digest(REPO/name)!=checksum for name,checksum in provenance['sources'].items()):
         raise ValueError('native maintenance proof source provenance differs')
@@ -46,12 +49,13 @@ def maintenance_proof() -> dict:
     if fixture['kind']!='sample' or main['database']!=provenance['target']:
         raise ValueError('positive maintenance proof must retain its owned small sample target')
     definition=sql(main['container'],main['database'],main['user'],
-        "SELECT pg_get_functiondef('ops.prune_expired_hypertable(regclass,interval)'::regprocedure)")
+        DEFINITION)
     image=json.loads(docker(['inspect','ukmesh-full-backend-1']).stdout)[0]['Image']
     if hashlib.sha256(definition.encode()).hexdigest()!=provenance['installed_function_sha256'] or image!=provenance['backend_image_id']:
         raise ValueError('native maintenance proof installed function or application image changed')
     receipt_path=Path(provenance['receipt']).resolve()
-    if receipt_path.parent!=STATE.resolve() or digest(receipt_path)!=provenance['receipt_sha256']:
+    expected_directory = run.resolve() if local else STATE.resolve()
+    if receipt_path.parent != expected_directory or digest(receipt_path) != provenance['receipt_sha256']:
         raise ValueError('native maintenance receipt ownership or digest differs')
     receipt=read_json(receipt_path)
     required={'compressed-boundary-expired-removed','retained-side-preserved','raw-path-history-preserved',
@@ -59,7 +63,7 @@ def maintenance_proof() -> dict:
     checks=receipt.get('checks',[])
     if receipt.get('passed') is not True or len(set(checks))!=len(checks) or not required.issubset(checks):
         raise ValueError('native maintenance positive behavior proof is incomplete')
-    return {'passed':True,'provenance_sha256':digest(STATE/'maintenance-152-provenance.json'),
+    return {'passed':True,'provenance_sha256':digest(proof_path),
             'receipt_sha256':digest(receipt_path),'fixture_token':fixture['token'],'checks':receipt['checks']}
 
 
@@ -304,27 +308,45 @@ def recovery(run: Path) -> dict:
                     'health_snapshot_and_learning_publication':jobs,'concurrent_typed_commits':commits}
         record('overlapping-health-learning-and-ingestion',overlapping_jobs)
         def restarts():
+            main = next(row for row in fixture['databases'] if row['label'] == 'ukmesh')
+            start_cursor = cursor_head(main)
+            _, before_restart, _ = commit_check(directory, fixture)
+            original_events = expected_events(main, start_cursor, [before_restart])
+            initial_replay = verify_replay(directory, 'before-restart', start_cursor, original_events)
             preserved=typed_counts(plan,fixture)
+            monitor = monitor_process_epochs()
             timings=[]
             for name in ('ukmesh-sample-db','ukmesh-companions-beacon-db-1','ukmesh-sample-redis','ukmesh-sample-mqtt',
                          'ukmesh-full-backend-1','ukmesh-full-mqtt-ingest-1','ukmesh-full-tagger-worker-1',
                          'ukmesh-companions-corescope-ingestor-1','ukmesh-companions-beacon-1'):
                 start=time.monotonic()
                 docker(['restart',name],timeout=60)
+                if monitor_process_epochs() != monitor:
+                    raise RuntimeError('an independent monitor restarted during service recovery')
                 def healthy():
                     state=json.loads(docker(['inspect',name]).stdout)[0]['State']
                     return state['Running'] and state.get('Health',{}).get('Status','healthy')=='healthy'
                 wait_for(healthy)
                 timings.append({'container':name,'elapsed_seconds':time.monotonic()-start})
-            proof,_,_=commit_check(directory,fixture)
-            return {'passed':typed_counts(plan,fixture)==preserved and proof['passed'],
-                    'committed_rows_preserved':typed_counts(plan,fixture)==preserved,'restarts':timings,'new_work':proof}
+            proof, after_restart, _ = commit_check(directory,fixture)
+            events = expected_events(main, start_cursor, [before_restart, after_restart])
+            if events[:len(original_events)] != original_events:
+                raise RuntimeError('public packet journal identities changed during restart')
+            full_replay = verify_replay(directory, 'after-restart', start_cursor, events)
+            resumed_replay = verify_replay(directory, 'last-delivered', original_events[-1]['cursor'],
+                                           events[len(original_events):], previous=original_events)
+            rows_preserved = typed_counts(plan,fixture) == preserved
+            monitors_preserved = monitor_process_epochs() == monitor
+            return {'passed':rows_preserved and monitors_preserved and proof['passed'],
+                    'committed_rows_preserved':rows_preserved, 'independent_monitors_preserved':monitors_preserved,
+                    'restarts':timings,'new_work':proof, 'socket_replay': {'initial':initial_replay,
+                    'retained_cursor':full_replay, 'last_delivered_cursor':resumed_replay}}
         record('serial-owned-service-restarts-and-durable-state',restarts)
         def lifecycle_inventory():
             database=next(row['database'] for row in fixture['databases'] if row['label']=='ukmesh')
             log=directory/'native-lifecycle-inventory.log'
             code=node_tool('dataLifecycle',[],database,log,timeout=120)
-            evidence=maintenance_proof()
+            evidence=maintenance_proof(run)
             passed=code==0 and '[data-lifecycle] inventory' in log.read_text() and evidence['passed']
             return {'passed':passed,'read_only_inventory':code==0,'positive_cleanup':evidence}
         record('native-readonly-lifecycle-inventory-and-owned-compressed-boundary-proof',lifecycle_inventory)

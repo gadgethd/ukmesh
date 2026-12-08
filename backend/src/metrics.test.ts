@@ -46,7 +46,12 @@ test('metrics use only reviewed low-cardinality labels and fit the scrape budget
     const maxLabels = metric.name.startsWith('meshcore_process_') ? 4 : 3;
     assert.ok(labelNames.length <= maxLabels, `${metric.name} has too many labels`);
     for (const label of labelNames) {
-      assert.ok(ALLOWED_LABEL_NAMES.has(label), `${metric.name} has unreviewed label ${label}`);
+      const socketFormat = label === 'format' && [
+        'meshcore_websocket_cursor_resets_total',
+        'meshcore_websocket_packet_delivery_age_seconds',
+        'meshcore_websocket_snapshot_age_seconds',
+      ].includes(metric.name);
+      assert.ok(socketFormat || ALLOWED_LABEL_NAMES.has(label), `${metric.name} has unreviewed label ${label}`);
     }
   }
   const scrape = await metricsRegistry.metrics();

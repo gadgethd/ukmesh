@@ -206,10 +206,9 @@ def release_pair(directory: Path, token: str, sources: dict, futures: dict) -> l
 
 
 def prepare_pair_chart(directory: Path) -> None:
-    script = ('source scripts/full-dev/runtime.sh; '
-              '"${compose[@]}" run --rm --no-deps -T backend node dist/tools/prepareChartSnapshots.js --paired-operations')
+    script = REPO / 'scripts/full-dev/prepare-chart-snapshots.sh'
     with (directory / 'prepare-chart.log').open('xb') as log:
-        result = command(docker_group_command(['bash', '-e', '-c', script]), timeout=660,
+        result = command(docker_group_command(['bash', str(script), '--paired-operations']), timeout=660,
                          check=False, output_stream=log, merge_stderr=True)
     if result.returncode != 0:
         raise ValueError('paired operations chart preparation failed')

@@ -93,9 +93,9 @@ command -v node >/dev/null
 command -v npm >/dev/null
 if [[ ! -d backend/node_modules ]]; then npm --prefix backend ci; fi
 if [[ ! -d frontend/node_modules ]]; then npm --prefix frontend ci; fi
-# Build this component even when its local tag already exists.
-"${compose[@]}" build mqtt > "$state/build-mqtt.log" 2>&1 || { tail -40 "$state/build-mqtt.log" >&2; exit 1; }
-"${compose[@]}" up -d --wait --wait-timeout 180
+# Reuse the broker only while its exact build inputs and image are available.
+python3 "$repo/scripts/full-dev/sample_broker_artifact.py" "${compose[@]}" > "$state/build-mqtt.log" 2>&1 || { tail -40 "$state/build-mqtt.log" >&2; exit 1; }
+"${compose[@]}" up -d --no-build --wait --wait-timeout 180
 # pg_isready over TCP plus a health check avoids the temporary init server.
 export DATABASE_URL=postgresql://meshcore:meshcore@127.0.0.1:5433/meshcore
 export MESHCORE_HTTP_DATABASE_URL=$DATABASE_URL MESHCORE_INGEST_DATABASE_URL=$DATABASE_URL

@@ -45,15 +45,15 @@ function pickFontStack(map: maplibregl.Map): string[] {
 }
 
 /** Add the low-zoom UK city layer. Safe to call on every style load. */
-export async function installUkPlaceLabels(map: maplibregl.Map, theme: MapTheme): Promise<void> {
-  if (map.getSource(UK_PLACE_SOURCE_ID)) return;
+export async function installUkPlaceLabels(map: maplibregl.Map, theme: MapTheme, isCurrent: () => boolean): Promise<void> {
+  if (!isCurrent() || map.getSource(UK_PLACE_SOURCE_ID)) return;
   let cities: GeoJSON.FeatureCollection;
   try {
     cities = await loadFallbackCities();
   } catch {
     return;
   }
-  if (map.getSource(UK_PLACE_SOURCE_ID)) return;
+  if (!isCurrent() || map.getSource(UK_PLACE_SOURCE_ID)) return;
   const colors = LABEL_THEME[theme];
   const fontStack = pickFontStack(map);
   const beforeId = map.getLayer('node-dots') ? 'node-dots' : undefined;

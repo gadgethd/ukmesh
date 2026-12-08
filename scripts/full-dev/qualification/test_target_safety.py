@@ -147,6 +147,27 @@ class TargetSafety(unittest.TestCase):
             result=safety.mark_complete(NEW,snapshot=lambda:current,path=self.path)
             self.assertEqual(result['transition'],'applied');self.assertEqual(safety.read_intent(self.path)['status'],'applied')
 
+    def test_only_original_store_recovery_can_defer_a_restarting_monitor(self):
+        with patch.object(safety, 'assert_no_publishers'):
+            self.select(lambda: None)
+        intent = safety.read_intent(self.path)
+        writer = {'name': 'writer', 'container': 'writer', 'required': True}
+        monitor_name = 'ukmesh-full-prometheus-1'
+        monitor = {'name': 'prometheus', 'container': monitor_name, 'required': True}
+        healthy = {'State': {'Running': True, 'OOMKilled': False, 'Health': {'Status': 'healthy'}}}
+        unhealthy = {'State': {'Running': True, 'OOMKilled': False, 'Health': {'Status': 'unhealthy'}}}
+        current = {'consumers': deepcopy(self.actual['consumers']),
+                   'containers': {'writer': healthy, monitor_name: unhealthy}}
+        for name, row in current['consumers'].items():
+            row['refs'] = intent['consumers'][name]['requested']
+        with patch.object(safety, 'service_manifest', return_value={'services': [writer, monitor]}):
+            with self.assertRaisesRegex(ValueError, 'inventory'):
+                safety.mark_complete(NEW, snapshot=lambda: current, path=self.path)
+            intent['requested_selection'] = {'targets': 'original'}
+            safety.write_intent(self.path, intent)
+            safety.mark_complete(NEW, snapshot=lambda: current, path=self.path)
+        self.assertEqual(safety.read_intent(self.path)['monitoring_deferred'], [monitor_name])
+
     def test_known_unmanaged_relative_and_compiled_publishers_refuse(self):
         proc=Path(self.temporary.name)/'proc';entry=proc/'123';entry.mkdir(parents=True)
         cwd=entry/'cwd'

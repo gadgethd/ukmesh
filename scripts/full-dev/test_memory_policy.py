@@ -235,14 +235,14 @@ class LocalMemoryPolicy(unittest.TestCase):
                 prometheus = before['prometheus']['command']
                 self.assertEqual(prometheus.count('--auto-gomemlimit.ratio=0.60'), 1)
                 self.assertEqual(int(before['loki']['mem_limit']), 192 * MIB)
-                self.assertEqual(int(before['prometheus']['mem_limit']), 192 * MIB)
-                self.assertEqual(int(before['prometheus']['memswap_limit']), 192 * MIB)
+                self.assertEqual(int(before['prometheus']['mem_limit']), 320 * MIB)
+                self.assertEqual(int(before['prometheus']['memswap_limit']), 320 * MIB)
                 self.assertEqual(before['grafana']['environment']['GOMEMLIMIT'], '80MiB')
                 self.assertEqual(int(before['grafana']['mem_limit']), 192 * MIB)
                 self.assertEqual(int(before['grafana']['memswap_limit']), 192 * MIB)
 
                 after = compose(*files, BACKEND_CPU_SHARES='3072', MQTT_INGEST_CPU_SHARES='1536',
-                                LOKI_GOMEMLIMIT='140MiB', PROMETHEUS_GOMEMLIMIT_RATIO='0.85',
+                                LOKI_GOMEMLIMIT='140MiB', PROMETHEUS_GOMEMLIMIT_RATIO='0.85', PROMETHEUS_MEMORY_LIMIT='384m',
                                 GRAFANA_GOMEMLIMIT='104MiB')
                 expected = dict(before)
                 expected['backend'] = dict(before['backend'], cpu_shares=3072)
@@ -255,7 +255,7 @@ class LocalMemoryPolicy(unittest.TestCase):
                 expected['prometheus'] = dict(before['prometheus'], command=[
                     '--auto-gomemlimit.ratio=0.85' if flag == '--auto-gomemlimit.ratio=0.60' else flag
                     for flag in prometheus
-                ])
+                ], mem_limit=str(384 * MIB), memswap_limit=str(384 * MIB))
                 self.assertEqual(after, expected)
 
     def test_statistics_concurrency_default_and_override_preserve_the_complete_runtime(self):

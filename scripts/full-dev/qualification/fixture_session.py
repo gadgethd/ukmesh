@@ -13,6 +13,7 @@ from common import (MIN_FREE_BYTES, REPO, STATE, clean_environment, docker_group
 from fixtures import bundle, original_values, restore_originals, selection_files, selection_values, switch
 from owned_process import cancellation_scope, run_session
 from read_transport import recover_reader
+from runtime_seal import BROKER, PROMETHEUS, RELEASE_SERVICES, images, seal_path, verify_run
 from target_lease import child_context, target_lease
 from target_observation import IntakeNotQuiescentError
 from target_safety import InactiveChangingConsumerError, read_intent
@@ -51,6 +52,33 @@ def run_controller(script: str, args: list[str], cancellation: dict, **options) 
 def require_running(cancellation: dict) -> None:
     if cancellation['signal'] is not None:
         raise InterruptedError('fixture session was interrupted')
+
+
+def cold_start(evidence: Path, cancellation: dict) -> None:
+    controller = 'scripts/dev-all.sh'
+    services = [BROKER, PROMETHEUS, *RELEASE_SERVICES,
+                'ukmesh-companions-beacon-1', 'ukmesh-companions-corescope-ingestor-1']
+    states = lambda: {item['Name'].lstrip('/'): item['State'] for item in images(services)}
+    before = states()
+    if set(before) != set(services) or any(not item['Running'] for item in before.values()):
+        raise RuntimeError('cold start requires the running sealed sample stack')
+    started = time.monotonic()
+    try:
+        if run_controller(controller, ['stop'], cancellation):
+            raise RuntimeError('cold start could not stop the complete sample stack')
+        stopped = states()
+        if set(stopped) != set(before) or any(item['Running'] for item in stopped.values()):
+            raise RuntimeError('a required sample service stayed online during cold start')
+    finally:
+        # Finish startup even if the owner interrupts while the stack is down.
+        if run_controller(controller, ['start'], {'signal': None}):
+            raise RuntimeError('cold sample stack did not restart')
+    after = states()
+    if set(after) != set(before) or any(not item['Running'] or item['StartedAt'] == before[name]['StartedAt']
+                                      for name, item in after.items()):
+        raise RuntimeError('cold start did not start a new process for every required sample service')
+    write_json(evidence / 'cold-start.json', {'passed': True, 'services': len(after),
+                                             'elapsed_seconds': time.monotonic() - started})
 
 
 def restore_when_quiescent() -> None:
@@ -145,12 +173,22 @@ def restore_current(run: Path) -> None:
             write_json(run / 'interrupted-recovery.json', receipt)
 
 
+QUALIFICATION_ACTIONS = ('access', 'core-projection', 'operations', 'parity',
+                         'reads', 'recovery', 'sample', 'smoke', 'soak', 'traffic')
+
+
 def qualify(token: str, run: Path, args: list[str]) -> int:
-    if not args or args[0] not in ('access', 'core-projection', 'operations', 'parity',
-                                 'reads', 'recovery', 'sample', 'smoke', 'soak', 'traffic'):
+    if not args or args[0] not in QUALIFICATION_ACTIONS:
         raise ValueError('select one canonical owned fixture workload')
     if any(option == '--run' or option.startswith('--run=') for option in args[1:]):
         raise ValueError('the fixture session owns the qualification evidence path')
+    return qualify_batch(token, run, args[0], [('scripts/qualify-full-stack.sh', args)])
+
+
+def qualify_batch(token: str, run: Path, phase: str, steps: list[tuple[str, list[str]]],
+                  *, permit_sample: bool = False) -> int:
+    contains_soak = any(args[:1] == ['soak'] for _, args in steps)
+    allowed_kinds = ('sample', '1x', '10x') if permit_sample else ('1x', '10x')
     with cancellation_scope('fixture session') as cancellation:
         evidence = None
         disk_problem = None
@@ -177,28 +215,33 @@ def qualify(token: str, run: Path, args: list[str]) -> int:
         try:
             with target_lease(exclusive=True):
                 fixture = bundle(token)
-                if fixture['kind'] not in ('1x', '10x') or selection_values() != original_values():
+                if fixture['kind'] not in allowed_kinds or selection_values() != original_values():
                     raise ValueError('the fixture session requires original stores and an owned lookup fixture')
                 intent = read_intent()
                 if intent and intent['status'] == 'pending':
                     raise ValueError('finish the existing canonical target transition before qualifying')
                 if shutil.disk_usage(REPO).free < MIN_FREE_BYTES:
                     raise ValueError('disk reserve is unavailable before fixture startup')
-                if args[0] == 'soak' and (run / 'http-reader').exists():
+                if contains_soak and (run / 'http-reader').exists():
                     raise ValueError('a fresh soak HTTP reader directory is required')
                 require_running(cancellation)
+                if seal_path(run).exists():
+                    verify_run(run)
                 sessions = run / 'fixture-sessions'
                 sessions.mkdir(mode=0o700, exist_ok=True)
                 if sessions.resolve().parent != run.resolve() or sessions.is_symlink():
                     raise ValueError('fixture session evidence is outside the owned run')
-                evidence = Path(tempfile.mkdtemp(prefix=args[0] + '-', dir=sessions))
-                write_json(evidence / 'started.json', {'at': utc_now(), 'fixture': token, 'workload': args[0]})
+                evidence = Path(tempfile.mkdtemp(prefix=phase + '-', dir=sessions))
+                write_json(evidence / 'started.json', {'at': utc_now(), 'fixture': token, 'workload': phase})
                 switch(token)
                 # Record potential reserve loss in memory until the pending start settles.
                 status = run_controller('scripts/dev-all.sh', ['start'], {'signal': None}, stop_reason=observe_disk)
                 if status:
                     disk_cutoff()
                     raise RuntimeError(f'canonical fixture start failed (exit {status})')
+                if permit_sample and fixture['kind'] == 'sample':
+                    verify_run(run, live=True)
+                    cold_start(evidence, cancellation)
             if (reason := disk_cutoff()):
                 raise InterruptedError(reason)
             require_running(cancellation)
@@ -207,12 +250,22 @@ def qualify(token: str, run: Path, args: list[str]) -> int:
                 selected = read_json(STATE / 'runtime/selected-fixture.json')
                 if selected.get('token') != token:
                     raise ValueError('selected fixture changed before workload startup')
-                return run_controller('scripts/qualify-full-stack.sh', [*args, '--run', str(run)],
-                                      cancellation, stop_reason=disk_cutoff)
+                if seal_path(run).exists():
+                    verify_run(run, live=True)
+                for script, args in steps:
+                    require_running(cancellation)
+                    options = [*args, '--run', str(run)] if script in (
+                        'scripts/qualify-full-stack.sh', 'scripts/full-dev/corescope-public.sh') else args
+                    code = run_controller(script, options, cancellation, stop_reason=disk_cutoff)
+                    if code:
+                        return code
+                if seal_path(run).exists():
+                    verify_run(run, live=True)
+                return 0
         finally:
             if evidence is not None:
                 try:
-                    if args[0] == 'soak':
+                    if contains_soak:
                         recover_reader(run)
                 finally:
                     receipt = {'at': utc_now(), 'fixture': token, 'restored': False}

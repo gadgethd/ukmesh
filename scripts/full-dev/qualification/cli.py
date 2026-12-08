@@ -17,7 +17,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, epilog=
         "all refreshes service inventory and validates the complete collected run; "
         "explicit stages own traffic, fixture preparation and timed measurements.")
-    parser.add_argument("action", choices=("inventory", "backup", "smoke", "access", "reads", "operations", "parity", "core-projection", "traffic", "soak", "recovery", "sample", "report", "all"))
+    parser.add_argument("action", choices=("inventory", "backup", "smoke", "access", "reads", "operations", "parity", "core-projection", "traffic", "soak", "recovery", "sample", "seal", "rehearse", "resume-cleanup",
+                                           "interfaces", "native-tests", "sample-maintenance", "report", "all"))
+    parser.add_argument("--retained-fixtures", nargs=3, metavar=("SAMPLE", "ONE_X", "TEN_X"))
     parser.add_argument("--run", help="existing evidence directory under plans/lean-runtime/qualification")
     parser.add_argument("--seconds", type=int, default=2400)
     parser.add_argument("--interval", type=float, default=5)
@@ -36,13 +38,33 @@ def main() -> int:
     parser.add_argument("--acceptance-profile", choices=ACCEPTANCE_PROFILES, default="full-stack",
                         help="production enforces matched native reads and 1s mixed-read p95; mqtt-first reports mixed latency as advisory")
     args = parser.parse_args()
+    if (args.action == "rehearse") != bool(args.retained_fixtures):
+        parser.error("rehearse requires --retained-fixtures SAMPLE ONE_X TEN_X")
+    if args.action in ("rehearse", "resume-cleanup") and not args.run:
+        parser.error("rehearsal operations require an explicit --run")
     if args.native_only and (args.action != "reads" or not args.paired):
         parser.error("--native-only requires reads --paired")
     if args.reuse_prepared and args.action != "soak":
         parser.error("--reuse-prepared requires soak")
-    run = owned_run(args.run, create=args.action == "backup" and not args.run)
+    run = owned_run(args.run, create=args.action in ("backup", "seal") and not args.run)
     try:
-        if args.action == "backup":
+        if args.action in ("rehearse", "resume-cleanup"):
+            from rehearsal import run_rehearsal
+            result = run_rehearsal(run, fixtures=tuple(args.retained_fixtures) if args.retained_fixtures else None)
+        elif args.action == "interfaces":
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from interfaces import interfaces
+            result = interfaces(run)
+        elif args.action == "sample-maintenance":
+            from maintenance_sample import maintenance_sample
+            result = maintenance_sample(run)
+        elif args.action == "native-tests":
+            from rehearsal import native_tests
+            result = native_tests(run)
+        elif args.action == "seal":
+            from runtime_seal import create_seal
+            result = create_seal(run)
+        elif args.action == "backup":
             result = backup_originals(run)
         elif args.action in ("inventory", "smoke"):
             from probes import inventory, smoke

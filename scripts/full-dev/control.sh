@@ -81,8 +81,8 @@ prepare_wiring() {
 }
 
 build_sample_broker() {
-  echo "Building sample MQTT broker (component sources only)"
-  "${sample_compose[@]}" build mqtt > "$state/build-sample-mqtt.log" 2>&1 || {
+  echo "Verifying sample MQTT broker image"
+  python3 "$repo/scripts/full-dev/sample_broker_artifact.py" "${sample_compose[@]}" > "$state/build-sample-mqtt.log" 2>&1 || {
     tail -40 "$state/build-sample-mqtt.log" >&2; return 1;
   }
 }
@@ -110,7 +110,7 @@ if ! docker network inspect ukmesh-sample_default >/dev/null 2>&1; then
   if [[ -f $repo/plans/dev-stack/fixture-ready ]]; then bash "$repo/scripts/dev-stack.sh" start; else bash "$repo/scripts/dev-stack.sh" up; fi
 fi
 build_sample_broker
-"${sample_compose[@]}" up -d --wait db redis mqtt
+"${sample_compose[@]}" up -d --no-build --wait db redis mqtt
 images_ready=true
 for image in "$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$TAGGER_WORKER_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE"; do
   docker image inspect "$image" >/dev/null 2>&1 || images_ready=false
@@ -151,8 +151,17 @@ done
 # and released the persistent broker identity. Already split services can start independently.
 legacy=$(legacy_backend_id)
 if [[ -n $legacy ]]; then "${compose[@]}" stop backend; fi
-mapfile -t resident_services < <("${compose[@]}" config --services | grep -Ev '^(db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared)$')
-"${compose[@]}" up -d --wait --wait-timeout 240 "${resident_services[@]}"
+excluded='db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared'
+restore_originals=false
+if python3 "$repo/scripts/full-dev/qualification/target_entry.py" restoring-originals; then
+  restore_originals=true
+  excluded+='|prometheus|grafana'
+else
+  target_status=$?
+  [[ $target_status == 1 ]] || exit "$target_status"
+fi
+mapfile -t resident_services < <("${compose[@]}" config --services | grep -Ev "^($excluded)$")
+"${compose[@]}" up -d --no-build --wait --wait-timeout 240 "${resident_services[@]}"
 # Ingress and privacy workers are live. Give cold release charts the first
 # analytical slot before launching a new regional rebuild. An existing region
 # worker keeps running and can yield at the next completed packet range.
@@ -168,5 +177,10 @@ backfill_state=$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}'
 if (( chart_status != 0 )); then
   echo 'Public chart preparation failed' >&2
   exit "$chart_status"
+fi
+if [[ $restore_originals == true ]]; then
+  if ! "${compose[@]}" up -d --no-build --wait --wait-timeout 120 prometheus grafana; then
+    echo 'Original stores resumed. Monitoring readiness requires the separate inventory check.' >&2
+  fi
 fi
 printf 'UKMesh http://127.0.0.1:5173\nDashboard http://127.0.0.1:3003\nHealth Check http://127.0.0.1:3090\nGrafana http://127.0.0.1:3010\n'
