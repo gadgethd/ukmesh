@@ -812,10 +812,10 @@ class EvidenceAcceptance(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertFalse(report.production_reads_pass({**value, 'reads': [{**rows[0], **change}, *rows[1:]]}))
         self.assertFalse(report.production_reads_pass({**value, 'reads': rows[:-8]}))
-        for row in rows:
-            if row['name'] == 'packet':
-                row['ms'] = 1001
-        self.assertFalse(report.production_reads_pass(value))
+        for route in ('background-charts', 'packet'):
+            with self.subTest(route=route):
+                slow = [{**row, 'ms': 1001} if row['name'] == route else row for row in rows]
+                self.assertFalse(report.production_reads_pass({**value, 'reads': slow}))
 
     def test_cold_route_failures_or_missing_warmup_cannot_disappear_from_soak_evidence(self):
         value={'passed':True,'settings':{'count':72000,'rate':30,'httpConcurrency':8},'drained':True,

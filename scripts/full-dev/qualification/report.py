@@ -38,7 +38,7 @@ def production_reads_pass(value: dict) -> bool:
     if len(rows) != demand['scheduled'] or value.get('readLatency', {}).get('budgetMs') != 1000:
         return False
     slots = set()
-    times = {name: [] for name in routes}
+    times = {name: [] for name in (*routes, 'background-charts')}
     for row in rows:
         burst, slot, name = row.get('burstOrdinal'), row.get('slot'), row.get('name')
         elapsed = row.get('ms')
@@ -50,8 +50,7 @@ def production_reads_pass(value: dict) -> bool:
         if type(elapsed) not in (float, int) or not isfinite(elapsed) or elapsed < 0:
             return False
         slots.add((burst, slot))
-        if name in times:
-            times[name].append(elapsed)
+        times[name].append(elapsed)
     return all(values and sorted(values)[ceil(.95 * len(values)) - 1] <= 1000 for values in times.values())
 
 
@@ -207,6 +206,8 @@ def report(run: Path, *, acceptance_profile: str = "full-stack") -> dict:
               'advisory_evidence': advisory_evidence,
               "passed": all(row["passed"] for row in phases), "phases": phases,
               "failed_phases": [row["phase"] for row in phases if not row["passed"]]}
+    if current:
+        result['context'] = {key: current[key] for key in ('run_id', 'source', 'profile_sha256')}
     report_name = 'report-' + acceptance_profile if native_only else 'report'
     write_json(run / (report_name + '.json'), result)
     lines = ["# " + acceptance_profile.capitalize() + " qualification", "", "Acceptance profile: " + acceptance_profile,

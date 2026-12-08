@@ -30,6 +30,22 @@ python3 -B -m unittest discover -s scripts/full-dev/qualification -p 'test_*.py'
 
 Inspect all jobs in CI, Frontend mobile and Companion source tests. The mobile workflow also runs the feed in Firefox and WebKit. Record which pages and browser engines were actually exercised. For a visual change review both deployed surfaces at phone and desktop widths. Navigate with a keyboard, increase text size and exercise loading, empty, failed and recovered states. Use synthetic records in shareable screenshots.
 
+## Reproduce the sealed DEV rehearsal
+
+On the isolated DEV runner, build with `scripts/dev-all.sh build`, start the
+built services, and stop archive replay. Keep local LAN and hot-reload
+overlays off so the scope matches when switching to a fixture. The validated
+Prometheus cap is 320 MiB with container swap disabled. The broker image is
+reused while its build inputs and image ID match the local build receipt.
+
+Run `scripts/qualify-full-stack.sh seal` and use the reported evidence directory
+for `scripts/qualify-full-stack.sh rehearse --run <run> --retained-fixtures <sample> <1x> <10x>`.
+The launcher owns the disposable copies, uses the sealed runtime, and reserves
+space above the 10 GiB floor for workload and restoration. When a completed or
+interrupted run needs cleanup, run
+`scripts/qualify-full-stack.sh resume-cleanup --run <run>` from the same runner.
+Check the production report and the separate rehearsal summary. Both must pass.
+
 ## Before calling a candidate ready
 
 1. Verify the final revision and runtime identities on the isolated DEV host. Use the existing retained fixtures. Allow room for the physical copy and the disk reserve. The qualification entry point owns the target lease and the original-store recovery.

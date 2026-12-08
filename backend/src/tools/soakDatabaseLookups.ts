@@ -401,7 +401,7 @@ try {
     return {key,maximum,middleLow,finalLow,growth,plateau,withinBound:maximum<=1024*1024*1024};
   });
   const memoryPassed=memory.length===2&&memory.every(value=>value.plateau&&value.withinBound);
-  const readLatencyPassed = latency.filter(row => row.name !== 'background-charts')
+  const readLatencyPassed = latency.filter(row => productionReads || row.name !== 'background-charts')
     .every(row => (row.p95Ms ?? Infinity) <= budgetMs);
   const brokerDroppedKey = 'meshcore_mqtt_broker_store{kind="dropped"}';
   const drops = [beforeMetrics.get(brokerDroppedKey), ...samples.map(row => row.values[brokerDroppedKey]),

@@ -59,9 +59,17 @@ def describe_consumer(name,item,*,identity=False,finite=False):
             'image_id':item.get('Image'),'checks':checks,'finite':finite,'exit_code':state.get('ExitCode')}
     if identity:
         expected='ukmesh-companions' if name.startswith('ukmesh-companions-') else 'ukmesh-full'
+        # Docker reports restart-backoff as Running with PID 0. A stateless
+        # Prometheus restart remains a health failure, but holds no store lease.
+        monitor_backoff = (
+            name in {'ukmesh-full-prometheus-1', 'ukmesh-full-grafana-1'} and not refs
+            and item['Config'].get('Labels', {}).get('com.docker.compose.service') == name.removeprefix('ukmesh-full-').removesuffix('-1')
+            and state.get('Restarting') is True and result['status'] == 'restarting'
+            and result['pid'] == 0
+        )
         if item['Config'].get('Labels',{}).get('com.docker.compose.project')!=expected \
                 or not result['container_id'] or type(result['running']) is not bool or not result['image_id'] \
-                or (result['running'] and (type(result['pid']) is not int or result['pid']<=0 or not result['started_at'])):
+                or (result['running'] and not monitor_backoff and (type(result['pid']) is not int or result['pid']<=0 or not result['started_at'])):
             raise ValueError('consumer runtime ownership is unknown')
     return result
 
