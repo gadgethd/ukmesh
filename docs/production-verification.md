@@ -46,6 +46,8 @@ workload and restoration. When a completed or
 interrupted run needs cleanup, run
 `scripts/qualify-full-stack.sh resume-cleanup --run <run>` from the same runner.
 Check the production report and the separate rehearsal summary. Both must pass.
+Use `production-aggregate.json` for shareable packet counts, HTTP p95 values and
+resource totals. The detailed evidence stays on the runner.
 
 ## Before calling a candidate ready
 

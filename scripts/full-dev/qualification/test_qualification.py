@@ -808,6 +808,13 @@ class EvidenceAcceptance(unittest.TestCase):
         value = {'reads': rows, 'readDemand': dict.fromkeys(('scheduled', 'attempted', 'completed'), 3840),
                  'readLatency': {'budgetMs': 1000}}
         self.assertTrue(report.production_reads_pass(value))
+        counts = dict.fromkeys(('missing', 'duplicates', 'outOfOrder', 'errors', 'unexpectedCloses'), 0)
+        receipts = [{**counts, 'format': fmt, 'received': 72000, 'private_example': 'omit-from-export'}
+                    for fmt in ('legacy', 'columns-v1')]
+        aggregate = report.production_aggregate({**value, 'publicSocketReceipts': receipts}, {'disk_min_bytes': 11 * 2**30})
+        self.assertEqual(aggregate['http']['routes']['background-charts'], {'count': 40, 'p95_ms': 1000})
+        self.assertEqual(aggregate['public_websocket']['legacy'], {**counts, 'received': 72000})
+        self.assertNotIn('omit-from-export', json.dumps(aggregate))
         for change in ({'status': 0}, {'failureKind': 'invalid-json'}, {'burstOrdinal': 2}, {'ms': float('nan')}):
             with self.subTest(change=change):
                 self.assertFalse(report.production_reads_pass({**value, 'reads': [{**rows[0], **change}, *rows[1:]]}))
