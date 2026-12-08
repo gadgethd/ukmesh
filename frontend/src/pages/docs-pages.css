@@ -180,86 +180,6 @@
 .lib-card__name { font-family: var(--font-mono); font-size: 13px; color: var(--accent); }
 .lib-card__role { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
 
-.health-workers-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 14px;
-}
-
-@media (min-width: 1500px) {
-  .health-workers-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-}
-
-.health-workers-grid > * {
-  min-width: 0;
-}
-
-.health-card {
-  gap: 14px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.health-card--interactive {
-  cursor: pointer;
-  transition: border-color var(--transition), background var(--transition);
-}
-
-.health-card--interactive:hover {
-  border-color: var(--border-bright);
-  background: var(--bg-hover);
-}
-
-.health-card--interactive:focus-visible {
-  border-color: var(--accent);
-  background: var(--bg-hover);
-}
-
-.health-card--expanded {
-  border-color: var(--accent-glow);
-}
-
-.health-card__head {
-  display: grid;
-  grid-template-columns: 1fr;
-  align-items: start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.health-card__head .site-card__title {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.health-pill {
-  justify-self: start;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 2px 8px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  text-align: center;
-}
-
-.health-pill--ok {
-  color: var(--online);
-  border-color: rgba(0, 230, 118, 0.45);
-  background: rgba(0, 230, 118, 0.1);
-}
-
-.health-card__stats {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
 .health-kv {
   display: grid;
   grid-template-columns: 1fr;
@@ -283,36 +203,6 @@
   min-width: 0;
 }
 
-.health-spark {
-  height: 44px;
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  border-top: 1px solid var(--border);
-  padding-top: 8px;
-}
-
-.health-spark__bar {
-  width: 4px;
-  min-height: 8px;
-  background: var(--accent);
-  opacity: 0.7;
-  border-radius: 2px 2px 0 0;
-}
-
-.health-card__desc {
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.55;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
 .health-system-grid .site-stat__value {
   font-size: clamp(24px, 3.2vw, 36px);
 }
@@ -328,9 +218,6 @@
 }
 
 @media (max-width: 560px) {
-  .packet-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 
   .health-system-grid.site-stats-grid--6 {
     grid-template-columns: 1fr;
@@ -369,63 +256,6 @@
 .oss-banner a:not(.site-btn):hover { text-decoration-thickness: 2px; }
 
 /* ── Packet type cards ──────────────────────────────────────────────────── */
-.packet-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 16px;
-  margin-top: 8px;
-}
-.packet-card {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 16px 18px;
-  transition: border-color var(--transition);
-}
-.packet-card:hover { border-color: var(--border-bright); }
-.packet-card__header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.packet-card__code {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--accent);
-  background: var(--accent-dim);
-  border: 1px solid var(--border-bright);
-  border-radius: 4px;
-  padding: 2px 8px;
-  flex-shrink: 0;
-  letter-spacing: 0.05em;
-}
-.packet-card__name {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.packet-card__label {
-  display: block;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 1px;
-  font-family: var(--font-mono);
-}
-.packet-card__desc {
-  font-size: 14px;
-  color: var(--text-primary);
-  margin: 0 0 8px;
-  line-height: 1.5;
-}
-.packet-card__detail {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin: 0;
-  line-height: 1.6;
-}
 
 .install-page__intro {
   display: grid;
@@ -508,3 +338,9 @@
   /* The article arrives after its heading. Keep the footer below the first viewport while it loads. */
   min-block-size: 100svh;
 }
+
+.setup-field .install-page__intro { padding-block: 16px 24px; }
+.setup-field .install-page__intro h1 { font-size: clamp(2.25rem, 6vw, 4.6rem); letter-spacing: -.06em; }
+.setup-field .install-page__guides { margin-top: 16px; gap: 8px; }
+.setup-field .install-page__guides a { min-height: 44px; display: inline-flex; align-items: center; padding-inline: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }

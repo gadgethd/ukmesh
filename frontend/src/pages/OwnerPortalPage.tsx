@@ -42,7 +42,7 @@ export const OwnerPortalPage: React.FC = () => {
     <>
 
       <div
-        className="site-content site-prose site-prose--wide"
+        className="site-content site-prose site-prose--wide owner-field"
         data-update-blocking={submitting || Boolean(mqttUsername) || Boolean(mqttPassword) ? 'true' : undefined}
       >
         {loading ? <LoadingIndicator label="Checking login session..." variant="block" /> : null}
@@ -52,11 +52,11 @@ export const OwnerPortalPage: React.FC = () => {
 
         {!loading && dashboard ? (
           <>
-            <section className="prose-section">
+            <section className="prose-section owner-field__overview" id="owner-overview">
               <div className="owner-head">
                 <div>
                   <h1>Repeater owner dashboard</h1>
-                  <p className="prose-note">Live status, identity history, telemetry, and packet activity for your owned nodes.</p>
+                  <p className="prose-note">Select a repeater to check its last report, radio links and sharing settings.</p>
                 </div>
                 <div className="owner-head__actions">
                   <Link className="site-btn site-btn--ghost" to="/install#mqtt-registration">Add an observer</Link>
@@ -64,6 +64,11 @@ export const OwnerPortalPage: React.FC = () => {
                   <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
                 </div>
               </div>
+              <nav className="owner-field__sections" aria-label="Owner portal sections">
+                <a href="#owner-overview">Overview</a>
+                <a href="#owner-links">Telemetry and links</a>
+                <a href="#owner-access">Access and sharing</a>
+              </nav>
               {dashboard.mqttDiagnostic ? (
                 <div className="prose-note" role="status">
                   <strong>Recent MQTT publish denial</strong>
@@ -114,8 +119,9 @@ export const OwnerPortalPage: React.FC = () => {
               <div className="site-stats-grid site-stats-grid--6 owner-summary-grid">
                 {[
                   [nodeRoleLabel(live?.ownerNode.role ?? null), live?.ownerNode.name ?? 'Unnamed'],
+                  ['Last Seen', fmtTs(live?.ownerNode.last_seen ?? null)],
                   ['Network', live?.ownerNode.network ?? '-'], ['IATA', live?.ownerNode.iata ?? '-'],
-                  ['Adverts', live?.ownerNode.advert_count ?? 0], ['Last Seen', fmtTs(live?.ownerNode.last_seen ?? null)],
+                  ['Adverts', live?.ownerNode.advert_count ?? 0],
                   ['Direct Senders (24h)', live?.incomingPeers.length ?? 0], ['Viable Links', viableLinkCount],
                   ['Strongest Link', strongestLink?.peer_name ?? '-'], ['Best Path Loss', formatPathLoss(strongestLink?.itm_path_loss_db ?? null)],
                   ['Adverts (24h)', (live?.advertTrend24h ?? []).reduce((sum, point) => sum + point.adverts, 0)],
@@ -127,7 +133,7 @@ export const OwnerPortalPage: React.FC = () => {
               </OwnerPanelState>
             </section>
 
-            <section className="owner-panel owner-telemetry-panel">
+            <section className="owner-panel owner-telemetry-panel" id="owner-links">
               <div className="owner-panel__head">
                 <div>
                   <h2>Node Telemetry</h2>
@@ -264,6 +270,8 @@ export const OwnerPortalPage: React.FC = () => {
                 </OwnerPanel>
             </div>
 
+            <section id="owner-access" aria-labelledby="owner-access-title">
+            <h2 id="owner-access-title">Access and sharing</h2>
             {isPacketSharingOwner(ownerSessionKey) ? (
               <OwnerPacketSharingSection
                 settings={packetSharing}
@@ -285,6 +293,7 @@ export const OwnerPortalPage: React.FC = () => {
               draftEnabled={publicFeedDraft}
               onRetry={retryPublicFeed}
             />
+            </section>
           </>
         ) : null}
       </div>

@@ -13,6 +13,8 @@ export type SiteConfig = {
   appHomeUrl: string;
   mapHomeUrl: string;
   healthCheckUrl: string;
+  mqttEnrollmentUrl: string;
+  mqttEnrollmentTopic: string;
   embeddedTools?: { mapUrl: string; healthCheckUrl?: string; feedUrl: string; packetFeedUrl?: string };
 };
 
@@ -50,6 +52,15 @@ function envValue(key: keyof ImportMetaEnv, fallback: string): string {
 
 const DEV_OBSERVER_ID = String(import.meta.env['VITE_OBSERVER_ID'] ?? '').trim().toLowerCase() || undefined;
 
+const mqttEnrollmentDefaults = {
+  mqttEnrollmentUrl: 'wss://mqtt.ukmesh.com:443',
+  mqttEnrollmentTopic: 'meshcore/{IATA}/{PUBLIC_KEY}/packets',
+};
+const configuredDevMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
+const devMqttUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
+  ? configuredDevMqttUrl
+  : mqttEnrollmentDefaults.mqttEnrollmentUrl;
+
 const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
   ukmesh: {
     id: 'ukmesh',
@@ -61,6 +72,7 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appHomeUrl: 'https://ukmesh.com',
     mapHomeUrl: 'https://app.ukmesh.com',
     healthCheckUrl: HEALTH_CHECK_URL,
+    ...mqttEnrollmentDefaults,
     ...devLinks,
   },
   dev: {
@@ -74,6 +86,10 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appHomeUrl: envValue('VITE_SITE_HOME_URL', 'https://test.ukmesh.com'),
     mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
     healthCheckUrl: HEALTH_CHECK_URL,
+    mqttEnrollmentUrl: devMqttUrl,
+    mqttEnrollmentTopic: devMqttUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
+      ? mqttEnrollmentDefaults.mqttEnrollmentTopic
+      : 'meshcore-test/{IATA}/{PUBLIC_KEY}/packets',
     ...devLinks,
     ...(devHttpsTools && { embeddedTools: devHttpsTools }),
   },
