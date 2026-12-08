@@ -52,7 +52,9 @@
 @media (max-width: 640px) {
   .regions-page { padding-top: 28px; }
   .regions-page__header { align-items: flex-start; flex-direction: column; gap: 12px; }
-  .regions-page__controls { justify-content: flex-start; }
+  .regions-page__controls { justify-content: flex-start; width: 100%; gap: 10px 14px; }
+  .regions-page__toggle:has(.site-select) { display: grid; grid-template-columns: 60px minmax(0, 1fr); width: 100%; }
+  .regions-page__toggle .site-select { width: 100%; min-width: 0; }
   .regions-page__stats { grid-template-columns: 1fr 1fr; }
   .regions-page__map { min-height: 430px; height: 62vh; }
   .regions-page__map-legend { right: 10px; bottom: 10px; max-width: calc(100% - 20px); }
