@@ -13,8 +13,9 @@ import uuid
 from benchmarks import active_fixture, node_tool
 from common import REPO, STATE, command, digest, docker, read_json, safe_error, sql, utc_now, write_json
 from context import phase_context
-from probes import inventory
+from probes import inventory, monitor_process_epochs
 from loopback_http import http_get
+from socket_recovery import cursor_head, expected_events, verify_replay
 from traffic import typed_counts, verify_typed
 from fixtures import bundle
 
@@ -304,21 +305,39 @@ def recovery(run: Path) -> dict:
                     'health_snapshot_and_learning_publication':jobs,'concurrent_typed_commits':commits}
         record('overlapping-health-learning-and-ingestion',overlapping_jobs)
         def restarts():
+            main = next(row for row in fixture['databases'] if row['label'] == 'ukmesh')
+            start_cursor = cursor_head(main)
+            _, before_restart, _ = commit_check(directory, fixture)
+            original_events = expected_events(main, start_cursor, [before_restart])
+            initial_replay = verify_replay(directory, 'before-restart', start_cursor, original_events)
             preserved=typed_counts(plan,fixture)
+            monitor = monitor_process_epochs()
             timings=[]
             for name in ('ukmesh-sample-db','ukmesh-companions-beacon-db-1','ukmesh-sample-redis','ukmesh-sample-mqtt',
                          'ukmesh-full-backend-1','ukmesh-full-mqtt-ingest-1','ukmesh-full-tagger-worker-1',
                          'ukmesh-companions-corescope-ingestor-1','ukmesh-companions-beacon-1'):
                 start=time.monotonic()
                 docker(['restart',name],timeout=60)
+                if monitor_process_epochs() != monitor:
+                    raise RuntimeError('an independent monitor restarted during service recovery')
                 def healthy():
                     state=json.loads(docker(['inspect',name]).stdout)[0]['State']
                     return state['Running'] and state.get('Health',{}).get('Status','healthy')=='healthy'
                 wait_for(healthy)
                 timings.append({'container':name,'elapsed_seconds':time.monotonic()-start})
-            proof,_,_=commit_check(directory,fixture)
-            return {'passed':typed_counts(plan,fixture)==preserved and proof['passed'],
-                    'committed_rows_preserved':typed_counts(plan,fixture)==preserved,'restarts':timings,'new_work':proof}
+            proof, after_restart, _ = commit_check(directory,fixture)
+            events = expected_events(main, start_cursor, [before_restart, after_restart])
+            if events[:len(original_events)] != original_events:
+                raise RuntimeError('public packet journal identities changed during restart')
+            full_replay = verify_replay(directory, 'after-restart', start_cursor, events)
+            resumed_replay = verify_replay(directory, 'last-delivered', original_events[-1]['cursor'],
+                                           events[len(original_events):])
+            rows_preserved = typed_counts(plan,fixture) == preserved
+            monitors_preserved = monitor_process_epochs() == monitor
+            return {'passed':rows_preserved and monitors_preserved and proof['passed'],
+                    'committed_rows_preserved':rows_preserved, 'independent_monitors_preserved':monitors_preserved,
+                    'restarts':timings,'new_work':proof, 'socket_replay': {'initial':initial_replay,
+                    'retained_cursor':full_replay, 'last_delivered_cursor':resumed_replay}}
         record('serial-owned-service-restarts-and-durable-state',restarts)
         def lifecycle_inventory():
             database=next(row['database'] for row in fixture['databases'] if row['label']=='ukmesh')
