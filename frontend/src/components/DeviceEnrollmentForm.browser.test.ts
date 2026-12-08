@@ -122,7 +122,12 @@ browserTest('enrollment polls again when the broker is still configuring at clai
     await expect(form.getByText(username, { exact: true })).toHaveCount(1);
     await expect(form.getByText(password, { exact: true })).toBeVisible();
     await expect(showSettings).toHaveCount(0);
-    await page.reload();
+    const [resume] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/mqtt-enrollment/status')
+        && response.request().postDataJSON()?.claim !== true && response.ok(), { timeout: 15_000 }),
+      page.reload({ waitUntil: 'domcontentloaded' }),
+    ]);
+    assert.deepEqual(await resume.json(), { state: 'waiting', username });
     await expect(form.getByText('Use your existing MQTT password.', { exact: false })).toBeVisible();
     await expect(form.getByText(password, { exact: true })).toHaveCount(0);
     await expect(passwordNotice).toHaveCount(0);
