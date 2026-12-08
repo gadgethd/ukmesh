@@ -1,3 +1,4 @@
+import './observer-registration.css';
 import { DeviceEnrollmentForm } from './DeviceEnrollmentForm.js';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../utils/api.js';

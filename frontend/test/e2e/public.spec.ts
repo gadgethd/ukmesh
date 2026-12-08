@@ -466,6 +466,21 @@ test('feed page text meets WCAG AA colour contrast', async ({ page }) => {
     .map((violation) => ({ id: violation.id, targets: violation.nodes.map((node) => node.target.join(' ')) }))).toEqual([]);
 });
 
+test('setup and observer enrollment use readable colours and touch-sized controls', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/mqtt-enrollment/**', route => route.fulfill({ json: route.request().method() === 'GET'
+    ? { enabled: true, existingOwner: false } : { state: 'start' } }));
+  await page.goto('/install#mqtt-registration');
+  const username = page.getByRole('textbox', { name: 'Choose your MQTT username' });
+  await expect(username).toBeVisible();
+  expect((await username.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  const contrast = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
+  expect(contrast.violations.map(violation => ({
+    id: violation.id, targets: violation.nodes.map(node => node.target.join(' ')),
+  }))).toEqual([]);
+});
+
 
 test('navigation groups support keyboard opening, Escape and mobile focus restoration', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));

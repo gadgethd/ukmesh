@@ -103,18 +103,18 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
         onChange={e => { e.target.setCustomValidity(''); setHandle(e.target.value); setError(''); }} aria-describedby="mqtt-username-help" /></label>
       <p id="mqtt-username-help">Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens.</p></>}
       <label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>
-      <button disabled={busy}>Get verification challenge</button></>}
+      <button className="site-btn site-btn--primary" disabled={busy}>Get verification challenge</button></>}
     {step === 'challenge' && <><p>Connect your repeater over USB. Run <code>mqtt enroll {digest}</code> in its serial console within ten minutes.</p>
       <p>On a Linux bridge, use the <a href="https://github.com/gadgethd/ukmesh/blob/ukmesh-dev/scripts/sign-mqtt-enrollment.py">UKMesh Linux signing helper</a> with this digest, the observer public key and the path to its local identity file.</p>
-      {observerSerial() && <button type="button" disabled={busy} onClick={async () => {
+      {observerSerial() && <button type="button" className="site-btn site-btn--ghost" disabled={busy} onClick={async () => {
         setBusy(true); setError('');
         try { setSig(await signWithObserver(digest)); } catch { setError('USB signing did not finish. Close other serial tools or paste the signature below.'); }
         finally { setBusy(false); }
       }}>Sign with USB device</button>}
       <label>Device signature<input required value={sig} pattern="[0-9A-Fa-f]{128}" maxLength={128} autoComplete="off" onChange={e => setSig(e.target.value)} /></label>
-      <button disabled={busy}>Verify ownership</button></>}
+      <button className="site-btn site-btn--primary" disabled={busy}>Verify ownership</button></>}
     {step === 'configuring' && <p role="status">Configuring broker access…</p>}
-    {step === 'available' && <button disabled={busy}>Show MQTT settings</button>}
+    {step === 'available' && <button className="site-btn site-btn--primary" disabled={busy}>Show MQTT settings</button>}
     {['ready','waiting','receiving'].includes(step) && <>
       <dl className="enrollment-credentials">
         <div><dt>Broker</dt><dd><code>{mqttEnrollmentUrl}</code></dd></div>
@@ -125,7 +125,7 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
       <p>Use WebSockets with TLS certificate verification and username/password authentication. Set your IATA code and packet topic, then reconnect the observer.</p>
       {!credentials.password && <p>Use your existing MQTT password. If you missed the one-time display, use account recovery below.</p>}
       <p role="status">{step === 'receiving' ? 'Packet received. Your observer is connected.' : 'Waiting for a packet from your observer…'}</p></>}
-    {(step === 'challenge' || step === 'receiving') && <button type="button" disabled={busy} onClick={() => {
+    {(step === 'challenge' || step === 'receiving') && <button type="button" className="site-btn site-btn--ghost" disabled={busy} onClick={() => {
       setStep('start'); setCredentials({}); setSig(''); setDigest(''); setKey(''); setError('');
     }}>{step === 'receiving' ? 'Enroll another observer' : 'Start a new challenge'}</button>}
     {error && <p role="alert">{error}</p>}

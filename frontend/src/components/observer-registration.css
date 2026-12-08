@@ -1,0 +1,40 @@
+.observer-registration {
+  display: grid;
+  gap: 12px;
+  max-width: 640px;
+  padding: clamp(12px, 3vw, 24px);
+  margin-block: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ukmesh-radius);
+}
+.observer-registration label { display: grid; gap: 4px; font-weight: 600; }
+.observer-registration input {
+  width: 100%;
+  min-height: var(--ukmesh-control);
+  border: 1px solid var(--ukmesh-muted);
+  border-radius: var(--radius);
+  padding-inline: 12px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font: inherit;
+}
+.observer-registration p { margin: 0; }
+.observer-registration code { overflow-wrap: anywhere; }
+.observer-registration .site-btn { justify-self: start; }
+.observer-registration .site-btn:disabled { opacity: .65; cursor: wait; }
+.observer-registration [role="alert"] { color: var(--ukmesh-danger); }
+.observer-registration .enrollment-progress {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+}
+.enrollment-progress li { border-top: 2px solid var(--border); padding-top: 6px; color: var(--text-secondary); font-size: .875rem; }
+.enrollment-progress li[aria-current="step"] { border-color: var(--accent); color: var(--text-primary); font-weight: 700; }
+.enrollment-credentials { display: grid; gap: 8px; margin: 4px 0; }
+.enrollment-credentials div { display: grid; gap: 4px; border-inline-start: 2px solid var(--border); padding-inline-start: 10px; }
+.enrollment-credentials dt { font-size: .875rem; color: var(--text-secondary); font-weight: 700; }
+.enrollment-credentials dd { margin: 0; }

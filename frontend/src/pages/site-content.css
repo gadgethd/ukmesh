@@ -121,26 +121,6 @@
     padding: 16px;
   }
 }
-.observer-registration {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-md);
-  margin-top: var(--space-lg);
-}
-.observer-registration label { display: grid; gap: var(--space-xs); color: var(--text-secondary); }
-.observer-registration input {
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  background: var(--bg-panel);
-  color: var(--text-primary);
-}
-.observer-registration button,
-.observer-registration p { grid-column: 1 / -1; }
-@media (max-width: 640px) {
-  .observer-registration { grid-template-columns: 1fr; }
-}
 /* ── Data pages ────────────────────────────────────────────────────────── */
 /* These selectors are scoped to the data-page markers so shared site chrome
    and the landing-page sections remain owned by their respective styles. */
