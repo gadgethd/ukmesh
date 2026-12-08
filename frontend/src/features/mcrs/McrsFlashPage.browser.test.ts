@@ -125,7 +125,8 @@ browserTest('MCRS USB setup waits for Wi-Fi, signs the challenge and confirms th
 browserTest('MCRS flasher is readable on a narrow unsupported browser and offers manual enrollment', async () => {
   const browser = await chromium.launch(browserLaunchOptions());
   try {
-    const page = await browser.newPage({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
+    const page = await context.newPage();
     page.setDefaultTimeout(40_000);
     await fixture(page);
     await page.addInitScript(() => Object.defineProperty(navigator, 'serial', { value: undefined }));

@@ -39,9 +39,10 @@ export async function loadFirmware(board: Board, image: Firmware): Promise<Uint8
   });
   if (!response.ok) throw new Error('Firmware download failed. Try again.');
   const data = new Uint8Array(await response.arrayBuffer());
-  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), byte => byte.toString(16).padStart(2, '0')).join('');
-  if (data.byteLength !== image.bytes || hash !== image.sha256 || data[0] !== 0xe9 || data[0x20000] !== 0xe9) {
-    throw new Error('The firmware file failed its integrity check. Reload the page and try again.');
-  }
+  const integrityError = 'The firmware file failed its integrity check. Reload the page and try again.';
+  if (data.byteLength !== image.bytes || data[0] !== 0xe9 || data[0x20000] !== 0xe9) throw new Error(integrityError);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  if (hash !== image.sha256) throw new Error(integrityError);
   return data;
 }
