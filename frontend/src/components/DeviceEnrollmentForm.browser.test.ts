@@ -49,6 +49,7 @@ browserTest('install page guides self-service enrollment and displays a credenti
     const username = form.getByLabel('Choose your MQTT username');
     const publicKey = form.getByLabel('Device public key');
     const challenge = form.getByRole('button', { name: 'Get verification challenge' });
+    await expect(form.locator('[aria-current=step]')).toHaveText('Device');
     await username.fill('taken');
     await publicKey.fill('a'.repeat(64));
     await expect(username).toHaveValue('taken');
@@ -63,9 +64,14 @@ browserTest('install page guides self-service enrollment and displays a credenti
     await expect(form.getByRole('alert')).toHaveText('Invalid username.');
     await username.fill('test-observer');
     await challenge.click();
+    await expect(form.locator('[aria-current=step]')).toHaveText('Verify');
     await form.getByLabel('Device signature').fill('b'.repeat(128));
     await form.getByRole('button', {name:'Verify ownership'}).click();
-    await form.getByRole('button', {name:'Show MQTT settings'}).click({timeout:15000});
+    const settings = form.getByRole('button', {name:'Show MQTT settings'});
+    await expect(settings).toBeVisible({ timeout: 15000 });
+    await expect(form.locator('[aria-current=step]')).toHaveText('MQTT settings');
+    await settings.click();
+    await expect(form.locator('[aria-current=step]')).toHaveText('First packet');
     await expect(form.getByText('synthetic-display-only',{exact:true})).toBeVisible();
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/mqtt-enrollment/status') && response.status() === 200),
       page.reload({waitUntil:'domcontentloaded'})]);

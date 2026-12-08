@@ -1,8 +1,14 @@
 import { observerSerial, signWithObserver } from './observerSerial.js';
 import { useEffect, useState } from 'react';
+import { getCurrentSite } from '../config/site.js';
 
 type Step = 'loading' | 'start' | 'challenge' | 'configuring' | 'available' | 'ready' | 'waiting' | 'receiving';
 type Reply = { state?: Step; digest?: string; username?: string; password?: string };
+const enrollmentStages = ['Device', 'Verify', 'MQTT settings', 'First packet'] as const;
+const stageByStep: Record<Step, number> = {
+  loading: 0, start: 0, challenge: 1, configuring: 2, available: 2, ready: 3, waiting: 3, receiving: 3,
+};
+
 
 class EnrollmentError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -19,6 +25,7 @@ async function post(action: string, body: object = {}, signal?: AbortSignal): Pr
 }
 
 export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean }) {
+  const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
   const [handle, setHandle] = useState('');
   const [key, setKey] = useState('');
   const [sig, setSig] = useState('');
@@ -78,9 +85,17 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
       }
     } catch (e) {
       setError((e as Error).message);
-      if (e instanceof EnrollmentError && e.status === 422) { setStep('start'); setSig(''); }
+      if (e instanceof EnrollmentError && (e.status === 422 || e.status === 410)) {
+        setStep('start');
+        setSig('');
+        setDigest('');
+        setCredentials({});
+      }
     } finally { setBusy(false); }
   }}>
+    <ol className="enrollment-progress" aria-label="Enrollment progress">
+      {enrollmentStages.map((stage, index) => <li key={stage} aria-current={index === stageByStep[step] ? 'step' : undefined}>{stage}</li>)}
+    </ol>
     {step === 'loading' && <p role="status">Checking enrollment session…</p>}
     {step === 'start' && <>{!existingOwner && <><label>Choose your MQTT username
       <input required value={handle} maxLength={24} pattern={'[a-z][a-z0-9\\-]{0,23}'} autoCapitalize="none" spellCheck={false}
@@ -100,9 +115,14 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
       <button disabled={busy}>Verify ownership</button></>}
     {step === 'configuring' && <p role="status">Configuring broker access…</p>}
     {step === 'available' && <button disabled={busy}>Show MQTT settings</button>}
-    {['ready','waiting','receiving'].includes(step) && <><p>Broker <code>wss://mqtt.ukmesh.com:443</code> · Username <code>{credentials.username}</code></p>
+    {['ready','waiting','receiving'].includes(step) && <>
+      <dl className="enrollment-credentials">
+        <div><dt>Broker</dt><dd><code>{mqttEnrollmentUrl}</code></dd></div>
+        <div><dt>Username</dt><dd><code>{credentials.username}</code></dd></div>
+        <div><dt>Packet topic</dt><dd><code>{mqttEnrollmentTopic}</code></dd></div>
+      </dl>
       {credentials.password && <p>Save your MQTT password now. It is displayed once. <code>{credentials.password}</code></p>}
-      <p>On a Linux bridge, select WebSockets, TLS with certificate verification, and username/password authentication. Set your local IATA code. For built-in firmware use <code>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</code> for the firmware topic root. Reconnect the observer.</p>
+      <p>Use WebSockets with TLS certificate verification and username/password authentication. Set your IATA code and packet topic, then reconnect the observer.</p>
       {!credentials.password && <p>Use your existing MQTT password. If you missed the one-time display, use account recovery below.</p>}
       <p role="status">{step === 'receiving' ? 'Packet received. Your observer is connected.' : 'Waiting for a packet from your observer…'}</p></>}
     {(step === 'challenge' || step === 'receiving') && <button type="button" disabled={busy} onClick={() => {

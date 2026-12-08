@@ -508,3 +508,37 @@
   /* The article arrives after its heading. Keep the footer below the first viewport while it loads. */
   min-block-size: 100svh;
 }
+
+.setup-field {
+  --text-primary: #192f32;
+  --text-secondary: #365255;
+  --text-muted: #486164;
+  --accent: #17544a;
+  --bg-panel: #e6ece2;
+  --border: #adbeb2;
+  color-scheme: light;
+  background: #f1f2e9;
+  color: var(--text-primary);
+  border-radius: 0 0 16px 16px;
+}
+.setup-field .install-page__intro { padding-block: 16px 24px; }
+.setup-field .install-page__intro h1 { font-size: clamp(2.25rem, 6vw, 4.6rem); letter-spacing: -.06em; }
+.setup-field .install-page__guides { margin-top: 16px; gap: 8px; }
+.setup-field .install-page__guides a { min-height: 44px; display: inline-flex; align-items: center; padding-inline: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.setup-field .code-block { color-scheme: dark; --text-primary: #e5efe7; background: #152e32; color: var(--text-primary); }
+.setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }
+
+.enrollment-progress {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.enrollment-progress li { border-top: 2px solid var(--border); padding-top: 6px; color: var(--text-secondary); font-size: .8rem; }
+.enrollment-progress li[aria-current="step"] { border-color: var(--accent); color: var(--text-primary); font-weight: 700; }
+.enrollment-credentials { display: grid; gap: 8px; margin: 4px 0; }
+.enrollment-credentials div { display: grid; gap: 4px; border-inline-start: 2px solid var(--border); padding-inline-start: 10px; }
+.enrollment-credentials dt { font-size: .8rem; color: var(--text-secondary); font-weight: 700; }
+.enrollment-credentials dd { margin: 0; overflow-wrap: anywhere; }

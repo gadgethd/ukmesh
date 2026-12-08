@@ -1,5 +1,6 @@
 import '../docs-pages.css';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
 
 const HARDWARE = [
@@ -11,18 +12,23 @@ const HARDWARE = [
 
 export const UKInstallPage: React.FC = () => {
   const [hardwareId, setHardwareId] = useState<(typeof HARDWARE)[number]['id']>('v4');
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash]);
   const hardware = HARDWARE.find((entry) => entry.id === hardwareId)!;
   return (
   <>
 
-    <div className="site-content site-prose install-page">
+    <div className="site-content site-prose install-page setup-field">
 
       <header className="install-page__intro">
         <h1>Install MeshCore</h1>
-        <p>Start with the board you have, or jump to broker setup if your radio already reports packets.</p>
+        <p>Get a handheld on air, connect an observer to UK Mesh, or check what your existing radio is reporting.</p>
         <nav aria-label="Setup guides" className="install-page__guides">
-          <a href="#companion-radio">Set up a companion radio</a>
-          <a href="#mqtt-observer">Connect an MQTT observer</a>
+          <a href="#companion-radio">Set up a radio</a>
+          <a href="#mqtt-registration">Connect an observer</a>
+          <Link to="/health-check">Troubleshoot a connection</Link>
         </nav>
       </header>
 
@@ -222,7 +228,7 @@ get mqtt.1.topic.root`}</pre>
           so the owner grant can be checked. Keep passwords and private keys private.
           A successful MQTT connection alone does not prove that publishing or owner linking works.
         </p>
-        <h3 id="mqtt-registration">Get MQTT access</h3>
+        <h3 id="mqtt-registration">Register your observer</h3>
         <ObserverRegistrationForm />
       </section>
 

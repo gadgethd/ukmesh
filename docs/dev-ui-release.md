@@ -79,5 +79,6 @@ paths are `/tools/corescope/`, `/tools/beacon/channels.html` and
 `/tools/beacon/packets.html`. Install the companion assets at those paths and
 proxy their allowlisted HTTP reads and WebSocket routes to the isolated DEV
 companion instances. Keep their stores and MQTT connection on the DEV fixture
-network. The HTTPS enrollment origin and broker configuration remain specific
-to that deployment.
+network. For the isolated DEV enrollment listener set the backend origin to its HTTPS
+host and build with `VITE_DEV_MQTT_URL=wss://dev.ukmesh.com/mqtt`. The UI then
+shows the test packet topic alongside the DEV endpoint.
