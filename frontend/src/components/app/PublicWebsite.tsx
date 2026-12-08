@@ -53,14 +53,17 @@ export function PublicWebsite() {
           ? <Navigate to={route.redirectTo} replace />
           : route.component ? PUBLIC_ROUTE_ELEMENTS[route.component] : null;
         if (tools && route.component === 'feed') {
+          const chats = route.path === '/feed';
+          const source = chats ? tools.feedUrl : tools.packetFeedUrl;
+          const title = chats ? 'Beacon channel messages' : 'Beacon raw packet feed';
           element = <>
             <nav className="site-tool-links" aria-label="Feed views">
-              <NavLink end to="/feed">Channels</NavLink>
+              <NavLink end to="/feed">Chats</NavLink>
               <NavLink end to="/feed/packets">Packets</NavLink>
             </nav>
-            {route.path === '/feed' ? <>
+            {source ? <>
               <h1 className="ui-visually-hidden">Feed</h1>
-              <ToolFrame title="Beacon channel messages" src={tools.feedUrl} />
+              <ToolFrame title={title} src={source} />
             </> : element}
           </>;
         }

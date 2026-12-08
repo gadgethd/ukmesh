@@ -1,8 +1,14 @@
 import { observerSerial, signWithObserver } from './observerSerial.js';
 import { useEffect, useState } from 'react';
+import { getCurrentSite } from '../config/site.js';
 
 type Step = 'loading' | 'start' | 'challenge' | 'configuring' | 'available' | 'ready' | 'waiting' | 'receiving';
 type Reply = { state?: Step; digest?: string; username?: string; password?: string };
+const enrollmentStages = ['Device', 'Verify', 'MQTT settings', 'First packet'] as const;
+const stageByStep: Record<Step, number> = {
+  loading: 0, start: 0, challenge: 1, configuring: 2, available: 2, ready: 3, waiting: 3, receiving: 3,
+};
+
 
 class EnrollmentError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -19,6 +25,7 @@ async function post(action: string, body: object = {}, signal?: AbortSignal): Pr
 }
 
 export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean }) {
+  const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
   const [handle, setHandle] = useState('');
   const [key, setKey] = useState('');
   const [sig, setSig] = useState('');
@@ -78,9 +85,17 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
       }
     } catch (e) {
       setError((e as Error).message);
-      if (e instanceof EnrollmentError && e.status === 422) { setStep('start'); setSig(''); }
+      if (e instanceof EnrollmentError && (e.status === 422 || e.status === 410)) {
+        setStep('start');
+        setSig('');
+        setDigest('');
+        setCredentials({});
+      }
     } finally { setBusy(false); }
   }}>
+    <ol className="enrollment-progress" aria-label="Enrollment progress">
+      {enrollmentStages.map((stage, index) => <li key={stage} aria-current={index === stageByStep[step] ? 'step' : undefined}>{stage}</li>)}
+    </ol>
     {step === 'loading' && <p role="status">Checking enrollment session…</p>}
     {step === 'start' && <>{!existingOwner && <><label>Choose your MQTT username
       <input required value={handle} maxLength={24} pattern={'[a-z][a-z0-9\\-]{0,23}'} autoCapitalize="none" spellCheck={false}
@@ -88,24 +103,29 @@ export function DeviceEnrollmentForm({ existingOwner }: { existingOwner: boolean
         onChange={e => { e.target.setCustomValidity(''); setHandle(e.target.value); setError(''); }} aria-describedby="mqtt-username-help" /></label>
       <p id="mqtt-username-help">Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens.</p></>}
       <label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>
-      <button disabled={busy}>Get verification challenge</button></>}
+      <button className="site-btn site-btn--primary" disabled={busy}>Get verification challenge</button></>}
     {step === 'challenge' && <><p>Connect your repeater over USB. Run <code>mqtt enroll {digest}</code> in its serial console within ten minutes.</p>
       <p>On a Linux bridge, use the <a href="https://github.com/gadgethd/ukmesh/blob/ukmesh-dev/scripts/sign-mqtt-enrollment.py">UKMesh Linux signing helper</a> with this digest, the observer public key and the path to its local identity file.</p>
-      {observerSerial() && <button type="button" disabled={busy} onClick={async () => {
+      {observerSerial() && <button type="button" className="site-btn site-btn--ghost" disabled={busy} onClick={async () => {
         setBusy(true); setError('');
         try { setSig(await signWithObserver(digest)); } catch { setError('USB signing did not finish. Close other serial tools or paste the signature below.'); }
         finally { setBusy(false); }
       }}>Sign with USB device</button>}
       <label>Device signature<input required value={sig} pattern="[0-9A-Fa-f]{128}" maxLength={128} autoComplete="off" onChange={e => setSig(e.target.value)} /></label>
-      <button disabled={busy}>Verify ownership</button></>}
+      <button className="site-btn site-btn--primary" disabled={busy}>Verify ownership</button></>}
     {step === 'configuring' && <p role="status">Configuring broker access…</p>}
-    {step === 'available' && <button disabled={busy}>Show MQTT settings</button>}
-    {['ready','waiting','receiving'].includes(step) && <><p>Broker <code>wss://mqtt.ukmesh.com:443</code> · Username <code>{credentials.username}</code></p>
+    {step === 'available' && <button className="site-btn site-btn--primary" disabled={busy}>Show MQTT settings</button>}
+    {['ready','waiting','receiving'].includes(step) && <>
+      <dl className="enrollment-credentials">
+        <div><dt>Broker</dt><dd><code>{mqttEnrollmentUrl}</code></dd></div>
+        <div><dt>Username</dt><dd><code>{credentials.username}</code></dd></div>
+        <div><dt>Packet topic</dt><dd><code>{mqttEnrollmentTopic}</code></dd></div>
+      </dl>
       {credentials.password && <p>Save your MQTT password now. It is displayed once. <code>{credentials.password}</code></p>}
-      <p>On a Linux bridge, select WebSockets, TLS with certificate verification, and username/password authentication. Set your local IATA code. For built-in firmware use <code>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</code> for the firmware topic root. Reconnect the observer.</p>
+      <p>Use WebSockets with TLS certificate verification and username/password authentication. Set your IATA code and packet topic, then reconnect the observer.</p>
       {!credentials.password && <p>Use your existing MQTT password. If you missed the one-time display, use account recovery below.</p>}
       <p role="status">{step === 'receiving' ? 'Packet received. Your observer is connected.' : 'Waiting for a packet from your observer…'}</p></>}
-    {(step === 'challenge' || step === 'receiving') && <button type="button" disabled={busy} onClick={() => {
+    {(step === 'challenge' || step === 'receiving') && <button type="button" className="site-btn site-btn--ghost" disabled={busy} onClick={() => {
       setStep('start'); setCredentials({}); setSig(''); setDigest(''); setKey(''); setError('');
     }}>{step === 'receiving' ? 'Enroll another observer' : 'Start a new challenge'}</button>}
     {error && <p role="alert">{error}</p>}

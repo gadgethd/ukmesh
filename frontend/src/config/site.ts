@@ -13,7 +13,9 @@ export type SiteConfig = {
   appHomeUrl: string;
   mapHomeUrl: string;
   healthCheckUrl: string;
-  embeddedTools?: { mapUrl: string; healthCheckUrl: string; feedUrl: string };
+  mqttEnrollmentUrl: string;
+  mqttEnrollmentTopic: string;
+  embeddedTools?: { mapUrl: string; healthCheckUrl?: string; feedUrl: string; packetFeedUrl?: string };
 };
 
 function localLinks() {
@@ -35,6 +37,13 @@ function localLinks() {
 }
 
 const devLinks = localLinks();
+const devHttpsTools: SiteConfig['embeddedTools'] = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
+  ? {
+      mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
+      feedUrl: '/tools/beacon/channels.html',
+      packetFeedUrl: '/tools/beacon/packets.html',
+    }
+  : undefined;
 
 function envValue(key: keyof ImportMetaEnv, fallback: string): string {
   const value = String(import.meta.env[key] ?? '').trim();
@@ -42,6 +51,15 @@ function envValue(key: keyof ImportMetaEnv, fallback: string): string {
 }
 
 const DEV_OBSERVER_ID = String(import.meta.env['VITE_OBSERVER_ID'] ?? '').trim().toLowerCase() || undefined;
+
+const mqttEnrollmentDefaults = {
+  mqttEnrollmentUrl: 'wss://mqtt.ukmesh.com:443',
+  mqttEnrollmentTopic: 'meshcore/{IATA}/{PUBLIC_KEY}/packets',
+};
+const configuredDevMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
+const devMqttUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
+  ? configuredDevMqttUrl
+  : mqttEnrollmentDefaults.mqttEnrollmentUrl;
 
 const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
   ukmesh: {
@@ -54,6 +72,7 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appHomeUrl: 'https://ukmesh.com',
     mapHomeUrl: 'https://app.ukmesh.com',
     healthCheckUrl: HEALTH_CHECK_URL,
+    ...mqttEnrollmentDefaults,
     ...devLinks,
   },
   dev: {
@@ -67,7 +86,12 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appHomeUrl: envValue('VITE_SITE_HOME_URL', 'https://test.ukmesh.com'),
     mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
     healthCheckUrl: HEALTH_CHECK_URL,
+    mqttEnrollmentUrl: devMqttUrl,
+    mqttEnrollmentTopic: devMqttUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
+      ? mqttEnrollmentDefaults.mqttEnrollmentTopic
+      : 'meshcore-test/{IATA}/{PUBLIC_KEY}/packets',
     ...devLinks,
+    ...(devHttpsTools && { embeddedTools: devHttpsTools }),
   },
 };
 

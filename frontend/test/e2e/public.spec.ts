@@ -340,9 +340,9 @@ test('phone layouts give primary content the full available width', async ({ pag
   await page.route('**/api/**', (route) => route.fulfill({ json: {} }));
 
   await page.goto('/');
-  const homeGrid = page.locator('.site-home__grid');
-  const introBox = await page.locator('.site-home__intro').boundingBox();
-  const panelBox = await page.locator('.site-home__panel').boundingBox();
+  const homeGrid = page.locator('.mesh-home__grid');
+  const introBox = await page.locator('.mesh-home__intro').boundingBox();
+  const panelBox = await page.getByRole('region', { name: 'Recent network activity' }).boundingBox();
   expect(introBox?.width ?? 0).toBeGreaterThan(330);
   expect(panelBox?.width ?? 0).toBeGreaterThan(330);
   expect(await homeGrid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(1);
@@ -419,10 +419,12 @@ test('public site exposes its primary journeys', async ({ page }) => {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'UK Mesh Network' })).toBeVisible();
-  const localLinks = page.getByRole('navigation', { name: 'Explore your area' });
+  const localLinks = page.getByRole('navigation', { name: 'Explore the network' });
   await expect(localLinks.getByRole('link')).toHaveCount(3);
-  await expect(localLinks.getByRole('link', { name: 'Browse nearby repeaters' })).toHaveAttribute('href', '/repeater');
-  await expect(page.getByRole('link', { name: 'Read the guides' })).toHaveAttribute('href', '/docs');
+  await expect(localLinks.getByRole('link', { name: /^Explore the network/ })).toHaveAttribute('href', '/regions');
+  await expect(localLinks.getByRole('link', { name: /^Run an observer/ })).toHaveAttribute('href', '/install#mqtt-registration');
+  await page.getByRole('button', { name: 'Find a repeater' }).click();
+  await expect(page.getByRole('combobox', { name: 'Find a repeater' })).toBeFocused();
   await expect(page.getByRole('link', { name: 'Open live map' }).first()).toBeVisible();
   await expect(page.getByText(/regions need attention/i)).toHaveCount(0);
   await expect(page.getByText(/support the creators of meshcore/i)).toHaveCount(0);
@@ -432,7 +434,7 @@ test('public site exposes its primary journeys', async ({ page }) => {
     .filter((violation) => violation.impact === 'critical' || violation.impact === 'serious')
     .map((violation) => ({ id: violation.id, targets: violation.nodes.map((node) => node.target.join(' ')) }))).toEqual([]);
 
-  await page.getByRole('link', { name: 'Install MeshCore' }).first().click();
+  await localLinks.getByRole('link', { name: /^Set up a radio/ }).click();
   await expect(page).toHaveURL(/\/install$/);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
@@ -464,6 +466,21 @@ test('feed page text meets WCAG AA colour contrast', async ({ page }) => {
     .map((violation) => ({ id: violation.id, targets: violation.nodes.map((node) => node.target.join(' ')) }))).toEqual([]);
 });
 
+test('setup and observer enrollment use readable colours and touch-sized controls', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/mqtt-enrollment/**', route => route.fulfill({ json: route.request().method() === 'GET'
+    ? { enabled: true, existingOwner: false } : { state: 'start' } }));
+  await page.goto('/install#mqtt-registration');
+  const username = page.getByRole('textbox', { name: 'Choose your MQTT username' });
+  await expect(username).toBeVisible();
+  expect((await username.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  const contrast = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
+  expect(contrast.violations.map(violation => ({
+    id: violation.id, targets: violation.nodes.map(node => node.target.join(' ')),
+  }))).toEqual([]);
+});
+
 
 test('navigation groups support keyboard opening, Escape and mobile focus restoration', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
@@ -485,15 +502,16 @@ test('navigation groups support keyboard opening, Escape and mobile focus restor
   await menu.focus();
   await page.keyboard.press('Enter');
   const menuLinks = page.locator('.site-nav__links');
-  await expect(menuLinks.getByRole('link', { name: 'Regions', exact: true })).toBeVisible();
-  for (const name of ['Repeaters', 'Regions', 'Feed', 'Health Check']) {
-    await page.keyboard.press('Tab');
-    await expect(menuLinks.getByRole('link', { name, exact: true })).toBeFocused();
-  }
+  const explore = menuLinks.locator('summary').filter({ hasText: 'Explore' });
   await page.keyboard.press('Tab');
-  await expect(tools).toBeFocused();
+  await expect(menuLinks.getByRole('link', { name: 'Feed', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(explore).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('link', { name: 'Topology', exact: true })).toBeVisible();
+  for (const name of ['Repeaters', 'Regions']) {
+    await page.keyboard.press('Tab');
+    await expect(menuLinks.getByRole('link', { name: name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press('Escape');
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');

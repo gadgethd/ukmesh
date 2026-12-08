@@ -71,3 +71,16 @@ with their local images.
    release and the active one. On the first apply, it uses the sealed
    `classic` release as the previous release. Keep both sets of files, both
    image sets and the browser verification results.
+
+### HTTPS DEV companion workspaces
+
+Build only the DEV website with `VITE_DEV_TOOL_EMBEDS=true`. Its same-origin
+paths are `/tools/corescope/`, `/tools/beacon/channels.html` and
+`/tools/beacon/packets.html`. Install the companion assets at those paths and
+include `deploy/companions/dev-tool-locations.conf` in the DEV virtual host
+to route allowlisted HTTP reads and WebSockets to the isolated companion
+instances. Keep their stores and MQTT broker on the DEV fixture network.
+
+For the isolated DEV enrollment listener set the backend origin to its HTTPS
+host and build with `VITE_DEV_MQTT_URL=wss://dev.ukmesh.com/mqtt`. The UI shows
+the test packet topic alongside the DEV endpoint.
