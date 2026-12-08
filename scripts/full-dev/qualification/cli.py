@@ -18,7 +18,7 @@ def main() -> int:
         "all refreshes service inventory and validates the complete collected run; "
         "explicit stages own traffic, fixture preparation and timed measurements.")
     parser.add_argument("action", choices=("inventory", "backup", "smoke", "access", "reads", "operations", "parity", "core-projection", "traffic", "soak", "recovery", "sample", "seal", "rehearse", "resume-cleanup",
-                                           "interfaces", "native-tests", "report", "all"))
+                                           "interfaces", "native-tests", "sample-maintenance", "report", "all"))
     parser.add_argument("--retained-fixtures", nargs=3, metavar=("SAMPLE", "ONE_X", "TEN_X"))
     parser.add_argument("--run", help="existing evidence directory under plans/lean-runtime/qualification")
     parser.add_argument("--seconds", type=int, default=2400)
@@ -55,6 +55,9 @@ def main() -> int:
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
             from interfaces import interfaces
             result = interfaces(run)
+        elif args.action == "sample-maintenance":
+            from maintenance_sample import maintenance_sample
+            result = maintenance_sample(run)
         elif args.action == "native-tests":
             from rehearsal import native_tests
             result = native_tests(run)

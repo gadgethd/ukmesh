@@ -56,7 +56,7 @@ def execute(run: Path, state: dict, cancellation: dict) -> None:
             raise ValueError('the rehearsal requires four verified original-store backups')
 
     require_running(cancellation)
-    sample = [(CLI, ['interfaces']), (CLI, ['native-tests']),
+    sample = [(CLI, ['sample-maintenance']), (CLI, ['interfaces']), (CLI, ['native-tests']),
               (CORE, ['prepare']), (CORE, ['qualify-pg']), (CORE, ['qualify-ram']),
               ('scripts/dev-all.sh', ['start']), (CLI, ['core-projection'])]
     if qualify_batch(state['sample'], run, 'sample', sample, permit_sample=True):
@@ -79,7 +79,7 @@ def execute(run: Path, state: dict, cancellation: dict) -> None:
         if stage['scale'] == '1x':
             steps = reads + operations + [(CLI, ['recovery'])]
         else:
-            steps = [(CLI, ['soak', '--reuse-prepared', *PRODUCTION]),
+            steps = [(CLI, ['soak', *PRODUCTION]),
                      (CLI, ['inventory']), (CLI, ['access']), (CLI, ['smoke'])] + reads + [
                          (CLI, ['parity', '--source-root', baseline])
                      ] + operations + [(CLI, ['report', *PRODUCTION])]
