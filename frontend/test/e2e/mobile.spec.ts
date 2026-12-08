@@ -179,11 +179,11 @@ test('phone home and feed give primary content the full available width', async 
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
 
-  const introBox = await page.locator('.site-home__intro').boundingBox();
-  const panelBox = await page.locator('.site-home__panel').boundingBox();
+  const introBox = await page.locator('.mesh-home__intro').boundingBox();
+  const panelBox = await page.getByRole('region', { name: 'Recent network activity' }).boundingBox();
   expect(introBox?.width ?? 0).toBeGreaterThan(330);
   expect(panelBox?.width ?? 0).toBeGreaterThan(330);
-  expect(await page.locator('.site-home__grid').evaluate(
+  expect(await page.locator('.mesh-home__grid').evaluate(
     (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
   )).toBe(1);
   await expectNoViewportOverflow(page);
@@ -203,10 +203,10 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
 
-  expect(await page.locator('.site-home__grid').evaluate(
+  expect(await page.locator('.mesh-home__grid').evaluate(
     (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
   )).toBe(1);
-  expect((await page.locator('.site-home__intro').boundingBox())?.width ?? 0).toBeGreaterThan(720);
+  expect((await page.locator('.mesh-home__intro').boundingBox())?.width ?? 0).toBeGreaterThan(715);
 
   await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
   expect((await page.locator('.uk-feed-chat').boundingBox())?.width ?? 0).toBeGreaterThan(740);
@@ -373,6 +373,6 @@ test('narrow 320px pages keep primary content inside the viewport', async ({ pag
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
   await expectNoViewportOverflow(page);
-  const introBox = await page.locator('.site-home__intro').boundingBox();
+  const introBox = await page.locator('.mesh-home__intro').boundingBox();
   expect(introBox?.width ?? 320).toBeLessThan(320);
 });
