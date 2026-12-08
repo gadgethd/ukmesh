@@ -1,6 +1,6 @@
 .mesh-home {
-  background: #10262b;
-  color: #f2f3e7;
+  background: var(--bg-base);
+  color: var(--text-primary);
   padding-block: clamp(32px, 6vw, 90px);
 }
 .mesh-home__grid {
@@ -17,46 +17,45 @@
   line-height: .91;
   letter-spacing: -.085em;
 }
-.mesh-home__intro p { color: #c6d8d0; font-size: clamp(1rem, 1.55vw, 1.2rem); line-height: 1.55; max-width: 37ch; }
-.mesh-home__intro .site-btn--primary { background: #ccebac; border-color: #ccebac; color: #142c2b; }
-.mesh-home__intro .site-btn--primary:hover { background: #e3f5ce; }
-.mesh-home__setup { width: fit-content; padding-block: 6px; color: #d3e6d7; text-underline-offset: .26em; }
-.mesh-home__activity { position: relative; isolation: isolate; display: grid; align-content: end; min-width: 0; min-height: 470px; padding: 20px; border: 1px solid #698683; border-radius: 14px; overflow: hidden; }
+.mesh-home__intro p { color: var(--text-secondary); font-size: clamp(1rem, 1.55vw, 1.2rem); line-height: 1.55; max-width: 37ch; }
+.mesh-home__setup { width: fit-content; padding-block: 6px; color: var(--accent); text-underline-offset: .26em; }
+.mesh-home__activity { position: relative; isolation: isolate; display: grid; align-content: end; min-width: 0; min-height: 470px; padding: 20px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .mesh-home__map { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; }
-.mesh-home__map-link { position: absolute; inset: 16px 16px auto auto; color: #f2f3e7; border: 1px solid #9db2a5; background: #10262b; padding: 10px 14px; text-decoration: underline; text-underline-offset: .22em; border-radius: 6px; }
-.mesh-home__readout { width: min(29rem, 100%); padding: 16px; border: 1px solid #698683; border-radius: 8px; background: #10262b; }
+.mesh-home__map-link { position: absolute; inset: 16px 16px auto auto; color: var(--text-primary); border: 1px solid var(--ukmesh-muted); background: var(--bg-panel); padding: 10px 14px; text-decoration: underline; text-underline-offset: .22em; border-radius: 6px; }
+.mesh-home__readout { width: min(29rem, 100%); padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); }
 .mesh-home__activity-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
-.mesh-home__activity-head h2 { margin: 0; color: #f2f3e7; font-size: 1.03rem; }
-.mesh-home__activity-head a { color: #d4efbb; text-decoration: underline; text-underline-offset: .22em; font-size: .85rem; }
-.mesh-home__timestamp { margin: 8px 0 4px; color: #bbcfc6; font-size: .8rem; }
+.mesh-home__activity-head h2 { margin: 0; font-size: 1.03rem; }
+.mesh-home__activity-head a { color: var(--accent); text-decoration: underline; text-underline-offset: .22em; font-size: .85rem; }
+.mesh-home__timestamp { margin: 8px 0 4px; color: var(--text-secondary); font-size: .8rem; }
 .mesh-home__events { margin: 0; padding: 0; list-style: none; }
-.mesh-home__events li { display: flex; justify-content: space-between; gap: 12px; padding-block: 7px; border-top: 1px solid #395658; color: #e4eae0; font-size: .875rem; }
+.mesh-home__events li { display: flex; justify-content: space-between; gap: 12px; padding-block: 7px; border-top: 1px solid var(--border); font-size: .875rem; }
 .mesh-home__events time, .mesh-home__timestamp time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.mesh-home__directory { background: #f1f2e9; color: #172f32; }
+.mesh-home__directory { background: var(--bg-panel); border-block: 1px solid var(--border); }
 .mesh-home__choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: 20px; }
-.mesh-home__choices a { display: grid; grid-template-columns: 1fr auto; align-content: start; column-gap: 8px; row-gap: 7px; padding: 18px clamp(12px, 2vw, 24px); border-right: 1px solid #adbbb2; color: inherit; text-decoration: none; }
+.mesh-home__choices a { display: grid; grid-template-columns: 1fr auto; align-content: start; column-gap: 8px; row-gap: 7px; padding: 18px clamp(12px, 2vw, 24px); border-right: 1px solid var(--border); color: inherit; text-decoration: none; }
 .mesh-home__choices a:first-child { padding-inline-start: 0; }
 .mesh-home__choices a:last-child { border: 0; }
 .mesh-home__choices strong { font-size: clamp(1.05rem, 2vw, 1.4rem); line-height: 1.2; }
-.mesh-home__choices a > span:first-of-type { grid-column: 1; color: #375455; font-size: .9rem; }
+.mesh-home__choices a > span:first-of-type { grid-column: 1; color: var(--text-secondary); font-size: .9rem; }
 .mesh-home__choices a > span:last-child { grid-column: 2; grid-row: 1; }
 .mesh-home__choices a:is(:hover, :focus-visible) strong { text-decoration: underline; text-underline-offset: .2em; }
-@media (max-width: 700px) {
+@media (max-width: 800px) {
   .mesh-home__grid, .mesh-home__choices { grid-template-columns: 1fr; }
   .mesh-home__intro h1 { font-size: clamp(3.25rem, 11vw, 5rem); }
   .mesh-home__activity { min-height: 365px; padding: 10px; }
   .mesh-home__map { object-position: 63% center; }
   .mesh-home__readout { padding: 12px; }
-  .mesh-home__choices a { padding-inline: 0; border: 0; border-bottom: 1px solid #adbbb2; }
+  .mesh-home__choices a { padding-inline: 0; border: 0; border-bottom: 1px solid var(--border); }
 }
 @media (prefers-contrast: more) {
-  .mesh-home__activity, .mesh-home__readout { border-color: #f2f3e7; }
+  .mesh-home__activity, .mesh-home__readout { border-color: var(--text-primary); }
 }
 
 
 /* Homepage search and counts are independent of the article and setup styles. */
 .site-home__lookup { min-height: 44px; max-width: 34rem; }
-.site-home__search input { width: 100%; min-height: 44px; background: var(--bg-base); padding: 10px; }
+.site-home__search input { width: 100%; min-height: 44px; border: 1px solid var(--ukmesh-muted); border-radius: var(--radius); background: var(--bg-panel); color: var(--text-primary); padding: 10px; }
+.site-home__search input::placeholder { color: var(--text-secondary); opacity: 1; }
 .site-home__search-loading { min-height: 44px; }
 .site-home__join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
 .site-stats-section { padding-block: 28px; }
