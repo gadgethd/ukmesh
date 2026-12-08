@@ -5,6 +5,144 @@ rule_files:
 evaluation_interval: 15s
 
 tests:
+  - name: ingest outage pages while the API readiness remains healthy
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="meshcore-api-readiness"}'
+        values: 1x12
+      - series: 'probe_success{job="meshcore-ingest-readiness",instance="http://mqtt-ingest:3000/readyz"}'
+        values: 0x12
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: MqttIngestDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MqttIngestDown
+        exp_alerts:
+          - exp_labels:
+              job: meshcore-ingest-readiness
+              instance: http://mqtt-ingest:3000/readyz
+              severity: critical
+            exp_annotations:
+              summary: The dedicated MQTT ingest readiness probe is failing
+              owner: meshcore-operations
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#mqttingestdown
+
+  - name: aggregate owner readiness can fail while API and ingest are ready
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="meshcore-api-readiness"}'
+        values: 1x12
+      - series: 'probe_success{job="meshcore-ingest-readiness"}'
+        values: 1x12
+      - series: 'probe_success{job="meshcore-readiness",instance="http://backend:3000/readyz"}'
+        values: 0x12
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MqttIngestDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: BackendNotReady
+        exp_alerts:
+          - exp_labels:
+              job: meshcore-readiness
+              instance: http://backend:3000/readyz
+              severity: critical
+            exp_annotations:
+              summary: MeshCore dependency readiness probe is failing
+              owner: meshcore-operations
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#backendnotready
+
+  - name: sustained public p95 warns with adequate traffic
+    interval: 1m
+    input_series:
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats/charts",status_class="2xx",le="0.5"}'
+        values: 0+10x30
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats/charts",status_class="2xx",le="1"}'
+        values: 0+10x30
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats/charts",status_class="2xx",le="2.5"}'
+        values: 0+100x30
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats/charts",status_class="2xx",le="+Inf"}'
+        values: 0+100x30
+      - series: 'meshcore_public_route_duration_seconds_count{route="/api/stats/charts",status_class="2xx"}'
+        values: 0+100x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PublicRouteP95High
+        exp_alerts:
+          - exp_labels:
+              route: /api/stats/charts
+              severity: warning
+            exp_annotations:
+              summary: Public route /api/stats/charts p95 exceeds one second
+              owner: meshcore-operations
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#publicroutep95high
+
+  - name: low sample volume does not page on p95
+    interval: 1m
+    input_series:
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats",status_class="2xx",le="1"}'
+        values: 0+0x30
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats",status_class="2xx",le="2.5"}'
+        values: 0+10x30
+      - series: 'meshcore_public_route_duration_seconds_bucket{route="/api/stats",status_class="2xx",le="+Inf"}'
+        values: 0+10x30
+      - series: 'meshcore_public_route_duration_seconds_count{route="/api/stats",status_class="2xx"}'
+        values: 0+10x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PublicRouteP95High
+        exp_alerts: []
+
+  - name: miss-only public cache fires and recovers after hits return
+    interval: 1m
+    input_series:
+      - series: 'meshcore_cache_operations_total{cache="api_charts",outcome="miss"}'
+        values: 0+100x30 3001+1x10
+      - series: 'meshcore_cache_operations_total{cache="api_charts",outcome="hit"}'
+        values: 0+0x30 1000+1000x10
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PublicCacheHitRateLow
+        exp_alerts:
+          - exp_labels:
+              cache: api_charts
+              severity: warning
+            exp_annotations:
+              summary: Public cache api_charts hit rate is below 20 percent
+              owner: meshcore-operations
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#publiccachehitratelow
+      - eval_time: 40m
+        alertname: PublicCacheHitRateLow
+        exp_alerts: []
+
+  - name: public cache with only misses and no hit series still warns
+    interval: 1m
+    input_series:
+      - series: 'meshcore_cache_operations_total{cache="topology_dto",outcome="miss"}'
+        values: 0+100x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PublicCacheHitRateLow
+        exp_alerts:
+          - exp_labels:
+              cache: topology_dto
+              severity: warning
+            exp_annotations:
+              summary: Public cache topology_dto hit rate is below 20 percent
+              owner: meshcore-operations
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#publiccachehitratelow
+
+  - name: low cache volume does not page
+    interval: 1m
+    input_series:
+      - series: 'meshcore_cache_operations_total{cache="api_stats",outcome="miss"}'
+        values: 0+10x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PublicCacheHitRateLow
+        exp_alerts: []
+
   - name: equal privacy generations remain healthy and do not page
     interval: 1m
     input_series:
@@ -271,7 +409,7 @@ tests:
           - exp_labels:
               severity: critical
             exp_annotations:
-              summary: A durable queue is above 80 percent of its configured bound
+              summary: A durable queue is above 80 percent of the default capacity bound
               owner: meshcore-operations
               runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#queuecapacityhigh
       - eval_time: 6m
@@ -335,8 +473,6 @@ tests:
         values: 700000x14
       - series: 'meshcore_backup_age_seconds{dataset="owner_auth"}'
         values: 10x14
-      - series: 'meshcore_stats_chart_snapshot_age_seconds{network="ukmesh"}'
-        values: 9000x14
     alert_rule_test:
       - eval_time: 3m
         alertname: DatabaseUnavailable
@@ -411,16 +547,6 @@ tests:
               owner: meshcore-operations
               runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#backupstale
 
-      - eval_time: 11m
-        alertname: StatsChartSnapshotStale
-        exp_alerts:
-          - exp_labels:
-              network: ukmesh
-              severity: warning
-            exp_annotations:
-              summary: Stats chart snapshot for ukmesh is more than 2 hours old
-              owner: meshcore-operations
-              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#statschartsnapshotstale
 
   - name: lease and privacy integrity counters alert on observed failures
     interval: 1m
@@ -560,6 +686,30 @@ tests:
               summary: Durable packet path growth exceeds 60,000 rows per day
               owner: meshcore-operations
               runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#packetpathscapacity
+
+  - name: region snapshot warning waits for convergence and recovers
+    interval: 1m
+    input_series:
+      - series: 'meshcore_region_snapshot_healthy{job="meshcore-workers",role="region_scope"}'
+        values: 0x15 1x5
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RegionSnapshotUnavailable
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: RegionSnapshotUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: meshcore-workers
+              role: region_scope
+              severity: warning
+            exp_annotations:
+              summary: Region snapshots have not converged to a fresh privacy-certified result
+              owner: meshcore-operations
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#regionsnapshotunavailable
+      - eval_time: 17m
+        alertname: RegionSnapshotUnavailable
+        exp_alerts: []
 
   - name: observer registration webhook failures page after the holdoff
     interval: 1m

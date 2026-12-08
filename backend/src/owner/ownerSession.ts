@@ -84,8 +84,7 @@ export function getOwnerSession(req: Request, ownerCookieName: string): OwnerSes
   return session;
 }
 
-export function isSecureRequest(req: { secure: boolean; headers: Record<string, string | string[] | undefined> }): boolean {
-  if (req.secure) return true;
-  const proto = String(req.headers['x-forwarded-proto'] ?? '').toLowerCase();
-  return proto === 'https';
+export function isSecureRequest(req: { secure: boolean }): boolean {
+  // Express evaluates TLS and the application's trusted proxy peers.
+  return req.secure;
 }

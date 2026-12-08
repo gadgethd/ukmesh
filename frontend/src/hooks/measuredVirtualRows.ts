@@ -31,6 +31,18 @@ export function rowAtOffset(offsets: readonly number[], position: number): numbe
   return Math.min(low, count - 1);
 }
 
+// Scroll owners can quantize positions to whole CSS pixels while row heights
+// remain fractional. Ignore the sliver above the first readable row.
+export function firstVisibleRow(offsets: readonly number[], scrollTop: number): number {
+  return rowAtOffset(offsets, scrollTop + 1);
+}
+
+export function restoredRowPosition(start: number, end: number, offsetWithinRow: number): number {
+  const earliest = Math.ceil(start - 1);
+  const latest = Math.max(earliest, Math.ceil(end - 1) - 1);
+  return Math.max(earliest, Math.min(latest, Math.round(start + offsetWithinRow)));
+}
+
 export function measuredRowRange(
   offsets: readonly number[],
   scrollTop: number,

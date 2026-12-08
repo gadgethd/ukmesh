@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measuredRowRange, rowAtOffset, rowOffsets } from './measuredVirtualRows.js';
+import { firstVisibleRow, measuredRowRange, restoredRowPosition, rowAtOffset, rowOffsets } from './measuredVirtualRows.js';
 
 test('measured row heights determine prefix offsets and both spacers', () => {
   const offsets = rowOffsets(
@@ -33,4 +33,19 @@ test('measurements follow stable packet keys across reorder and filters', () => 
   const heights = new Map([['a', 110], ['b', 30], ['c', 150]]);
 
   assert.deepEqual(rowOffsets(['new', 'c', 'a'], heights), [0, 76, 226, 336]);
+});
+
+test('fractional row boundaries keep the same first readable packet across repeated remeasurement', () => {
+  // WebKit reported a 1754 px scrollTop at a boundary of 1754.9375 px.
+  const first = [0, 1649.5, 1754.9375, 1831];
+  assert.equal(firstVisibleRow(first, 1754), 2);
+  const second = [0, 1632.1875, 1737.1875, 1805];
+  const nextTop = restoredRowPosition(second[2]!, second[3]!, 1754 - first[2]!);
+  assert.equal(firstVisibleRow(second, nextTop), 2);
+  assert.ok(Math.abs((second[2]! - nextTop) - (first[2]! - 1754)) < 1);
+
+  // A tall mobile row can shrink below the offset that was visible on desktop.
+  const short = [0, 100.5, 120.25, 200];
+  const clamped = restoredRowPosition(short[1]!, short[2]!, 75);
+  assert.equal(firstVisibleRow(short, clamped), 1);
 });

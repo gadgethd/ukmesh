@@ -1,3 +1,4 @@
+import './docs-pages.css';
 import React from 'react';
 
 interface LibEntry {
@@ -14,7 +15,7 @@ const LibCard: React.FC<LibEntry> = ({ name, role, url }) => (
 );
 
 const FRONTEND: LibEntry[] = [
-  { name: 'React 18',            role: 'Component-based UI framework',                              url: 'https://react.dev' },
+  { name: 'React 19',            role: 'Component-based UI framework',                              url: 'https://react.dev' },
   { name: 'Vite',                role: 'Fast build tool and dev server',                             url: 'https://vitejs.dev' },
   { name: 'TypeScript',          role: 'Static typing across the entire codebase',                   url: 'https://www.typescriptlang.org' },
   { name: 'MapLibre GL JS',      role: 'GPU-rendered vector/raster map engine',                      url: 'https://maplibre.org' },
@@ -22,7 +23,7 @@ const FRONTEND: LibEntry[] = [
   { name: '@deck.gl/mapbox',     role: 'Native deck.gl integration with the MapLibre map',           url: 'https://deck.gl/docs/api-reference/mapbox/overview' },
   { name: 'Zustand',             role: 'Lightweight client state management for UI atoms',           url: 'https://zustand-demo.pmnd.rs' },
   { name: 'react-router',        role: 'Client-side routing between pages',                          url: 'https://reactrouter.com' },
-  { name: 'Recharts',            role: 'Chart components for stats and history graphs',              url: 'https://recharts.org' },
+  { name: 'Recharts',            role: 'Chart components for owner history and link quality',        url: 'https://recharts.org' },
 ];
 
 const BACKEND: LibEntry[] = [
@@ -74,6 +75,7 @@ const Section: React.FC<{ title: string; items: LibEntry[] }> = ({ title, items 
 
 export const OpenSourcePage: React.FC = () => (
   <>
+    <h1 className="ui-visually-hidden">Open source acknowledgements</h1>
 
     <div className="site-content site-prose">
 

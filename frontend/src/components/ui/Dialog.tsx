@@ -1,6 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
-  Button,
   Dialog as AriaDialog,
   Heading,
   Modal,
@@ -8,6 +7,7 @@ import {
 } from 'react-aria-components';
 
 export type DialogProps = {
+  id?: string;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   ariaLabel?: string;
@@ -17,6 +17,7 @@ export type DialogProps = {
 };
 
 export function Dialog({
+  id,
   isOpen,
   onOpenChange,
   ariaLabel,
@@ -45,6 +46,7 @@ export function Dialog({
     >
       <Modal className="ui-dialog-modal">
         <AriaDialog
+          id={id}
           ref={dialogRef}
           aria-label={ariaLabel}
           className={className ? `ui-dialog ${className}` : 'ui-dialog'}
@@ -64,18 +66,4 @@ export function DialogTitle({
   className?: string;
 }) {
   return <Heading slot="title" className={className}>{children}</Heading>;
-}
-
-export function DialogCloseButton({
-  children = 'Close',
-  className,
-}: {
-  children?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <Button slot="close" className={className}>
-      {children}
-    </Button>
-  );
 }

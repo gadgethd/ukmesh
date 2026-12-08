@@ -242,7 +242,10 @@ func TestMarginsChunkedMatchesUnchunked(t *testing.T) {
 
 	e := New() // no local GPU, no remote broker configured — forces the CPU path both sides go through
 	e.SetChunkBudgetBytes(testBudgetBytes)
-	want := e.Margins(refGrid, sites, bounds, imageWidth, imageHeight, rangeKm, p, nil)
+	want, err := e.Margins(refGrid, sites, bounds, imageWidth, imageHeight, rangeKm, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	got, err := e.MarginsChunked(bounds, zoom, t.TempDir(), srv.URL, client, sites, imageWidth, imageHeight, rangeKm, p, 1, nil)
 	if err != nil {
@@ -422,22 +425,6 @@ func TestMarginsChunkedSkipsLocalGridWhenRemoteAvailable(t *testing.T) {
 	}
 	if hits := atomic.LoadInt32(&localTileHits); hits != 0 {
 		t.Errorf("local DEM tile server was hit %d times; want 0 (remote worker was connected throughout)", hits)
-	}
-}
-
-func TestTileWeight(t *testing.T) {
-	tl := tile{rowCount: 10, colCount: 20} // 200 pixels
-
-	if got, want := tileWeight(tl, nil), 200; got != want {
-		t.Errorf("tileWeight with no sites (a skipped tile) = %d, want %d (pixels x 1, never zero)", got, want)
-	}
-	oneSite := []propagation.Site{{Lat: 56, Lon: -4}}
-	if got, want := tileWeight(tl, oneSite), 200; got != want {
-		t.Errorf("tileWeight with 1 site = %d, want %d", got, want)
-	}
-	manySites := make([]propagation.Site, 40)
-	if got, want := tileWeight(tl, manySites), 200*40; got != want {
-		t.Errorf("tileWeight with 40 sites = %d, want %d (pixels x sites)", got, want)
 	}
 }
 
@@ -707,7 +694,10 @@ func TestComputeTileFallsBackAndResplitsWhenRemoteFails(t *testing.T) {
 	}
 	defer refGrid.Close()
 	refEngine := New()
-	want := refEngine.Margins(refGrid, sites, bounds, imageWidth, imageHeight, rangeKm, p, nil)
+	want, err := refEngine.Margins(refGrid, sites, bounds, imageWidth, imageHeight, rangeKm, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Under test: a broker that reports a worker connected with a huge
 	// available-memory figure (so planning genuinely picks a large,
@@ -785,7 +775,10 @@ func TestComputeTileLocalRecursivelyResplitsWhenTooBigForBudget(t *testing.T) {
 		t.Fatalf("loading reference grid: %v", err)
 	}
 	defer refGrid.Close()
-	want := New().Margins(refGrid, sites, bounds, imageWidth, imageHeight, rangeKm, p, nil)
+	want, err := New().Margins(refGrid, sites, bounds, imageWidth, imageHeight, rangeKm, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// The whole region as a single "planned" tile, same shape planTiles
 	// itself would build for one tile spanning the entire bounds.

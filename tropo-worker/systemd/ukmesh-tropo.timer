@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the UKMesh tropo forecast after each GFS cycle
+
+[Timer]
+OnCalendar=*-*-* 05,11,17,23:00:00 UTC
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

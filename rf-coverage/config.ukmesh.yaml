@@ -77,20 +77,9 @@ calibration:
   reach_days: 14
 
 gpu:
-  # The VPS has no local GPU: mode=cpu only skips the local WebGPU probe.
-  # Coverage itself runs on the remote RTX 2060 lane, and
-  # gpu.remote.require_gpu below makes that mandatory.
-  mode: cpu
+  mode: remote
   remote:
     broker_addr: "100.127.15.104:19100"
-    max_in_flight: 2
-    # Never compute coverage on this box's CPU. When the GPU bridge is
-    # outside its night window (00:30-05:00 London) or its worker is down,
-    # wait up to max_wait_seconds for the next GPU slot and retry the same
-    # pass; if the next slot is further away, park (exit 3) with per-tile
-    # checkpoints intact so the next scheduled run continues from them.
-    require_gpu: true
-    max_wait_seconds: 21600
 
 schedule:
   # Nightly whole-region recomputation. Each tier still skips itself when

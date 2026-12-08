@@ -7,6 +7,24 @@
 - repositories own SQL
 - worker RF math should stay separate from queue orchestration
 - frontend map builders should stay separate from `MapLibreMap.tsx`
+- reusable frontend models and parsers belong to their feature, below pages and
+  renderers; hooks must not import page implementations
+- process entrypoints compose services and own their start/close lifecycle;
+  registering HTTP routes must not install a hidden service registry
+
+## Shared definitions
+
+Public channel labels/slugs, stats section membership and the shared link-v3
+admission protocol live in [`contracts/`](../contracts/README.md). Generate local
+bindings with `node scripts/generate-shared-contracts.mjs` from the repository
+root, and commit the source and generated outputs together. Check drift without
+rewriting files with `node scripts/generate-shared-contracts.mjs --check`.
+
+Package and container builds consume their checked-in local adapters. Keep
+channel keys and confidential runtime channels in the backend; browser metadata
+must contain public names only. A shared queue definition does not make producer
+serialization, identity generation, configuration parsing or heartbeat policies
+interchangeable.
 
 ## Repository hygiene
 
@@ -39,9 +57,23 @@ If in doubt, keep it out of Git and add it to `.gitignore`.
 ## Testing expectations
 
 Before finishing a refactor or behavior change:
-- use Node 20 and run `cd backend && npm ci && npm run typecheck && npm test && npm run build`
+- use Node 26 (see `.nvmrc`, matching the container runtime) and run `cd backend && npm ci && npm run typecheck && npm test && npm run build`
 - run `cd frontend && npm ci && npm test && npm run build && npm run test:e2e`
 - if worker code changed, build its image and run its tests there so GDAL and
   `osgeo` exactly match production
 - run `docker compose config --quiet`
 - rebuild affected containers and check `http://localhost:3000/healthz`
+
+For worker protocol changes, `scripts/test-worker-fixtures.sh` provisions owned
+PostgreSQL and Redis fixtures, runs the real GDAL image suite and RF budgets,
+then removes those temporary services. Build the image first and set
+`RF_WORKER_TEST_IMAGE` to its local tag. `scripts/test-link-queue-contract.sh`
+checks TypeScript/Python producer-consumer behavior against owned Redis using
+the configured local backend and worker images. These commands do not read the
+project `.env` or use the retained sample database.
+
+For public-page lifecycle changes, run `npm run test:browser-contracts` from
+`frontend/`. It builds an isolated production preview, starts an owned loopback
+server and runs the owner, topology and regions browser contracts with zero
+skips. The Playwright development and regions lanes also exercise interrupted
+renders, scope changes and late socket callbacks.

@@ -1,8 +1,8 @@
 import 'node:process';
 import { randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
-import { initDb, pool, query } from '../db/index.js';
-import { backfillHistoricalLinks } from '../mqtt/client.js';
+import { initDb, pool, query } from '../db/runtime.js';
+import { backfillHistoricalLinks } from '../ingest/backfillLinks.js';
 import {
   queueLinkJob,
   queuePhysicalLinkJob,
@@ -15,7 +15,7 @@ import {
   type LinkQueueAdmission,
 } from '../queue/linkQueueV3.js';
 import { getRedisConnectionOptions, getRedisUrl } from '../platform/config/redis.js';
-import { observeWorkerOutcome } from '../metrics.js';
+import { observeWorkerOutcome } from '../metrics/workers.js';
 import { startWorkerMetrics } from './workerMetrics.js';
 
 const LEGACY_LINK_JOB_QUEUE = 'meshcore:link_jobs';

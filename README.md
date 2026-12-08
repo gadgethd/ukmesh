@@ -4,6 +4,34 @@ A real-time analytics platform for [MeshCore](https://meshcore.io) networks. It 
 
 ---
 
+For local development with CoreScope and Beacon, see
+[companion development](docs/companion-development.md).
+
+## Local development
+
+With Node (see `.nvmrc`), npm, Docker Engine and Compose available, use the
+development branch to start the complete lean stack:
+
+```bash
+git clone --branch ukmesh-dev --single-branch https://github.com/gadgethd/ukmesh.git
+cd ukmesh
+bash scripts/dev-all.sh init
+bash scripts/dev-all.sh start
+```
+
+Run the launcher from the repository root. It prepares owned local storage
+and starts UKMesh, CoreScope and Beacon. Open `http://127.0.0.1:5173`. See the
+[lean runtime guide](docs/lean-runtime.md) for service URLs and configuration.
+
+## 2.0 candidate
+
+For DEV setup, branch differences and a retained-data rehearsal, follow the
+[DEV migration guide](docs/dev-migration-2.0.md).
+
+Read the [candidate changelog](CHANGELOG.md) and [upgrade guide](docs/upgrade-2.0.md)
+for schema, owner-session and rollback requirements. Release publication and
+production cutover remain pending candidate qualification and authorization.
+
 ## Features
 
 - Real-time node map with animated packet arcs and live WebSocket updates
@@ -20,12 +48,12 @@ A real-time analytics platform for [MeshCore](https://meshcore.io) networks. It 
 - Stats pages and chart endpoints for packet rates, radios, hops, and activity
 - Public Health page with worker status/history + server resource metrics
 - UK site Feed page for public MQTT observer traffic visibility
-- Repeater owner portal with MQTT username/password login and encrypted cookie session
+- Repeater owner portal with MQTT username/password login, encrypted cookies and server-side session expiry/revocation
 - Owner dashboard with repeater summary, direct sender map, live packets, advert trend, heard-by list, link health, and alerts
 - Opt-in owner public MQTT feed with CoreScope-compatible MeshCore packet output
 - Multi-network ingestion (`meshcore/*` and `ukmesh/*`) with per-site filtering
 - Isolated test-feed support via `meshcore-test/*` and `test.ukmesh.com`
-- Multi-observer deduplication by packet hash
+- Durable duplicate handling that retains distinct observer and receive observations
 - MQTT connection monitor with Mosquitto log parsing and reconnect tracking
 
 ---
@@ -103,101 +131,63 @@ A real-time analytics platform for [MeshCore](https://meshcore.io) networks. It 
 
 ---
 
-## Quick Start
+## Deployment preparation
 
-```bash
-# 1. Clone and enter the project
-git clone https://github.com/gadgethd/ukmesh.git
-cd ukmesh
+The local helper above supplies invented credentials, owned databases and local
+service endpoints. A deployment uses its reviewed environment and immutable
+release images. Select the actual prior revision and follow the [2.0 upgrade
+guide](docs/upgrade-2.0.md), [migration contract](backend/src/db/migrations/README.md)
+and [release runbook](docs/runbook-release-rollback.md).
 
-# 2. Copy and configure environment
-cp .env.example .env
-# Edit .env. Required values are POSTGRES_PASSWORD, JWT_SECRET,
-# MQTT_PASSWORD, REDIS_PASSWORD, OPERATOR_SITE_TOKEN,
-# ANUBIS_ED25519_PRIVATE_KEY_HEX, GRAFANA_ADMIN_PASSWORD, and the full
-# 40-character HEALTHCHECK_SOURCE_REF.
+Configure `.env` from [.env.example](.env.example), including database, MQTT,
+Redis, owner-cookie, operator, Grafana and Anubis secrets and allowed browser
+origins. For local Health Check image builds, initialise the pinned submodule
+and set `HEALTHCHECK_SOURCE_REF` using `bash scripts/healthcheck-source.sh --verify`.
+Provision the broker
+credentials/ACLs with `scripts/bootstrap-mosquitto.sh`. Bootstrap database roles,
+apply the explicit pending migration chain and provision the owner-auth schema
+before starting application images. Application startup does not migrate either
+database. Inspect intended Timescale jobs and use explicit bounded backfill jobs.
+A bare `docker compose up` is not a complete fresh-install or upgrade procedure.
 
-# 3. Create Mosquitto's backend credential and least-privilege ACL
-set -a
-. ./.env
-set +a
-scripts/bootstrap-mosquitto.sh
+The main Compose defaults expose backend/API on port 3000, the dashboard on
+3003, the public site on 3004 and the dev/test site on 3006. These differ from
+the synthetic helper's website 5173 and backend 3100. Readiness is `/readyz`,
+liveness is `/healthz`, and API discovery is `/api/v1` with its contract at
+`/api/v1/openapi.yaml`. Configure `ALLOWED_ORIGINS` for the actual frontend
+origins; [.env.example](.env.example) includes the local Compose origins.
 
-# 4. Start everything
-docker compose up -d
-
-# 5. Confirm readiness and inspect logs
-curl --fail http://127.0.0.1:3000/readyz
-docker compose logs -f backend
-```
-
-The calculator starts with the stack, publishes Standard tiles first, and
-continues Precision only after Standard is live and the disk gate passes:
-
-```bash
-docker compose up -d backend hopreach app-ukmesh link-worker
-docker compose logs -f hopreach
-```
-
-Local endpoints:
-
-- Backend API/WS: `http://localhost:3000`
-- App (ukmesh): `http://localhost:3003`
-- Website (ukmesh): `http://localhost:3004`
-- Dev/test site: `http://localhost:3006`
-- Liveness/readiness: `http://localhost:3000/healthz` and `http://localhost:3000/readyz`
-- API discovery/OpenAPI: `http://localhost:3000/api/v1` and `http://localhost:3000/api/v1/openapi.yaml`
-
-To expose it publicly, configure a Cloudflare Tunnel (see below) or reverse proxy of your choice.
+For a public deployment, the [tunnel section](#cloudflare-tunnel-optional)
+describes the optional edge routing. Publication, production changes and cache
+cutover follow the separately authorized release procedure.
 
 ---
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` and fill in your values. All variables used by the app:
+[.env.example](.env.example) is the complete configuration template. The table
+below highlights setup inputs; defaults, optional tuning and feature switches
+belong in that template and their linked runbooks.
 
-| Variable | Default | Description |
-|---|---|---|
-| `POSTGRES_DB` | `meshcore` | TimescaleDB database name |
-| `POSTGRES_USER` | `meshcore` | TimescaleDB user |
-| `POSTGRES_PASSWORD` | *(required)* | TimescaleDB password |
-| `POSTGRES_MAX_WORKER_PROCESSES` | `24` | PostgreSQL worker slots; keep above the Timescale background-worker setting plus launcher/scheduler headroom |
-| `MQTT_BROKER_URL` | `ws://mosquitto:9001` | Mosquitto WebSocket URL (internal) |
-| `MQTT_USERNAME` | `backend` | MQTT client username |
-| `MQTT_PASSWORD` | *(required)* | MQTT client password |
-| `MESHCORE_SITE_ID` | `ukmesh` | Stable identifier added to site-to-site packet relay metadata |
-| `REDIS_PASSWORD` | *(required)* | Password for the bundled Redis service; passed separately from the URL so reserved characters are safe |
-| `REDIS_URL` | `redis://redis:6379` | Redis URL for WebSocket pub/sub |
-| `JWT_SECRET` | *(required)* | Secret for JWT verification |
-| `ALLOWED_ORIGINS` | `http://localhost:3001,http://localhost:3002` | Comma-separated browser origins allowed for CORS and WebSocket |
-| `API_RATE_LIMIT_MAX` | `120` | Per-client public API requests/minute; raise only in an isolated load-test project |
-| `VITE_APP_HOSTNAME` | *(blank — always shows dashboard)* | If set, only this hostname serves the analytics dashboard; all others serve the public website layout |
-| `MESHCORE_CHANNEL_SECRETS` | *(blank)* | Confidential channel keys for decrypting GroupText packets, managed through environment configuration. Format: `name:hex` or bare hex. The explicitly public `PUBLIC_CHANNELS` defaults are always included. |
-| `OWNER_DATABASE_URL` | *(optional)* | Separate Postgres database URL for owner portal username → repeater mappings |
-| `OWNER_COOKIE_SECRET` | *(optional but recommended)* | Secret used to encrypt/sign the owner session cookie |
-| `OWNER_MQTT_USERNAME_MAP` | *(empty)* | Operator-managed owner grants in the format `user=nodeId1|nodeId2,...` |
-| `OWNER_PACKET_SHARE_ENCRYPTION_KEY` | *(empty)* | Key used to encrypt destination MQTT passwords; required when a destination uses authentication |
-| `OWNER_PACKET_SHARE_POLL_INTERVAL_MS` | `5000` | Packet-sharing delivery queue poll interval |
-| `OWNER_PACKET_SHARE_BATCH_SIZE` | `25` | Maximum packet-sharing deliveries claimed per poll |
-| `PUBLIC_FEED_PUBLISH_ENABLED` | `false` | Operator kill switch for the authentication-locked UKmesh MQTT feed; owner switches remain off by default |
-| `PUBLIC_FEED_BROKER_URL` | *(empty)* | Deployment-only MQTT/MQTTS/WS/WSS endpoint shown in the owner dashboard; packets remain on the UKmesh broker and no separate publisher credential is used |
-| `OWNER_AUTHORIZATION_MODE` | `shadow` | `shadow` preserves read-only legacy ACL compatibility; `enforce` accepts verified database/config grants only |
-| `OWNER_ACL_MODE` | `shadow` | `shadow` renders and validates without changing Mosquitto; `apply` atomically installs and verifies the canonical ACL |
-| `OWNER_ACL_UNMANAGED_USERS` | `backend,test,test2` | Exact broker accounts intentionally preserved outside owner grant management |
-| `OWNER_ACL_ALLOW_EMPTY_USERS` | *(empty)* | Explicitly reviewed owner accounts allowed to render with no publish grants |
-| `OWNER_ACL_PUBLIC_FEED_READ_USERS` | *(empty)* | Operator-approved read-only MQTT subscribers; they receive the curated public feed only |
-| `OWNER_ACL_SYSTEM_READWRITE_TOPICS` | `public/#` | Broker topics the internal backend account may publish while rendering the public feed |
-| `RF_COVERAGE_ENABLED` | `true` | Compile the native HopReach layer into the production app image |
-| `HOPREACH_IMAGE` | `meshcore-analytics-hopreach:local` | Immutable HopReach calculator image override |
-| `HOPREACH_CPUS` | `4.0` | Calculator CPU limit |
-| `HOPREACH_CPU_WORKERS` | `4` | Go CPU worker limit (`GOMAXPROCS`) |
-| `HOPREACH_MEMORY_LIMIT` | `8g` | Calculator memory and swap limit |
-| `PUBLIC_FEATURE_INFERRED_NODES_ENABLED` | `true` | Runtime kill switch for privacy-reviewed inferred map nodes |
-| `PUBLIC_FEATURE_PACKET_ARCS_ENABLED` | `true` | Runtime kill switch for privacy-filtered live packet arcs |
-| `PUBLIC_FEATURE_HEATMAP_ENABLED` | `false` | Runtime kill switch for the packet heatmap |
-| `PUBLIC_FEATURE_CONFIG_TTL_SECONDS` | `30` | Client refresh interval for same-origin public feature configuration (bounded to 5–300 seconds) |
-| `CLOUDFLARE_TUNNEL_TOKEN` | *(optional)* | Cloudflare Zero Trust tunnel token |
-| `PORT` | `3000` | Internal app port |
+| Input | Purpose |
+|---|---|
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Main database identity and credential; Compose defaults to database/user `meshcore` |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | Backend broker credential; provision its least-privilege ACL before startup |
+| `REDIS_PASSWORD`, `REDIS_URL` | Redis authentication and endpoint; Compose passes the password separately from the URL |
+| `JWT_SECRET`, `OWNER_COOKIE_SECRET` | Separate JWT and owner-cookie secrets; owner login requires the cookie secret |
+| `OPERATOR_SITE_TOKEN` | Authenticates local operator routes |
+| `GRAFANA_ADMIN_PASSWORD`, `ANUBIS_ED25519_PRIVATE_KEY_HEX` | Monitoring and edge service credentials |
+| `HEALTHCHECK_SOURCE_REF` | Verified Health Check submodule revision for direct local image builds |
+| `ALLOWED_ORIGINS` | Exact allowed browser origins for HTTP/WebSocket access |
+| `OWNER_DATABASE_URL` / `OWNER_POSTGRES_DB` | Explicit owner-auth database location; retain verified grants and session state |
+| `OWNER_AUTHORIZATION_MODE`, `OWNER_ACL_MODE` | Owner grant authority and ACL publication; review the [owner runbook](docs/runbook-owner-auth.md) before applying changes |
+| `PUBLIC_FEED_PUBLISH_ENABLED` | Operator feed kill switch; defaults off and does not enable an owner's selection |
+| `RF_COVERAGE_ENABLED`, `HOPREACH_IMAGE` | RF frontend build switch and calculator image selection |
+
+Direct backend/tool processes also support role-specific HTTP, ingest, worker
+and migration DSNs; see the [upgrade guide](docs/upgrade-2.0.md#owner-authorization-and-configuration).
+Main Compose constructs its container DSNs explicitly, so configure container
+environment overrides deliberately when adopting separate credentials.
 
 The inferred-node and packet-arc layers are enabled after privacy/correctness
 validation; the heatmap remains disabled by default. Each has an independent
@@ -220,7 +210,7 @@ disables all three layers.
 Packet sharing is available to every authenticated UKMesh owner. The owner
 dashboard can enable sharing for an owned observer and select only destination
 rows that an operator has already provisioned in
-`owner_packet_share_destinations`. Toggle and destination changes save
+`core.owner_packet_share_destinations`. Toggle and destination changes save
 immediately. Each destination can also carry an HTTPS `website_url` and short
 `description`; the owner UI renders those as a linked destination name with
 hover text, so adding another site only requires another operator-managed
@@ -277,6 +267,15 @@ The relay uses outbound MQTT. `mqtts://` is the expected production transport;
 `wss://`, `mqtt://`, and `ws://` are accepted for controlled testing. The
 dashboard browser WebSocket remains a separate live-display transport.
 
+Public `/ws` packet frames carry a decimal-string `cursor`. Consumers can request
+`packet_cursor=1` to receive a starting cursor with the initial snapshot. Save
+the cursor after processing each packet and pass it back as `cursor` when
+reconnecting with the same scope. Replay starts after that packet and applies
+the current public visibility rules. Close code 4009 means the cursor exceeds
+retained history or belongs to a different database. Open a fresh snapshot in
+that case. A new connection without a cursor starts at the current head.
+
+
 Destination rows are deliberately not writable through the owner API. Broker
 passwords are stored as AES-GCM ciphertext. To prepare a password for an
 operator SQL insert after `OWNER_PACKET_SHARE_ENCRYPTION_KEY` has been set:
@@ -296,7 +295,7 @@ For a broker that permits an anonymous publisher, the operator provisioning
 shape is:
 
 ```sql
-INSERT INTO owner_packet_share_destinations (
+INSERT INTO core.owner_packet_share_destinations (
   destination_id, display_name, website_url, description,
   broker_url, topic_template, enabled
 ) VALUES (
@@ -372,8 +371,11 @@ docker compose up -d
 The bootstrap is idempotent, sets credential files to mode `0640`, refuses
 symlinks or incomplete existing state, and never overwrites live credentials.
 
-Do not create observer passwords manually. Provision every observer with
-`~/bin/newuser`. Supply one or more full 64-character node public keys when
+With self-service enrollment enabled, observers can verify their device on the
+Install page and receive MQTT credentials. Deployment instructions and the
+Linux bridge signing command are in [MQTT onboarding](docs/mqtt-onboarding.md#self-service-enrollment).
+
+For operator-assisted provisioning and recovery, use `~/bin/newuser`. Supply one or more full 64-character node public keys when
 known; if omitted, the helper prints the credential and watches fresh broker
 logs for a bounded discovery window. A credential-only account may authenticate
 before it has a publish grant. The helper verifies the owner rows and exact
@@ -385,8 +387,7 @@ For built-in MQTT firmware, set IATA and use the complete Topic root
 when login succeeds. Keep both tokens in the firmware template; the actual full
 key is needed for the server-side grant. See [MQTT onboarding and invisible-device
 troubleshooting](docs/mqtt-onboarding.md) for the exact flasher/serial fix and
-[generic owner linking](docs/designs/generic-owner-linking.md) for the remaining
-automation gap.
+[generic owner linking](docs/designs/generic-owner-linking.md) for the original operator workflow.
 
 ---
 
@@ -480,15 +481,19 @@ MeshCore Devices
 | Service | Image | Purpose |
 |---|---|---|
 | `timescaledb` | Digest-pinned TimescaleDB/PostgreSQL image from Compose | Time-series and relational data storage |
-| `mosquitto` | Digest-pinned Eclipse Mosquitto image from Compose | MQTT broker (WebSocket only) |
+| `mosquitto` | Digest-pinned Eclipse Mosquitto image from Compose | MQTT broker; listener configuration belongs to the selected infrastructure stack |
 | `mosquitto-reloader` | Locally built, least-privilege helper | Authenticated broker-local ACL reload |
 | `redis` | Digest-pinned Redis image from Compose | WebSocket fan-out pub/sub and bounded job queues |
 | `backend` | Built from `Dockerfile.backend` | MQTT ingest, decoding, API, WebSocket |
+| `db-migrate` | Same backend image | Explicit one-shot schema migration before application startup |
+| `privacy-remat-worker` | Same backend image | Retained packet/path privacy rematerialization |
+| `region-snapshot-worker` | Same backend image | Bounded repair and refresh of privacy-certified region snapshots |
 | `path-learning-worker` | Built from `Dockerfile.backend` | Hourly path-learning model rebuilds |
 | `health-worker` | Built from `Dockerfile.backend` | Periodic health snapshot capture |
 | `link-backfill-worker` | Built from `Dockerfile.backend` | One-shot historical link backfill |
 | `synthetic-monitor` | Built from `Dockerfile.backend` | Independent HTTP/WebSocket journey checks and alert delivery |
 | `link-worker` | Built from `viewshed-worker/Dockerfile` | Link/path-loss processing from observed paths |
+| `tagger-worker` | Built from `tagger-worker/Dockerfile` | Bounded message classification |
 | `hopreach` | Built from `third_party/hopreach/Dockerfile` | Canonical terrain RF calculation and progressive raster publication |
 | `app-ukmesh` | Built from `Dockerfile.app` | Interactive dashboard frontend |
 | `website-ukmesh` | Built from `Dockerfile.website` | Public website frontend |
@@ -504,8 +509,10 @@ MeshCore Devices
 
 ## Data Retention
 
-- The reviewed core telemetry windows are 30 days for raw packets, 180 days
-  for status samples, and seven days for neighbour samples. Content-stripped
+- The current core telemetry policy specifies 30 days for raw packets and
+  status samples, and seven days for neighbour samples. The historical
+  migration declared 180 days for status samples; inspect actual Timescale
+  jobs and their enabled state before an approved lifecycle change. Content-stripped
   `packet_paths` remain available for path reconstruction and are never
   retention-deleted. Privacy-safe aggregates and current node/link/model state
   remain longer lived.
@@ -514,9 +521,10 @@ MeshCore Devices
   backup/restore receipt and per-table approval. When lifecycle actions are
   enabled, startup fails closed if required core targets are missing from the
   configured allowlists.
-- Expired forensic data is available only by restoring a suitable pre-expiry
-  backup into an isolated, read-only environment; do not restore it over
-  production.
+- Content already removed by retention is available only by restoring a suitable
+  pre-expiry backup into an isolated, read-only environment; do not restore it
+  over production. API query windows do not replace verified cleanup: channel
+  history has a 90-day query upper bound despite the 30-day content policy.
 - Operational row-table cleanup is bounded and runs only when both
   `DATA_LIFECYCLE_RETENTION_ENABLED=true` and the exact table appears in
   `DATA_LIFECYCLE_RETENTION_TARGETS`.
@@ -527,7 +535,7 @@ MeshCore Devices
 
 ## Acknowledgements
 
-This project is built on the following open source libraries and tools:
+This project uses the following libraries and tools. Licence terms vary by component and pinned version. The contributor fixture pins the TimescaleDB and Redis versions listed below; record the approved deployment digests separately:
 
 ### Frontend
 | Package | License |
@@ -537,8 +545,10 @@ This project is built on the following open source libraries and tools:
 | [TypeScript](https://www.typescriptlang.org) | Apache 2.0 |
 | [MapLibre GL JS](https://maplibre.org/maplibre-gl-js/docs/) | BSD 3-Clause |
 | [deck.gl](https://deck.gl) | MIT |
-| [react-router-dom](https://reactrouter.com) | MIT |
+| [react-router](https://reactrouter.com) | MIT |
 | [Recharts](https://recharts.org) | MIT |
+| [web-vitals](https://github.com/GoogleChrome/web-vitals) | Apache 2.0 |
+| [React Aria Components](https://github.com/adobe/react-spectrum) | Apache 2.0 |
 | [polygon-clipping](https://github.com/mfogel/polygon-clipping) | MIT |
 
 ### Backend
@@ -556,7 +566,7 @@ This project is built on the following open source libraries and tools:
 ### RF and link workers
 | Package | License |
 |---|---|
-| [HopReach v0.1.32-ukmesh.3](https://github.com/gadgethd/hopreach/tree/v0.1.32-ukmesh.3) | AGPL-3.0 plus Commons Clause |
+| [HopReach v0.1.32-ukmesh.4](https://github.com/gadgethd/hopreach/tree/v0.1.32-ukmesh.4) | AGPL-3.0 plus Commons Clause |
 | [NumPy](https://numpy.org) | BSD 3-Clause |
 | [SciPy](https://scipy.org) | BSD 3-Clause |
 | [Shapely](https://shapely.readthedocs.io) | BSD 3-Clause |
@@ -568,8 +578,8 @@ This project is built on the following open source libraries and tools:
 ### Infrastructure
 | Tool | License |
 |---|---|
-| [TimescaleDB](https://www.timescale.com) | Apache 2.0 (Community) |
-| [Redis](https://redis.io) | BSD 3-Clause |
+| [TimescaleDB 2.25.1](https://github.com/timescale/timescaledb/blob/2.25.1/LICENSE) | Apache 2.0 / compatible licences outside `tsl`; [Timescale License](https://github.com/timescale/timescaledb/blob/2.25.1/tsl/LICENSE-TIMESCALE) for `tsl` components |
+| [Redis 7.4.8](https://github.com/redis/redis/blob/7.4.8/LICENSE.txt) | Choice of RSALv2 or SSPLv1 |
 | [Eclipse Mosquitto](https://mosquitto.org) | EPL 2.0 / EDL 1.0 |
 | [Docker](https://www.docker.com) | Apache 2.0 |
 

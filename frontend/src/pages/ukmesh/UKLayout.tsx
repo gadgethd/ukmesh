@@ -4,8 +4,6 @@ import { SiteLayout } from '../shared/SiteLayout.js';
 import { SeoHead } from '../../components/SeoHead.js';
 import { JsonLd } from '../../components/JsonLd.js';
 import '../site-shell.css';
-import '../site-content.css';
-import '../docs-pages.css';
 
 export const UKLayout: React.FC = () => {
   const site = getCurrentSite();
@@ -17,20 +15,7 @@ export const UKLayout: React.FC = () => {
       brandName={site.displayName}
       footerName={site.footerName}
       appUrl={site.appUrl}
-      showFeed
-      showRepeaterSearch
-      showCompanion
-      showRegions
-      showTopology
-      showTropo
-      showSpam
-      showAbout={false}
-      showInstall
-      showBestPractice
-      showMqtt={false}
-      showPackets={false}
-      showOpenSource={false}
-      showStats={false}
+      integratedMap={Boolean(site.embeddedTools)}
     />
     </>
   );

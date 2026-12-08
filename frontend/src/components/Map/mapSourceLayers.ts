@@ -75,10 +75,17 @@ export function installMapSourcesAndLayers(
 ): void {
   const { showLinks, mapLight } = options;
   const colors = MAP_OVERLAY_COLORS[mapLight ? 'light' : 'dark'];
-      // ── Node dots source + layer ───────────────────────────────────────────
-      map.addSource('nodes', { type: 'geojson', data: EMPTY_FC });
+  const addSource = (id: string, source: maplibregl.GeoJSONSourceSpecification) => {
+    const existing = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
+    if (existing) existing.setData(EMPTY_FC);
+    else map.addSource(id, source);
+  };
+  const addLayer = (layer: maplibregl.LayerSpecification) => {
+    if (!map.getLayer(layer.id)) map.addLayer(layer);
+  };
+      addSource('nodes', { type: 'geojson', data: EMPTY_FC });
 
-      map.addLayer({
+      addLayer({
         id: 'node-dots-hit',
         type: 'circle',
         source: 'nodes',
@@ -93,7 +100,7 @@ export function installMapSourcesAndLayers(
         },
       });
 
-      map.addLayer({
+      addLayer({
         id: 'node-dots',
         type: 'circle',
         source: 'nodes',
@@ -110,11 +117,9 @@ export function installMapSourcesAndLayers(
           'circle-stroke-opacity': 0.9,
         },
       });
-
-      // ── Selected-node highlight (recolour + ring) ──────────────────────────
       // Two circle layers over node-dots, filtered to the selected node id.
       // A soft halo underneath, a bright solid marker on top.
-      map.addLayer({
+      addLayer({
         id: 'node-dots-selected-halo',
         type: 'circle',
         source: 'nodes',
@@ -129,7 +134,7 @@ export function installMapSourcesAndLayers(
           'circle-blur': 0.5,
         },
       });
-      map.addLayer({
+      addLayer({
         id: 'node-dots-selected',
         type: 'circle',
         source: 'nodes',
@@ -146,10 +151,8 @@ export function installMapSourcesAndLayers(
           'circle-stroke-opacity': 0.95,
         },
       });
-
-      // ── Privacy rings source + layer ───────────────────────────────────────
-      map.addSource('privacy-rings', { type: 'geojson', data: EMPTY_FC });
-      map.addLayer({
+      addSource('privacy-rings', { type: 'geojson', data: EMPTY_FC });
+      addLayer({
         id: 'privacy-rings-layer',
         type: 'line',
         source: 'privacy-rings',
@@ -160,10 +163,8 @@ export function installMapSourcesAndLayers(
           'line-dasharray': [4, 6],
         },
       });
-
-      // ── Viable links source + layer ───────────────────────────────────────
-      map.addSource('viable-links', { type: 'geojson', data: EMPTY_FC });
-      map.addLayer({
+      addSource('viable-links', { type: 'geojson', data: EMPTY_FC });
+      addLayer({
         id: 'viable-links-layer',
         type: 'line',
         source: 'viable-links',
@@ -178,10 +179,8 @@ export function installMapSourcesAndLayers(
           'line-opacity': ['get', 'opacity'],
         },
       });
-
-      // ── Clash lines source + layer ─────────────────────────────────────────
-      map.addSource('clash-lines', { type: 'geojson', data: EMPTY_FC });
-      map.addLayer({
+      addSource('clash-lines', { type: 'geojson', data: EMPTY_FC });
+      addLayer({
         id: 'clash-lines-layer',
         type: 'line',
         source: 'clash-lines',
@@ -192,10 +191,8 @@ export function installMapSourcesAndLayers(
           'line-opacity': 0.9,
         },
       });
-
-      // ── Planned coverage source + layers ──────────────────────────────────
-      map.addSource('planned-coverage', { type: 'geojson', data: EMPTY_FC });
-      map.addLayer({
+      addSource('planned-coverage', { type: 'geojson', data: EMPTY_FC });
+      addLayer({
         id: 'planned-coverage-fill',
         type: 'fill',
         source: 'planned-coverage',
@@ -210,7 +207,7 @@ export function installMapSourcesAndLayers(
           ],
         },
       });
-      map.addLayer({
+      addLayer({
         id: 'planned-coverage-outline',
         type: 'line',
         source: 'planned-coverage',
@@ -220,13 +217,11 @@ export function installMapSourcesAndLayers(
           'line-opacity': 0.6,
         },
       });
-
-      // ── Predicted planned-repeater links source + layer ───────────────────
       // Dashed lines (coloured by predicted path loss) so they read as
       // hypothetical, distinct from the solid observed-link lines. Visibility
       // follows the global Links toggle.
-      map.addSource('planned-links', { type: 'geojson', data: EMPTY_FC });
-      map.addLayer({
+      addSource('planned-links', { type: 'geojson', data: EMPTY_FC });
+      addLayer({
         id: 'planned-links-layer',
         type: 'line',
         source: 'planned-links',
@@ -242,16 +237,14 @@ export function installMapSourcesAndLayers(
           'line-dasharray': [2, 1.5],
         },
       });
-
-      // ── Planned repeater pins source + layers ──────────────────────────────
       // Styled to match real repeater nodes in the active theme but visually
       // distinct via a white stroke and glow halo. Shared map labels and glyphs
       // belong to the base style; planned status text stays in the popup so
       // temporary planning markers do not add clutter to the map.
-      map.addSource('planned-pins', { type: 'geojson', data: EMPTY_FC });
+      addSource('planned-pins', { type: 'geojson', data: EMPTY_FC });
 
       // Halo: soft glow behind the pin
-      map.addLayer({
+      addLayer({
         id: 'planned-pins-halo',
         type: 'circle',
         source: 'planned-pins',
@@ -270,7 +263,7 @@ export function installMapSourcesAndLayers(
       });
 
       // Core dot: same size/colour as a real online repeater, white stroke to mark as planned
-      map.addLayer({
+      addLayer({
         id: 'planned-pins-dot',
         type: 'circle',
         source: 'planned-pins',

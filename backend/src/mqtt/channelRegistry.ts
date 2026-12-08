@@ -1,3 +1,6 @@
+import { createDecipheriv, createHash } from 'node:crypto';
+import { MQTT_CACHE_POLICIES } from './cachePolicies.js';
+import { PUBLIC_CHANNEL_METADATA } from '../contracts/publicData.generated.js';
 /**
  * Channel registry — explicitly public defaults plus confidential environment keys.
  *
@@ -9,7 +12,6 @@
  * pipeline and offline tools (e.g. backfillDecrypt) share one implementation.
  */
 import { Buffer } from 'node:buffer';
-import { createDecipheriv } from 'node:crypto';
 import { ChannelCrypto, MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
 import type { GroupTextPayload } from '@michaelhart/meshcore-decoder';
 import { decodePacketCompat } from './decodePacket.js';
@@ -29,52 +31,61 @@ export interface ChannelEntry {
  * channels from the 2026-08-06 derivation audit, validated against real UK Mesh
  * group text. Confidential channel keys belong in MESHCORE_CHANNEL_SECRETS.
  */
-export const PUBLIC_CHANNELS: ReadonlyArray<{ name: string; secret: string }> = [
-  { name: 'Public',    secret: '8b3387e9c5cdea6ac9e5edbaa115cd72' },
-  { name: 'test',      secret: '9cd8fcf22a47333b591d96a2b848b73f' },
-  { name: 'bot',       secret: 'eb50a1bcb3e4e5d7bf69a57c9dada211' },
-  { name: 'yorkshire', secret: 'ea19e9567eec1b148c174f0cb9d04dd7' },
-  { name: 'liverpool', secret: '2a223c8f7b4190b329f46d54d3a9c350' },
-  { name: 'london',    secret: '9881d2b7ab9105a41a8d0f6ba449447e' },
-  { name: 'nottingham', secret: '90f554aa06b30c705e7ed3bdd59b38e2' },
-  { name: 'northeast', secret: '3b1ca0ae6003193eb9f91984eefef5dc' },
-  { name: 'repeaters', secret: '89db441e2814dccf0dbd2e8cc5f501a3' },
-  { name: 'kent',      secret: 'dea8bb392991eeee26806e4d2cdf8dd4' },
-  { name: 'wales',     secret: '809573d8134fa262d284400a788f63d9' },
-  { name: 'cornwall',  secret: '88b113ee8130e832d0bf15a5c7be0ddd' },
-  { name: 'crawley',   secret: 'adee277d04fe73f1bfc43ce8a19f351e' },
-  { name: 'devon',     secret: 'cbd7337937131f7db971cfdb24431ae3' },
-  { name: 'dorset',    secret: 'd2de225d13760cf2e13aa368ef9e5b6b' },
-  { name: 'cumbria',   secret: 'ec3be8009f600059d6cd1dca32c74e1c' },
-  { name: 'yorks',     secret: '81eb980a4884e5859bb42b135261200e' },
-  { name: 'leicester', secret: '2ca4f626387ca26ec7c2ae45641f9628' },
-  { name: 'dartford',  secret: '848469a776c39f8bf2b774def5cd697b' },
-  { name: 'uckfield',  secret: '15ab8ecee7b54d18adffd4b83be33682' },
-  { name: 'huddersfield', secret: '549a4cd97d96c130d359748c72f0e321' },
-  { name: 'derbyshire', secret: '4c3e09555ad74fde17f3a82febb610c4' },
-  { name: 'lincolnshire', secret: '2db23106132a517f0b9ea47b4d822c4f' },
-  { name: 'surrey',    secret: '5e12bb2d2b8f660ab179676cbc663cd1' },
-  { name: 'midlands',  secret: 'ba3707a0760d156169aea2a6c82e2d6a' },
-  { name: 'hamradio',  secret: '83c8b01997654265938da8765cbc7db9' },
-  { name: 'mesh',      secret: '5b664cde0b08b220612113db980650f3' },
-  { name: 'public2',   secret: '8b4b705b080c0d943b1c80f6b3ef6b6d' },
-  { name: 'test2',     secret: '9f86d081884c7d659a2feaa0c55ad015' },
-  { name: 'thenorf',   secret: '1f19cc976112b77f623ec970e4805e87' },
-  { name: 'g8py',      secret: 'f4624be48a6c80309b4c2f6f3eb36e99' },
-  { name: 'echo',      secret: '5d25cf40b1f5b4a7eb0cf9703634a948' },
-  { name: 'denhaag',   secret: '84eed36f62c7b22527dbf8883585ad14' },
-  { name: 'dublin',    secret: '8792638977132bc05a1f72d6bb913694' },
-  { name: 'glasgow',   secret: 'ea6b521f794e7a0e4ff41fe5d0e3f838' },
-  { name: 'york',      secret: 'd90a1f4941a7892855e473c8f9a10195' },
-  { name: 'ireland',   secret: '1b2a12acc5db1517d9d407946756b1da' },
-  { name: 'scilly',    secret: 'eb9ca9764bd08712f596a054e32e336c' },
-  { name: 'brentwood', secret: 'b4e5450da06c21e5338b91b3b18206ad' },
-  { name: 'marple',    secret: '3238ea75dcefd77a31ce907037901f61' },
-  { name: 'uk',        secret: '22b2eed34b5cc429ce1dc5e88635ff84' },
-];
+const PUBLIC_CHANNEL_KEYS: Readonly<Record<string, string>> = {
+  'public': '8b3387e9c5cdea6ac9e5edbaa115cd72',
+  'test': '9cd8fcf22a47333b591d96a2b848b73f',
+  'bot': 'eb50a1bcb3e4e5d7bf69a57c9dada211',
+  'yorkshire': 'ea19e9567eec1b148c174f0cb9d04dd7',
+  'liverpool': '2a223c8f7b4190b329f46d54d3a9c350',
+  'london': '9881d2b7ab9105a41a8d0f6ba449447e',
+  'nottingham': '90f554aa06b30c705e7ed3bdd59b38e2',
+  'northeast': '3b1ca0ae6003193eb9f91984eefef5dc',
+  'repeaters': '89db441e2814dccf0dbd2e8cc5f501a3',
+  'kent': 'dea8bb392991eeee26806e4d2cdf8dd4',
+  'wales': '809573d8134fa262d284400a788f63d9',
+  'cornwall': '88b113ee8130e832d0bf15a5c7be0ddd',
+  'crawley': 'adee277d04fe73f1bfc43ce8a19f351e',
+  'devon': 'cbd7337937131f7db971cfdb24431ae3',
+  'dorset': 'd2de225d13760cf2e13aa368ef9e5b6b',
+  'cumbria': 'ec3be8009f600059d6cd1dca32c74e1c',
+  'yorks': '81eb980a4884e5859bb42b135261200e',
+  'leicester': '2ca4f626387ca26ec7c2ae45641f9628',
+  'dartford': '848469a776c39f8bf2b774def5cd697b',
+  'uckfield': '15ab8ecee7b54d18adffd4b83be33682',
+  'huddersfield': '549a4cd97d96c130d359748c72f0e321',
+  'derbyshire': '4c3e09555ad74fde17f3a82febb610c4',
+  'lincolnshire': '2db23106132a517f0b9ea47b4d822c4f',
+  'surrey': '5e12bb2d2b8f660ab179676cbc663cd1',
+  'midlands': 'ba3707a0760d156169aea2a6c82e2d6a',
+  'hamradio': '83c8b01997654265938da8765cbc7db9',
+  'mesh': '5b664cde0b08b220612113db980650f3',
+  'public2': '8b4b705b080c0d943b1c80f6b3ef6b6d',
+  'test2': '9f86d081884c7d659a2feaa0c55ad015',
+  'thenorf': '1f19cc976112b77f623ec970e4805e87',
+  'g8py': 'f4624be48a6c80309b4c2f6f3eb36e99',
+  'echo': '5d25cf40b1f5b4a7eb0cf9703634a948',
+  'denhaag': '84eed36f62c7b22527dbf8883585ad14',
+  'dublin': '8792638977132bc05a1f72d6bb913694',
+  'glasgow': 'ea6b521f794e7a0e4ff41fe5d0e3f838',
+  'york': 'd90a1f4941a7892855e473c8f9a10195',
+  'ireland': '1b2a12acc5db1517d9d407946756b1da',
+  'scilly': 'eb9ca9764bd08712f596a054e32e336c',
+  'brentwood': 'b4e5450da06c21e5338b91b3b18206ad',
+  'marple': '3238ea75dcefd77a31ce907037901f61',
+  'uk': '22b2eed34b5cc429ce1dc5e88635ff84',
+};
 
-/** @deprecated Use PUBLIC_CHANNELS to make the source classification explicit. */
-export const VALIDATED_CHANNELS = PUBLIC_CHANNELS;
+const publicSlugs = new Set<string>(PUBLIC_CHANNEL_METADATA.map(channel => channel.slug));
+if (Object.keys(PUBLIC_CHANNEL_KEYS).length !== publicSlugs.size
+  || Object.keys(PUBLIC_CHANNEL_KEYS).some(slug => !publicSlugs.has(slug))) {
+  throw new Error('PUBLIC_CHANNEL_KEY_METADATA_MISMATCH');
+}
+
+export const PUBLIC_CHANNELS: ReadonlyArray<{ name: string; secret: string }> =
+  PUBLIC_CHANNEL_METADATA.map(({ label, slug }) => ({ name: label, secret: PUBLIC_CHANNEL_KEYS[slug]! }));
+
+const normalizeChannelName = (name: string) => name.trim().toLowerCase();
+const configuredPublicNames = (value?: string) => (value ?? '').split(',').map(normalizeChannelName).filter(Boolean);
 
 /** Build the channel entry list: committed defaults + env extras (dedup by secret). */
 export function buildChannelEntries(envValue?: string): ChannelEntry[] {
@@ -101,13 +112,7 @@ export function buildChannelEntries(envValue?: string): ChannelEntry[] {
   return entries;
 }
 
-const channelHashCache = new BoundedTtlMap<string, string[]>({
-  name: 'mqtt_channel_hashes',
-  maxEntries: 64,
-  maxWeight: 64 * 1024,
-  ttlMs: 30 * 60_000,
-  weightOf: (key, value) => key.length * 2 + value.length * 4,
-});
+const channelHashCache = new BoundedTtlMap<string, string[]>(MQTT_CACHE_POLICIES.channelHashCache, { weightOf: (key, value) => key.length * 2 + value.length * 4 });
 
 /** Return the wire-level channel hashes for a configured channel label. */
 export function channelHashesForName(name: string, envValue = process.env['MESHCORE_CHANNEL_SECRETS']): string[] {
@@ -141,13 +146,39 @@ export function isPublicChannelName(
   name: string,
   allowlist = process.env['PUBLIC_DECRYPT_CHANNELS'],
 ): boolean {
-  const normalized = name.trim().toLowerCase();
-  if (PUBLIC_CHANNELS.some((channel) => channel.name.toLowerCase() === normalized)) return true;
-  return String(allowlist ?? '')
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean)
-    .includes(normalized);
+  const normalized = normalizeChannelName(name);
+  if (PUBLIC_CHANNELS.some((channel) => normalizeChannelName(channel.name) === normalized)) return true;
+  return configuredPublicNames(allowlist).includes(normalized);
+}
+
+/** Exact publication registry for the credentialed Beacon consumer. */
+export function beaconPublicationRegistry(secretsEnv?: string, allowlist?: string) {
+  const optedIn = new Set(configuredPublicNames(allowlist));
+  const registeredNames = new Set(PUBLIC_CHANNELS.map(({ name }) => normalizeChannelName(name)));
+  const canonicalIds = new Map<string, string>(PUBLIC_CHANNEL_METADATA.map(({ label, slug }) => [normalizeChannelName(label), slug]));
+  const usedIds = new Set<string>();
+  const channels = [];
+  for (const { classification, name, secret } of buildChannelEntries(secretsEnv)) {
+    const normalized = normalizeChannelName(name);
+    if (classification === 'confidential' && !optedIn.has(normalized)) continue;
+    if (classification === 'confidential' && registeredNames.has(normalized)) {
+      throw new Error('BEACON_PUBLIC_CHANNEL_NAME_CONFLICT');
+    }
+    if (!/^[0-9a-f]{32}$/i.test(secret)) throw new Error('BEACON_PUBLIC_CHANNEL_KEY_INVALID');
+    const id = classification === 'public'
+      ? canonicalIds.get(normalized)!
+      : createHash('sha256').update(normalized, 'utf8').digest('hex');
+    if (usedIds.has(id)) throw new Error('BEACON_PUBLIC_CHANNEL_NAME_CONFLICT');
+    usedIds.add(id);
+    channels.push({ id, name: name.trim(),
+      keyFingerprint: createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex'),
+      secretHex: secret.toLowerCase(),
+    });
+  }
+  channels.sort((left, right) => left.id < right.id ? -1 : left.id === right.id ? 0 : 1);
+  const descriptors = channels.map(({ id, name, keyFingerprint }) => ({ id, name, keyFingerprint }));
+  const registryVersion = createHash('sha256').update(JSON.stringify(descriptors)).digest('hex');
+  return { registryVersion, channels };
 }
 
 /** Wire-level hashes whose plaintext the public API may return. */
@@ -193,13 +224,7 @@ export function sanitizePublicPacketPayload(
 }
 
 // Small cache so relay copies of the same GroupText don't trigger re-decodes
-const channelCache = new BoundedTtlMap<string, string | null>({
-  name: 'mqtt_channels',
-  maxEntries: 200,
-  maxWeight: 2 * 1024 * 1024,
-  ttlMs: 10 * 60_000,
-  weightOf: (key, value) => key.length * 2 + (value?.length ?? 0) * 2,
-});
+const channelCache = new BoundedTtlMap<string, string | null>(MQTT_CACHE_POLICIES.channelCache, { weightOf: (key, value) => key.length * 2 + (value?.length ?? 0) * 2 });
 
 /** Identify which channel a GroupText was sent on by trying each single-key keyStore. */
 export function identifyChannel(rawHex: string, entries: ChannelEntry[]): string | undefined {
@@ -220,8 +245,8 @@ export function identifyChannel(rawHex: string, entries: ChannelEntry[]): string
   return result;
 }
 
-/** Appended to summaries for MeshOS-signed group text; the feed badges this suffix. */
-export const MESHOS_SIGNED_MARKER = 'MeshOS-signed';
+// Channel decryption and the signed ending identify the format only.
+export const MESHOS_SIGNED_MARKER = 'MeshOS-signed (unverified)';
 
 /**
  * Structural MeshOS signature detector.
@@ -264,17 +289,16 @@ function decryptGroupPlaintext(secret: Buffer, ciphertextHex: string): Buffer | 
 }
 
 /** True when the decrypted group text carries the MeshOS signed ending. */
-export function hasMeshosSignature(p: GroupTextPayload, entries: ChannelEntry[]): boolean {
-  const ciphertextHex = (p as unknown as { ciphertext?: unknown }).ciphertext;
-  const channelHash = (p as unknown as { channelHash?: unknown }).channelHash;
-  if (typeof ciphertextHex !== 'string' || typeof channelHash !== 'string') return false;
-  const expectedHash = channelHash.trim().toUpperCase();
+export function hasMeshosSignature(p: GroupTextPayload, entries: ChannelEntry[], channel?: string): boolean {
+  if (typeof p.ciphertext !== 'string' || typeof p.channelHash !== 'string' || !p.decrypted) return false;
+  const expectedHash = p.channelHash.trim().toUpperCase();
   if (expectedHash.length !== 2) return false;
 
   for (const entry of entries) {
+    if (channel !== undefined && entry.name !== channel) continue;
     if (ChannelCrypto.calculateChannelHash(entry.secret).toUpperCase() !== expectedHash) continue;
-    const plaintext = decryptGroupPlaintext(Buffer.from(entry.secret, 'hex'), ciphertextHex);
-    return plaintext ? isMeshosSignedPlaintext(plaintext) : false;
+    const plaintext = decryptGroupPlaintext(Buffer.from(entry.secret, 'hex'), p.ciphertext);
+    if (plaintext && isMeshosSignedPlaintext(plaintext)) return true;
   }
   return false;
 }
@@ -295,7 +319,7 @@ export function buildSummary(payloadType: number, decoded: unknown, rawHex?: str
         const sender  = p.decrypted.sender ?? '?';
         const channel = rawHex && entries ? identifyChannel(rawHex, entries) : undefined;
         const prefix  = channel ? `[${channel}] ` : '';
-        const signed  = entries ? hasMeshosSignature(p, entries) : false;
+        const signed  = entries ? hasMeshosSignature(p, entries, channel) : false;
         const suffix  = signed ? ` · ${MESHOS_SIGNED_MARKER}` : '';
         return `${prefix}${sender}: ${p.decrypted.message}${suffix}`;
       }

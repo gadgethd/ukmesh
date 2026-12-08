@@ -14,9 +14,14 @@ signed release path.
   supported when releases intentionally use key-pair signing.
 - A complete encrypted backup has a signed receipt.
 - `scripts/restore-drill.sh` has produced a signed, verified restore receipt
-  less than seven days old.
+  less than seven days old. At verification the backup must have been at most
+  24 hours old and the isolated restore must have taken at most four hours.
+  The replacement preflight checks both intervals against the signed timestamps.
 - The tracked checkout is clean and is exactly `SOURCE_REVISION`.
 - Current service health is green and the prior signed digest is recorded.
+
+Load the enrolled verifier fingerprint from the protected operator settings.
+The release preflight checks it before reading the signed restore evidence.
 
 Verify the evidence before changing a service:
 
@@ -45,9 +50,10 @@ export COSIGN_CERTIFICATE_OIDC_ISSUER='https://token.actions.githubusercontent.c
 export RESTORE_RECEIPT_PATH=/secure/receipts/latest.json
 # The verify key lives outside the receipts directory and is pinned by sha256.
 export RESTORE_RECEIPT_VERIFY_KEY=/secure/restore-receipt-trust/verify.pem
-export RESTORE_RECEIPT_VERIFY_KEY_SHA256="$(openssl pkey -pubin -in "$RESTORE_RECEIPT_VERIFY_KEY" -outform DER | sha256sum | awk '{print $1}')"
+export RESTORE_RECEIPT_VERIFY_KEY_SHA256="${RESTORE_RECEIPT_VERIFY_KEY_SHA256:?load the enrolled fingerprint from protected operator settings}"
 export RELEASE_RECEIPT_SIGNING_KEY=/secure/release/receipt-signing.pem
-export MESHCORE_INFRA_DIR=/home/ben/ukmesh/meshcore-infra
+# The default infrastructure checkout is meshcore-infra alongside this repository.
+export RELEASE_STATUS_DIR="${HOME}/meshcore-releases"
 export MESHCORE_INFRA_PROJECT_NAME=meshcore-infra
 
 scripts/replace-container.sh backend \
@@ -73,6 +79,20 @@ The release workflow builds and signs the development-site variant separately.
 The replacement script verifies signatures and revision labels, runs migrations,
 starts the prior backend against the post-migration schema, replaces only the selected service with `--no-deps`,
 checks health, readiness and metrics, and writes a release status receipt.
+
+Before replacing the backend, the signed candidate prepares chart snapshots for
+both public network scopes using its normal database roles. It reads each
+snapshot back and checks its privacy generation while the previous backend still
+serves traffic. A preparation failure records a stopped release. Resolve the
+database or privacy-worker error and retry the replacement. Each scope waits up
+to ten minutes for an existing analytical job to release its lock. Migration
+163 grants the named runtime roles access to the chart inputs and derived
+facts on fresh databases.
+
+For the first adoption of the split, follow the coordinated
+[handoff procedure](operations.md#restart-mqtt-ingest-or-the-api-independently).
+The single-service replacement command requires matching runtime layouts.
+Once adopted, `backend` and `mqtt-ingest` each support targeted replacement.
 
 An existing mutable local deployment may enter this regime once by supplying
 the exact prompt printed by the script:
@@ -124,7 +144,7 @@ For a manual rollback, use the prior digests from the release receipt:
 
 ```bash
 jq '{service,prior_image,prior_backend_image,schema_version,status}' \
-  /home/ben/meshcore-releases/RELEASE_RECEIPT.json
+  "${RELEASE_STATUS_DIR:-${HOME}/meshcore-releases}/RELEASE_RECEIPT.json"
 
 export BACKEND_IMAGE='REGISTRY/backend@sha256:PRIOR_DIGEST'
 docker compose pull backend
@@ -132,8 +152,15 @@ docker compose up -d --no-build --no-deps backend
 curl --fail http://127.0.0.1:3000/readyz
 ```
 
-Additive migrations are deliberately compatible with the prior backend. Never
-attempt a destructive down-migration. If database contents must roll back,
+Use the commands above for a prior split API image. To roll back across the
+first split, stop `mqtt-ingest` and restore the matching prior Compose file
+before starting the combined backend. Apply the same safeguard in rehearsal.
+Both runtimes would otherwise try to own the same persistent broker client ID.
+
+Additive schema changes do not establish prior-image or data compatibility.
+Use only the prior image set that passed the isolated compatibility rehearsal
+against this exact migrated candidate. Never attempt a destructive down-migration.
+If database contents must roll back,
 stop MQTT ingest and all writers, restore the signed pre-release backup in an
 isolated environment first, then perform a separately approved disaster
 recovery cutover.
@@ -146,7 +173,9 @@ curl --fail http://127.0.0.1:3000/readyz | jq .
 curl --fail 'http://127.0.0.1:3000/api/stats?network=ukmesh' | jq .
 docker compose exec -T backend wget -qO- http://127.0.0.1:9091/metrics \
   | grep '^meshcore_process_'
-docker compose logs --since=10m backend
+docker compose exec -T mqtt-ingest wget -qO- http://127.0.0.1:9091/metrics \
+  | grep '^meshcore_mqtt_'
+docker compose logs --since=10m backend mqtt-ingest
 ```
 
 Confirm the public app, a WebSocket initial state, the owner login page, the

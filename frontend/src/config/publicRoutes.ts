@@ -1,17 +1,19 @@
 export type PublicRouteComponent =
   | 'home'
   | 'feed'
+  | 'live-map'
+  | 'health-check'
   | 'repeater'
   | 'companion'
   | 'install'
   | 'docs'
   | 'owner'
   | 'open-source'
-  | 'stats'
   | 'spam'
   | 'topology'
   | 'regions'
   | 'tropo'
+  | 'stats'
   | 'contact'
   | 'privacy';
 
@@ -24,12 +26,18 @@ export type PublicRouteDefinition = {
   sitemap: boolean;
 };
 
+const packetFeed = {
+  component: 'feed',
+  title: 'Live Packet Feed — UK Mesh Network',
+  description: 'Live LoRa adverts, messages and traceroutes from UK MeshCore observers.',
+} as const;
+
 export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
   {
     path: '/',
     component: 'home',
     title: 'UK Mesh Network — MeshCore LoRa Coverage & Live Map',
-    description: 'Real-time analytics for the UK MeshCore LoRa mesh network. Live packet feed, repeater coverage maps, network statistics, and install guides.',
+    description: 'Real-time analytics for the UK MeshCore LoRa mesh network. Live packet feed, repeater coverage maps, and install guides.',
     sitemap: true,
   },
   {
@@ -46,18 +54,27 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     description: 'Step-by-step guide to flash MeshCore firmware on a LoRa device and join the UK mesh network. No soldering, no special tools — just a browser and a USB cable.',
     sitemap: true,
   },
+  { ...packetFeed, path: '/feed', sitemap: true },
+  { ...packetFeed, path: '/feed/packets', sitemap: false },
   {
     path: '/stats',
     component: 'stats',
     title: 'Network Statistics — UK Mesh Network',
-    description: 'Live statistics for the UK MeshCore network: active nodes, packet counts, repeater uptime, and coverage trends.',
+    description: 'Explore packet traffic, observer activity, decoded paths, and signal quality on the UK MeshCore network.',
     sitemap: true,
   },
   {
-    path: '/feed',
-    component: 'feed',
-    title: 'Live Packet Feed — UK Mesh Network',
-    description: 'Real-time decoded LoRa packet stream from UK MeshCore observers. Watch adverts, messages, and traceroutes as they arrive.',
+    path: '/live-map',
+    component: 'live-map',
+    title: 'Live Map — UK Mesh Network',
+    description: 'Explore MeshCore nodes and paths on the CoreScope live map.',
+    sitemap: false,
+  },
+  {
+    path: '/health-check',
+    component: 'health-check',
+    title: 'Health Check — UK Mesh Network',
+    description: 'Send a test message on MeshCore and see which observers heard your radio.',
     sitemap: true,
   },
   {

@@ -1,3 +1,8 @@
+export const LATEST_PUBLIC_INGEST_SQL = `SELECT MAX(time)::text AS global_last_packet_at
+  FROM mesh.packets
+ WHERE network IS DISTINCT FROM 'test'
+   AND split_part(topic, '/', 1) <> 'meshcore-test'`;
+
 /** Keep the existing three-day activity and test-observer exclusion semantics
  * while deriving all per-observer timestamps in one packets scan. */
 export const INGEST_HEALTH_SQL = `WITH latest_rx AS (
@@ -25,9 +30,7 @@ SELECT
     THEN FLOOR(EXTRACT(EPOCH FROM (NOW() - last_packet_at)) / 60)
     ELSE NULL END)::text AS max_stale_minutes,
   '15'::text AS stale_threshold_minutes,
-  (SELECT MAX(time)::text FROM mesh.packets
-    WHERE network IS DISTINCT FROM 'test'
-      AND split_part(topic, '/', 1) <> 'meshcore-test') AS global_last_packet_at
+  (${LATEST_PUBLIC_INGEST_SQL}) AS global_last_packet_at
 FROM active_rx`;
 
 /** Count actual hash widths, including malformed/mixed-width historical paths.

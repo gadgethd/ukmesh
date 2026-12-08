@@ -1,22 +1,16 @@
 import React, { useState } from 'react';
 import { LoadingIndicator } from '../LoadingIndicator.js';
 import { NODE_STALE_AFTER_MS } from './mapConfig.js';
-import type { NodeFeatureProps, NodeLink } from './types.js';
+import type { NodeFeatureProps, NodeLink } from '../../features/map/model.js';
 import { LinkQualitySparkline } from './LinkQualitySparkline.js';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs.js';
-import type { RfNodeCoverageState } from '../../hooks/useRfCoverage.js';
+import type { RfNodeCoverageState } from '../../features/rf/model.js';
 
 const GPU_ROLE_LABELS: Record<number, string> = {
   1: 'Companion Radio', 2: 'Repeater', 3: 'Room Server', 4: 'Sensor',
 };
 
-function timeAgo(iso: string): string {
-  const secs = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
-  if (secs < 60) return `${secs}s ago`;
-  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
-  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
-  return `${Math.floor(secs / 86400)}d ago`;
-}
+import { timeAgo } from '../../utils/time.js';
 
 export const NodePopupContent: React.FC<{
   props: NodeFeatureProps;

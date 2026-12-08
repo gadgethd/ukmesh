@@ -1,14 +1,11 @@
-import {
-  closeDb,
-  query,
-} from '../db/index.js';
+import { closeDb, query } from '../db/runtime.js';
 import {
   closeOwnerAuthDb,
   getOwnerAclReadiness,
   getOwnerAuthorizationInventory,
   getOwnerAuthorizationSnapshot,
   getAppliedOwnerAclArtifact,
-} from '../db/ownerAuth.js';
+} from '../owner/ownerAuth.js';
 import { parseAcl, readAclFile, renderOwnerAcl } from '../mqtt/aclManager.js';
 import { parseOwnerGrantConfig } from '../owner/ownerGrantConfig.js';
 import { getPublicFeedConfig } from '../owner/publicFeedConfig.js';

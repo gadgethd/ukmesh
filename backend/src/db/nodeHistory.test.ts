@@ -1,19 +1,22 @@
+import { mockRuntimeQuery } from './fixtures/mockRuntimeQuery.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import pg from 'pg';
-import { getNodeHistory } from './index.js';
+import { getNodeHistory } from '../repositories/nodeReads.js';
 
 test('history retains its DTO, indexed alias predicates, time cap and fail-closed privacy in both directions', async (t) => {
   const rows = [{ time: '2026-09-07T12:00:00Z', packet_hash: '1234', src_node_id: 'B'.repeat(64),
     topic: 'ukmesh/LHR/observer/packets', packet_type: 4, hop_count: 1, rssi: -99, snr: 3, payload: {} }];
   let calls = 0;
-  t.mock.method(pg.Pool.prototype, 'query', async (sql: string, params: unknown[]) => {
+  mockRuntimeQuery(t, async (input: string | { text: string; values?: unknown[] }, values: unknown[] = []) => {
+    const sql = typeof input === 'string' ? input : input.text;
+    const params = typeof input === 'string' ? values : input.values ?? [];
     calls += 1;
     assert.match(sql, /WHERE p.rx_node_id = requested.node_id/);
     assert.match(sql, /WHERE p.src_node_id = requested.node_id/);
-    assert.match(sql, /FROM unnest\(ARRAY\(/);
+    assert.equal(sql.match(/WITH requested_identity AS MATERIALIZED/g)?.length, 1);
+    assert.match(sql, /FROM requested_aliases a\s+CROSS JOIN LATERAL unnest\(a\.ids\)/);
     assert.match(sql, /UNION ALL/);
-    assert.match(sql, /NOT COALESCE\(p.rx_node_id = ANY\(ARRAY\(/);
+    assert.match(sql, /NOT COALESCE\(p\.rx_node_id = ANY\(a\.ids\), FALSE\)/);
     assert.doesNotMatch(sql, /(?:UPPER|BTRIM)\(p\.(?:rx|src)_node_id\)\s*=\s*ANY/);
     assert.match(sql, /canonical_node_id = alias.canonical_node_id/);
     assert.match(sql, /p.time > NOW\(\) - INTERVAL '1 hour' \* \$2/);
@@ -32,6 +35,6 @@ test('history retains its DTO, indexed alias predicates, time cap and fail-close
 });
 
 test('history returns an empty array unchanged', async (t) => {
-  t.mock.method(pg.Pool.prototype, 'query', async () => ({ rows: [] }));
+  mockRuntimeQuery(t, async () => ({ rows: [] }));
   assert.deepEqual(await getNodeHistory('0'.repeat(64)), []);
 });

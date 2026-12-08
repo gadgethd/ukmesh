@@ -1,20 +1,11 @@
-import {
-  getPublicVisibilityGeneration,
-  namedQuery,
-  query,
-  touchNodesPredictedOnline,
-} from '../db/index.js';
-import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import { privateNodePacketNetworkMatchSql } from '../privacy/networkScope.js';
+import { loadPathContext, resolverScope } from './context.js';
+import { touchNodesPredictedOnline } from '../repositories/nodeState.js';
+import { namedQuery, query } from '../db/runtime.js';
+import { packetExcludesPrivateNodesSql, privateNodePacketNetworkMatchSql } from '../privacy/networkScope.js';
 import { normalizePathHash, nodePathHash } from '../path-hash/utils.js';
 import type { DecodedHop } from '../path-core/decoder.js';
-import {
-  BETA_PURPLE_THRESHOLD,
-  CONTEXT_TTL_MS,
-  MAX_BETA_HOPS,
-  MODEL_LIMIT,
-} from './constants.js';
-import { hasCoords, linkKey } from './geometry.js';
+import { pathingConfig } from '../platform/config/pathing.js';
+import { hasCoords } from './geometry.js';
 import {
   decodeBetaCanonicalGroup,
   decodeBetaCanonicalGroupWithHeldPath,
@@ -27,26 +18,12 @@ import {
 } from './sharedDecoder.js';
 import type {
   BetaResolveContext,
-  LinkMetrics,
   MeshNode,
-  PathLearningModel,
   PathPacket,
 } from './types.js';
 import type { HeldPathEntry } from './resolveCache.js';
-import { loadChampionPriors } from './championPriors.js';
 import type { LazyPath, LazyPathNode, LazyPathResult } from '../path-lazy/lazyResolver.js';
-import { expandResolverScope } from '../networks.js';
 
-function resolverScope(network: string): string[] | null {
-  return network === 'all' ? null : expandResolverScope(network);
-}
-
-const contextCache = new BoundedTtlMap<string, BetaResolveContext>({
-  name: 'path_context',
-  maxEntries: 16,
-  maxWeight: 128 * 1024 * 1024,
-  ttlMs: CONTEXT_TTL_MS,
-});
 const PATH_MULTI_HISTORY_WINDOW_HOURS = Math.min(
   24 * 365,
   Math.max(1, Number(process.env['PATH_MULTI_HISTORY_WINDOW_HOURS'] ?? 168) || 168),
@@ -59,280 +36,6 @@ const PATH_MULTI_MAX_OBSERVERS = Math.min(
   512,
   Math.max(1, Number(process.env['PATH_MULTI_MAX_OBSERVERS'] ?? 128) || 128),
 );
-
-function edgeKey(receiverRegion: string, bucket: number, fromId: string, toId: string): string {
-  return `${receiverRegion}|${bucket}|${fromId}|${toId}`;
-}
-
-export type PathPrefixPriorEvidence = {
-  prefix: string;
-  receiver_region: string;
-  prev_prefix: string | null;
-  node_id: string;
-  count: number;
-};
-
-/** Collapse confirmed 2/3-byte training facts into calibrated one-byte priors. */
-export function buildOneBytePrefixProbabilities(
-  rows: readonly PathPrefixPriorEvidence[],
-): Map<string, number> {
-  const choiceCounts = new Map<string, number>();
-  const groupTotals = new Map<string, number>();
-  for (const row of rows) {
-    const prefix = normalizePathHash(row.prefix).slice(0, 2);
-    const previous = normalizePathHash(row.prev_prefix).slice(0, 2);
-    const count = Math.max(0, Number(row.count) || 0);
-    if (prefix.length !== 2 || !row.receiver_region || !row.node_id || count === 0) continue;
-    const group = `${row.receiver_region}|${prefix}|${previous}`;
-    const choice = `${group}|${row.node_id}`;
-    choiceCounts.set(choice, (choiceCounts.get(choice) ?? 0) + count);
-    groupTotals.set(group, (groupTotals.get(group) ?? 0) + count);
-  }
-
-  const probabilities = new Map<string, number>();
-  for (const [choice, count] of choiceCounts) {
-    const separator = choice.lastIndexOf('|');
-    const group = separator >= 0 ? choice.slice(0, separator) : '';
-    const total = groupTotals.get(group) ?? 0;
-    if (total > 0) probabilities.set(choice, count / total);
-  }
-  return probabilities;
-}
-
-async function buildLearningModel(
-  network: string,
-  signal?: AbortSignal,
-): Promise<PathLearningModel> {
-  const [prefixRows, transitionRows, edgeRows, motifRows, calibrationRows, champion] = await Promise.all([
-    query<PathPrefixPriorEvidence>(
-      `SELECT prefix, receiver_region, prev_prefix, node_id, count
-       FROM analytics.path_prefix_priors
-       WHERE network = $1
-       ORDER BY count DESC
-       LIMIT $2`,
-      [network, MODEL_LIMIT],
-      signal,
-    ),
-    query<{
-      from_node_id: string;
-      to_node_id: string;
-      receiver_region: string;
-      probability: number;
-    }>(
-      `SELECT from_node_id, to_node_id, receiver_region, probability
-       FROM analytics.path_transition_priors
-       WHERE network = $1
-       ORDER BY count DESC
-       LIMIT $2`,
-      [network, MODEL_LIMIT],
-      signal,
-    ),
-    query<{
-      from_node_id: string;
-      to_node_id: string;
-      receiver_region: string;
-      hour_bucket: number;
-      score: number;
-    }>(
-      `SELECT from_node_id, to_node_id, receiver_region, hour_bucket, score
-       FROM analytics.path_edge_priors
-       WHERE network = $1
-       ORDER BY score DESC, observed_count DESC
-       LIMIT $2`,
-      [network, MODEL_LIMIT],
-      signal,
-    ),
-    query<{
-      receiver_region: string;
-      hour_bucket: number;
-      motif_len: number;
-      node_ids: string;
-      probability: number;
-    }>(
-      `SELECT receiver_region, hour_bucket, motif_len, node_ids, probability
-       FROM analytics.path_motif_priors
-       WHERE network = $1
-       ORDER BY count DESC
-       LIMIT $2`,
-      [network, MODEL_LIMIT],
-      signal,
-    ),
-    query<{ confidence_scale: number; confidence_bias: number }>(
-      `SELECT confidence_scale, confidence_bias
-       FROM analytics.path_model_calibration
-       WHERE network = $1`,
-      [network],
-      signal,
-    ),
-    loadChampionPriors(network, query, signal),
-  ]);
-
-  const prefixProbabilities = buildOneBytePrefixProbabilities(prefixRows.rows);
-
-  const transitionProbabilities = new Map<string, number>();
-  for (const row of transitionRows.rows) {
-    transitionProbabilities.set(
-      `${row.receiver_region}|${row.from_node_id}|${row.to_node_id}`,
-      Number(row.probability),
-    );
-  }
-
-  const edgeScores = new Map<string, number>();
-  const edgeTotals = new Map<string, { count: number; sum: number }>();
-  for (const row of edgeRows.rows) {
-    const score = Number(row.score);
-    edgeScores.set(edgeKey(row.receiver_region, Number(row.hour_bucket), row.from_node_id, row.to_node_id), score);
-    const aggregateKey = `${row.receiver_region}|${row.from_node_id}|${row.to_node_id}`;
-    const aggregate = edgeTotals.get(aggregateKey) ?? { count: 0, sum: 0 };
-    aggregate.count += 1;
-    aggregate.sum += score;
-    edgeTotals.set(aggregateKey, aggregate);
-  }
-  for (const [aggregateKey, aggregate] of edgeTotals) {
-    const [region, fromNodeId, toNodeId] = aggregateKey.split('|');
-    if (!region || !fromNodeId || !toNodeId || aggregate.count === 0) continue;
-    edgeScores.set(edgeKey(region, -1, fromNodeId, toNodeId), aggregate.sum / aggregate.count);
-  }
-
-  const motifProbabilities = new Map<string, number>();
-  const motifTotals = new Map<string, { count: number; sum: number }>();
-  for (const row of motifRows.rows) {
-    const probability = Number(row.probability);
-    motifProbabilities.set(
-      `${row.receiver_region}|${Number(row.hour_bucket)}|${Number(row.motif_len)}|${row.node_ids}`,
-      probability,
-    );
-    const aggregateKey = `${row.receiver_region}|${Number(row.motif_len)}|${row.node_ids}`;
-    const aggregate = motifTotals.get(aggregateKey) ?? { count: 0, sum: 0 };
-    aggregate.count += 1;
-    aggregate.sum += probability;
-    motifTotals.set(aggregateKey, aggregate);
-  }
-  for (const [aggregateKey, aggregate] of motifTotals) {
-    const [region, motifLength, nodeIds] = aggregateKey.split('|');
-    if (!region || !motifLength || !nodeIds || aggregate.count === 0) continue;
-    motifProbabilities.set(`${region}|-1|${motifLength}|${nodeIds}`, aggregate.sum / aggregate.count);
-  }
-
-  const calibration = calibrationRows.rows[0];
-  return {
-    champion,
-    prefixProbabilities,
-    transitionProbabilities,
-    edgeScores,
-    motifProbabilities,
-    confidenceScale: Number(calibration?.confidence_scale ?? 1),
-    confidenceBias: Number(calibration?.confidence_bias ?? 0),
-    bucketHours: 6,
-  };
-}
-
-export function canReusePathContext(input: {
-  cachedVisibilityGeneration: number;
-  currentVisibilityGeneration: number;
-  ageMs: number;
-  pinForBatch: boolean;
-}): boolean {
-  return input.cachedVisibilityGeneration === input.currentVisibilityGeneration
-    && (input.pinForBatch || input.ageMs < CONTEXT_TTL_MS);
-}
-
-async function loadContext(
-  network: string,
-  visibilityRetry = 0,
-  options?: {
-    pinForBatch?: boolean;
-    requiredVisibilityGeneration?: number;
-    currentVisibilityGeneration?: number;
-    signal?: AbortSignal;
-  },
-): Promise<BetaResolveContext> {
-  options?.signal?.throwIfAborted();
-  const now = Date.now();
-  const visibilityGeneration = options?.currentVisibilityGeneration
-    ?? await getPublicVisibilityGeneration(options?.signal);
-  if (options?.requiredVisibilityGeneration != null
-      && visibilityGeneration !== options.requiredVisibilityGeneration) {
-    throw new Error('PUBLIC_VISIBILITY_CHANGED_DURING_RESOLUTION');
-  }
-  const cached = contextCache.get(network);
-  if (cached && canReusePathContext({
-    cachedVisibilityGeneration: cached.visibilityGeneration,
-    currentVisibilityGeneration: visibilityGeneration,
-    ageMs: now - cached.loadedAt,
-    pinForBatch: options?.pinForBatch === true,
-  })) return cached;
-
-  const [nodeRows, linkRows, learningModel] = await Promise.all([
-    query<MeshNode>(
-      `SELECT node_id, name, lat, lon, iata, role, elevation_m, last_seen::text AS last_seen
-       FROM core.nodes
-       WHERE ($1::text[] IS NULL OR network = ANY($1))
-         AND (name IS NULL OR name NOT LIKE '%🚫%')`,
-      [resolverScope(network)],
-      options?.signal,
-    ),
-    query<{
-      node_a_id: string;
-      node_b_id: string;
-      observed_count: number;
-      multibyte_observed_count: number;
-      itm_path_loss_db: number | null;
-      itm_viable: boolean | null;
-      count_a_to_b: number | null;
-      count_b_to_a: number | null;
-    }>(
-      `SELECT nl.node_a_id, nl.node_b_id, nl.observed_count, nl.multibyte_observed_count,
-              nl.itm_path_loss_db, nl.itm_viable, nl.count_a_to_b, nl.count_b_to_a
-       FROM core.node_links nl
-       JOIN core.nodes a ON a.node_id = nl.node_a_id
-       JOIN core.nodes b ON b.node_id = nl.node_b_id
-       WHERE (nl.itm_viable IS NOT NULL OR nl.force_viable = true)
-         AND (a.name IS NULL OR a.name NOT LIKE '%🚫%')
-         AND (b.name IS NULL OR b.name NOT LIKE '%🚫%')
-         AND ($1::text[] IS NULL OR (a.network = ANY($1) AND b.network = ANY($1)))`,
-      [resolverScope(network)],
-      options?.signal,
-    ),
-    buildLearningModel(network, options?.signal),
-  ]);
-  options?.signal?.throwIfAborted();
-
-  const nodesById = new Map<string, MeshNode>();
-  for (const row of nodeRows.rows) nodesById.set(row.node_id, row);
-
-  const linkMetrics = new Map<string, LinkMetrics>();
-  for (const row of linkRows.rows) {
-    linkMetrics.set(linkKey(row.node_a_id, row.node_b_id), {
-      observed_count: Number(row.observed_count ?? 0),
-      multibyte_observed_count: Number(row.multibyte_observed_count ?? 0),
-      itm_path_loss_db: row.itm_path_loss_db == null ? null : Number(row.itm_path_loss_db),
-      itm_viable: row.itm_viable ?? null,
-      count_a_to_b: row.count_a_to_b == null ? null : Number(row.count_a_to_b),
-      count_b_to_a: row.count_b_to_a == null ? null : Number(row.count_b_to_a),
-    });
-  }
-
-
-  const context: BetaResolveContext = {
-    loadedAt: now,
-    visibilityGeneration,
-    nodesById,
-    repeaterNodes: [...nodesById.values()].filter(
-      (node) => hasCoords(node) && (node.role === null || node.role === 2),
-    ),
-    linkMetrics,
-    learningModel,
-  };
-  const confirmedGeneration = options?.currentVisibilityGeneration
-    ?? await getPublicVisibilityGeneration(options?.signal);
-  if (confirmedGeneration !== visibilityGeneration) {
-    if (visibilityRetry >= 1) throw new Error('PUBLIC_VISIBILITY_CHANGED_DURING_CONTEXT_LOAD');
-    return loadContext(network, visibilityRetry + 1, options);
-  }
-  contextCache.set(network, context);
-  return context;
-}
 
 export type PreparedPacketObservation = {
   packet: PathPacket;
@@ -431,7 +134,7 @@ export function prepareObservationEntries(rows: readonly PathPacket[], context: 
   for (const row of rows) {
     if (!row.rx_node_id) continue;
     const prepared = preparePacketObservation(row, context.nodesById.get(row.rx_node_id) ?? null);
-    if (prepared.ignoreForPathing || prepared.hops.length === 0 || prepared.hops.length >= MAX_BETA_HOPS) continue;
+    if (prepared.ignoreForPathing || prepared.hops.length === 0 || prepared.hops.length >= pathingConfig.maxBetaHops) continue;
     const entry = toObserverEntry(prepared);
     if (!entry) continue;
     observers.add(entry.observerId);
@@ -566,7 +269,7 @@ function buildCanonicalPath(decoded: BetaSharedDecode): BetaCanonicalPathNode[] 
       name: hop?.name ?? null,
       lat: hop?.lat ?? null,
       lon: hop?.lon ?? null,
-      ambiguous: hop?.ambiguous ?? (confidence == null || confidence < BETA_PURPLE_THRESHOLD),
+      ambiguous: hop?.ambiguous ?? (confidence == null || confidence < pathingConfig.purpleThreshold),
       confidence,
     });
   }
@@ -586,6 +289,7 @@ function maskResolvedPayload(
 }
 
 export type PathResolutionOptions = {
+  cachedContextOnly?: boolean;
   touchPredictedOnline?: boolean;
   log?: boolean;
   pinContextForBatch?: boolean;
@@ -631,7 +335,7 @@ function emptyPayload(
     redPath: null,
     redSegments: [],
     completionPaths: [],
-    threshold: BETA_PURPLE_THRESHOLD,
+    threshold: pathingConfig.purpleThreshold,
     debug: {
       hopsRequested,
       hopsUsed: 0,
@@ -666,7 +370,7 @@ function payloadFromProjection(
     redPath: null,
     redSegments: [],
     completionPaths: [],
-    threshold: BETA_PURPLE_THRESHOLD,
+    threshold: pathingConfig.purpleThreshold,
     debug: {
       hopsRequested: entry.hashes.length,
       hopsUsed: projection.resolvedHopCount,
@@ -692,20 +396,7 @@ export async function resolveBetaPathForPacketHash(
      WHERE packet_hash = $1
        AND ($2::text[] IS NULL OR network = ANY($2))
        ${observer ? 'AND rx_node_id = $3' : ''}
-       AND NOT EXISTS (
-         SELECT 1 FROM core.nodes private_node
-         WHERE private_node.name LIKE '%🚫%'
-           AND ${privateNodePacketNetworkMatchSql('private_node', 'packets')}
-           AND (
-             private_node.node_id IN (packets.rx_node_id, packets.src_node_id)
-             OR EXISTS (
-               SELECT 1
-               FROM unnest(COALESCE(packets.path_hashes, ARRAY[]::text[])) AS path_hash
-               WHERE packets.path_hash_size_bytes BETWEEN 1 AND 3
-                 AND UPPER(private_node.node_id) LIKE UPPER(path_hash) || '%'
-             )
-           )
-       )
+       AND ${packetExcludesPrivateNodesSql('packets')}
      ORDER BY COALESCE(cardinality(path_hashes), 0) DESC,
               COALESCE(path_hash_size_bytes, 0) DESC,
               CASE WHEN src_node_id IS NOT NULL THEN 1 ELSE 0 END DESC,
@@ -717,7 +408,8 @@ export async function resolveBetaPathForPacketHash(
   );
   if (packetResult.rows.length === 0) return null;
 
-  const context = await loadContext(network, 0, {
+  const context = await loadPathContext(network, {
+    cachedOnly: options?.cachedContextOnly,
     pinForBatch: options?.pinContextForBatch,
     requiredVisibilityGeneration: options?.requiredVisibilityGeneration,
     signal: options?.signal,
@@ -739,7 +431,7 @@ export async function resolveBetaPathForPacketHash(
   const convertedSelectedEntry = toObserverEntry(selected);
   if (!convertedSelectedEntry
       || convertedSelectedEntry.hops.length === 0
-      || convertedSelectedEntry.hops.length >= MAX_BETA_HOPS) {
+      || convertedSelectedEntry.hops.length >= pathingConfig.maxBetaHops) {
     const result = emptyPayload(packetHash, selected.packet, selected.hashes.length, selected.hops.length);
     logPathResolution(options, `[path-beta] hash=${packetHash} network=${network} mode=none reason=no-decodable-hops`);
     return maskResolvedPayload(result, hiddenCoordMask);
@@ -894,7 +586,7 @@ async function resolveMultiObserverBetaPathFromRows(
     for (let position = 0; position < decoded.canonicalHashes.length; position++) {
       const hop = decoded.hops.get(position);
       const confidence = decoded.hopConfidences.get(position) ?? 0;
-      if (!hop?.nodeId || confidence < BETA_PURPLE_THRESHOLD) continue;
+      if (!hop?.nodeId || confidence < pathingConfig.purpleThreshold) continue;
       addStickyUpdate(stickyUpdates, stickyConflicts, decoded.canonicalHashes[position]!, hop.nodeId);
     }
 
@@ -980,7 +672,8 @@ async function loadMultiObserverInputs(
   if (allResult.rows.length === 0) return null;
   if (allResult.rows.length > PATH_MULTI_MAX_SCAN_ROWS) throw new Error('PATH_HISTORY_LIMIT');
 
-  const context = await loadContext(network, 0, {
+  const context = await loadPathContext(network, {
+    cachedOnly: options?.cachedContextOnly,
     pinForBatch: options?.pinContextForBatch,
     requiredVisibilityGeneration: options?.requiredVisibilityGeneration,
     signal: options?.signal,
@@ -1074,7 +767,7 @@ export async function createMultiObserverPathBatchResolver(
     signal?: AbortSignal,
   ) => Promise<MultiObserverPathBatch>;
 }> {
-  const context = await loadContext(network, 0, {
+  const context = await loadPathContext(network, {
     pinForBatch: true,
     requiredVisibilityGeneration: visibilityGeneration,
     currentVisibilityGeneration: visibilityGeneration,

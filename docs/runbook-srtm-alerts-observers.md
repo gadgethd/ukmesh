@@ -49,9 +49,9 @@ non-Discord consumer does not have to parse the human text. The field is
 If `ALERT_FORWARD_URL` is unset or invalid, the receiver operates in archive-only
 mode. It still archives each receipt, but `POST /alerts` returns 503 with
 `Retry-After: 5` instead of 202 so a producer does not treat the alert as
-delivered and retries once forwarding is restored. `/healthz` stays 200 with
-`"status":"degraded"` (liveness only), while `/readyz` returns 503 and gates
-Alertmanager through Compose `depends_on`. Health JSON includes
+delivered and retries once forwarding is restored. `/healthz` reports process
+liveness, so Alertmanager and Prometheus can start during a downstream delivery
+outage. `/readyz` reports delivery readiness. Health JSON includes
 `pending_count`, `queue_oldest_age_seconds`, `dead_letter_count`,
 `last_success_at`, and `last_error`. A never-delivered volume reports
 `last_success_at: null` but is still ready when forwarding is configured and the
