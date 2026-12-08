@@ -17,9 +17,7 @@ from target_safety import archive_replay_running, inspect_snapshot, publication_
 
 CLI = 'scripts/qualify-full-stack.sh'
 CORE = 'scripts/full-dev/corescope-public.sh'
-CHARTS = 'scripts/full-dev/prepare-chart-snapshots.sh'
 PRODUCTION = ['--acceptance-profile', 'production']
-WORK_RESERVE = 2 * 2**30
 
 
 def receipt(run: Path) -> Path:
@@ -63,7 +61,7 @@ def execute(run: Path, state: dict, cancellation: dict) -> None:
         raise RuntimeError('sample qualification failed')
 
     reads = [(CLI, ['reads', '--paired', *PRODUCTION])]
-    operations = [(CHARTS, []), (CLI, ['operations', '--paired'])]
+    operations = [(CLI, ['operations', '--paired'])]
     for stage in state['scales']:
         require_running(cancellation)
 
@@ -71,7 +69,7 @@ def execute(run: Path, state: dict, cancellation: dict) -> None:
             stage['clone'] = token
             save(run, state)
 
-        clone = clone_bundle(stage['template'], on_reserved=reserved, reserve_bytes=WORK_RESERVE)
+        clone = clone_bundle(stage['template'], on_reserved=reserved)
         if not stagger_fixture_maintenance()['passed']:
             raise RuntimeError('fixture maintenance scheduling failed')
         if not prepare_lookup_fixture(clone['token'])['passed']:

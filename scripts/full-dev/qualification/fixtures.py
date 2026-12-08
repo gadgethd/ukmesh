@@ -158,13 +158,13 @@ def bundle(token: str) -> dict:
     return value
 
 
-def require_clone_space(remaining_bytes: int, reserve_bytes: int = 0) -> None:
+def require_clone_space(remaining_bytes: int) -> None:
     # Keep headroom for WAL, the first workload and evidence.
-    if shutil.disk_usage(REPO).free < MIN_FREE_BYTES + remaining_bytes + reserve_bytes + 512 * 1024**2:
+    if shutil.disk_usage(REPO).free < MIN_FREE_BYTES + remaining_bytes + 512 * 1024**2:
         raise ValueError(f"insufficient free bytes for fixture copy ({remaining_bytes}) and the 10 GiB floor")
 
 
-def clone_bundle(token: str, *, on_reserved=None, reserve_bytes=0) -> dict:
+def clone_bundle(token: str, *, on_reserved=None) -> dict:
     """Copy a converged, inactive owned fixture without changing its targets."""
     with target_lease(exclusive=True), publication_lease():
         source = bundle(token)
@@ -183,13 +183,7 @@ def clone_bundle(token: str, *, on_reserved=None, reserve_bytes=0) -> dict:
             database_bytes[database] = int(sql(row["container"], "postgres", row["user"],
                                                f"SELECT pg_database_size('{database}')"))
         required_bytes += sum(database_bytes.values())
-        def check_space(size):
-            if reserve_bytes:
-                require_clone_space(size, reserve_bytes)
-            else:
-                require_clone_space(size)
-
-        check_space(required_bytes)
+        require_clone_space(required_bytes)
 
         path, result = reserve_bundle(source["kind"], owned_run(source["backup_run"]))
         result.update(cloned_from=token, source_bytes=required_bytes)
@@ -207,7 +201,7 @@ def clone_bundle(token: str, *, on_reserved=None, reserve_bytes=0) -> dict:
             result["databases"].append(dict(row, database=name, restored=True))
             write_json(path / "manifest.json", result)
             required_bytes -= database_bytes[row["database"]]
-            check_space(required_bytes)
+            require_clone_space(required_bytes)
 
         # The canonical switch revokes cluster-wide access and grants only its
         # selected targets. The clone stays inaccessible until that switch.
@@ -217,7 +211,7 @@ def clone_bundle(token: str, *, on_reserved=None, reserve_bytes=0) -> dict:
         if not snapshot["verified"]:
             raise ValueError("cloned CoreScope SQLite snapshot failed integrity or foreign-key checks")
         (corescope / snapshot["archive"]).rename(corescope / "analyzer.db")
-        check_space(0)
+        require_clone_space(0)
         result.update(corescope_data_dir=str(corescope), corescope_snapshot_sha256=snapshot["sha256"], ready=True)
         write_json(path / "manifest.json", result)
         return result
