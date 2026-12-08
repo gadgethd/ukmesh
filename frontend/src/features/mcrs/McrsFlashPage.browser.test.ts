@@ -28,6 +28,7 @@ browserTest('MCRS USB setup waits for Wi-Fi, signs the challenge and confirms th
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(40_000);
+    page.on('pageerror', error => console.error('Browser fixture error:', error.message));
     await fixture(page);
     const requests: Array<{ action: string; body: unknown }> = [];
     let enrollment = 'start';
@@ -51,43 +52,47 @@ browserTest('MCRS USB setup waits for Wi-Fi, signs the challenge and confirms th
       return route.fulfill({ json: { publicKey: key, state: enrollment } });
     });
 
-    await page.addInitScript(({ revision, key, digest, signature }) => {
-      const mock = { commands: [] as string[], wifi: false, packet: false, opened: 0 };
-      Object.defineProperty(window, 'mcrsFixture', { value: mock });
-      Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => {
-        let readable: ReadableStream<Uint8Array>;
-        let writable: WritableStream<Uint8Array>;
-        return {
-          get readable() { return readable; }, get writable() { return writable; },
-          async close() { mock.opened--; },
-          async open() {
-            if (mock.opened++) throw new Error('Concurrent serial operation');
-            let serial!: ReadableStreamDefaultController<Uint8Array>;
-            readable = new ReadableStream({ start(controller) { serial = controller; } });
-            writable = new WritableStream({
-              write(data: Uint8Array) {
-                const command = new TextDecoder().decode(data).trim();
-                mock.commands.push(command);
-                let reply = 'OK';
-                if (command === 'version') reply = 'MCRS 0.1.0+' + revision.slice(0, 8);
-                if (command === 'get public.key') reply = '> ' + key;
-                if (command === 'wifi status') reply = mock.wifi ? 'Connected to Fixture Wi-Fi\nIP: 192.0.2.5, Signal: -30 dBm' : 'Not connected';
-                if (command === 'mqtt enroll ' + digest) reply = '-> ' + signature;
-                if (command === 'mqtt restart') mock.packet = true;
-                const bytes = new TextEncoder().encode(command + '\r\n' + reply + '\r\n');
-                serial.enqueue(bytes.subarray(0, bytes.length - 2));
-                serial.enqueue(bytes.subarray(bytes.length - 2));
-              },
-            });
-          },
-        };
-      } } });
-    }, { revision, key, digest, signature });
+    await page.addInitScript({ content: `
+      (() => {
+        const { revision, key, digest, signature } = ${JSON.stringify({ revision, key, digest, signature })};
+        const mock = { commands: [], wifi: false, packet: false, opened: 0 };
+        Object.defineProperty(window, 'mcrsFixture', { value: mock });
+        Object.defineProperty(navigator, 'serial', { value: { requestPort: async () => {
+          let readable;
+          let writable;
+          return {
+            get readable() { return readable; }, get writable() { return writable; },
+            async close() { mock.opened--; },
+            async open() {
+              if (mock.opened++) throw new Error('Concurrent serial operation');
+              let serial;
+              readable = new ReadableStream({ start(controller) { serial = controller; } });
+              writable = new WritableStream({
+                write(data) {
+                  const command = new TextDecoder().decode(data).trim();
+                  mock.commands.push(command);
+                  let reply = 'OK';
+                  if (command === 'version') reply = 'MCRS 0.1.0+' + revision.slice(0, 8);
+                  if (command === 'get public.key') reply = '> ' + key;
+                  if (command === 'wifi status') reply = mock.wifi ? 'Connected to Fixture Wi-Fi\\nIP: 192.0.2.5, Signal: -30 dBm' : 'Not connected';
+                  if (command === 'mqtt enroll ' + digest) reply = '-> ' + signature;
+                  if (command === 'mqtt restart') mock.packet = true;
+                  const bytes = new TextEncoder().encode(command + '\\r\\n' + reply + '\\r\\n');
+                  serial.enqueue(bytes.subarray(0, bytes.length - 2));
+                  serial.enqueue(bytes.subarray(bytes.length - 2));
+                },
+              });
+            },
+          };
+        } } });
+      })();` });
 
     await page.goto(origin + '/install#mqtt-registration');
     await page.getByRole('link', { name: 'Open the MCRS flasher' }).click();
     await expect(page).toHaveURL(/\/flash$/);
     await expect(page).toHaveTitle(/MCRS repeater flasher/);
+    assert.equal(await page.evaluate(() => !!Reflect.get(window, 'mcrsFixture')), true, 'Serial fixture installed');
+    assert.equal(await page.evaluate(() => !!navigator.serial), true);
     await expect(page.getByRole('button', { name: 'Flash MCRS', exact: true })).toBeDisabled();
     await page.getByLabel('Board model').selectOption('heltec-v4');
     await page.getByRole('checkbox').check();
@@ -128,8 +133,9 @@ browserTest('MCRS flasher is readable on a narrow unsupported browser and offers
     const context = await browser.newContext({ viewport: { width: 360, height: 800 }, serviceWorkers: 'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(40_000);
+    page.on('pageerror', error => console.error('Browser fixture error:', error.message));
     await fixture(page);
-    await page.addInitScript(() => Object.defineProperty(navigator, 'serial', { value: undefined }));
+    await page.addInitScript({ content: "Object.defineProperty(navigator, 'serial', { value: undefined })" });
     await page.goto(origin + '/flash');
     await expect(page.getByRole('heading', { name: 'MCRS repeater flasher' })).toBeVisible();
     await expect(page.getByText(/USB setup needs a desktop browser/)).toBeVisible();

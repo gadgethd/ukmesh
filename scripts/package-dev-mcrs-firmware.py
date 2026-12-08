@@ -43,8 +43,10 @@ def main():
     platform = mcrs / "platform/esp32"
     bins = [board.replace("-", "_") for board in BOARDS]
     targets = [part for board in bins for part in ("--bin", f"mcrs-{board}")]
-    subprocess.run(["cargo", "+esp", "build", "--release", "--locked", *targets], cwd=platform, check=True,
-                   env={**os.environ, "MCRS_PROFILE": "", "CARGO_INCREMENTAL": "0"})
+    environment = {**os.environ, "CARGO_INCREMENTAL": "0"}
+    environment.pop("MCRS_PROFILE", None)
+    subprocess.run(["cargo", "+esp", "build", "--release", "--locked", *targets],
+                   cwd=platform, check=True, env=environment)
     release = platform / "target/xtensa-esp32s3-none-elf/release"
     manifest = {"revision": revision, "sources": {"base": BASE, "usbSigning": SIGNING_HEAD, "verifiedTls": TLS_HEAD}, "images": {}}
     web_root = dist / "mcrs-firmware"
