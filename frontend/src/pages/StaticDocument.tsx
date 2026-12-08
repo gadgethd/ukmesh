@@ -34,7 +34,7 @@ export function StaticDocument({ url, title }: { url: string; title: string }) {
     }).catch(() => { if (!controller.signal.aborted) setStatus('error'); });
     return () => controller.abort();
   }, [url, attempt]);
-  return <div className="site-static-document">
+  return <div className="site-static-document setup-field">
     <header className="site-page-hero">
       <div className="site-content"><h1 className="site-page-hero__title">{title}</h1></div>
     </header>

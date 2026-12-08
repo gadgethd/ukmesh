@@ -525,7 +525,8 @@
 .setup-field .install-page__intro h1 { font-size: clamp(2.25rem, 6vw, 4.6rem); letter-spacing: -.06em; }
 .setup-field .install-page__guides { margin-top: 16px; gap: 8px; }
 .setup-field .install-page__guides a { min-height: 44px; display: inline-flex; align-items: center; padding-inline: 12px; border: 1px solid var(--border); border-radius: 6px; }
-.setup-field .code-block { color-scheme: dark; --text-primary: #e5efe7; background: #152e32; color: var(--text-primary); }
+.setup-field :is(.prose-note, .prose-section code, .prose-section--muted) { background: var(--bg-panel); }
+.setup-field .code-block { color-scheme: dark; --text-primary: #e5efe7; --accent: #ccebac; background: #152e32; color: var(--text-primary); }
 .setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }
 
 .enrollment-progress {
