@@ -1,4 +1,3 @@
-import '../site-content.css';
 import './home-overview.css';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router';
