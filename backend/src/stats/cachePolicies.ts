@@ -3,7 +3,7 @@ import { defineCachePolicy } from '../cache/policy.js';
 export const STATS_CACHE_POLICIES = Object.freeze({
   channelTrafficCache: defineCachePolicy({
     id: 'stats_channel',
-    source: 'src/stats/statsService.ts',
+    source: 'src/stats/chartService.ts',
     disposition: 'bounded-cache',
     name: 'stats_channel',
     maxEntries: 64,
