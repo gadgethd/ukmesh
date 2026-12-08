@@ -785,6 +785,7 @@ services:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
         VITE_APP_HOSTNAME: ${VITE_DEV_APP_HOSTNAME:-test.ukmesh.com}
         VITE_BUILD_TARGET: dev-website
+        VITE_DEV_TOOL_EMBEDS: ${VITE_DEV_TOOL_EMBEDS:-false}
         VITE_NETWORK: test
         VITE_SITE: dev
         VITE_OBSERVER_ID: ${VITE_DEV_OBSERVER_ID:-}

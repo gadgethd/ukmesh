@@ -13,7 +13,7 @@ export type SiteConfig = {
   appHomeUrl: string;
   mapHomeUrl: string;
   healthCheckUrl: string;
-  embeddedTools?: { mapUrl: string; healthCheckUrl: string; feedUrl: string };
+  embeddedTools?: { mapUrl: string; healthCheckUrl?: string; feedUrl: string; packetFeedUrl?: string };
 };
 
 function localLinks() {
@@ -35,6 +35,13 @@ function localLinks() {
 }
 
 const devLinks = localLinks();
+const devHttpsTools: SiteConfig['embeddedTools'] = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
+  ? {
+      mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
+      feedUrl: '/tools/beacon/channels.html',
+      packetFeedUrl: '/tools/beacon/packets.html',
+    }
+  : undefined;
 
 function envValue(key: keyof ImportMetaEnv, fallback: string): string {
   const value = String(import.meta.env[key] ?? '').trim();
@@ -68,6 +75,7 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
     healthCheckUrl: HEALTH_CHECK_URL,
     ...devLinks,
+    ...(devHttpsTools && { embeddedTools: devHttpsTools }),
   },
 };
 
