@@ -493,7 +493,7 @@
   .site-nav__quick .site-nav__link { justify-content: center; text-align: center; padding-inline: 3px; }
 }
 
-.site-tool-workspace { background: #0d2328; color: #e9f0e7; }
+.site-tool-workspace { background: var(--bg-panel); }
 .site-tool-workspace__bar {
   display: flex;
   align-items: center;
@@ -501,7 +501,7 @@
   flex-wrap: wrap;
   gap: 4px 12px;
   padding: 6px var(--ukmesh-gutter);
-  border-bottom: 1px solid #55726e;
+  border-bottom: 1px solid var(--border);
 }
 .site-tool-workspace__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .site-tool-workspace__actions .site-btn { font-size: .85rem; padding-inline: 10px; }
