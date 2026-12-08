@@ -45,6 +45,18 @@ export default defineConfig(({ command }) => ({
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'build-target.json', source: JSON.stringify({ target: productionTarget }) });
       this.emitFile({ type: 'asset', fileName: 'assets/maplibre-LICENSE.txt', source: fs.readFileSync(path.resolve('node_modules/maplibre-gl/LICENSE.txt'), 'utf8') });
+      if (productionTarget === 'dev-website') {
+        const packages = [
+          ['esptool-js', 'LICENSE'],
+          ['@noble/hashes', 'LICENSE'],
+          ['pako', 'LICENSE'],
+          ['atob-lite', 'LICENSE.md'],
+        ];
+        const source = packages.map(([name, file]) =>
+          name + '\n\n' + fs.readFileSync(path.resolve('node_modules', name, file), 'utf8').trimEnd(),
+        ).join('\n\n');
+        this.emitFile({ type: 'asset', fileName: 'assets/mcrs-flasher-LICENSES.txt', source });
+      }
     },
   }, {
     name: 'maplibre-worker-dev', apply: 'serve',
@@ -96,6 +108,7 @@ export default defineConfig(({ command }) => ({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
+            { name: 'esptool', test: /\/node_modules\/(?:esptool-js|pako|atob-lite|@noble\/hashes)\//, priority: 60 },
             { name: 'map-math', test: /\/node_modules\/(?:gl-matrix|earcut|@mapbox|pbf|quickselect|tinyqueue|kdbush|@maplibre)\//, priority: 50, includeDependenciesRecursively: true },
             // maplibre 6.19's map state imports zustand/vanilla at module scope, and
             // the module worker shares the renderer chunk graph. Keep the vanilla

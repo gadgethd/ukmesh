@@ -1,5 +1,5 @@
 import './observer-registration.css';
-import { DeviceEnrollmentForm } from './DeviceEnrollmentForm.js';
+import { DeviceEnrollmentForm, type ConnectedObserver } from './DeviceEnrollmentForm.js';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../utils/api.js';
 
@@ -51,7 +51,7 @@ function OperatorRegistrationForm() {
   );
 }
 
-export function ObserverRegistrationForm() {
+export function ObserverRegistrationForm({ device }: { device?: ConnectedObserver } = {}) {
   const [existingOwner, setExistingOwner] = useState(false);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   useEffect(() => {
@@ -62,7 +62,8 @@ export function ObserverRegistrationForm() {
     return () => request.abort();
   }, []);
   if (enabled === null) return <p role="status">Checking enrollment availability…</p>;
+  if (!enabled && device) return <p role="alert">Self-service enrollment is unavailable. Try again later or open manual registration.</p>;
   if (!enabled) return <OperatorRegistrationForm />;
-  return <><DeviceEnrollmentForm existingOwner={existingOwner} /><details><summary>Request help with older firmware or account recovery</summary>
+  return <><DeviceEnrollmentForm existingOwner={existingOwner} device={device} /><details><summary>Request help with older firmware or account recovery</summary>
     <OperatorRegistrationForm /></details></>;
 }

@@ -2,7 +2,7 @@ import '../docs-pages.css';
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
-import { getCurrentSite } from '../../config/site.js';
+import { getCurrentSite, hasMcrsFlasher } from '../../config/site.js';
 
 const HARDWARE = [
   { id: 'v4', name: 'Heltec WiFi LoRa 32 V4', detail: 'ESP32-S3 · 868 MHz · OLED · USB-C · Li-Po', usb: 'USB-C', boot: 'Hold PRG while tapping RST if Web Serial cannot find the board.' },
@@ -173,7 +173,8 @@ export const UKInstallPage: React.FC = () => {
           connected to the node over USB. The bridge publishes what the node hears to the shared UK Mesh broker.
         </p>
         <div className="prose-note">
-          Start with <a href="#mqtt-registration">Get MQTT access</a> to register your observer.
+          Start with {hasMcrsFlasher() ? <Link to="/flash?mode=manual">Get MQTT access for a Linux bridge</Link>
+            : <a href="#mqtt-registration">Get MQTT access</a>} to register your observer.
         </div>
         <div className="code-block" tabIndex={0} aria-label="Observer configuration example">
           <pre>{'curl -fsSL https://raw.githubusercontent.com/Cisien/meshcoretomqtt/main/install.sh | bash'}</pre>
@@ -196,9 +197,13 @@ Password: <your password>`}</pre>
           <pre>{mqttEnrollmentTopic}</pre>
         </div>
         <div className="prose-note">
-          <strong>Alternative: no Raspberry Pi?</strong> Use the{' '}
-          <a href="https://flasher.ukmesh.com" target="_blank" rel="noopener noreferrer">Flasher ↗</a>{' '}
-          to flash a firmware build with the MQTT bridge built in directly to your repeater node — no separate Linux device needed.
+          {hasMcrsFlasher() ? <>
+            <strong>Use your repeater’s Wi-Fi.</strong> The <Link to="/flash">MCRS flasher</Link> installs firmware with built-in MQTT and guides you through setup and registration.
+          </> : <>
+            <strong>Alternative: no Raspberry Pi?</strong> Use the{' '}
+            <a href="https://flasher.ukmesh.com" target="_blank" rel="noopener noreferrer">Flasher ↗</a>{' '}
+            to flash a firmware build with the MQTT bridge built in directly to your repeater node — no separate Linux device needed.
+          </>}
         </div>
         <h3>Firmware MQTT settings: change the default topic root</h3>
         <p>
@@ -230,7 +235,13 @@ get mqtt.1.topic.root`}</pre>
           A successful MQTT connection alone does not prove that publishing or owner linking works.
         </p>
         <h3 id="mqtt-registration">Register your observer</h3>
-        <ObserverRegistrationForm />
+        {hasMcrsFlasher() ? <>
+          <p>Flash MCRS, configure Wi-Fi and register your repeater over USB.</p>
+          <p>
+            <Link to="/flash" className="site-btn site-btn--primary">Open the MCRS flasher</Link>{' '}
+            <Link to="/flash?mode=manual" className="site-btn site-btn--ghost">Register an existing observer</Link>
+          </p>
+        </> : <ObserverRegistrationForm />}
       </section>
 
     </div>

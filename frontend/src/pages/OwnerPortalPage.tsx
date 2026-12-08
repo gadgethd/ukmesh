@@ -1,3 +1,4 @@
+import { observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import './owner-portal.css';
 import React from 'react';
@@ -59,7 +60,7 @@ export const OwnerPortalPage: React.FC = () => {
                   <p className="prose-note">Select a repeater to check its last report, radio links and sharing settings.</p>
                 </div>
                 <div className="owner-head__actions">
-                  <Link className="site-btn site-btn--ghost" to="/install#mqtt-registration">Add an observer</Link>
+                  <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>Add an observer</Link>
                   <Link className="site-btn site-btn--ghost" to="/health-check">Open Health Check</Link>
                   <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
                 </div>

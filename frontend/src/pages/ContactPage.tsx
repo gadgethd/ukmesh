@@ -1,3 +1,4 @@
+import { observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import React from 'react';
 import { Link } from 'react-router';
@@ -24,7 +25,7 @@ export const ContactPage: React.FC = () => (
     <section className="prose-section">
       <h2>Adding an observer</h2>
       <p>
-        Use the <Link to="/install#mqtt-registration">observer registration form</Link> to set up an account or request help with older firmware.
+        Use the <Link to={observerRegistrationLink()}>observer registration form</Link> to set up an account or request help with older firmware.
       </p>
     </section>
   </div>

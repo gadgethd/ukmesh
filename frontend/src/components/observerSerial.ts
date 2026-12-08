@@ -14,6 +14,7 @@ export async function signWithObserver(digest: string) {
   const port = await serial.requestPort();
   await port.open({ baudRate: 115200 });
   try {
+    if (!port.readable || !port.writable) throw new Error('USB serial is unavailable.');
     const reader = port.readable.getReader();
     const writer = port.writable.getWriter();
     const timeout = setTimeout(() => { void reader.cancel().catch(() => {}); }, 12000);

@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const output = path.join(root, 'test-results/browser-contracts');
+const mcrs = process.argv.includes('--mcrs-dev');
+const output = path.join(root, 'test-results', mcrs ? 'mcrs-browser-contracts' : 'browser-contracts');
+const target = mcrs ? 'dev-website' : 'public-website';
 const site = path.join(output, 'site');
 await mkdir(output, { recursive: true });
 const cancelled = new AbortController();
@@ -61,10 +63,14 @@ async function freePort() {
 }
 
 let preview;
-let report = { buildTarget: 'public-website', passed: false, startedAt: new Date().toISOString() };
+let report = { buildTarget: target, passed: false, startedAt: new Date().toISOString() };
 await writeFile(path.join(output, 'summary.json'), `${JSON.stringify(report, null, 2)}\n`);
 try {
-  const env = { ...process.env, VITE_BUILD_TARGET: 'public-website', VITE_APP_HOSTNAME: 'app.invalid', VITE_SITE: 'ukmesh' };
+  const env = {
+    ...process.env, VITE_BUILD_TARGET: target, VITE_APP_HOSTNAME: 'app.invalid',
+    VITE_SITE: mcrs ? 'dev' : 'ukmesh',
+    ...(mcrs ? { VITE_DEV_MQTT_URL: 'wss://dev.ukmesh.com/mqtt' } : {}),
+  };
   await start('npm', ['run', 'build', '--', '--config', 'vite.e2e.config.ts', '--outDir', site], env, 'build.log').done;
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -79,8 +85,11 @@ try {
     if (Date.now() >= deadline) throw new Error('Owned browser preview did not become ready within 30 seconds');
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  const text = await start(process.execPath, ['--import', 'tsx', '--test', '--test-reporter=tap', '--test-concurrency=1',
-    'src/components/DeviceEnrollmentForm.browser.test.ts', 'src/pages/OwnerPortalPage.browser.test.ts', 'src/pages/TopologyPage.browser.test.ts', 'src/pages/RegionsPage.browser.test.ts'],
+  const suites = mcrs ? ['src/features/mcrs/McrsFlashPage.browser.test.ts'] : [
+    'src/components/DeviceEnrollmentForm.browser.test.ts', 'src/pages/OwnerPortalPage.browser.test.ts',
+    'src/pages/TopologyPage.browser.test.ts', 'src/pages/RegionsPage.browser.test.ts',
+  ];
+  const text = await start(process.execPath, ['--import', 'tsx', '--test', '--test-reporter=tap', '--test-concurrency=1', ...suites],
   { ...env, UKMESH_BROWSER_TESTS: '1', UKMESH_BROWSER_BASE_URL: origin, NO_COLOR: '1' }, 'tests.log').done;
   const tests = Number(text.match(/^# tests (\d+)$/m)?.[1]);
   const skipped = Number(text.match(/^# skipped (\d+)$/m)?.[1]);

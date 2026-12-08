@@ -6,6 +6,9 @@ const KIB = 1024;
 const outputDir = path.resolve('dist/assets');
 const files = await readdir(outputDir);
 const { target = 'combined' } = JSON.parse(await readFile(path.resolve('dist/build-target.json'), 'utf8'));
+const devTarget = target === 'dev-website';
+const flasherScript = (file) => /^(?:McrsFlashPage|espFlasher|esptool)-[^.]+\.js$/.test(file);
+const flasherStyles = (file) => /^McrsFlashPage-[^.]+\.css$/.test(file);
 const websiteTarget = target === 'public-website' || target === 'dev-website';
 
 async function measure(matcher) {
@@ -43,18 +46,34 @@ const budgets = [
     exactlyOne: true,
   },
   {
-    name: 'all JavaScript',
-    measure: await measure((file) => file.endsWith('.js')),
+    name: 'website and app JavaScript',
+    measure: await measure((file) => file.endsWith('.js') && !flasherScript(file)),
     // The two website artifacts also ship the on-demand statistics page.
     // Its cold graph is checked separately and other route limits still apply.
     raw: (websiteTarget ? 3_000 : 2_900) * KIB,
     gzip: (websiteTarget ? 875 : 850) * KIB,
   },
   {
-    name: 'all CSS',
-    measure: await measure((file) => file.endsWith('.css')),
+    name: 'website and app CSS',
+    measure: await measure((file) => file.endsWith('.css') && !flasherStyles(file)),
     raw: 230 * KIB,
     gzip: (websiteTarget ? 43 : 42) * KIB,
+  },
+  {
+    name: 'DEV-only MCRS flasher JavaScript',
+    measure: await measure(flasherScript),
+    raw: 390 * KIB,
+    gzip: 160 * KIB,
+    atLeastOne: devTarget,
+    forbidden: !devTarget,
+  },
+  {
+    name: 'DEV-only MCRS flasher CSS',
+    measure: await measure(flasherStyles),
+    raw: 5 * KIB,
+    gzip: 2 * KIB,
+    exactlyOne: devTarget,
+    forbidden: !devTarget,
   },
 ];
 

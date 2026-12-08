@@ -92,6 +92,11 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     const { getAppliedOwnerAclArtifact, getOwnerAclReadiness, getOwnerNodeIdsForUsername } = await import('../../owner/ownerAuth.js');
     const row = session && await getEnrollment(session);
     if (!row) { res.sendStatus(410); return; }
+    const publicKey = req.body?.publicKey;
+    if (publicKey !== undefined && (typeof publicKey !== 'string' || publicKey.toUpperCase() !== row.node_id)) {
+      res.sendStatus(409); return;
+    }
+    const device = publicKey === undefined ? {} : { publicKey: row.node_id };
     if (row.additional) {
       if (!await ports.requireOwnerSession(req, res)) return;
       if (ports.getOwnerSession(req)?.mqttUsername !== row.mqtt_username) { res.sendStatus(403); return; }
@@ -104,27 +109,27 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
           throw error;
         }
       }
-      res.json({ state: 'challenge', digest: row.digest }); return;
+      res.json({ ...device, state: 'challenge', digest: row.digest }); return;
     }
-    if (row.state === 'queued') { res.json({ state: 'configuring' }); return; }
+    if (row.state === 'queued') { res.json({ ...device, state: 'configuring' }); return; }
     if (!(await getOwnerNodeIdsForUsername(row.mqtt_username)).includes(row.node_id)) { res.sendStatus(409); return; }
     if (row.state === 'delivered') {
       const packet = await ports.query('SELECT 1 FROM mesh.packets WHERE rx_node_id=$1 AND time >= $2 LIMIT 1', [row.node_id, row.issued_at]);
-      res.json({ state: packet.rows.length ? 'receiving' : 'waiting', username: row.mqtt_username }); return;
+      res.json({ ...device, state: packet.rows.length ? 'receiving' : 'waiting', username: row.mqtt_username }); return;
     }
     const state = await getOwnerAclReadiness();
     const generation = state.appliedGeneration;
     const artifact = generation && isOwnerAclGenerationSettled(state) && await getAppliedOwnerAclArtifact(generation);
     if (!artifact || !validAppliedOwnerAclArtifact(artifact, generation!) || artifact.content !== readAclFile()
       || !getNodeIdsForUserInAcl(artifact.content, row.mqtt_username).includes(row.node_id)) {
-      res.json({ state: 'configuring' }); return;
+      res.json({ ...device, state: 'configuring' }); return;
     }
     if (!row.additional && !row.delivery_salt) { res.sendStatus(410); return; }
     const password = row.delivery_salt ? enrollmentPassword(session, row.delivery_salt) : undefined;
-    if (password && !await ports.verifyMqttCredentials(row.mqtt_username, password)) { res.json({ state: 'configuring' }); return; }
-    if (req.body?.claim !== true) { res.json({state: 'available'}); return; }
+    if (password && !await ports.verifyMqttCredentials(row.mqtt_username, password)) { res.json({ ...device, state: 'configuring' }); return; }
+    if (req.body?.claim !== true) { res.json({ ...device, state: 'available' }); return; }
     if (!await deliverEnrollment(row.id)) { res.sendStatus(409); return; }
-    res.json({ state: 'ready', username: row.mqtt_username, password });
+    res.json({ ...device, state: 'ready', username: row.mqtt_username, password });
   });
   return () => clearInterval(timer);
 }

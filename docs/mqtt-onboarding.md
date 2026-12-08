@@ -87,6 +87,40 @@ The `set mqtt.1.*` commands above configure the built-in firmware, not the Linux
 bridge. `/raw` is not a supported MQTT topic; packet bytes belong in the `raw`
 JSON field of the `/packets` envelope.
 
+## Flash and enroll MCRS on DEV
+
+Open [the DEV MCRS flasher](https://dev.ukmesh.com/flash) in desktop Chrome or
+Edge. The firmware selection covers the 868 MHz Heltec WiFi LoRa 32 V3 and V4
+and Wireless Stick Lite V3. Back up an existing identity and settings before
+flashing. After the image is written, connect the repeater console and set the
+Wi-Fi network, repeater name, admin password and region. The wizard applies the
+EU/UK Narrow radio profile. Keep the antenna attached.
+
+Check Wi-Fi after the reboot. Once the repeater has an IP address, choose a
+username or link it to your signed-in owner account. The repeater signs the
+challenge over USB. Save the generated password when it appears, then use
+**Apply MQTT settings over USB**. This writes slot 1 for the DEV broker.
+Send a packet from a nearby radio and wait for the page to confirm receipt.
+MCRS permits guest telemetry without a guest password.
+
+[Manual enrollment](https://dev.ukmesh.com/flash?mode=manual) also supports
+already configured repeaters and Linux bridges.
+
+### Package the DEV firmware
+
+The DEV image combines MCRS [PR 30](https://github.com/neilalexander/mcrs/pull/30)
+and [PR 31](https://github.com/neilalexander/mcrs/pull/31). Merge their pinned
+heads in a clean, isolated MCRS checkout on the TLS head. The release script
+checks both parents and the merged source tree before building with the ESP
+Rust toolchain and espflash 4.4.0.
+
+Build the DEV website with `VITE_BUILD_TARGET=dev-website`, `VITE_SITE=dev`
+and `VITE_DEV_MQTT_URL=wss://dev.ukmesh.com/mqtt`. Run
+`python3 scripts/package-dev-mcrs-firmware.py /path/to/mcrs frontend/dist`
+and publish the resulting `dist/mcrs-firmware/` with the website. Publish the
+revision directory before the catalog. The catalog supplies the board-specific
+image digests and the exact revision the USB setup expects to find on the board.
+
 ## Self-service enrollment
 
 When enabled on the Install page, choose a handle and enter the observer's full public key. Choosing `hilltop` creates the MQTT login `hilltop`. Signup checks existing broker credentials, owner accounts and reserved names before issuing the challenge. An unavailable name displays **Invalid username.** Signed-in owners keep their existing username when linking another observer. On

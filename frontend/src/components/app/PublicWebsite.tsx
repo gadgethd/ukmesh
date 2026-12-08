@@ -1,7 +1,7 @@
 import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, NavLink } from 'react-router';
 import { PUBLIC_ROUTES, type PublicRouteComponent } from '../../config/publicRoutes.js';
-import { getCurrentSite } from '../../config/site.js';
+import { getCurrentSite, hasMcrsFlasher } from '../../config/site.js';
 import { ToolFrame } from '../../pages/ukmesh/ToolFrame.js';
 
 const OpenSourcePage = lazy(() => import('../../pages/OpenSourcePage.js').then(({ OpenSourcePage: Component }) => ({ default: Component })));
@@ -22,6 +22,9 @@ const TopologyPage = lazy(() => import('../../pages/TopologyPage.js').then(({ To
 const RegionsPage = lazy(() => import('../../pages/RegionsPage.js').then(({ RegionsPage: Component }) => ({ default: Component })));
 const TropoPage = lazy(() => import('../../pages/TropoPage.js').then(({ TropoPage: Component }) => ({ default: Component })));
 const StatsPage = lazy(() => import('../../pages/StatsPage.js').then(({ StatsPage: Component }) => ({ default: Component })));
+const McrsFlashPage = import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
+  ? lazy(() => import('../../features/mcrs/McrsFlashPage.js').then(({ McrsFlashPage: Component }) => ({ default: Component })))
+  : null;
 const NotFoundPage = lazy(() => import('../../pages/NotFoundPage.js').then(({ NotFoundPage: Component }) => ({ default: Component })));
 
 const PUBLIC_ROUTE_ELEMENTS: Record<PublicRouteComponent, React.ReactElement> = {
@@ -48,6 +51,7 @@ export function PublicWebsite() {
   const tools = getCurrentSite().embeddedTools;
   return <BrowserRouter><Routes>
     <Route element={<UKLayout />}>
+      {McrsFlashPage && hasMcrsFlasher() && <Route path="flash" element={<McrsFlashPage />} />}
       {PUBLIC_ROUTES.map((route) => {
         let element = route.redirectTo
           ? <Navigate to={route.redirectTo} replace />

@@ -1,5 +1,7 @@
 # Exact reviewed Gitleaks fingerprints (commit:path:rule:line).
 # Public MeshCore channel material; keep private channel keys in MESHCORE_CHANNEL_SECRETS.
+# The promotion revert repeated the same reviewed public channel value.
+5392c777969dbabe1f0cc52a8d3821f34cda22dc:backend/src/mqtt/channelRegistry.ts:generic-api-key:60
 8b902dfb3ff08128556f22de2d239c458f782949:backend/src/mqtt/channelRegistry.ts:generic-api-key:38
 8b902dfb3ff08128556f22de2d239c458f782949:backend/src/mqtt/channelRegistry.ts:generic-api-key:42
 61fdcd9d11ef9a3aed93feb1d6cc4bf7c91e17d8:backend/src/mqtt/channelRegistry.ts:generic-api-key:30

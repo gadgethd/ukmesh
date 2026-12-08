@@ -7,7 +7,7 @@ import { useWebSocket } from '../../hooks/useWebSocket.js';
 import type { WSMessage } from '../../features/realtime/protocol.js';
 import { LoadingIndicator } from '../../components/LoadingIndicator.js';
 import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
-import { getCurrentSite } from '../../config/site.js';
+import { getCurrentSite, observerRegistrationLink } from '../../config/site.js';
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
 import { fetchJson, withScopeParams } from '../../utils/api.js';
 
@@ -177,7 +177,7 @@ export const UKCompanionPage: React.FC = () => {
       </section>
       <section className="site-section">
         <div className="site-content site-prose">
-          <Link className="site-btn site-btn--ghost" to="/install#mqtt-registration">Register an observer</Link>
+          <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>Register an observer</Link>
         </div>
       </section>
     </>
