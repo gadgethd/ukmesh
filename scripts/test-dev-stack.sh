@@ -26,10 +26,15 @@ trap cleanup EXIT
 init_fixture() {
   local name=$1
   fixture="$test_root/$name with spaces"
+  local scripts="$fixture/repo/scripts"
   mkdir -p "$fixture/bin" "$fixture/repo/scripts/lib" "$fixture/repo/backend/node_modules" \
-    "$fixture/repo/backend/src/db" "$fixture/repo/frontend/node_modules" "$fixture/repo/plans/dev-stack" "$fixture/data"
+    "$fixture/repo/backend/src/db" "$fixture/repo/frontend/node_modules" "$fixture/repo/plans/dev-stack" "$fixture/data" \
+    "$scripts/full-dev/qualification" "$scripts/local-sample/mosquitto"
   cp "$repo/scripts/dev-stack.sh" "$fixture/repo/scripts/"
   cp "$repo/scripts/lib/owned-processes.sh" "$fixture/repo/scripts/lib/"
+  cp "$repo/scripts/full-dev/sample_broker_artifact.py" "$scripts/full-dev/"
+  cp "$repo/scripts/full-dev/qualification/"{common,target_lease}.py "$scripts/full-dev/qualification/"
+  cp "$repo/scripts/local-sample/mosquitto/"{Dockerfile,session-accounting.patch} "$scripts/local-sample/mosquitto/"
   touch "$fixture/repo/scripts/bootstrap-backend-roles.sql" "$fixture/repo/scripts/bootstrap-reader-roles.sql"
   touch "$fixture/repo/backend/src/db/owner-auth.sql"
   printf 'snapshot\n' > "$fixture/repo/plans/dev-stack/fixture-ready"
@@ -42,12 +47,21 @@ init_fixture() {
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 [[ $1 != info ]] || exit 0
+if [[ $1 == image && $2 == inspect && ${5:-} == ukmesh-test-broker:local ]]; then
+  [[ -f $root/broker-image ]] || exit 1
+  cat "$root/broker-image"
+  exit
+fi
 [[ $1 == compose && $2 == -f ]] || exit 90
 case $4 in
+  config)
+    [[ $# == 6 && $5 == --images && $6 == mqtt ]] || exit 91
+    printf 'ukmesh-test-broker:local\n' ;;
   build)
-    [[ $# == 5 && $5 == mqtt ]] || { echo 'Unexpected broker build command' >&2; exit 91; }
+    [[ $# == 6 && $5 == --provenance=false && $6 == mqtt ]] || { echo 'Unexpected broker build command' >&2; exit 91; }
     printf 'BROKER_IMAGE\n' >> "$root/calls"
-    [[ ! -f $root/fail-broker-image ]] || { echo 'fixture broker image build failed' >&2; exit 43; } ;;
+    [[ ! -f $root/fail-broker-image ]] || { echo 'fixture broker image build failed' >&2; exit 43; }
+    printf 'sha256:%064d\n' 0 > "$root/broker-image" ;;
   up) printf 'INFRA_UP\n' >> "$root/calls" ;;
   ps) ;;
   exec) cat >/dev/null; printf 'BOOTSTRAP_ROLE\n' >> "$root/calls" ;;
@@ -143,6 +157,7 @@ assert.ok(calls.indexOf('MIGRATE unset') < calls.indexOf('BUILD'));
 assert.ok(calls.indexOf('BUILD') < calls.indexOf('BACKEND'));
 for (const stage of ['BACKEND', 'REGION', 'FRONTEND']) assert.ok(calls.includes(stage));
 assert.ok(!calls.some(line => line.startsWith('BOOTSTRAP')));
+assert.match(JSON.parse(read('repo/plans/lean-runtime/runtime/sample-broker-artifact.json')).id, /^sha256:[a-f0-9]{64}$/);
 assert.equal(read('data/marker'), 'preserve this fixture\n');
 assert.equal(read('repo/plans/dev-stack/fixture-ready'), 'snapshot\n');
 JS
