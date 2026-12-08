@@ -34,10 +34,11 @@ def expected_events(main: dict, cursor: str, plans: list[dict]) -> list[dict]:
     return rows
 
 
-def verify_replay(directory: Path, label: str, cursor: str, events: list[dict]) -> dict:
+def verify_replay(directory: Path, label: str, cursor: str, events: list[dict], *,
+                  previous: list[dict] | None = None) -> dict:
     """Keep identities in protected working evidence and return aggregate counts."""
     request = directory / (label + '-socket-request.json')
-    write_json(request, {'cursor': cursor, 'events': events})
+    write_json(request, {'cursor': cursor, 'events': events, 'previous': previous or []})
     proof = command(['node', str(REPO / 'scripts/full-dev/qualification/socket-recovery.mjs'), str(request)],
                     check=False, timeout=35)
     if proof.returncode:

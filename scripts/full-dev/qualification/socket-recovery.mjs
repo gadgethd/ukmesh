@@ -5,11 +5,12 @@ import { pathToFileURL } from 'node:url';
 const require = createRequire(new URL('../../../backend/package.json', import.meta.url));
 const { WebSocket } = require('ws');
 
-export async function verifyPublicReplay(base, { cursor, events }, { timeout = 25_000, settle = 350 } = {}) {
+export async function verifyPublicReplay(base, { cursor, events, previous = [] }, { timeout = 25_000, settle = 350 } = {}) {
   if (!events.length || new Set(events.map(event => event.id)).size !== events.length) {
     throw new Error('distinct public socket identities required');
   }
   const expected = new Set(events.map(event => event.id));
+  const previouslyDelivered = new Set(previous.map(event => event.id));
   const sessions = new AbortController();
   async function receive(format) {
     const url = new URL('/ws', base);
@@ -34,7 +35,9 @@ export async function verifyPublicReplay(base, { cursor, events }, { timeout = 2
                 if (acknowledged || frame.cursor !== cursor || frame.format !== acknowledgment) return fail();
                 acknowledged = true;
               }
-              if (frame.type !== 'packet' || !expected.has(frame.data?.id)) continue;
+              if (frame.type !== 'packet') continue;
+              if (previouslyDelivered.has(frame.data?.id)) return fail();
+              if (!expected.has(frame.data?.id)) continue;
               const next = events[delivered];
               if (!acknowledged || next?.id !== frame.data.id || next.cursor !== frame.cursor) return fail();
               delivered++;

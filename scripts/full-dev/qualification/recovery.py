@@ -331,7 +331,7 @@ def recovery(run: Path) -> dict:
                 raise RuntimeError('public packet journal identities changed during restart')
             full_replay = verify_replay(directory, 'after-restart', start_cursor, events)
             resumed_replay = verify_replay(directory, 'last-delivered', original_events[-1]['cursor'],
-                                           events[len(original_events):])
+                                           events[len(original_events):], previous=original_events)
             rows_preserved = typed_counts(plan,fixture) == preserved
             monitors_preserved = monitor_process_epochs() == monitor
             return {'passed':rows_preserved and monitors_preserved and proof['passed'],

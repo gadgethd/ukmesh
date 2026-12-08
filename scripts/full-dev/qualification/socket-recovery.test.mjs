@@ -36,6 +36,14 @@ test('accounts for both websocket formats without exporting packet identities', 
   });
 });
 
+test('a resumed connection rejects a packet delivered before its cursor', async () => {
+  const previous = [{ cursor: '8', id: 'previous-publication' }];
+  await withSocketServer(packets => [...previous, ...packets], async url => {
+    await assert.rejects(verifyPublicReplay(url, { cursor, events, previous }, { settle: 5, timeout: 500 }),
+      /incomplete or out of order/);
+  });
+});
+
 for (const [name, pack] of [
   ['duplicate replay', packets => [...packets, packets[1]]],
   ['out-of-order replay', packets => [...packets].reverse()],
