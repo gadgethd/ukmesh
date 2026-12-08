@@ -348,6 +348,7 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 	engine := compute.New()
 	engine.Setup(cfg.gpuMode)
 	engine.SetRemote(cfg.gpuBrokerAddr, cfg.demTileURLBase)
+	engine.SetRemotePolicy(cfg.gpuRequireGPU, cfg.gpuMaxWait)
 	if cfg.coveragePrecisionChunkBudgetMB > 0 {
 		engine.SetChunkBudgetBytes(float64(cfg.coveragePrecisionChunkBudgetMB) * 1_000_000)
 	}

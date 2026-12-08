@@ -73,6 +73,15 @@ type appConfig struct {
 	// configured.
 	gpuBrokerAddr string
 
+	// gpuRequireGPU makes the remote-GPU path mandatory: broker "not now"
+	// responses are waited out and retried, and the run parks with its
+	// checkpoints instead of ever computing coverage on the CPU — see
+	// compute.Engine.SetRemotePolicy.
+	gpuRequireGPU bool
+	// gpuMaxWait bounds how long a pass waits for GPU eligibility before
+	// parking. Zero means the engine default (six hours).
+	gpuMaxWait time.Duration
+
 	// Per-tier GPU gating: when true, that tier is skipped entirely
 	// (omitted from meta.json, same as an always-optional tier like
 	// Calibrated) unless a GPU — local or a connected remote worker — is
@@ -164,6 +173,8 @@ func toAppConfig(yc yconfig.Config) appConfig {
 
 		gpuMode:       yc.GPU.Mode,
 		gpuBrokerAddr: yc.GPU.Remote.BrokerAddr,
+		gpuRequireGPU: yc.GPU.Remote.RequireGPU,
+		gpuMaxWait:    time.Duration(yc.GPU.Remote.MaxWaitSeconds) * time.Second,
 
 		standardRequiresGPU:            yc.Coverage.StandardRequiresGPU,
 		calibratedRequiresGPU:          yc.Coverage.CalibratedRequiresGPU,

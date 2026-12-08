@@ -589,10 +589,16 @@ func (e *Engine) computeTile(tl tile, tileSites []propagation.Site, zoom int, ca
 		// for most of a run that was in fact entirely remote-GPU, and
 		// recordTier logged an empty backend into the analytics history.
 		e.reportBackend("remote_gpu")
-		margins, err := e.marginsRemote(stubGrid(zoom), tileSites, tl.outputBounds, tl.colCount, tl.rowCount, rangeKm, p, progressFn)
+		margins, err := e.remoteMarginsWithPolicy(stubGrid(zoom), tileSites, tl.outputBounds, tl.colCount, tl.rowCount, rangeKm, p, progressFn)
 		if err == nil {
 			out, w, h := DownsampleMargins(margins, tl.colCount, tl.rowCount, supersample)
 			return out, w, h, nil
+		}
+		if e.requireGPU {
+			// gpu.remote.require_gpu: never spend CPU on a pass the
+			// deployment has said must run on the GPU — park the run
+			// (checkpoints intact) and let the next slot resume it.
+			return nil, 0, 0, err
 		}
 		e.remoteLogOnce.Do(func() {
 			log.Printf("coverage: remote GPU worker dispatch failed, falling back to CPU for this pass: %v", err)
@@ -617,6 +623,12 @@ func (e *Engine) computeTile(tl tile, tileSites []propagation.Site, zoom int, ca
 // again, so it can even still try remote — it may have reconnected by
 // then) rather than a fixed one-shot split.
 func (e *Engine) computeTileLocal(tl tile, tileSites []propagation.Site, zoom int, cacheDir, tileURLBase string, client *http.Client, rangeKm float64, p propagation.Params, supersample int, localBudgetBytes float64, progressFn func(done, total int)) ([]float32, int, int, error) {
+	if e.requireGPU && e.localBE == nil {
+		// Nothing may quietly reach the CPU when the deployment requires
+		// the remote GPU; reaching here means a caller bypassed
+		// computeTile's policy, so fail closed rather than burn cores.
+		return nil, 0, 0, fmt.Errorf("%w: local CPU fallback disabled by gpu.remote.require_gpu", ErrRemoteParked)
+	}
 	if tileFootprint(tl.loadBounds, zoom) <= localBudgetBytes/demTileBytes {
 		loadBounds := demgrid.Bounds{South: tl.loadBounds.South, North: tl.loadBounds.North, West: tl.loadBounds.West, East: tl.loadBounds.East}
 		grid, err := demgrid.Load(loadBounds, zoom, cacheDir, tileURLBase, client, nil)
