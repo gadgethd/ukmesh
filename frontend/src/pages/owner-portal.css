@@ -12,6 +12,7 @@
 }
 .owner-login__input {
   width: 100%;
+  min-height: 44px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);

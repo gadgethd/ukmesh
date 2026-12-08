@@ -493,21 +493,19 @@ export function SpamPage() {
   }, [zones]);
 
   return (
-    <div className="sm-page">
+    <div className="site-content sm-page">
       <header className="sm-header">
-        <span className="sm-kicker">Network Integrity · Abuse Mitigation</span>
         <h1>Spam Watch</h1>
         <p className="sm-sub">
-          Suspected message-spam on the UK mesh — repeated near-duplicate messages and rotating sender
-          names, grouped into incidents. All output is sanitized: no exact identities or locations are shown.
-          Clusters are <em>suspected</em> patterns, not accusations.
+          Suspected spam incidents on the UK mesh. Incidents group similar messages and rotating sender names.
+          Details show broad areas and omit exact identities and locations.
         </p>
       </header>
 
       {error && (
         <div className="sm-error" role="alert">
-          {error}{' '}
-          <button type="button" onClick={() => setRetryVersion((value) => value + 1)}>
+          <p>{error}</p>
+          <button type="button" className="site-btn site-btn--ghost" onClick={() => setRetryVersion((value) => value + 1)}>
             Retry
           </button>
         </div>

@@ -112,7 +112,7 @@ export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
                 ? `${loadError}. Showing the last successful result.`
                 : refreshing
                   ? 'Refreshing stats…'
-                  : `Chart data as of ${lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString() : 'unknown'}`}
+                  : lastUpdatedAt ? `Updated ${new Date(lastUpdatedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}` : 'Update time unavailable'}
             </span>
             <button type="button" disabled={refreshing} onClick={() => { void reload(); }}>
               {refreshing ? 'Refreshing…' : 'Refresh'}
@@ -153,7 +153,7 @@ export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
               <>
                 <div className="stats-page__summary">
                   <StatCard label="Observed packets (24h)" value={formatCount(data.summary.totalPackets24h)} />
-                  <StatCard label="Observed packets (7D)" value={formatCount(data.summary.totalPackets7d)} />
+                  <StatCard label="Observed packets (7 days)" value={formatCount(data.summary.totalPackets7d)} />
                   <StatCard label="Radios heard (24h)" value={formatCount(data.summary.uniqueRadios24h)} color={C_GREEN} />
                   <StatCard
                     label="Peak hour"
@@ -162,7 +162,7 @@ export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
                     color={C_AMBER}
                   />
                   <StatCard
-                    label="Avg observers"
+                    label="Average observers"
                     value={data.observerDiversity.averageObserversPerPacket.toFixed(2)}
                     sub="per packet · 24h"
                     color={C_PURPLE}

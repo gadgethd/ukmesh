@@ -25,7 +25,7 @@ export function OwnerLoginSection(props: {
   return (
     <section className="prose-section owner-login">
       <h1>Login</h1>
-      <p className="prose-note">Enter the MQTT credentials associated with your repeater observer.</p>
+      <p>Sign in with the MQTT username and password for your observer.</p>
       <form className="owner-login__form" onSubmit={props.onSubmit}>
         <label className="owner-login__label" htmlFor="owner-username">MQTT username</label>
         <input id="owner-username" className="owner-login__input" autoComplete="username" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.username} onChange={(event) => props.onUsername(event.target.value)} maxLength={128} />

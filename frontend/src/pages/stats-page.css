@@ -46,9 +46,7 @@
   border-radius: var(--radius-md);
   padding: 9px 13px;
   min-block-size: 44px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
+  font: 600 14px var(--font-body);
   cursor: pointer;
 }
 
@@ -63,8 +61,7 @@
   border: 1px dashed rgba(0, 196, 255, 0.18);
   border-radius: var(--radius-md);
   color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 14px;
   padding: 22px;
   text-align: center;
 }
@@ -87,6 +84,7 @@
 
 .stats-page__request-state button,
 .stats-page__refresh-state button {
+  min-block-size: 44px;
   border: 1px solid rgba(0, 196, 255, 0.45);
   border-radius: var(--radius-md);
   padding: 8px 12px;
@@ -102,8 +100,7 @@
   gap: 12px;
   margin: 0 0 14px;
   color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .stats-page__refresh-state button:disabled {
@@ -122,11 +119,8 @@
 }
 
 .stats-page__stat-label {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-family: var(--font-mono);
 }
 
 .stats-page__stat-value {
@@ -246,14 +240,13 @@
 }
 
 .stats-page__chart-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text-primary);
-  font-family: var(--font-mono);
 }
 
 .stats-page__chart-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -306,17 +299,10 @@
     gap: 10px;
   }
   .stats-page__tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    padding-bottom: 2px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .stats-page__tab {
-    flex: 0 0 auto;
-    min-height: 40px;
-    display: inline-flex;
-    align-items: center;
-  }
+  .stats-page__tab { padding-inline: 6px; }
   .stats-page__chart-header {
     flex-wrap: wrap;
     align-items: flex-start;

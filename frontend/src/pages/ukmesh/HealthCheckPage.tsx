@@ -46,9 +46,9 @@ export default function HealthCheckPage() {
         <section className="site-home__panel">
           <h2>How to run a check</h2>
           <ol className="site-check-steps">
-            <li>Choose your observers and generate a code.</li>
+            <li>Pick the observers you want to test and generate a code.</li>
             <li>Send the code from your radio on the channel shown.</li>
-            <li>Watch for receipts and share the result if you need help.</li>
+            <li>Check which observers heard it.</li>
           </ol>
         </section>
       </div>

@@ -18,6 +18,7 @@
   text-wrap: balance;
 }
 .site-home__body { max-width: 52ch; font-size: 17px; line-height: 1.6; color: var(--text-secondary); }
+.site-home__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .site-home__panel {
   min-width: 0;
   padding: clamp(16px, 2vw, 26px);
@@ -29,8 +30,10 @@
 .site-check-steps {
   display: grid;
   gap: 12px;
-  padding-inline-start: 1.4rem;
+  margin-block-start: 12px;
+  padding-inline-start: 1.4em;
   color: var(--text-secondary);
+  font-size: 14px;
 }
 .site-check-steps li::marker { color: var(--accent); }
 

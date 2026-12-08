@@ -2,10 +2,10 @@ import { scopeKey as publicScopeKey } from '../../utils/scope.js';
 import '../docs-pages.css';
 import '../../styles/companion.css';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Link } from 'react-router';
 import { useWebSocket } from '../../hooks/useWebSocket.js';
 import type { WSMessage } from '../../features/realtime/protocol.js';
 import { LoadingIndicator } from '../../components/LoadingIndicator.js';
-import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
 import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
 import { getCurrentSite } from '../../config/site.js';
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
@@ -121,16 +121,10 @@ export const UKCompanionPage: React.FC = () => {
 
   return (
     <>
-      <section className="site-home">
-        <div className="site-content">
-          <div className="site-home__intro">
-            <h1 className="site-home__title">Companion Activity</h1>
-            <p className="site-home__body">
-              Companion radios ranked by the number of unique messages heard on public channels in the last 24 hours.
-            </p>
-          </div>
-        </div>
-      </section>
+      <header className="site-section site-content companion-intro">
+        <h1>Companion activity</h1>
+        <p>Companion radios ranked by unique messages heard on public channels in the last 24 hours.</p>
+      </header>
 
       <section className="site-section site-section--dark companion-page">
         <div className="site-content">
@@ -176,15 +170,14 @@ export const UKCompanionPage: React.FC = () => {
           {lastUpdated && (
             <p className="companion-updated">
               {liveCount > 0 && <span className="companion-updated__live">+{liveCount} live · </span>}
-              Synced {timeAgo(lastUpdated.toISOString())} · resyncs every minute
+              Updated {timeAgo(lastUpdated.toISOString())} · refreshes every minute
             </p>
           )}
         </div>
       </section>
       <section className="site-section">
         <div className="site-content site-prose">
-          <h2>Register an observer station</h2>
-          <ObserverRegistrationForm />
+          <Link className="site-btn site-btn--ghost" to="/install#mqtt-registration">Register an observer</Link>
         </div>
       </section>
     </>

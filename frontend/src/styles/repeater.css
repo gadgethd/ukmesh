@@ -21,6 +21,7 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-dim);
 }
+.repeater-search-box__input::placeholder { color: var(--text-secondary); opacity: 1; }
 
 .repeater-search-box__results {
   width: var(--trigger-width);

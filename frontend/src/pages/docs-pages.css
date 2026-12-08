@@ -2,6 +2,7 @@
 .site-prose { padding: 32px 24px 56px; max-width: 980px; }
 .site-prose--wide { max-width: 1280px; }
 .prose-section { margin-bottom: 40px; }
+.prose-section h1 { margin-bottom: 10px; }
 .prose-section h2 {
   display: block;
   font-size: 24px;
@@ -177,8 +178,9 @@
   transition: border-color var(--transition), background var(--transition);
 }
 .lib-card:hover { border-color: var(--border-bright); background: var(--bg-hover); }
-.lib-card__name { font-family: var(--font-mono); font-size: 13px; color: var(--accent); }
-.lib-card__role { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+.prose-section a.lib-card { text-decoration: none; }
+.lib-card__name { font-size: 14px; color: var(--accent); text-decoration: underline; }
+.lib-card__role { font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
 
 .health-kv {
   display: grid;
@@ -237,23 +239,15 @@
 
 /* ── Open source banner ─────────────────────────────────────────────────── */
 .oss-banner {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-  background: var(--accent-dim);
-  border: 1px solid var(--accent-glow);
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 20px 24px;
+  padding: 16px;
 }
-.oss-banner__icon { font-size: 24px; flex-shrink: 0; margin-top: 2px; }
-.oss-banner strong { color: var(--text-primary); display: block; margin-bottom: 6px; font-size: 15px; }
-.oss-banner p { font-size: 14px; color: var(--text-secondary); margin: 0; line-height: 1.6; }
-.oss-banner a:not(.site-btn) {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 0.16em;
-}
-.oss-banner a:not(.site-btn):hover { text-decoration-thickness: 2px; }
+.oss-banner p { margin: 0; }
 
 /* ── Packet type cards ──────────────────────────────────────────────────── */
 
@@ -275,6 +269,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  color: var(--accent);
   text-underline-offset: 3px;
 }
 .install-page [id] { scroll-margin-top: 5rem; }

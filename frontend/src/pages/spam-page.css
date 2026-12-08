@@ -3,24 +3,13 @@
    electric-cyan accent, Share Tech Mono labels, amber/danger spam semantics.    */
 
 .sm-page {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 32px 24px 72px;
+  padding-block: 32px 72px;
   color: var(--text-primary);
   font-family: var(--font-body);
 }
 
 /* ── Header ─────────────────────────────────────────────────────────────── */
 .sm-header { margin-bottom: 8px; }
-.sm-kicker {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--accent);
-  margin-bottom: 12px;
-}
 .sm-header h1 {
   margin: 0 0 10px;
   font-size: clamp(28px, 3.4vw, 36px);
@@ -35,7 +24,6 @@
   line-height: 1.65;
   font-size: 14px;
 }
-.sm-sub em { color: var(--text-primary); font-style: normal; font-weight: 600; }
 
 /* ── Error ──────────────────────────────────────────────────────────────── */
 .sm-error {
@@ -48,15 +36,7 @@
   font-size: 13px;
 }
 
-.sm-error button {
-  min-height: 44px;
-  padding: 0 12px;
-  color: var(--text-primary);
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
+.sm-error p { margin-bottom: 10px; }
 
 /* ── Status banner ──────────────────────────────────────────────────────── */
 .sm-status {
@@ -115,10 +95,8 @@
   align-items: center;
   gap: 9px;
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  min-height: 44px;
+  font-size: 14px;
   cursor: pointer;
   user-select: none;
   transition: color var(--transition);
