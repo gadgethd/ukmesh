@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLocation } from 'react-router';
-import { getCurrentSite } from '../config/site.js';
+import { getCurrentSite, hasMcrsFlasher } from '../config/site.js';
 import { SEO_META, SITE_SEO_DEFAULTS } from '../config/seo.js';
 import { useDocumentMeta } from '../hooks/useDocumentMeta.js';
 
@@ -10,7 +10,9 @@ export const SeoHead: React.FC = () => {
   const siteMeta = SEO_META[site.id];
   const siteDefaults = SITE_SEO_DEFAULTS[site.id];
 
-  const meta = siteMeta?.[pathname];
+  const meta = pathname.replace(/\/$/, '') === '/flash' && hasMcrsFlasher()
+    ? { title: 'MCRS repeater flasher — UK Mesh Test', description: 'Flash, configure and register an MCRS repeater over USB.' }
+    : siteMeta?.[pathname];
   const canonicalUrl = siteDefaults && meta
     ? `${siteDefaults.baseUrl}${pathname === '/' ? '' : pathname}`
     : undefined;

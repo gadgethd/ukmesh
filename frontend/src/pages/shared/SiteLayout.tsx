@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router';
 
+import { observerRegistrationLink } from '../../config/site.js';
+
 type SiteLayoutProps = {
   brandName: string;
   footerName: string;
@@ -10,7 +12,7 @@ type SiteLayoutProps = {
 
 const groups = [
   ['Explore', [['/repeater', 'Repeaters'], ['/regions', 'Regions']]],
-  ['Setup', [['/install', 'Set up a radio'], ['/install#mqtt-registration', 'Register an observer'], ['/health-check', 'Health Check'], ['/docs', 'Radio guides']]],
+  ['Setup', [['/install', 'Set up a radio'], [observerRegistrationLink(), 'Register an observer'], ['/health-check', 'Health Check'], ['/docs', 'Radio guides']]],
   ['Tools', [['/stats', 'Statistics'], ['/topology', 'Topology'], ['/tropo', 'Tropo forecast'], ['/companion', 'Companion activity'], ['/spam', 'Spam Watch']]],
 ] as const;
 
@@ -62,7 +64,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
   };
   const renderLink = ([to, label]: readonly [string, string], includeInstallSections = false) => {
     const current = to === '/feed' ? pathname === to || pathname.startsWith('/feed/')
-      : to === '/install' && includeInstallSections ? pathname === to
+      : to === '/install' && includeInstallSections ? pathname === to || pathname === '/flash'
       : to === `${pathname}${pathname === '/install' && hash === '#mqtt-registration' ? hash : ''}`;
     return <Link key={to} to={to} onClick={closeMenu} className={navClassName({ isActive: current })}
       aria-current={current ? 'page' : undefined}>

@@ -662,9 +662,11 @@ jobs:
       - name: Verify production basemap worker and provider recovery
         working-directory: frontend
         run: npm run test:basemap
-      - name: Verify owner, region and topology browser contracts
+      - name: Verify owner, region, topology and flasher browser contracts
         working-directory: frontend
-        run: npm run test:browser-contracts
+        run: |
+          npm run test:browser-contracts
+          npm run test:browser-contracts -- --mcrs-dev
       - name: Test compressed-chunk maintenance safety gates
         run: scripts/test-vacuum-maintenance.sh
       - name: Test immutable release rollback and schema compatibility gates

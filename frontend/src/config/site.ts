@@ -1,3 +1,5 @@
+import { devMqttUrl, devPacketTopic } from './mcrsBroker.js';
+
 export type NetworkId = 'ukmesh' | 'test';
 export type SiteId = 'ukmesh' | 'dev';
 export const HEALTH_CHECK_URL = 'https://healthcheck.ukmesh.com';
@@ -57,7 +59,7 @@ const mqttEnrollmentDefaults = {
   mqttEnrollmentTopic: 'meshcore/{IATA}/{PUBLIC_KEY}/packets',
 };
 const configuredDevMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
-const devMqttUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
+const devEnrollmentUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
   ? configuredDevMqttUrl
   : mqttEnrollmentDefaults.mqttEnrollmentUrl;
 
@@ -86,10 +88,10 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appHomeUrl: envValue('VITE_SITE_HOME_URL', 'https://test.ukmesh.com'),
     mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
     healthCheckUrl: HEALTH_CHECK_URL,
-    mqttEnrollmentUrl: devMqttUrl,
-    mqttEnrollmentTopic: devMqttUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
+    mqttEnrollmentUrl: devEnrollmentUrl,
+    mqttEnrollmentTopic: devEnrollmentUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
       ? mqttEnrollmentDefaults.mqttEnrollmentTopic
-      : 'meshcore-test/{IATA}/{PUBLIC_KEY}/packets',
+      : devPacketTopic,
     ...devLinks,
     ...(devHttpsTools && { embeddedTools: devHttpsTools }),
   },
@@ -112,4 +114,14 @@ export function getCurrentSite(): SiteConfig {
   }
 
   return SITE_CONFIGS.ukmesh;
+}
+
+// Only the isolated DEV website may write the DEV broker configuration.
+export function hasMcrsFlasher(): boolean {
+  return (import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website')
+    && getCurrentSite().id === 'dev' && devEnrollmentUrl === devMqttUrl;
+}
+
+export function observerRegistrationLink(): string {
+  return hasMcrsFlasher() ? '/flash' : '/install#mqtt-registration';
 }

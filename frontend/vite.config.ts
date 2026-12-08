@@ -96,6 +96,7 @@ export default defineConfig(({ command }) => ({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
+            { name: 'esptool', test: /\/node_modules\/(?:esptool-js|pako|atob-lite|@noble\/hashes)\//, priority: 60 },
             { name: 'map-math', test: /\/node_modules\/(?:gl-matrix|earcut|@mapbox|pbf|quickselect|tinyqueue|kdbush|@maplibre)\//, priority: 50, includeDependenciesRecursively: true },
             // maplibre 6.19's map state imports zustand/vanilla at module scope, and
             // the module worker shares the renderer chunk graph. Keep the vanilla
