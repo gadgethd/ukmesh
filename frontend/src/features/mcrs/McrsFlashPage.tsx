@@ -31,7 +31,7 @@ function Flasher({ manual }: { manual: boolean }) {
   const [busy, setBusy] = useState(false);
   const port = useRef<SerialPort | null>(null);
   const stageTitle = useRef<HTMLHeadingElement>(null);
-  const serial = window.isSecureContext && navigator.serial ? navigator.serial : undefined;
+  const serial = window.top === window && window.isSecureContext && navigator.serial ? navigator.serial : undefined;
   const board = boards.find(item => item.id === boardId);
   const firmware = board && catalog?.[board.id];
 

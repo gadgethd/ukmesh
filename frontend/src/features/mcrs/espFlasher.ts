@@ -5,7 +5,12 @@ import type { Board } from './firmware.js';
 
 export async function flashMcrs(port: SerialPort, board: Board, data: Uint8Array<ArrayBuffer>, progress: (percent: number) => void) {
   const transport = new Transport(port);
-  const loader = new ESPLoader({ transport, baudrate: 460800 });
+  const loader = new ESPLoader({
+    transport,
+    baudrate: 460800,
+    // The upstream default terminal logs serial details and the device MAC.
+    terminal: { clean() {}, write() {}, writeLine() {} },
+  });
   try {
     try {
       await loader.main();
