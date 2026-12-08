@@ -106,6 +106,20 @@ MCRS permits guest telemetry without a guest password.
 [Manual enrollment](https://dev.ukmesh.com/flash?mode=manual) also supports
 already configured repeaters and Linux bridges.
 
+### Link a repeater to an existing owner account
+
+Sign in on the same UK Mesh site as the flasher. The flasher uses that site's
+owner session and links the repeater to the account after USB proof. When
+applying MQTT settings, enter the MQTT password you already use for that
+account.
+
+For a repeater that already runs compatible firmware, choose **Link a
+repeater** in the owner dashboard. Connect it over USB and sign the challenge.
+This reads the device's public key and verifies its signature without writing
+settings or firmware. The linked device appears in the dashboard while it
+waits for its first report. This path supports the USB enrollment command in
+MCRS and [MeshCore-MQTT PR 38](https://github.com/gadgethd/MeshCore-MQTT/pull/38).
+
 ### Package the DEV firmware
 
 The DEV image combines MCRS [PR 30](https://github.com/neilalexander/mcrs/pull/30)

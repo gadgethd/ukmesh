@@ -44,7 +44,7 @@ export async function withMcrsConsole<T>(port: ConsolePort, run: (command: McrsC
               const line = buffer.slice(0, end).trim();
               buffer = buffer.slice(end + 1);
               if (match(line)) return line;
-              if (/^(?:Err(?:or)?[,: -]|Unknown config:|Not supported$|CLI: denied)/.test(line)) {
+              if (/^(?:-> )?(?:Err(?:or)?[,: -]|Unknown config:|Not supported$|CLI: denied)/i.test(line)) {
                 throw new Error('Setting rejected');
               }
               end = buffer.search(/[\r\n]/);
@@ -69,8 +69,9 @@ export async function withMcrsConsole<T>(port: ConsolePort, run: (command: McrsC
 }
 
 export async function readPublicKey(command: McrsConsole): Promise<string> {
-  const line = await command('get public.key', line => /^> [0-9a-f]{64}$/i.test(line), 'reading the repeater identity');
-  return line.slice(2).toUpperCase();
+  // MeshCore-MQTT adds its console reply marker before the underlying CLI value.
+  const line = await command('get public.key', line => /^(?:-> )?> [0-9a-f]{64}$/i.test(line), 'reading the repeater identity');
+  return line.slice(-64).toUpperCase();
 }
 
 export async function checkDevice(command: McrsConsole, expectedKey: string) {

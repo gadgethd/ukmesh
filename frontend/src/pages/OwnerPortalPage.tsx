@@ -1,4 +1,4 @@
-import { observerRegistrationLink } from '../config/site.js';
+import { hasMcrsFlasher, observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import './owner-portal.css';
 import React from 'react';
@@ -33,6 +33,8 @@ export const OwnerPortalPage: React.FC = () => {
     setLastHopWindow } = useOwnerLive({ privacyGeneration, ownerSessionGeneration, dashboard, selectedNodeId,
       setSelectedNodeId, ownerSessionKey, clearOwnerSession: session.clearOwnerSession });
 
+  const canCompare = (dashboard?.nodes.filter(node => !node.pending).length ?? 0) > 1;
+  const selectedPending = dashboard?.nodes.some(node => node.node_id === selectedNodeId && node.pending);
   const peerGroups: { label: string; peers: (LivePeer & { packets_7d?: number; best_hops?: number | null })[]; empty: string; description?: string }[] = [
     { label: 'Direct Senders', peers: live?.incomingPeers ?? [], empty: 'No direct sender nodes found in the last 24 hours.' },
     { label: 'Nodes That Heard This Repeater', peers: live?.heardBy ?? [], empty: 'No nodes have received packets from this node in the last 7 days.',
@@ -60,14 +62,15 @@ export const OwnerPortalPage: React.FC = () => {
                   <p className="prose-note">Select a repeater to check its last report, radio links and sharing settings.</p>
                 </div>
                 <div className="owner-head__actions">
-                  <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>Add an observer</Link>
+                  {hasMcrsFlasher() && <Link className="site-btn site-btn--primary" to="/flash?mode=link">Link a repeater</Link>}
+                  <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>{hasMcrsFlasher() ? 'Flash MCRS' : 'Add an observer'}</Link>
                   <Link className="site-btn site-btn--ghost" to="/health-check">Open Health Check</Link>
                   <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
                 </div>
               </div>
               <nav className="owner-field__sections" aria-label="Owner portal sections">
                 <a href="#owner-overview">Overview</a>
-                <a href="#owner-links">Telemetry and links</a>
+                {!selectedPending && <a href="#owner-links">Telemetry and links</a>}
                 <a href="#owner-access">Access and sharing</a>
               </nav>
               {dashboard.mqttDiagnostic ? (
@@ -85,7 +88,7 @@ export const OwnerPortalPage: React.FC = () => {
                     className={`owner-node-identity${node.node_id === selectedNodeId ? ' owner-node-identity--selected' : ''}${compareNodeIds.includes(node.node_id) ? ' owner-node-identity--comparing' : ''}`}
                     data-canonical-id={node.canonicalId}
                   >
-                    {dashboard.nodes.length > 1 ? (
+                    {!node.pending && canCompare ? (
                       <button
                         type="button"
                         className={`owner-node-identity__compare${compareNodeIds.includes(node.node_id) ? ' owner-node-identity__compare--active' : ''}`}
@@ -105,9 +108,9 @@ export const OwnerPortalPage: React.FC = () => {
                           setSelectedNodeId(node.node_id);
                           if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
                         }}>
-                        {node.name ?? 'Unnamed node'}
+                        {node.name ?? (node.pending ? 'New repeater' : 'Unnamed node')}
                       </button>
-                      <span>{node.members.length} member key{node.members.length === 1 ? '' : 's'}</span>
+                      <span>{node.pending ? 'Awaiting first report' : node.members.length === 1 ? '1 member key' : node.members.length + ' member keys'}</span>
                     </div>
                     <p className="owner-node-identity__canonical">Canonical ID <code>{node.canonicalId}</code></p>
                     <ul className="owner-node-identity__members" aria-label={`Member keys for ${node.name ?? node.canonicalId}`}>
@@ -116,6 +119,7 @@ export const OwnerPortalPage: React.FC = () => {
                   </article>
                 ))}
               </div>
+              {selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
               <OwnerPanelState label="Live summary" {...livePanelState}>
               <div className="site-stats-grid site-stats-grid--6 owner-summary-grid">
                 {[
@@ -131,9 +135,10 @@ export const OwnerPortalPage: React.FC = () => {
                   <span className="site-stat__value">{value}</span><span className="site-stat__label">{label}</span>
                 </div>)}
               </div>
-              </OwnerPanelState>
+              </OwnerPanelState>}
             </section>
 
+            {!selectedPending && <>
             <section className="owner-panel owner-telemetry-panel" id="owner-links">
               <div className="owner-panel__head">
                 <div>
@@ -271,6 +276,7 @@ export const OwnerPortalPage: React.FC = () => {
                 </OwnerPanel>
             </div>
 
+            </>}
             <section id="owner-access" aria-labelledby="owner-access-title">
             <h2 id="owner-access-title">Access and sharing</h2>
             {isPacketSharingOwner(ownerSessionKey) ? (
