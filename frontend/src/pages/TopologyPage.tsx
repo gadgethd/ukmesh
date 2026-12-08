@@ -60,7 +60,7 @@ export const TopologyPage: React.FC = () => {
   const network = site.networkFilter ?? site.network;
   const observer = site.observerId;
   const [payload, setPayload] = useState<TopologyPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [strongOnly, setStrongOnly] = useState(false);
@@ -72,7 +72,7 @@ export const TopologyPage: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     setPayload(null);
-    setError(null);
+    setError(false);
     setSelectedNodeId(null);
     if (privacyGeneration < 1) return () => controller.abort();
     fetchJson<TopologyPayload>(
@@ -81,8 +81,8 @@ export const TopologyPage: React.FC = () => {
       { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024 },
     )
       .then(result => { if (!controller.signal.aborted) setPayload(result); })
-      .catch((reason: unknown) => {
-        if ((reason as DOMException).name !== 'AbortError') setError((reason as Error).message);
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
       });
     return () => controller.abort();
   }, [network, observer, privacyGeneration, attempt]);
@@ -126,11 +126,9 @@ export const TopologyPage: React.FC = () => {
     <div className="topology-page site-content">
       <header className="topology-page__header">
         <div>
-          <p className="topology-page__eyebrow">Network intelligence</p>
           <h1>Repeater topology</h1>
           <p>
-            The strongest viable repeater relationships observed during the last {payload?.windowDays ?? 30} days.
-            Lines are evidence of observed relay relationships, not guaranteed routes.
+            Repeater links observed in the last {payload?.windowDays ?? 30} days. A line shows where repeaters were heard relaying traffic.
           </p>
         </div>
         <label className="topology-page__toggle">
@@ -139,7 +137,7 @@ export const TopologyPage: React.FC = () => {
         </label>
         <label className="topology-page__toggle topology-page__region-toggle">Region
           <select
-            className="topology-page__region-select"
+            className="site-select"
             aria-label="Filter topology by region"
             value={region}
             onChange={(event) => setRegion(event.target.value)}
@@ -150,7 +148,7 @@ export const TopologyPage: React.FC = () => {
         </label>
       </header>
 
-      {error && <div className="topology-page__error" role="alert"><p>{error}</p><button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry topology</button></div>}
+      {error && <div className="topology-page__error" role="alert"><p>Could not load repeater links.</p><button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry topology</button></div>}
       {!payload && !error && <div className="topology-page__pending"><LoadingIndicator label="Loading network topology…" variant="inline" /></div>}
 
       {payload && (
@@ -234,7 +232,7 @@ export function RfValidationPanel({ data, unavailable, onRetry }: {
   return (
     <section className="topology-page__validation">
       <div className="topology-page__validation-head">
-        <div><p className="topology-page__eyebrow">Model validation</p><h2>Predicted versus observed RF</h2></div>
+        <h2>Predicted versus observed RF</h2>
         {data && <p>{data.methodology}</p>}
       </div>
       {unavailable ? (

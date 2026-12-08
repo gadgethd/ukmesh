@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Outlet, useMatch } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router';
 
 type SiteLayoutProps = {
   brandName: string;
@@ -41,6 +41,7 @@ function navClassName({ isActive }: { isActive: boolean }): string {
 
 export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, appUrl, integratedMap }) => {
   const statisticsRoute = useMatch('/stats');
+  const { pathname, hash } = useLocation();
   const { privacyGeneration } = useRuntimeFeatures();
   const COOKIE_CONSENT_KEY = 'meshcore-cookie-consent-v1';
   const [menuOpen, setMenuOpen] = useState(false);
@@ -59,10 +60,16 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
     setMenuOpen(false);
     navRef.current?.querySelectorAll<HTMLDetailsElement>('details[open]').forEach(group => { group.open = false; });
   };
-  const renderLink = ([to, label]: readonly [string, string]) => <NavLink key={to} to={to} onClick={closeMenu} className={navClassName}>
-    {label}
-    {to === '/spam' && activeSpamIncidents > 0 && <span className="site-nav__badge" aria-label={`${activeSpamIncidents} active incidents`}>{activeSpamIncidents}</span>}
-  </NavLink>;
+  const renderLink = ([to, label]: readonly [string, string], includeInstallSections = false) => {
+    const current = to === '/feed' ? pathname === to || pathname.startsWith('/feed/')
+      : to === '/install' && includeInstallSections ? pathname === to
+      : to === `${pathname}${pathname === '/install' && hash === '#mqtt-registration' ? hash : ''}`;
+    return <Link key={to} to={to} onClick={closeMenu} className={navClassName({ isActive: current })}
+      aria-current={current ? 'page' : undefined}>
+      {label}
+      {to === '/spam' && activeSpamIncidents > 0 && <span className="site-nav__badge" aria-label={`${activeSpamIncidents} active incidents`}>{activeSpamIncidents}</span>}
+    </Link>;
+  };
 
   useEffect(() => {
     setActiveSpamIncidents(0);
@@ -164,7 +171,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
           aria-expanded={menuOpen}
           onClick={() => { if (menuOpen) closeMenu(); else setMenuOpen(true); }}
         >
-          {menuOpen ? '✕' : '☰'}
+          <span aria-hidden="true">{menuOpen ? 'Close' : 'Menu'}</span>
         </button>
         <div
           id="site-navigation"
@@ -177,9 +184,9 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
                 if (other !== event.currentTarget) other.open = false;
               });
             }}>
-              <summary className="site-nav__link">{label} <span aria-hidden="true">▾</span></summary>
+              <summary className="site-nav__link">{label}<span className="site-nav__chevron" aria-hidden="true" /></summary>
               <div className="site-nav__group-links">
-                {items.map(renderLink)}
+                {items.map(item => renderLink(item))}
               </div>
             </details>
           ))}
@@ -196,7 +203,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
             ? renderLink(['/live-map', 'Map'])
             : <a href={appUrl} className="site-nav__link" aria-label="Live Map (external app)">Map</a>}
           {renderLink(['/feed', 'Feed'])}
-          {renderLink(['/install', 'Setup'])}
+          {renderLink(['/install', 'Setup'], true)}
           {renderLink(['/login', 'Owner portal'])}
         </div>
       </nav>
@@ -212,7 +219,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
         <span className="site-footer__sep">·</span>
         <Link to="/contact">Contact</Link>
         <span className="site-footer__sep">·</span>
-        <Link to="/open-source">Open Source</Link>
+        <Link to="/open-source">Open source</Link>
         <span className="site-footer__sep">·</span>
         <Link to="/privacy">Privacy</Link>
         <span className="site-footer__sep">·</span>

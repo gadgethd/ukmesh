@@ -492,7 +492,7 @@ export const UKRepeaterSearchPage: React.FC = () => {
                     <circle cx="11" cy="11" r="8" />
                     <path d="m21 21-4.35-4.35" />
                   </svg>
-                  <h3>Select a Repeater</h3>
+                  <h3>Select a repeater</h3>
                   <p>Search for a repeater above, or pick one from the most active below.</p>
                   {topAdverts.length > 0 ? (
                     <div className="repeater-top-list">

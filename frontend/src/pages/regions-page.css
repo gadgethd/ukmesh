@@ -4,31 +4,11 @@
 .regions-page__header p { max-width: 760px; color: var(--text-secondary); }
 .regions-page__eyebrow { color: var(--accent) !important; font: 600 11px/1 var(--font-mono); letter-spacing: 0.13em; text-transform: uppercase; }
 .regions-page__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 14px; max-width: 420px; }
-.regions-page__toggle { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.regions-page__select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-width: 128px;
-  padding: 8px 34px 8px 10px;
-  border: 1px solid rgba(107, 174, 210, 0.58);
-  border-radius: var(--radius);
-  background-color: #0d1828;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='none' stroke='%23d6e8ff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 5 4 4 4-4'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 14px;
-  color: #e8f4ff;
-  color-scheme: dark;
-  font: 12px var(--font-body);
-  cursor: pointer;
-}
-.regions-page__select:hover { border-color: var(--accent); background-color: #11243a; }
-.regions-page__select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.regions-page__select option { background: #0d1828; color: #e8f4ff; }
+.regions-page__toggle { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 14px; cursor: pointer; }
 .regions-page__stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
 .regions-page__stats > div { display: flex; flex-direction: column; padding: 14px 16px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .regions-page__stats strong { color: var(--text-primary); font: 600 22px/1.2 var(--font-mono); }
-.regions-page__stats span { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
+.regions-page__stats span { margin-top: 4px; color: var(--text-muted); font-size: 13px; }
 .regions-page__workspace { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
 .regions-page__map { position: relative; height: min(68vh, 680px); min-height: 520px; overflow: hidden; background: #07101d; border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .regions-page__map .map-area { height: 100%; }

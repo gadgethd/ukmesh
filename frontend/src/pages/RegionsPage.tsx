@@ -165,8 +165,7 @@ export const RegionsPage: React.FC = () => {
         <div>
           <h1>MeshCore regions</h1>
           <p>
-            Choose a region to see which repeaters relay its traffic. The shapes show where
-            repeaters have relayed traffic for these named radio groups.
+            Choose a region to see which repeaters have relayed its traffic. The shaded areas show where it was heard.
           </p>
           <details><summary>How regions are identified</summary><p>UKMesh checks public region names against the transport
             code on received packets. Green repeaters have relayed scoped traffic. Red repeaters have no scoped relay
@@ -203,7 +202,7 @@ export const RegionsPage: React.FC = () => {
           </label>
           <label className="regions-page__toggle">Roles
             <select
-              className="regions-page__select"
+              className="site-select"
               value={roleFilter}
               onChange={(event) => setRoleFilter(event.target.value === 'all' ? 'all' : 'repeaters')}
             >
@@ -213,7 +212,7 @@ export const RegionsPage: React.FC = () => {
           </label>
           <label className="regions-page__toggle">Status
             <select
-              className="regions-page__select"
+              className="site-select"
               value={statusFilter}
               onChange={(event) => {
                 const value = event.target.value;
@@ -221,13 +220,13 @@ export const RegionsPage: React.FC = () => {
               }}
             >
               <option value="all">All</option>
-              <option value="green">Green only</option>
-              <option value="red">Red only</option>
+              <option value="green">Relayed traffic</option>
+              <option value="red">No relay seen</option>
             </select>
           </label>
           <label className="regions-page__toggle">Region
             <select
-              className="regions-page__select"
+              className="site-select"
               aria-label="Filter by region"
               value={selectedRegion ?? ''}
               onChange={(event) => handleRegionSelect(event.target.value || null)}

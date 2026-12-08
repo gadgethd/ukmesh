@@ -75,43 +75,29 @@ const Section: React.FC<{ title: string; items: LibEntry[] }> = ({ title, items 
 
 export const OpenSourcePage: React.FC = () => (
   <>
-    <h1 className="ui-visually-hidden">Open source acknowledgements</h1>
-
     <div className="site-content site-prose">
 
       <section className="prose-section">
+        <h1>Open source</h1>
         <div className="oss-banner">
-          <span className="oss-banner__icon">⚗️</span>
-          <div>
-            <strong>The source code is on GitHub</strong>
-            <p>
-              The full source code for this dashboard is publicly available: backend, frontend,
-              HopReach integration, observed-link worker, and Docker setup. If you run a MeshCore network and want to set up
-              your own analytics instance, everything you need is there.
-            </p>
-            <a
-              href="https://github.com/gadgethd/ukmesh"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="site-btn site-btn--primary"
-            >
-              View on GitHub →
-            </a>
-          </div>
+          <p>The UK Mesh repository includes the website, backend, RF analysis and Docker setup.</p>
+          <a href="https://github.com/gadgethd/ukmesh" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--primary">
+            View the source on GitHub
+          </a>
         </div>
       </section>
 
       <Section title="Frontend" items={FRONTEND} />
       <Section title="Backend" items={BACKEND} />
       <Section title="Infrastructure" items={INFRA} />
-      <Section title="RF & Geospatial" items={RF_AND_GEOSPATIAL} />
+      <Section title="RF and mapping" items={RF_AND_GEOSPATIAL} />
 
       <section className="prose-section">
-        <h2>MeshCore itself</h2>
+        <h2>MeshCore</h2>
         <p>
           The network runs on{' '}
           <a href="https://github.com/meshcore-dev/MeshCore" target="_blank" rel="noopener noreferrer">MeshCore</a>,
-          an open-source LoRa mesh firmware project. Without it, none of this would exist.
+          an open-source LoRa mesh firmware project.
         </p>
         <p>
           The packet decoder we use,{' '}

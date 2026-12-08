@@ -357,6 +357,43 @@ test('phone layouts give primary content the full available width', async ({ pag
   await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
 });
 
+test('setup submenus distinguish registration from the setup guide', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/install#mqtt-registration');
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    const toggle = page.getByRole('button', { name: 'Open menu' });
+    if (await toggle.isVisible()) await toggle.click();
+    const setup = page.locator('.site-nav__group').filter({ has: page.locator('summary', { hasText: 'Setup' }) });
+    await setup.locator('summary').click();
+    await expect(setup.getByRole('link', { name: 'Register an observer' })).toHaveAttribute('aria-current', 'page');
+    await expect(setup.getByRole('link', { name: 'Set up a radio' })).not.toHaveAttribute('aria-current', 'page');
+    for (const link of await setup.getByRole('link').all()) {
+      await link.scrollIntoViewIfNeeded();
+      await expect(link).toBeInViewport({ ratio: 1 });
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await link.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
+    }
+  }
+});
+
+test('every statistics tab is visible on a phone without horizontal scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await page.goto('/stats');
+  const tabs = page.getByRole('tablist', { name: 'Stats sections' });
+  await expect(tabs.getByRole('tab')).toHaveCount(5);
+  for (const tab of await tabs.getByRole('tab').all()) await expect(tab).toBeInViewport({ ratio: 1 });
+  await tabs.getByRole('tab', { name: 'Signal' }).click();
+  await expect(tabs.getByRole('tab', { name: 'Signal' })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('tablet topology uses the full-width map workspace', async ({ page }) => {
   await installPublicPolicy(page);
   await page.setViewportSize({ width: 768, height: 667 });
