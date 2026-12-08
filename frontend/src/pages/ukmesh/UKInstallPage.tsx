@@ -29,8 +29,8 @@ export const UKInstallPage: React.FC = () => {
         <h1>Install MeshCore</h1>
         <p>Get a handheld on air, connect an observer to UK Mesh, or check what your existing radio is reporting.</p>
         <nav aria-label="Setup guides" className="install-page__guides">
-          <a href="#companion-radio">Set up a radio</a>
-          <a href="#mqtt-registration">Connect an observer</a>
+          <a href="#companion-radio">Set up a companion radio</a>
+          <a href="#mqtt-observer">Connect an MQTT observer</a>
           <Link to="/health-check">Troubleshoot a connection</Link>
         </nav>
       </header>
