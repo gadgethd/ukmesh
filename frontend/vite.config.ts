@@ -45,6 +45,18 @@ export default defineConfig(({ command }) => ({
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'build-target.json', source: JSON.stringify({ target: productionTarget }) });
       this.emitFile({ type: 'asset', fileName: 'assets/maplibre-LICENSE.txt', source: fs.readFileSync(path.resolve('node_modules/maplibre-gl/LICENSE.txt'), 'utf8') });
+      if (productionTarget === 'dev-website') {
+        const packages = [
+          ['esptool-js', 'LICENSE'],
+          ['@noble/hashes', 'LICENSE'],
+          ['pako', 'LICENSE'],
+          ['atob-lite', 'LICENSE.md'],
+        ];
+        const source = packages.map(([name, file]) =>
+          name + '\n\n' + fs.readFileSync(path.resolve('node_modules', name, file), 'utf8').trimEnd(),
+        ).join('\n\n');
+        this.emitFile({ type: 'asset', fileName: 'assets/mcrs-flasher-LICENSES.txt', source });
+      }
     },
   }, {
     name: 'maplibre-worker-dev', apply: 'serve',
