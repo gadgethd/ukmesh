@@ -889,6 +889,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.owner-map .maplibregl-ctrl-attrib-inner {
+  background: #fff;
+  color: var(--ukmesh-accent-ink);
+}
+.owner-map .maplibregl-ctrl-attrib-inner a:not(.site-btn) { color: inherit; }
 .owner-packets {
   display: flex;
   flex-direction: column;
