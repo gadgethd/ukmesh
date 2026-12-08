@@ -88,7 +88,9 @@ try {
             const check = () => {
               if (reported) return;
               const ready = route === '/regions' ? document.querySelector('.regions-page__stats strong')?.textContent === '1'
-                : route === '/feed' || route === '/' ? document.querySelector('main')?.textContent?.includes('Synthetic CI message')
+                : route === '/' ? [...document.querySelectorAll('.mesh-home__events li')].some(row =>
+                  row.querySelector('span')?.textContent === 'Channel message' && row.querySelector('time[datetime]'))
+                : route === '/feed' ? document.querySelector('main')?.textContent?.includes('Synthetic CI message')
                 : route === '/stats' ? document.querySelector('.stats-page [role="tabpanel"]') !== null
                 : document.querySelector('main h1')?.textContent === 'UK Mesh documentation';
               if (!ready) return;
