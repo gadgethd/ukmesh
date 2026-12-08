@@ -485,15 +485,16 @@ test('navigation groups support keyboard opening, Escape and mobile focus restor
   await menu.focus();
   await page.keyboard.press('Enter');
   const menuLinks = page.locator('.site-nav__links');
-  await expect(menuLinks.getByRole('link', { name: 'Regions', exact: true })).toBeVisible();
-  for (const name of ['Repeaters', 'Regions', 'Feed', 'Health Check']) {
-    await page.keyboard.press('Tab');
-    await expect(menuLinks.getByRole('link', { name, exact: true })).toBeFocused();
-  }
+  const explore = menuLinks.locator('summary').filter({ hasText: 'Explore' });
   await page.keyboard.press('Tab');
-  await expect(tools).toBeFocused();
+  await expect(menuLinks.getByRole('link', { name: 'Feed', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(explore).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('link', { name: 'Topology', exact: true })).toBeVisible();
+  for (const name of ['Repeaters', 'Regions']) {
+    await page.keyboard.press('Tab');
+    await expect(menuLinks.getByRole('link', { name: name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press('Escape');
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
