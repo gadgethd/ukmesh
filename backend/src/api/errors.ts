@@ -8,9 +8,15 @@ import type {
   Router,
 } from 'express';
 
-import { ApiInputError } from '../platform/apiInputError.js';
-
-export { ApiInputError };
+export class ApiInputError extends Error {
+  constructor(
+    message: string,
+    readonly code = 'INVALID_INPUT',
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
 
 type ExpressLayer = {
   handle?: RequestHandler & { stack?: ExpressLayer[] };

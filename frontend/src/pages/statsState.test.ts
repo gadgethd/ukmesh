@@ -27,7 +27,7 @@ test('fetching an old chart does not label it newly generated', () => {
   assert.equal(statsGeneratedAt({ summary, snapshot: { generatedAt: '2026-11-01T16:24:21Z' } }),
     Date.parse('2026-11-01T16:24:21Z'));
   assert.equal(statsGeneratedAt({ summary }), null);
-  const live = { generatedAt: '2026-11-01T20:00:00Z', windowMinutes: 15, visibilityGeneration: 1,
+  const live = { generatedAt: '2026-11-01T20:00:00Z', windowMinutes: 15,
     regions: [{ iata: 'EDI', activeObservers: 1, lastPacketAt: '2026-11-01T19:59:59Z' }] };
   assert.equal(isLiveObserverSnapshot(live), true);
   assert.equal(isLiveObserverSnapshot({ ...live, regions: [{ iata: 'EDI', activeObservers: -1 }] }), false);

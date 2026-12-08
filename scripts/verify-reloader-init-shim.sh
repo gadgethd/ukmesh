@@ -19,11 +19,7 @@ IMAGE="meshcore-mosquitto-reloader:init-shim-$$"
 NET="${PROJECT}_default"
 MOSQ="${PROJECT}-mosquitto-1"
 RELOADER="${PROJECT}-reloader-1"
-BROKER_IMAGE=eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
-HELPER_IMAGE=busybox@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028
-RELOAD_TOKEN=$(openssl rand -hex 20)
-PUBLISH_PASSWORD=$(openssl rand -hex 16)
-SUBSCRIBE_PASSWORD=$(openssl rand -hex 16)
+BROKER_IMAGE=eclipse-mosquitto:2.1.4-alpine
 PASS=0
 FAIL=0
 
@@ -34,7 +30,7 @@ cleanup() {
   docker compose -p "$PROJECT" -f "$TMP/docker-compose.yml" down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true
   # config/ is chowned to the broker UID for the test, so remove it as root.
-  docker run --rm -v "$TMP:/t" "$HELPER_IMAGE" rm -rf /t/build /t/config /t/log >/dev/null 2>&1 || true
+  docker run --rm -v "$TMP:/t" alpine rm -rf /t/build /t/config /t/log >/dev/null 2>&1 || true
   rm -rf "$TMP" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -76,7 +72,7 @@ services:
     pid: "service:mosquitto"
     user: "1883:1883"
     environment:
-      OWNER_ACL_RELOAD_TOKEN: "$RELOAD_TOKEN"
+      OWNER_ACL_RELOAD_TOKEN: 0123456789abcdef0123456789abcdef
       MOSQUITTO_LOG_PATH: /mosquitto/log/mosquitto.log
     volumes:
       - ./config:/mosquitto/config
@@ -85,24 +81,24 @@ COMPOSE
 
 publish() {
   docker run --rm --network "$NET" --entrypoint mosquitto_pub "$BROKER_IMAGE" \
-    -h mosquitto -u probe -P "$PUBLISH_PASSWORD" -t "$1" -m "$2" >/dev/null
+    -h mosquitto -u probe -P secret -t "$1" -m "$2" >/dev/null
 }
 
 # Start a single-shot subscriber in the main shell so `wait` can reap it.
 start_subscriber() {
   docker run --rm --network "$NET" --entrypoint mosquitto_sub "$BROKER_IMAGE" \
-    -h mosquitto -u reader -P "$SUBSCRIBE_PASSWORD" -t "$1" -C 1 -W 4 >"$2" 2>&1 &
+    -h mosquitto -u reader -P secret2 -t "$1" -C 1 -W 4 >"$2" 2>&1 &
   SUB_PID=$!
 }
 
 echo "== building $IMAGE"
 docker build -q -t "$IMAGE" "$TMP/build" >/dev/null
 
-docker run --rm -v "$TMP/log:/log" "$HELPER_IMAGE" sh -c \
+docker run --rm -v "$TMP/log:/log" alpine sh -c \
   'touch /log/mosquitto.log && chown 1883:1883 /log/mosquitto.log && chmod 640 /log/mosquitto.log'
-docker run --rm -v "$TMP/config:/m" --entrypoint mosquitto_passwd "$BROKER_IMAGE" -b -c /m/passwd probe "$PUBLISH_PASSWORD"
-docker run --rm -v "$TMP/config:/m" --entrypoint mosquitto_passwd "$BROKER_IMAGE" -b /m/passwd reader "$SUBSCRIBE_PASSWORD"
-docker run --rm -v "$TMP/config:/m" "$HELPER_IMAGE" chown -R 1883:1883 /m
+docker run --rm -v "$TMP/config:/m" --entrypoint mosquitto_passwd "$BROKER_IMAGE" -b -c /m/passwd probe secret
+docker run --rm -v "$TMP/config:/m" --entrypoint mosquitto_passwd "$BROKER_IMAGE" -b /m/passwd reader secret2
+docker run --rm -v "$TMP/config:/m" alpine chown -R 1883:1883 /m
 
 docker compose -p "$PROJECT" -f "$TMP/docker-compose.yml" up -d
 for _ in $(seq 1 30); do
@@ -112,7 +108,7 @@ done
 
 pid1=$(docker exec "$MOSQ" cat /proc/1/comm | tr -d '\r\n')
 broker_pid=$(docker exec "$MOSQ" sh -c \
-  'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = mosquitto ] && echo ${p#/proc/}; done; true')
+  'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = mosquitto ] && echo ${p#/proc/}; done')
 [ "$pid1" = "docker-init" ] && ok "PID 1 is docker-init" || bad "PID 1 is '$pid1'"
 if [ -n "$broker_pid" ] && [ "$broker_pid" != "1" ]; then
   ok "broker runs at PID $broker_pid behind the shim"
@@ -133,7 +129,7 @@ else
   ok "denied publish not delivered before the ACL change"
 fi
 
-docker run --rm -v "$TMP/config:/m" "$HELPER_IMAGE" sh -c \
+docker run --rm -v "$TMP/config:/m" alpine sh -c \
   "printf '\nuser probe\ntopic write denied/#\n' >> /m/acl"
 
 reload_status=$(docker exec "$RELOADER" python3 -c '

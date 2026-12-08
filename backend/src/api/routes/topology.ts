@@ -1,13 +1,10 @@
-import { API_CACHE_POLICIES } from '../cachePolicies.js';
-import { publicJson } from '../../http/publicJson.js';
-import { readInitialVisibilityGeneration } from '../../privacy/initialGeneration.js';
 import type { Router } from 'express';
 import type { QueryResultRow } from 'pg';
 import { BoundedTtlMap } from '../../cache/boundedTtlMap.js';
 import { resolvePublicNetworkScope } from '../../http/requestScope.js';
-import type { NetworkFilters } from '../../platform/query/networkFilters.js';
+import type { NetworkFilters } from '../utils/networkFilters.js';
 import { parseBoundedInteger } from '../utils/input.js';
-import { isPrivateNode } from '../../privacy/privateNode.js';
+import { isPrivateNode } from '../utils/privateNode.js';
 import {
   combinedTopologyRows,
   type TopologyRow,
@@ -199,7 +196,7 @@ type TopologyRouteDeps = {
 };
 
 type TopologyLoader = {
-  load: (network: string, limit: number, initialGeneration?: number) => Promise<TopologyDto>;
+  load: (network: string, limit: number) => Promise<TopologyDto>;
   shutdown: () => void;
 };
 
@@ -208,13 +205,17 @@ export function createTopologyLoader(
     now?: () => Date;
   },
 ): TopologyLoader {
-  const cache = new BoundedTtlMap<string, TopologyDto>(API_CACHE_POLICIES.topologyCache);
+  const cache = new BoundedTtlMap<string, TopologyDto>({
+    name: 'topology_dto',
+    maxEntries: 64,
+    maxWeight: 16 * 1024 * 1024,
+    ttlMs: 60_000,
+  });
   const inflight = new Map<string, Promise<TopologyDto>>();
-  let closed = false;
   let observedGeneration: number | null = null;
 
-  const load = async (network: string, limit: number, initialGeneration?: number): Promise<TopologyDto> => {
-    const visibilityGeneration = await readInitialVisibilityGeneration(deps.getPublicVisibilityGeneration, initialGeneration);
+  const load = async (network: string, limit: number): Promise<TopologyDto> => {
+    const visibilityGeneration = await deps.getPublicVisibilityGeneration();
     if (observedGeneration !== visibilityGeneration) {
       cache.clear();
       observedGeneration = visibilityGeneration;
@@ -239,7 +240,7 @@ export function createTopologyLoader(
       if (await deps.getPublicVisibilityGeneration() !== visibilityGeneration) {
         throw new Error('TOPOLOGY_VISIBILITY_CHANGED');
       }
-      if (!closed) cache.set(key, dto);
+      cache.set(key, dto);
       return dto;
     })();
     inflight.set(key, run);
@@ -250,10 +251,10 @@ export function createTopologyLoader(
     }
   };
 
-  return { load, shutdown: () => { closed = true; cache.shutdown(); cache.clear(); inflight.clear(); } };
+  return { load, shutdown: () => cache.shutdown() };
 }
 
-export function registerTopologyRoutes(router: Router, deps: TopologyRouteDeps): () => void {
+export function registerTopologyRoutes(router: Router, deps: TopologyRouteDeps): void {
   const topologyLoader = createTopologyLoader(deps);
   router.get('/topology', deps.limiter, async (req, res) => {
     const limit = parseBoundedInteger(req.query['limit'], {
@@ -264,11 +265,12 @@ export function registerTopologyRoutes(router: Router, deps: TopologyRouteDeps):
     });
     try {
       const network = resolvePublicNetworkScope(req.query['network'], req.headers);
-      await publicJson(res, deps.getPublicVisibilityGeneration, generation => topologyLoader.load(network, limit, generation));
+      const dto = await topologyLoader.load(network, limit);
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      res.json(dto);
     } catch (err) {
       console.error('[api] GET /topology', (err as Error).message);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
-  return topologyLoader.shutdown;
 }

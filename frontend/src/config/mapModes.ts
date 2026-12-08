@@ -1,4 +1,4 @@
-import type { Filters } from '../types/filters.js';
+import type { Filters } from '../components/FilterPanel/FilterPanel.js';
 
 export type MapMode = 'explore' | 'traffic' | 'diagnose' | 'plan';
 
@@ -14,7 +14,7 @@ export function isMapMode(value: string | null): value is MapMode {
 }
 
 export function filtersForMapMode(mode: MapMode, current: Filters): Filters {
-  const shared = { ...current, hexClashMaxHops: 3 };
+  const shared = { ...current, betaPathThreshold: 0.45, hexClashMaxHops: 3 };
   switch (mode) {
     case 'traffic':
       return {

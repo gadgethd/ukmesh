@@ -1,104 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildPacketBatchInput } from './packetInput.js';
-import type { PacketBatchInput } from './packetBatch.js';
-
-// These cases exercise collection of several concurrent rows. Select that
-// supported mode explicitly; the serial MQTT default is immediate flush.
-const originalFlushMs = process.env['MQTT_INGEST_FLUSH_MS'];
-process.env['MQTT_INGEST_FLUSH_MS'] = '10';
-const { configurePacketBatch, enqueuePacket, flush, persistEntriesCore } = await import('./packetBatch.js');
-if (originalFlushMs === undefined) delete process.env['MQTT_INGEST_FLUSH_MS'];
-else process.env['MQTT_INGEST_FLUSH_MS'] = originalFlushMs;
-
-test('a server statement timeout retries the same writer inputs ahead of later admissions', async () => {
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const attempts: string[][] = [];
-  const query = async (sql: string, params: unknown[] = []) => {
-    if (sql.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
-    if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
-    if (!params.length) return { rows: [] };
-    const hashes = params.filter((_, index) => index % 30 === 3).map(String);
-    attempts.push(hashes);
-    if (attempts.length === 1) {
-      entered.resolve();
-      await release.promise;
-      throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
-    }
-    return { rows: hashes.map((_, row_id) => ({ row_id, is_private: false, visibility_ok: true, prefix_cache_fresh: true })) };
-  };
-  configurePacketBatch(query, async work => work(query));
-  const submit = (packetHash: string) => enqueuePacket(buildPacketBatchInput({
-    packetHash, rawHex: '00', packetType: 7, topic: 'meshcore/ZZZ/fixture/packets', network: 'ukmesh',
-  }));
-  const first = submit('first');
-  const draining = flush();
-  await entered.promise;
-  const next = submit('second');
-  const final = submit('third');
-  release.resolve();
-  await Promise.all([draining, first, next, final]);
-  assert.deepEqual(attempts, [['first'], ['first'], ['second', 'third']]);
-});
-
-test('explicit PostgreSQL cancellation is returned to the caller', async () => {
-  const { isRetryableDatabaseError } = await import('./packetBatch.js');
-  assert.equal(isRetryableDatabaseError(Object.assign(new Error('canceling statement due to user request'), { code: '57014' })), false);
-});
-
-test('one failed flush reports one diagnostic while later packets are queued', async t => {
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  let statements = 0;
-  const diagnostic = t.mock.method(console, 'error', () => {});
-  const query = async (sql: string, params: unknown[] = []) => {
-    if (sql.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
-    if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
-    if (!params.length) return { rows: [] };
-    if (++statements === 1) {
-      entered.resolve();
-      await release.promise;
-      throw new Error('fixture write failed');
-    }
-    return { rows: Array.from({ length: params.length / 30 }, (_, row_id) => ({
-      row_id, is_private: false, visibility_ok: true, prefix_cache_fresh: true,
-    })) };
-  };
-  configurePacketBatch(query, async work => work(query));
-  const submit = (n: number) => enqueuePacket(buildPacketBatchInput({
-    packetHash: 'queued-' + n, rawHex: '00', topic: 'meshcore/ZZZ/fixture/packets', network: 'ukmesh',
-  }));
-  const first = Promise.allSettled(Array.from({ length: 50 }, (_, n) => submit(n)));
-  await entered.promise;
-  const later = Promise.all(Array.from({ length: 60 }, (_, n) => submit(n + 50)));
-  release.resolve();
-  assert.equal((await first).filter(v => v.status === 'rejected').length, 50);
-  await new Promise(resolve => setImmediate(resolve));
-  await flush();
-  assert.equal((await later).length, 60);
-  assert.equal(diagnostic.mock.calls.filter(call => call.arguments[0] === '[db] packet batch flush failed').length, 1);
-});
-
-test('common row counts reuse bounded statements and multi-row retries stay unnamed', async () => {
-  const hints: (string | undefined)[] = [];
-  const query = async (text: string, params: unknown[] = [], _signal?: AbortSignal, hint?: string) => {
-    if (text.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
-    if (text.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
-    if (params.length) hints.push(hint);
-    return { rows: Array.from({ length: params.length / 30 }, (_, row_id) => ({ row_id,
-      is_private: false, visibility_ok: true, prefix_cache_fresh: true })) };
-  };
-  const entry = { input: buildPacketBatchInput({ packetHash: 'prepared-fixture', packetType: 3, topic: 'meshcore/LHR/fixture/packets', rawHex: '00' }) };
-  const transaction = async <T>(work: (execute: typeof query) => Promise<T>) => work(query);
-  await persistEntriesCore([entry], query, false, transaction);
-  await persistEntriesCore([entry], query, true, transaction);
-  await persistEntriesCore([entry, entry], query, false, transaction);
-  await persistEntriesCore([entry, entry], query, true, transaction);
-  await persistEntriesCore(Array(8).fill(entry), query, false, transaction);
-  await persistEntriesCore(Array(9).fill(entry), query, false, transaction);
-  assert.deepEqual(hints, ['packet_batch_single_v1', 'packet_batch_single_idempotent_v1', 'packet_batch_2_v1',
-    undefined, 'packet_batch_8_v1', undefined]);
-});
+import {
+  configurePacketBatch,
+  enqueuePacket,
+  flush,
+  type PacketBatchInput,
+} from './packetBatch.js';
 
 test('a poison row cannot reject the valid packet sharing its transaction', async () => {
   const query = async (sql: string, params: unknown[] = []) => {
@@ -123,14 +31,13 @@ test('a poison row cannot reject the valid packet sharing its transaction', asyn
 
 test('packet batches retry transient database failures without losing the pending row', async () => {
   let attempts = 0;
-  const mutationParameters: unknown[][] = [];
-  const query = async (text: string, params: unknown[] = []) => {
+  const statements: string[] = [];
+  const query = async (text: string) => {
     if (text.includes('jsonb_agg(jsonb_build_object')) {
       return { rows: [{ generation: '7', prefixes: [] }] };
     }
+    statements.push(text);
     if (text.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
-    if (!params.length) return { rows: [] };
-    mutationParameters.push(params);
     attempts += 1;
     if (attempts < 3) {
       throw new Error('the database system is not yet accepting connections');
@@ -178,8 +85,19 @@ test('packet batches retry transient database failures without losing the pendin
     visibilityOk: true,
   });
   assert.equal(attempts, 3);
-  assert.deepEqual(mutationParameters[1], mutationParameters[0]);
-  assert.deepEqual(mutationParameters[2], mutationParameters[0], 'every retry preserves the admitted observation');
+  assert.doesNotMatch(statements[0]!, /new_rows AS MATERIALIZED/);
+  assert.match(statements[3]!, /new_rows AS MATERIALIZED/);
+  assert.match(statements[3]!, /INSERT INTO (?:mesh\.)?ingest_observation_ledger/);
+  assert.match(statements[3]!, /JOIN claimed/);
+  assert.match(statements[3]!, /existing\.packet_hash = d\.packet_hash/);
+  assert.match(statements[3]!, /ROW_NUMBER\(\) OVER/);
+  assert.match(statements[2]!, /pg_try_advisory_xact_lock\(hashtext\(.meshcore:packet-batch-writer.\)\)/);
+  assert.match(statements[3]!, /INSERT INTO (?:mesh\.)?packets \(\s*observation_id,/);
+  assert.match(statements[3]!, /COALESCE\(i\.observation_id_in, gen_random_uuid\(\)\) AS observation_id/);
+  assert.match(statements[3]!, /SELECT observation_id, time, packet_hash/);
+  assert.match(statements[3]!, /network, observation_id[\s\S]*FROM new_rows/);
+  assert.match(statements[3]!, /FOR KEY SHARE/);
+  assert.doesNotMatch(statements[3]!, /FROM private_node_prefixes pp/);
 });
 
 test('F03 batch arbitration retains distinct same-hash paths at one hop count', async () => {
@@ -262,16 +180,19 @@ test('F02 refuses a contended writer before any mutation and gates the hourly pr
   const accepted = enqueuePacket(packet);
   await flush();
   await accepted;
+  assert.equal(statements.length, 2);
   assert.match(statements[0]!, /pg_try_advisory_xact_lock/);
-  const mutation = statements.find(sql => sql.includes('WITH current_visibility AS MATERIALIZED'))!;
-  assert.doesNotMatch(mutation, /locked AS MATERIALIZED/);
-  assert.match(mutation, /WHERE \(network = 'test'\s+OR topic_prefix <> 'meshcore-test'\)/);
+  assert.doesNotMatch(statements[1]!, /locked AS MATERIALIZED/);
+  assert.match(statements[1]!, /WHERE \(network = 'test'\s+OR topic_prefix <> 'meshcore-test'\)/);
+  // The hourly rollup carries the privacy dimension and the visibility
+  // generation, and the upsert conflict target matches the new key.
+  assert.match(statements[1]!, /transport_code, region_scope, is_private, visibility_ok,\s+visibility_generation, packet_count/);
+  assert.match(statements[1]!, /path_is_valid AND NOT is_private,\s+\(SELECT generation FROM current_visibility\)/);
+  assert.match(statements[1]!, /transport_code, region_scope, is_private, visibility_ok\s+\) DO UPDATE SET/);
 });
 
-test('the default immediate flush rejects a failed packet without an unhandled process failure', async () => {
+test('an immediate flush failure rejects its packet without an unhandled process failure', async () => {
   const { spawnSync } = await import('node:child_process');
-  const environment = { ...process.env };
-  delete environment['MQTT_INGEST_FLUSH_MS'];
   const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { configurePacketBatch, enqueuePacket } from './src/db/packetBatch.ts';
@@ -285,6 +206,6 @@ test('the default immediate flush rejects a failed packet without an unhandled p
     await assert.rejects(enqueuePacket(buildPacketBatchInput({ packetHash: 'poison', packetType: 3,
       topic: 'meshcore/LHR/fixture/packets', rawHex: '00' })), /permanent packet data failure/);
     await new Promise((resolve) => setTimeout(resolve, 30));
-  `], { encoding: 'utf8', env: environment, timeout: 10_000 });
+  `], { encoding: 'utf8', env: { ...process.env, MQTT_INGEST_FLUSH_MS: '0' }, timeout: 10_000 });
   assert.equal(child.status, 0, child.stderr);
 });

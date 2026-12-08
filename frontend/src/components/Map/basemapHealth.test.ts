@@ -53,15 +53,6 @@ test('a new viewport can recover when the previous viewport was healthy', () => 
   assert.equal(decideBasemapAction(health, 2_000 + BASEMAP_SOURCE_LOAD_TIMEOUT_MS), 'retry');
 });
 
-test('late style events preserve the initial deadline and recent tile failures', () => {
-  let health = noteStyleLoaded(createBasemapHealth(), 0);
-  health = noteTileError(health, 5_000, 'fixture tile failed');
-  health = noteStyleLoaded(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS - 2);
-  assert.equal(basemapWatchdogDelay(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS - 1), 1);
-  assert.equal(decideBasemapAction(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS), 'retry');
-  assert.equal(health.tileErrors.length, 1);
-});
-
 test('basemap enters healthy state as soon as the vector source reports data', () => {
   let health = createBasemapHealth();
   health = noteStyleLoaded(health, 1_000);
@@ -87,14 +78,14 @@ test('a stalled basemap retries once with a cache-busted style, then falls back'
   assert.equal(health.phase, 'retrying');
   assert.equal(health.retries, 1);
 
-  // The retry receives its style, then waits for a decoded tile on the original deadline.
+  // The retry's style.load restarts the clock, but no tiles arrive.
   health = noteStyleLoaded(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS + 500);
   assert.equal(
-    decideBasemapAction(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS + BASEMAP_RETRY_TIMEOUT_MS - 1),
+    decideBasemapAction(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS + 500 + BASEMAP_RETRY_TIMEOUT_MS - 1),
     'none',
   );
   assert.equal(
-    decideBasemapAction(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS + BASEMAP_RETRY_TIMEOUT_MS),
+    decideBasemapAction(health, BASEMAP_SOURCE_LOAD_TIMEOUT_MS + 500 + BASEMAP_RETRY_TIMEOUT_MS),
     'fallback',
   );
 

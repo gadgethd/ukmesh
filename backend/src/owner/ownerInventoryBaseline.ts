@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { getNodeIdsForUserInAcl, OWNER_ACL_RENDERER_VERSION } from '../mqtt/aclManager.js';
-import { validAppliedOwnerAclArtifact } from './ownerAclArtifact.js';
-import type { AppliedOwnerAclArtifact } from './ownerAclArtifact.js';
+import { validAppliedOwnerAclArtifact } from './ownerAclArtifacts.js';
+import type { AppliedOwnerAclArtifact } from './ownerInventoryReadiness.js';
 import {
   ownerGrantConfigGeneration,
   type ConfiguredOwnerGrant,
@@ -117,7 +117,7 @@ export function buildOwnerInventoryBaseline(input: {
       operatorDatabase: activeGrants.filter((grant) => grant.verificationMethod === 'operator-database').length,
       legacyOrNullMethod: activeGrants.filter((grant) =>
         grant.verificationMethod !== 'operator-config'
-        && grant.verificationMethod !== 'operator-database' && grant.verificationMethod !== 'device-signature').length,
+        && grant.verificationMethod !== 'operator-database').length,
       configuredGrants: input.configuredGrants.length,
       aclGrants: aclGrants.length,
     },

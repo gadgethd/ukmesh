@@ -1,11 +1,23 @@
 import React, { useMemo } from 'react';
 import { LoadingIndicator } from '../../components/LoadingIndicator.js';
-import type { MeshNode } from '../../types/domain.js';
-import type { FeedPacket, LazyPathResult } from '../../features/packets/feedModel.js';
+import type { MeshNode } from '../../hooks/useNodes.js';
+import type { FeedPacket } from './UKFeedPage.js';
 import { usePacketDetailData, type RadioState } from '../../hooks/usePacketDetailData.js';
-import type { MessageTags, TagConfidence } from '../../types/domain.js';
-import { PathMap } from './PacketPathMap.js';
-import { PACKET_TYPE_LABELS } from '../../config/packetTypes.js';
+import type { MessageTags, TagConfidence } from '../../hooks/packetFeed.js';
+import {
+  PathMap,
+  type LazyPath,
+  type LazyPathNode,
+  type LazyPathResult,
+  type ResolvedPath,
+} from './PacketPathMap.js';
+
+export { PathMap };
+export type { LazyPath, LazyPathNode, LazyPathResult, ResolvedPath };
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+// ── Constants ─────────────────────────────────────────────────────────────────
 
 const PAYLOAD_NAMES: Record<number, string> = {
   0: 'Request', 1: 'Response', 2: 'TextMessage', 3: 'Ack',
@@ -17,6 +29,8 @@ const ROUTE_NAMES: Record<number, string> = {
   0: 'Transport Flood', 1: 'Flood', 2: 'Direct', 3: 'Transport Direct',
 };
 const LAZY_PATH_COLORS = ['#26c6a2', '#00b4d8', '#f59e0b', '#a78bfa', '#f87171'];
+
+// ── Hex parsing ───────────────────────────────────────────────────────────────
 
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.replace(/\s/g, '');
@@ -92,6 +106,8 @@ function parsePacketHex(hex: string): ParsedPacket | null {
   };
 }
 
+// ── Byte breakdown section ────────────────────────────────────────────────────
+
 const ByteSection: React.FC<{
   label: string;
   byteRange: string;
@@ -131,6 +147,8 @@ const BitTable: React.FC<{
   </table>
 );
 
+// ── Radio formatting ──────────────────────────────────────────────────────────
+
 function formatRadio(radio: RadioState): string {
   const parts: string[] = [];
   if (radio.frequency != null) parts.push(`${(radio.frequency / 1_000_000).toFixed(3)} MHz`);
@@ -139,6 +157,13 @@ function formatRadio(radio: RadioState): string {
   if (radio.cr != null) parts.push(`CR${radio.cr}`);
   return parts.join(' / ') || '—';
 }
+
+// ── Main panel ────────────────────────────────────────────────────────────────
+
+const TYPE_LABELS: Record<number, string> = {
+  0: 'REQ', 1: 'RSP', 2: 'DM', 3: 'ACK', 4: 'ADV', 5: 'GRP',
+  6: 'DAT', 7: 'ANON', 8: 'PATH', 9: 'TRC', 11: 'CTL',
+};
 
 
 export const PacketDetailPanel: React.FC<{
@@ -215,7 +240,7 @@ export const PacketDetailPanel: React.FC<{
   }, [detail?.rawHex]);
 
   const routeLabel = detail?.routeType != null ? (ROUTE_NAMES[detail.routeType] ?? `Type${detail.routeType}`) : '—';
-  const typeLabel = packet.packet_type != null ? (PACKET_TYPE_LABELS[packet.packet_type] ?? `T${packet.packet_type}`) : '—';
+  const typeLabel = packet.packet_type != null ? (TYPE_LABELS[packet.packet_type] ?? `T${packet.packet_type}`) : '—';
   const heardAt = new Date(packet.time).toLocaleString();
   const observerCount = detail?.observations?.length ?? packet.rx_count ?? 1;
 
@@ -253,8 +278,6 @@ export const PacketDetailPanel: React.FC<{
     return positions;
   }, [packet.observer_node_ids, packet.rx_node_id, detail?.observations, nodeMap, resolvedPaths]);
 
-  const cleanHex = detail?.rawHex?.replace(/\s/g, '') ?? '';
-
   return (
     <div className="feed-detail-panel">
       {/* Header */}
@@ -274,16 +297,42 @@ export const PacketDetailPanel: React.FC<{
       {/* Info grid */}
       <div className="feed-detail__section">
         <div className="feed-detail__info-grid">
-          {[
-            ['Observer', observerName], ['Route', routeLabel],
-            ...(radio ? [['Radio', formatRadio(radio)]] : []),
-            ...(propagationTime ? [['Propagation', propagationTime]] : []),
-            ['Heard at', heardAt], ['Heard by', `${observerCount} observer${observerCount !== 1 ? 's' : ''}`],
-            ['Observer region', observerIata], ['Regions heard', regionsHeard],
-          ].map(([label, value]) => <div className="feed-detail__info-item" key={label}>
-            <span className="feed-detail__info-label">{label}</span>
-            <span className="feed-detail__info-value">{value}</span>
-          </div>)}
+          <div className="feed-detail__info-item">
+            <span className="feed-detail__info-label">Observer</span>
+            <span className="feed-detail__info-value">{observerName}</span>
+          </div>
+          <div className="feed-detail__info-item">
+            <span className="feed-detail__info-label">Route</span>
+            <span className="feed-detail__info-value">{routeLabel}</span>
+          </div>
+          {radio && (
+            <div className="feed-detail__info-item">
+              <span className="feed-detail__info-label">Radio</span>
+              <span className="feed-detail__info-value">{formatRadio(radio)}</span>
+            </div>
+          )}
+          {propagationTime && (
+            <div className="feed-detail__info-item">
+              <span className="feed-detail__info-label">Propagation</span>
+              <span className="feed-detail__info-value">{propagationTime}</span>
+            </div>
+          )}
+          <div className="feed-detail__info-item">
+            <span className="feed-detail__info-label">Heard at</span>
+            <span className="feed-detail__info-value">{heardAt}</span>
+          </div>
+          <div className="feed-detail__info-item">
+            <span className="feed-detail__info-label">Heard by</span>
+            <span className="feed-detail__info-value">{observerCount} observer{observerCount !== 1 ? 's' : ''}</span>
+          </div>
+          <div className="feed-detail__info-item">
+            <span className="feed-detail__info-label">Observer region</span>
+            <span className="feed-detail__info-value">{observerIata}</span>
+          </div>
+          <div className="feed-detail__info-item">
+            <span className="feed-detail__info-label">Regions heard</span>
+            <span className="feed-detail__info-value">{regionsHeard}</span>
+          </div>
         </div>
       </div>
 
@@ -455,7 +504,7 @@ export const PacketDetailPanel: React.FC<{
       {detail?.rawHex && (
         <div className="feed-detail__section">
           <div className="feed-detail__section-title">
-            Packet Byte Breakdown ({Math.floor(cleanHex.length / 2)} bytes)
+            Packet Byte Breakdown ({Math.floor(detail.rawHex.replace(/\s/g, '').length / 2)} bytes)
           </div>
           <code className="feed-detail__hex">{detail.rawHex.toUpperCase()}</code>
 
@@ -497,7 +546,7 @@ export const PacketDetailPanel: React.FC<{
                 <ByteSection
                   label="Path Data"
                   byteRange={byteRangeName(parsed.pathDataStart, parsed.pathDataEnd)}
-                  hexValue={hexSlice(cleanHex, parsed.pathDataStart, parsed.pathDataEnd)}
+                  hexValue={hexSlice(detail.rawHex.replace(/\s/g, ''), parsed.pathDataStart, parsed.pathDataEnd)}
                   description="Historical route taken (bytes added as packet floods)"
                 />
               )}
@@ -507,7 +556,7 @@ export const PacketDetailPanel: React.FC<{
                 <ByteSection
                   label={`Payload — ${PAYLOAD_NAMES[parsed.rawPayloadType] ?? `Type ${parsed.rawPayloadType}`}`}
                   byteRange={byteRangeName(parsed.payloadStart, parsed.totalBytes)}
-                  hexValue={hexSlice(cleanHex, parsed.payloadStart, parsed.totalBytes)}
+                  hexValue={hexSlice(detail.rawHex.replace(/\s/g, ''), parsed.payloadStart, parsed.totalBytes)}
                   description={`${PAYLOAD_NAMES[parsed.rawPayloadType] ?? 'Unknown'} payload data`}
                 >
                   {/* Advertisement decode */}
@@ -538,20 +587,20 @@ export const PacketDetailPanel: React.FC<{
                       <ByteSection
                         label="Destination Hash"
                         byteRange={byteRangeName(parsed.payloadStart, parsed.payloadStart + 1)}
-                        hexValue={hexSlice(cleanHex, parsed.payloadStart, parsed.payloadStart + 1)}
+                        hexValue={hexSlice(detail.rawHex.replace(/\s/g, ''), parsed.payloadStart, parsed.payloadStart + 1)}
                         description="First byte of destination node public key"
                       />
                       <ByteSection
                         label="Source Hash"
                         byteRange={byteRangeName(parsed.payloadStart + 1, parsed.payloadStart + 2)}
-                        hexValue={hexSlice(cleanHex, parsed.payloadStart + 1, parsed.payloadStart + 2)}
+                        hexValue={hexSlice(detail.rawHex.replace(/\s/g, ''), parsed.payloadStart + 1, parsed.payloadStart + 2)}
                         description="First byte of source node public key"
                       />
                       {parsed.totalBytes - parsed.payloadStart >= 4 && (
                         <ByteSection
                           label="Cipher MAC"
                           byteRange={byteRangeName(parsed.payloadStart + 2, parsed.payloadStart + 4)}
-                          hexValue={hexSlice(cleanHex, parsed.payloadStart + 2, parsed.payloadStart + 4)}
+                          hexValue={hexSlice(detail.rawHex.replace(/\s/g, ''), parsed.payloadStart + 2, parsed.payloadStart + 4)}
                           description="MAC for encrypted data"
                         />
                       )}
@@ -559,7 +608,7 @@ export const PacketDetailPanel: React.FC<{
                         <ByteSection
                           label="Ciphertext"
                           byteRange={byteRangeName(parsed.payloadStart + 4, parsed.totalBytes)}
-                          hexValue={hexSlice(cleanHex, parsed.payloadStart + 4, parsed.totalBytes)}
+                          hexValue={hexSlice(detail.rawHex.replace(/\s/g, ''), parsed.payloadStart + 4, parsed.totalBytes)}
                           description="Encrypted message data (timestamp + message text)"
                         />
                       )}

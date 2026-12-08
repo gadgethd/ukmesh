@@ -16,15 +16,8 @@ scrape_configs:
     static_configs:
       - targets: [backend:9091]
 
-  - job_name: meshcore-mqtt-ingest
-    static_configs:
-      - targets: [mqtt-ingest:9091]
-
   - job_name: meshcore-workers
     static_configs:
-      - targets: [region-snapshot-worker:9091]
-        labels:
-          role: region_scope
       - targets: [health-worker:9091]
         labels:
           role: health
@@ -37,6 +30,10 @@ scrape_configs:
       - targets: [link-worker:9091]
         labels:
           role: link
+
+  - job_name: mosquitto-exporter
+    static_configs:
+      - targets: [mosquitto-exporter:9234]
 
   - job_name: postgres
     static_configs:
@@ -58,10 +55,6 @@ scrape_configs:
     static_configs:
       - targets: [alertmanager:9093]
 
-  - job_name: meshcore-alert-receiver
-    static_configs:
-      - targets: [alert-receiver:8080]
-
   - job_name: meshcore-readiness
     metrics_path: /probe
     params:
@@ -69,29 +62,13 @@ scrape_configs:
     static_configs:
       - targets:
           - http://backend:3000/readyz
-    relabel_configs: &blackbox-labels
+    relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
       - source_labels: [__param_target]
         target_label: instance
       - target_label: __address__
         replacement: blackbox-exporter:9115
-
-  - job_name: meshcore-api-readiness
-    metrics_path: /probe
-    params:
-      module: [http_2xx]
-    static_configs:
-      - targets: [http://backend:3000/api-readyz]
-    relabel_configs: *blackbox-labels
-
-  - job_name: meshcore-ingest-readiness
-    metrics_path: /probe
-    params:
-      module: [http_2xx]
-    static_configs:
-      - targets: [http://mqtt-ingest:3000/readyz]
-    relabel_configs: *blackbox-labels
 
   - job_name: mosquitto-broker
     metrics_path: /probe
@@ -100,7 +77,13 @@ scrape_configs:
     static_configs:
       - targets:
           - mosquitto:9001
-    relabel_configs: *blackbox-labels
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
 
   - job_name: meshcore-synthetic
     metrics_path: /probe
@@ -110,5 +93,11 @@ scrape_configs:
       - targets:
           - http://app-ukmesh:8080/
           - http://website-ukmesh:8080/
-          - http://mesh-health-check:3090/api/bootstrap
-    relabel_configs: *blackbox-labels
+          - http://mesh-health-check:3090/healthz
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

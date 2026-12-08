@@ -222,8 +222,7 @@ type CalibrationConfig struct {
 type GPUConfig struct {
 	// Mode is "auto" (use GPU if a compatible device verifies against CPU,
 	// else CPU), "cpu" (skip the GPU probe entirely), or "gpu" (force GPU,
-	// hard error instead of falling back), or "remote" (require the remote
-	// worker and keep published output while it is unavailable).
+	// hard error instead of falling back).
 	Mode   string          `yaml:"mode"`
 	Remote GPURemoteConfig `yaml:"remote"`
 }
@@ -237,6 +236,19 @@ type GPURemoteConfig struct {
 	// same always-on process, just a different route). Empty (the default)
 	// disables the whole feature.
 	BrokerAddr string `yaml:"broker_addr"`
+
+	// RequireGPU makes the remote-GPU path mandatory. When the broker is
+	// not dispatching — outside its night window, nightly GPU budget
+	// spent, or no worker connected — the run waits for the next eligible
+	// slot and retries instead of computing any coverage on the local CPU.
+	// A deployment that sets this never burns CPU on a coverage pass.
+	RequireGPU bool `yaml:"require_gpu"`
+
+	// MaxWaitSeconds bounds how long one pass will wait for GPU
+	// eligibility before parking (exit 3) with its per-tile checkpoints
+	// intact; the next scheduled run resumes from them. Zero (the
+	// default) means the engine default of six hours.
+	MaxWaitSeconds int `yaml:"max_wait_seconds"`
 }
 
 // ScheduleConfig controls cmd/hopreach's -prepare mode, which renders the
@@ -464,9 +476,15 @@ func (c Config) Validate() error {
 		return fmt.Errorf("coverage.precision_min_free_disk_gb must not be negative")
 	}
 	switch c.GPU.Mode {
-	case "auto", "cpu", "gpu", "remote":
+	case "auto", "cpu", "gpu":
 	default:
-		return fmt.Errorf("gpu.mode must be \"auto\", \"cpu\", \"gpu\", or \"remote\", got %q", c.GPU.Mode)
+		return fmt.Errorf("gpu.mode must be \"auto\", \"cpu\", or \"gpu\", got %q", c.GPU.Mode)
+	}
+	if c.GPU.Remote.RequireGPU && c.GPU.Remote.BrokerAddr == "" {
+		return fmt.Errorf("gpu.remote.require_gpu is set but gpu.remote.broker_addr is empty — there would be no GPU to require")
+	}
+	if c.GPU.Remote.MaxWaitSeconds < 0 {
+		return fmt.Errorf("gpu.remote.max_wait_seconds must not be negative")
 	}
 	return nil
 }

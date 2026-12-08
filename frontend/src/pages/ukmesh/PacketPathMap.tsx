@@ -3,19 +3,45 @@ import type * as maplibregl from 'maplibre-gl';
 import { AnimatedPathOverlay, type AerialPath, type AerialPathNode } from '../../components/Map/AnimatedPathOverlay.js';
 import { LoadingIndicator } from '../../components/LoadingIndicator.js';
 import { OPENFREEMAP_STYLE_DARK } from '../../components/Map/mapConfig.js';
-import type { MeshNode } from '../../types/domain.js';
-import type { LazyPath, LazyPathNode } from '../../features/packets/feedModel.js';
+import type { MeshNode } from '../../hooks/useNodes.js';
 import {
   multiObserverPathRoutes,
   type CanonicalPathNode,
   type MultiObserverBetaResponse,
   type ResolveMode,
   type ServerBetaResponse,
-} from '../../features/pathing/model.js';
+} from '../../hooks/packetPathOverlayUtils.js';
 import { buildPathNodePopupContent } from './pathNodePopup.js';
 
 export type { CanonicalPathNode, MultiObserverBetaResponse, ResolveMode, ServerBetaResponse };
 export type ResolvedPath = ServerBetaResponse;
+
+export type LazyPathNode = {
+  position: number;
+  hash: string;
+  nodeId: string | null;
+  name: string | null;
+  lat: number | null;
+  lon: number | null;
+  appearances: number;
+  totalObservations: number;
+  ambiguous: boolean;
+  isObserver: boolean;
+};
+
+export type LazyPath = {
+  canonicalPath: LazyPathNode[];
+  coordinates: Array<[number, number]>;
+  matchedHops: number;
+  totalHops: number;
+  observerIds: string[];
+};
+
+export type LazyPathResult = {
+  packetHash: string;
+  observerCount: number;
+  paths: LazyPath[];
+};
 
 function lazyPathRuns(nodes: readonly LazyPathNode[]): LazyPathNode[][] {
   const runs: LazyPathNode[][] = [];
@@ -84,13 +110,13 @@ export function buildAerialPaths(
 }
 
 export const PathMap: React.FC<{
-  results?: MultiObserverBetaResponse[];
+  results: MultiObserverBetaResponse[];
   observerPositions?: [number, number][];
   lazyPaths?: LazyPath[];
   pathScopeId?: string;
   nodeMap?: Map<string, MeshNode>;
   isLoading?: boolean;
-}> = ({ results = [], observerPositions = [], lazyPaths = [], pathScopeId = 'detail', nodeMap, isLoading = false }) => {
+}> = ({ results, observerPositions = [], lazyPaths = [], pathScopeId = 'detail', nodeMap, isLoading = false }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const maplibreRef = useRef<Pick<typeof maplibregl, 'Map' | 'LngLatBounds' | 'Popup'> | null>(null);
@@ -102,8 +128,6 @@ export const PathMap: React.FC<{
     [results, lazyPaths, pathScopeId],
   );
   const aerialPathsRef = useRef(aerialPaths);
-  const [mapFailed, setMapFailed] = useState(false);
-  const [mapAttempt, setMapAttempt] = useState(0);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   nodeMapRef.current = nodeMap;
   observerPositionsRef.current = observerPositions;
@@ -152,7 +176,6 @@ export const PathMap: React.FC<{
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
-    setMapFailed(false);
     let cancelled = false;
     let nextMap: maplibregl.Map | null = null;
     void Promise.all([
@@ -177,8 +200,6 @@ export const PathMap: React.FC<{
         applyData(nextMap, true);
         setMap(nextMap);
       });
-    }).catch(() => {
-      if (!cancelled) setMapFailed(true);
     });
     return () => {
       cancelled = true;
@@ -188,7 +209,7 @@ export const PathMap: React.FC<{
       mapRef.current = null;
       nextMap?.remove();
     };
-  }, [applyData, mapAttempt]);
+  }, [applyData]);
 
   const previousPathKeyRef = useRef('');
   const previousLoadingRef = useRef(isLoading);
@@ -219,14 +240,10 @@ export const PathMap: React.FC<{
 
   return (
     <div style={{ position: 'relative', height: '100%', width: '100%' }}>
-      <div key={mapAttempt} ref={containerRef} style={{ height: '100%', width: '100%' }} />
+      <div ref={containerRef} style={{ height: '100%', width: '100%' }} />
       <AnimatedPathOverlay map={map} paths={aerialPaths} active={!isLoading} onNodeClick={handleNodeClick} />
       {isLoading && <LoadingIndicator label="Resolving path..." variant="overlay" className="path-map-loading-overlay" />}
-      {mapFailed && <div className="feed-detail__map-recovery">
-        <span role="status">Interactive map unavailable.</span>
-        <button type="button" className="site-btn site-btn--ghost" onClick={() => setMapAttempt(value => value + 1)}>Retry map</button>
-      </div>}
-      {!mapFailed && !hasData && !isLoading && (
+      {!hasData && !isLoading && (
         <div className="feed-detail__no-map" style={{ position: 'absolute', inset: 0 }}>Path could not be resolved</div>
       )}
     </div>

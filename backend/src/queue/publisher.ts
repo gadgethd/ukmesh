@@ -1,7 +1,6 @@
 import { Redis } from 'ioredis';
 import { getRedisPublisherOptions, getRedisUrl } from '../platform/config/redis.js';
 import { RedisPublicationGate, RedisPublicationUnavailableError } from './publicationGate.js';
-import { linkLiveAdmissionRefusals } from '../metrics/queue.js';
 import {
   admitLinkV3Job,
   linkObservationIdentity,
@@ -14,17 +13,6 @@ const LINK_QUEUE_V3_PRODUCER_ENABLED = (process.env['LINK_QUEUE_V3_PRODUCER_ENAB
 let pub: Redis | null = null;
 let admissionClosed = false;
 const publicationGate = new RedisPublicationGate();
-const nextLiveRefusalWarning = new Map<string, number>();
-
-export function reportLiveLinkAdmission(admission: LinkQueueAdmission | null): void {
-  if (!admission || admission.jobId !== null) return;
-  const reason = admission.status;
-  linkLiveAdmissionRefusals.inc({ status: reason });
-  const now = Date.now();
-  if ((nextLiveRefusalWarning.get(reason) ?? 0) > now) return;
-  nextLiveRefusalWarning.set(reason, now + 60_000);
-  console.warn('[link-queue] live observation not admitted', reason);
-}
 
 async function boundedAdmission(
   publisher: Redis,

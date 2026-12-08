@@ -4,6 +4,66 @@ import { installMapRoutes, installTerrainRoutes } from './mapFixtures.js';
 
 const PHONE = { width: 375, height: 667 };
 
+const chartStats = {
+  packetsPerHour: [{ hour: '12:00', count: 24 }],
+  packetsPerDay: [{ day: 'Mon', count: 120 }],
+  radiosPerHour: [{ hour: '12:00', count: 8 }],
+  radiosPerDay: [{ day: 'Mon', count: 32 }],
+  packetTypes: [{ label: 'Advert', count: 80 }, { label: 'Group', count: 40 }],
+  channelTraffic: [{ channel: 'Public', count: 40, pct: 50, allPct: 33 }],
+  repeatersPerDay: [{ hour: '12:00', count: 20 }],
+  hopDistribution: [{ hops: 1, count: 60 }],
+  prefixCollisions: [{ prefix: 'ab', repeats: 3 }],
+  observerRegions: [],
+  observerDiversity: {
+    averageObserversPerPacket: 2.5,
+    maxObserversPerPacket: 6,
+    totalPackets24h: 120,
+    singleObserverPackets24h: 20,
+    singleObserverPct24h: 16.7,
+  },
+  signalSummary: {
+    avgRssi: -92,
+    medianRssi: -91,
+    avgSnr: 4.5,
+    medianSnr: 4.2,
+    rssiSamples24h: 120,
+    snrSamples24h: 120,
+  },
+  routeTypes: [],
+  transportCodes: [],
+  pathDecodeTrend: [],
+  pathHashes: {
+    last24hHops: { one_byte: 30, two_byte: 20, three_byte: 10 },
+    multibytePackets24h: 30,
+    fullyDecodedMultibyte24h: 20,
+    latestMultibyteAt: null,
+    latestMultibyteHash: null,
+    latestFullyDecodedAt: null,
+    latestFullyDecodedHash: 'fixture-path',
+    latestFullyDecodedHops: 1,
+    latestFullyDecodedPath: 'North -> South',
+    latestFullyDecodedNodes: [
+      { ord: 1, node_id: 'node-north', name: 'North', lat: 54.5, lon: -1.2 },
+      { ord: 2, node_id: 'node-south', name: 'South', lat: 53.5, lon: -1.1 },
+    ],
+    longestFullyDecodedAt: null,
+    longestFullyDecodedHash: null,
+    longestFullyDecodedHops: null,
+    longestFullyDecodedPath: null,
+    longestFullyDecodedNodes: [],
+  },
+  summary: {
+    totalPackets24h: 120,
+    totalPackets7d: 720,
+    uniqueRadios24h: 32,
+    activeRepeaters: 20,
+    staleRepeaters: 2,
+    peakHour: '12:00',
+    peakHourCount: 24,
+  },
+};
+
 const repeaterNodes = Array.from({ length: 12 }, (_, index) => ({
   node_id: `node-${index}`,
   name: `Repeater ${String(index + 1).padStart(2, '0')}`,
@@ -25,9 +85,8 @@ async function installApiFixtures(page: Page) {
   });
 
   await page.route('**/api/**', async (route) => {
-    const { pathname, searchParams } = new URL(route.request().url());
-    if (pathname === '/api/runtime-config') return route.fulfill({ json: { version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300 } });
-    if (pathname === '/api/feed/regions') return route.fulfill({ json: { network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'] } });
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/stats/charts') return route.fulfill({ json: chartStats });
     if (pathname === '/api/stats') {
       return route.fulfill({
         json: {
@@ -61,17 +120,15 @@ async function installApiFixtures(page: Page) {
       return route.fulfill({ json: { inferredNodes: [], inferredActiveNodeIds: [] } });
     }
     if (pathname === '/api/nodes/map') {
-      const limit = Number(searchParams.get('limit') ?? 2000);
-      const nodes = repeaterNodes.slice(0, limit);
       return route.fulfill({
         json: {
-          nodes,
+          nodes: repeaterNodes,
           page: {
             snapshot: '2026-07-18T12:00:00.000Z',
             nextCursor: null,
             complete: true,
-            returned: nodes.length,
-            rowLimit: limit,
+            returned: repeaterNodes.length,
+            rowLimit: 2_000,
           },
         },
       });
@@ -96,33 +153,15 @@ async function expectNoViewportOverflow(page: Page) {
 const routedViews = [
   ['UK home', `${publicOrigin}/`],
   ['UK feed', `${publicOrigin}/feed`],
-  ['UK packets', `${publicOrigin}/feed/packets`],
   ['UK repeaters', `${publicOrigin}/repeater`],
   ['UK companions', `${publicOrigin}/companion`],
   ['UK install', `${publicOrigin}/install`],
   ['UK open source', `${publicOrigin}/open-source`],
+  ['UK stats', `${publicOrigin}/stats`],
   ['UK login', `${publicOrigin}/login`],
   ['UK docs', `${publicOrigin}/docs`],
   ['test site home', `${devOrigin}/`],
 ] as const;
-
-test('the documentation footer stays below the first viewport while the article loads', async ({ page }) => {
-  let release!: () => void;
-  const hold = new Promise<void>(resolve => { release = resolve; });
-  await page.route(url => /\/docs(?:-[\w-]+)?\.html$/.test(url.pathname), async route => {
-    if (route.request().resourceType() === 'fetch') await hold;
-    await route.continue();
-  });
-  try {
-    await page.goto(`${publicOrigin}/docs`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('status').filter({ hasText: 'Loading' })).toBeVisible();
-    await expect(page.getByRole('contentinfo')).not.toBeInViewport();
-  } finally {
-    release();
-  }
-  await expect(page.getByRole('heading', { name: 'Radio settings & profile' })).toBeVisible();
-  await expect(page.getByRole('contentinfo')).not.toBeInViewport();
-});
 
 for (const [name, url] of routedViews) {
   test(`${name} fits a phone viewport`, async ({ page }) => {
@@ -179,11 +218,11 @@ test('phone home and feed give primary content the full available width', async 
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
 
-  const introBox = await page.locator('.mesh-home__intro').boundingBox();
-  const panelBox = await page.getByRole('region', { name: 'Recent network activity' }).boundingBox();
+  const introBox = await page.locator('.site-home__intro').boundingBox();
+  const panelBox = await page.locator('.site-home__panel').boundingBox();
   expect(introBox?.width ?? 0).toBeGreaterThan(330);
   expect(panelBox?.width ?? 0).toBeGreaterThan(330);
-  expect(await page.locator('.mesh-home__grid').evaluate(
+  expect(await page.locator('.site-home__grid').evaluate(
     (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
   )).toBe(1);
   await expectNoViewportOverflow(page);
@@ -193,8 +232,7 @@ test('phone home and feed give primary content the full available width', async 
   const chatBox = await page.locator('.uk-feed-chat').boundingBox();
   expect(channelsBox?.height ?? PHONE.height).toBeLessThan(64);
   expect(chatBox?.width ?? 0).toBeGreaterThan(360);
-  await expect(page.locator('.uk-feed-map')).toBeHidden();
-  await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
+  await expect(page.locator('.uk-feed-right')).toBeHidden();
   await expectNoViewportOverflow(page);
 });
 
@@ -203,50 +241,31 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
 
-  expect(await page.locator('.mesh-home__grid').evaluate(
+  expect(await page.locator('.site-home__grid').evaluate(
     (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
   )).toBe(1);
-  expect((await page.locator('.mesh-home__intro').boundingBox())?.width ?? 0).toBeGreaterThan(715);
+  expect((await page.locator('.site-home__intro').boundingBox())?.width ?? 0).toBeGreaterThan(720);
 
   await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
   expect((await page.locator('.uk-feed-chat').boundingBox())?.width ?? 0).toBeGreaterThan(740);
-  await expect(page.locator('.uk-feed-map')).toBeHidden();
-  await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
-  for (const width of [1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    const map = (await page.locator('.uk-feed-map').boundingBox())!;
-    expect(map.width).toBeGreaterThan(250);
-    expect(map.x + map.width).toBeLessThanOrEqual(width);
-    await expectNoViewportOverflow(page);
-  }
+  await expect(page.locator('.uk-feed-right')).toBeHidden();
 });
 
 test('map controls and disclaimer leave the map usable on a phone', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
   await page.goto(`${dashboardOrigin}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.mobile-controls')).toBeVisible();
 
-  const find = page.getByRole('button', { name: 'Find', exact: true });
-  await find.click();
-  const search = page.getByRole('dialog', { name: 'Find on the map' });
-  await expect(search.getByRole('combobox', { name: 'Search map nodes' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(search).toHaveCount(0);
-  await expect(find).toBeFocused();
-
-  const layers = page.getByRole('button', { name: 'Layers' });
-  await layers.click();
+  await page.getByRole('button', { name: /Layers/ }).click();
   const lineOfSight = page.getByRole('button', { name: 'Line of sight' });
   await expect(lineOfSight).toBeVisible();
   expect((await lineOfSight.boundingBox())?.width ?? 0).toBeGreaterThan(100);
-  await expect(page.locator('.mobile-menu .watchlist-panel')).not.toHaveAttribute('open', '');
+  await expect(page.locator('.mobile-controls .watchlist-panel')).not.toHaveAttribute('open', '');
   const controlsBox = await page.locator('.mobile-controls').boundingBox();
   expect(controlsBox?.height ?? PHONE.height).toBeLessThan(PHONE.height * 0.42);
   const mapBox = await page.locator('.map-area').boundingBox();
   expect(mapBox?.height ?? 0).toBeGreaterThan(300);
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Map settings' })).toHaveCount(0);
-  await expect(layers).toBeFocused();
 
   await page.getByRole('button', { name: 'Data disclaimer' }).click();
   const dialog = page.getByRole('dialog', { name: 'Data disclaimer' });
@@ -261,6 +280,7 @@ test('mobile map menu floats over the map; feed hides behind the Live chip', asy
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
   await page.goto(`${dashboardOrigin}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.mobile-controls')).toBeVisible();
 
   // Default state: compact floating bar, packet feed hidden.
   const controlsBox = await page.locator('.mobile-controls').boundingBox();
@@ -277,7 +297,6 @@ test('mobile map menu floats over the map; feed hides behind the Live chip', asy
   await page.getByRole('button', { name: /Layers/ }).click();
   await expect(page.locator('.mobile-menu')).toBeVisible();
   const terrain = page.getByRole('button', { name: '3D Terrain' });
-  await page.locator('.mobile-menu .map-advanced-layers > summary').click();
   await expect(terrain).toBeVisible();
   await terrain.click();
   await expect(terrain).toHaveAttribute('aria-pressed', 'true');
@@ -288,7 +307,7 @@ test('mobile map menu floats over the map; feed hides behind the Live chip', asy
   await expectNoViewportOverflow(page);
 });
 
-for (const width of [320, 375, 390, 640, 768, 820, 1024, 1280, 1440]) {
+for (const width of [320, 375, 640, 768, 1024, 1280, 1440]) {
   test(`live map stays inside the ${width}px viewport and remains UK-only`, async ({ page }) => {
     test.setTimeout(60_000);
     await installApiFixtures(page);
@@ -330,7 +349,7 @@ test('repeater search results stay bounded and scroll inside the menu', async ({
 
   await page.getByRole('combobox', { name: 'Search repeaters' }).fill('Repeater');
   const results = page.locator('.repeater-search-box__results');
-  await expect(results.getByRole('option')).toHaveCount(10);
+  await expect(results).toBeVisible();
   const box = await results.boundingBox();
   expect(box?.height ?? PHONE.height).toBeLessThanOrEqual(PHONE.height * 0.47);
   const listbox = results.locator('.ui-combobox__listbox');
@@ -338,6 +357,21 @@ test('repeater search results stay bounded and scroll inside the menu', async ({
     await listbox.evaluate((element) => element.clientHeight),
   );
   await expectNoViewportOverflow(page);
+});
+
+test('stats path modal fits the viewport and keeps its close action reachable', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await installApiFixtures(page);
+  await page.goto(`${publicOrigin}/stats`, { waitUntil: 'networkidle' });
+
+  await page.getByRole('tab', { name: 'Paths' }).click();
+  await page.getByRole('button', { name: 'North -> South' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Decoded path map' });
+  await expect(dialog).toBeVisible();
+  const modalBox = await page.locator('.stats-page__path-modal').boundingBox();
+  expect(modalBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect((modalBox?.y ?? PHONE.height) + (modalBox?.height ?? 1)).toBeLessThanOrEqual(PHONE.height);
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
 });
 
 test('repeater-tree modal remains centred and fully reachable at every target width', async ({ page }) => {
@@ -351,7 +385,7 @@ test('repeater-tree modal remains centred and fully reachable at every target wi
     const shell = document.createElement('div');
     shell.className = 'ui-dialog-modal';
     const dialog = document.createElement('section');
-    dialog.className = 'ui-dialog uk-feed-path-modal';
+    dialog.className = 'ui-dialog stats-page__path-modal uk-feed-path-modal';
     dialog.textContent = 'Predicted Repeater Tree';
     shell.append(dialog);
     overlay.append(shell);
@@ -373,6 +407,6 @@ test('narrow 320px pages keep primary content inside the viewport', async ({ pag
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
   await expectNoViewportOverflow(page);
-  const introBox = await page.locator('.mesh-home__intro').boundingBox();
+  const introBox = await page.locator('.site-home__intro').boundingBox();
   expect(introBox?.width ?? 320).toBeLessThan(320);
 });

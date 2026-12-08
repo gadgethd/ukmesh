@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import pg from 'pg';
-import { INGEST_HEALTH_SQL, LATEST_PUBLIC_INGEST_SQL, PATH_HASH_HEALTH_SQL } from './packetDiagnostics.js';
+import { INGEST_HEALTH_SQL, PATH_HASH_HEALTH_SQL } from './packetDiagnostics.js';
 
-// Bind every schema-qualified packet query to the same session-local fixture.
+// Always shadow packets with a session-local table, and roll it back on exit.
 const connectionString = process.env['TEST_DATABASE_URL'];
 test('health packet diagnostics preserve mixed paths, test isolation, ties, and empty data', {
   skip: !connectionString,
@@ -15,12 +15,8 @@ test('health packet diagnostics preserve mixed paths, test isolation, ties, and 
     await client.query(`CREATE TEMP TABLE packets (
       time timestamptz, rx_node_id text, network text, topic text, path_hashes text[]
     ) ON COMMIT DROP`);
-    const fixtureRow = async (sql: string) =>
-      (await client.query(sql.replaceAll('mesh.packets', 'pg_temp.packets'))).rows[0];
-    const paths = () => fixtureRow(PATH_HASH_HEALTH_SQL);
-    const ingest = () => fixtureRow(INGEST_HEALTH_SQL);
-    const latest = async () => (await fixtureRow(LATEST_PUBLIC_INGEST_SQL)).global_last_packet_at;
-    assert.equal(await latest(), null);
+    const paths = async () => (await client.query(PATH_HASH_HEALTH_SQL)).rows[0];
+    const ingest = async () => (await client.query(INGEST_HEALTH_SQL)).rows[0];
     assert.deepEqual(await paths(), {
       one_byte: '0', two_byte: '0', three_byte: '0',
       latest_multibyte_at: null, multibyte_packets_24h: '0',
@@ -47,7 +43,6 @@ test('health packet diagnostics preserve mixed paths, test isolation, ties, and 
       (NOW() - INTERVAL '1 minute', '', 'ukmesh', 'meshcore/x', ARRAY[]::text[]),
       (NOW() - INTERVAL '1 minute', NULL, 'ukmesh', 'meshcore/x', ARRAY[]::text[])`);
     const expectedTime = (await client.query(`SELECT (NOW() - INTERVAL '1 minute')::text AS time`)).rows[0].time;
-    assert.equal(await latest(), expectedTime);
     assert.deepEqual(await paths(), {
       one_byte: '3', two_byte: '1', three_byte: '1',
       latest_multibyte_at: expectedTime, multibyte_packets_24h: '2',

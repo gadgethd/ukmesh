@@ -35,7 +35,7 @@ export function createOwnerRepository(deps: OwnerRepositoryDeps) {
       avg_rssi: number | null;
       sample_count: number;
     }>(
-      `/* ukmesh:owner-last-hop-strength */ WITH clashing_prefixes AS (
+      `WITH clashing_prefixes AS (
          SELECT LEFT(node_id, 2) AS prefix
          FROM core.node_identity_nodes
          WHERE role IN (1, 3)
@@ -67,7 +67,7 @@ export function createOwnerRepository(deps: OwnerRepositoryDeps) {
              ELSE NULL
            END AS receiver_side_hash
          FROM core.node_identity_packets p
-         WHERE p.rx_node_id_raw = ANY(ARRAY(
+         WHERE p.rx_node_id_raw IN (
            SELECT meshcore_canonical_node_id(id)
            FROM unnest($1::text[]) AS selected(id)
            UNION
@@ -77,7 +77,7 @@ export function createOwnerRepository(deps: OwnerRepositoryDeps) {
              SELECT meshcore_canonical_node_id(id)
              FROM unnest($1::text[]) AS selected(id)
            )
-         ))
+         )
            AND ${timeFilter}
            AND p.packet_type NOT IN (8, 9)
            AND p.src_node_id != p.rx_node_id
@@ -109,21 +109,6 @@ export function createOwnerRepository(deps: OwnerRepositoryDeps) {
            ON (n.role IS NULL OR n.role NOT IN (1, 3))
           AND UPPER(n.node_id) LIKE uh.receiver_side_hash || '%'
        ),
-       inference_receivers AS (
-         SELECT DISTINCT rx_node_id FROM unique_receiver_targets
-       ),
-       receiver_links AS MATERIALIZED (
-         SELECT r.rx_node_id, nl.node_b_id AS peer_id, nl.force_viable, nl.itm_viable, nl.itm_path_loss_db
-         FROM inference_receivers r
-         JOIN core.node_identity_links nl ON nl.node_a_id = r.rx_node_id
-         WHERE nl.force_viable OR nl.itm_viable OR nl.itm_path_loss_db <= 137.5
-         UNION ALL
-         SELECT r.rx_node_id, nl.node_a_id AS peer_id, nl.force_viable, nl.itm_viable, nl.itm_path_loss_db
-         FROM inference_receivers r
-         JOIN core.node_identity_links nl ON nl.node_b_id = r.rx_node_id
-         WHERE nl.node_a_id <> nl.node_b_id
-           AND (nl.force_viable OR nl.itm_viable OR nl.itm_path_loss_db <= 137.5)
-       ),
        inferred_last_hop AS (
          SELECT
            uh.rx_node_id,
@@ -144,11 +129,19 @@ export function createOwnerRepository(deps: OwnerRepositoryDeps) {
            ) AS rn
          FROM unique_receiver_targets uh
          JOIN core.node_identity_nodes rx ON rx.node_id = uh.rx_node_id
-         JOIN receiver_links nl ON nl.rx_node_id = uh.rx_node_id
          JOIN core.node_identity_nodes n
-           ON n.node_id = nl.peer_id
-          AND (n.role IS NULL OR n.role NOT IN (1, 3))
+           ON (n.role IS NULL OR n.role NOT IN (1, 3))
           AND UPPER(LEFT(n.node_id, 2)) = UPPER(LEFT(uh.receiver_side_hash, 2))
+         LEFT JOIN core.node_identity_links nl
+           ON (
+             (nl.node_a_id = uh.rx_node_id AND nl.node_b_id = n.node_id)
+             OR (nl.node_b_id = uh.rx_node_id AND nl.node_a_id = n.node_id)
+           )
+         WHERE (
+           nl.force_viable = true
+           OR nl.itm_viable = true
+           OR (nl.itm_path_loss_db IS NOT NULL AND nl.itm_path_loss_db <= 137.5)
+         )
        ),
        classified AS (
          SELECT

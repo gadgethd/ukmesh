@@ -1,5 +1,5 @@
 import type { QueryResultRow } from 'pg';
-import { publicPacketPathPrivacySql } from '../platform/query/networkFilters.js';
+import { publicPacketPathPrivacySql } from '../api/utils/networkFilters.js';
 
 type QueryFn = <T extends QueryResultRow = QueryResultRow>(
   text: string,
@@ -158,189 +158,138 @@ export async function backfillMultibyteObservationIds(
   return Number(result.rows[0]?.affected_rows ?? 0);
 }
 
-function multibyteFactInputSql(windowStart: string, cutoff: string): string {
-  return `p.time >= ${windowStart}
-      AND p.time <= ${cutoff}
-      AND p.path_hash_size_bytes BETWEEN 2 AND 3
-      AND COALESCE(cardinality(p.path_hashes), 0) > 0
-      AND p.observation_id IS NOT NULL`;
-}
-
-export const MULTIBYTE_FACT_INPUT = multibyteFactInputSql('$1::timestamptz', '$2::timestamptz');
-
-const INDEXED_LOOKUP_LIMIT_PER_PAGE = 128;
-const CHART_PROJECTION_LIMIT = 64_000;
-
-type FactRange = 'time' | 'observations' | 'next-page';
-
-function multibyteFactSourceSql(range: FactRange | 'chart', cutoff = '$2::timestamptz'): string {
-  // Fixture batches may end within a group of observations at the same time.
-  const observationBounds = range === 'observations' ? `
-      AND ($4::uuid IS NULL OR (p.time, p.observation_id) > ($1::timestamptz, $4::uuid))
-      AND ($5::uuid IS NULL OR (p.time, p.observation_id) <= ($2::timestamptz, $5::uuid))` : '';
-  const paged = range === 'next-page';
-  // Carry PostgreSQL's timestamp text through the driver to preserve microseconds.
-  // Select keys before decoding so a dense time interval cannot enlarge a write.
-  const page = paged ? `
-    AND p.time >= COALESCE($4::timestamptz, $1::timestamptz)
-    AND ($4::timestamptz IS NULL OR (p.time, p.observation_id) > ($4::timestamptz, $5::uuid))
-    ORDER BY p.time, p.observation_id LIMIT 16000` : '';
-  const chart = range === 'chart';
-  const indexed = paged || chart;
-  const publicVisibility = publicPacketPathPrivacySql('p', indexed ? 'chart-worker' : 'default');
-  // Keep observations streaming through the final write. Decode and classify
-  // repeated paths once per complete input, including network and endpoints.
-  // Arrays compare null elements as equal, preserving rows with unknown nodes.
-  // Automatic rebuild pages often contain repeated paths. Resolve a small
-  // working set through the canonical lookup indexes, then use a single view
-  // scan for pages that would need many indexed probes.
-  const indexedInputs = indexed ? `required_prefixes AS MATERIALIZED (
-    SELECT DISTINCT UPPER(hop.value) AS hash
-    FROM path_inputs input
-    CROSS JOIN LATERAL unnest(input.path_hashes) WITH ORDINALITY hop(value, ord)
-    WHERE LENGTH(hop.value) = input.path_hash_size_bytes * 2 AND hop.ord <= input.hop_limit
-  ), required_receivers AS MATERIALIZED (
-    SELECT DISTINCT COALESCE(alias.canonical_node_id, UPPER(BTRIM(input.endpoints[1]))) AS node_id
-    FROM path_inputs input
-    LEFT JOIN core.node_identity_aliases alias
-      ON alias.source_node_id = UPPER(BTRIM(input.endpoints[1]))
-    WHERE input.endpoints[1] IS NOT NULL
-  ), use_indexed_lookups AS MATERIALIZED (
-    SELECT (SELECT COUNT(*) FROM required_prefixes) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE}
-      AND (SELECT COUNT(*) FROM required_receivers) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE} AS enabled
-  ), ` : '';
-  const input = chart ? multibyteFactInputSql(`${cutoff} - INTERVAL '7 days'`, cutoff) : MULTIBYTE_FACT_INPUT;
-  const columns = chart
-    ? 'p.observation_id, p.time, p.packet_hash, p.network, p.rx_node_id, p.src_node_id, p.topic, p.topic_prefix, p.path_hashes, p.path_hash_size_bytes'
-    : 'p.*';
-  const sourceName = paged ? 'page' : chart ? 'chart_page' : 'observations';
-  return `WITH ${sourceName} AS ${paged || chart ? '' : 'NOT '}MATERIALIZED (
-    SELECT ${columns}, ARRAY[p.rx_node_id, p.src_node_id] AS endpoints,
-           GREATEST(COALESCE(p.hop_count, cardinality(p.path_hashes)), 0) AS hop_limit
+export function multibyteFactBackfillSql(): string {
+  const publicVisibility = publicPacketPathPrivacySql('p');
+  return `WITH source_rows AS MATERIALIZED (
+    SELECT
+      p.observation_id,
+      p.time AS observed_at,
+      p.packet_hash,
+      p.network,
+      p.rx_node_id,
+      p.src_node_id,
+      p.topic,
+      p.topic_prefix,
+      p.hop_count,
+      p.path_hashes,
+      p.path_hash_size_bytes,
+      rx.role AS rx_role,
+      ${publicVisibility} AS current_visibility_ok
     FROM mesh.packet_paths p
-    WHERE ${input}
-      ${observationBounds}${page}${chart ? `\n      LIMIT ${CHART_PROJECTION_LIMIT + 1}` : ''}
-  )${paged ? `, observations AS MATERIALIZED (
-    SELECT p.* FROM page p
-    WHERE NOT EXISTS (
-      SELECT 1 FROM mesh.multibyte_path_facts f
-      WHERE f.observation_id = p.observation_id AND f.visibility_generation = $3::bigint
-    )
-  )` : chart ? `, projection_budget AS MATERIALIZED (
-    SELECT COUNT(*) <= ${CHART_PROJECTION_LIMIT} AS eligible FROM chart_page
-  ), observations AS MATERIALIZED (
-    SELECT * FROM chart_page WHERE (SELECT eligible FROM projection_budget)
-  )` : ''}, path_inputs AS ${indexed ? 'MATERIALIZED ' : ''}(
-    SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit
-    FROM observations
-  ), ${indexedInputs}identity_nodes AS MATERIALIZED (
-    SELECT node_id, role, lat IS NOT NULL AND lon IS NOT NULL AS positioned
-    FROM core.node_identity_nodes${indexed ? `
-    WHERE NOT (SELECT enabled FROM use_indexed_lookups)
-    UNION ALL
-    SELECT node.node_id, node.role, node.positioned
-    FROM required_receivers receiver
-    CROSS JOIN LATERAL core.lookup_multibyte_decoder_nodes(receiver.node_id, FALSE) node
-    WHERE (SELECT enabled FROM use_indexed_lookups)` : ''}
-  ), prefix_matches AS (
-    SELECT UPPER(LEFT(node.node_id, widths.width)) AS hash, node.node_id
-    FROM identity_nodes node
-    CROSS JOIN (VALUES (4), (6)) AS widths(width)
-    WHERE ${indexed ? 'NOT (SELECT enabled FROM use_indexed_lookups) AND ' : ''}
-      node.positioned AND (node.role IS NULL OR node.role = 2)
-      AND LENGTH(UPPER(LEFT(node.node_id, widths.width))) = widths.width${indexed ? `
-    UNION ALL
-    SELECT prefix.hash, node.node_id
-    FROM required_prefixes prefix
-    CROSS JOIN LATERAL core.lookup_multibyte_decoder_nodes(prefix.hash, TRUE) node
-    WHERE (SELECT enabled FROM use_indexed_lookups)
-      AND node.positioned
-      AND (node.role IS NULL OR node.role = 2)` : ''}
-  ), node_prefixes AS MATERIALIZED (
-    SELECT jsonb_object_agg(hash, jsonb_build_object('count', match_count, 'node_id', node_id)) AS by_hash
-    FROM (
-      SELECT hash, COUNT(*)::integer AS match_count, MIN(node_id) AS node_id
-      FROM prefix_matches
-      GROUP BY hash
-    ) candidates
-  ), decoded AS MATERIALIZED (
-    SELECT p.network, p.endpoints, p.path_hashes, p.path_hash_size_bytes, p.hop_limit,
-      ${publicVisibility} AS current_visibility_ok,
-      resolution.fully_decoded,
-      CASE WHEN resolution.fully_decoded THEN CARDINALITY(trimmed.hops)::smallint END AS decoded_hops,
-      CASE WHEN resolution.fully_decoded THEN resolution.candidate_path END AS decoded_path,
-      CASE WHEN resolution.fully_decoded THEN resolution.candidate_node_ids END AS decoded_node_ids
-    FROM (
-      SELECT i.*, i.endpoints[1] AS rx_node_id, i.endpoints[2] AS src_node_id FROM path_inputs i
-    ) p
     LEFT JOIN core.node_identity_aliases rx_alias
       ON rx_alias.source_node_id = UPPER(BTRIM(p.rx_node_id))
-    LEFT JOIN identity_nodes rx
+    LEFT JOIN core.node_identity_nodes rx
       ON rx.node_id = COALESCE(rx_alias.canonical_node_id, UPPER(BTRIM(p.rx_node_id)))
-    CROSS JOIN node_prefixes
-    CROSS JOIN LATERAL (
-      SELECT COALESCE(array_agg(UPPER(h) ORDER BY ord), ARRAY[]::text[]) AS valid_hops
-      FROM unnest(p.path_hashes) WITH ORDINALITY u(h, ord)
-      WHERE LENGTH(h) = p.path_hash_size_bytes * 2
-        AND ord <= p.hop_limit
-    ) prepared
-    CROSS JOIN LATERAL (
-      SELECT CASE
-        WHEN rx.role = 2
-          AND CARDINALITY(prepared.valid_hops) > 1
-          AND UPPER(p.rx_node_id) LIKE prepared.valid_hops[CARDINALITY(prepared.valid_hops)] || '%'
-        THEN prepared.valid_hops[1:CARDINALITY(prepared.valid_hops) - 1]
-        ELSE prepared.valid_hops
+    WHERE p.time >= $1::timestamptz
+      AND p.time <= $2::timestamptz
+      AND p.path_hash_size_bytes BETWEEN 2 AND 3
+      AND COALESCE(cardinality(p.path_hashes), 0) > 0
+      AND p.observation_id IS NOT NULL
+  ), prepared AS MATERIALIZED (
+    SELECT source_rows.*,
+      CASE
+        WHEN hop_count IS NOT NULL THEN (
+          SELECT COALESCE(array_agg(UPPER(h) ORDER BY ord), ARRAY[]::text[])
+          FROM unnest(path_hashes) WITH ORDINALITY u(h, ord)
+          WHERE LENGTH(h) = path_hash_size_bytes * 2
+            AND ord <= GREATEST(hop_count, 0)
+        )
+        ELSE (
+          SELECT COALESCE(array_agg(UPPER(h) ORDER BY ord), ARRAY[]::text[])
+          FROM unnest(path_hashes) WITH ORDINALITY u(h, ord)
+          WHERE LENGTH(h) = path_hash_size_bytes * 2
+        )
+      END AS valid_hops
+    FROM source_rows
+  ), trimmed AS MATERIALIZED (
+    SELECT prepared.*,
+      CASE
+        WHEN rx_role = 2
+          AND CARDINALITY(valid_hops) > 1
+          AND UPPER(rx_node_id) LIKE valid_hops[CARDINALITY(valid_hops)] || '%'
+        THEN valid_hops[1:CARDINALITY(valid_hops) - 1]
+        ELSE valid_hops
       END AS hops
-    ) trimmed
-    CROSS JOIN LATERAL (
-      SELECT CARDINALITY(trimmed.hops) >= 2
-               AND COUNT(hop.ord) = CARDINALITY(trimmed.hops)
-               AND COALESCE(BOOL_AND(matched.match_count = 1), FALSE)
-               AND COUNT(DISTINCT matched.node_id) FILTER (WHERE matched.match_count = 1) = CARDINALITY(trimmed.hops)
-               AS fully_decoded,
-             string_agg(UPPER(LEFT(matched.node_id, 6)), ' -> ' ORDER BY hop.ord)
-               FILTER (WHERE matched.match_count = 1) AS candidate_path,
-             array_agg(matched.node_id ORDER BY hop.ord)
-               FILTER (WHERE matched.match_count = 1) AS candidate_node_ids
-      FROM unnest(trimmed.hops) WITH ORDINALITY hop(hash, ord)
-      CROSS JOIN LATERAL (
-        SELECT COALESCE((node_prefixes.by_hash -> hop.hash ->> 'count')::integer, 0) AS match_count,
-               node_prefixes.by_hash -> hop.hash ->> 'node_id' AS node_id
-      ) matched
-    ) resolution
-  )`;
-}
-
-function projectedFactSelect(generation: string): string {
-  return `SELECT
-      p.observation_id, p.time AS observed_at, p.packet_hash, network, p.rx_node_id, p.src_node_id,
-      p.topic, p.topic_prefix, path_hashes, path_hash_size_bytes,
-      current_visibility_ok AS visibility_ok, NOT current_visibility_ok AS is_private,
-      ${generation}::bigint AS visibility_generation,
-      fully_decoded, decoded_hops, decoded_path, decoded_node_ids
-    FROM observations p
-    LEFT JOIN decoded USING (network, endpoints, path_hashes, path_hash_size_bytes, hop_limit)`;
-}
-
-export function multibyteFactProjectionSql(scopeParameterCount: number): string {
-  const cutoff = `$${scopeParameterCount + 1}::timestamptz`;
-  const generation = `$${scopeParameterCount + 2}`;
-  return `${multibyteFactSourceSql('chart', cutoff)}, projected AS MATERIALIZED (
-    ${projectedFactSelect(generation)}
-  )`;
-}
-
-export function multibyteFactBackfillSql(range: FactRange = 'time'): string {
-  const paged = range === 'next-page';
-  return `${multibyteFactSourceSql(range)}, written AS (
+    FROM prepared
+  ), distinct_hashes AS MATERIALIZED (
+    SELECT DISTINCT hash
+    FROM trimmed
+    CROSS JOIN LATERAL unnest(hops) h(hash)
+    WHERE hash IS NOT NULL
+  ), node_prefixes AS MATERIALIZED (
+    SELECT UPPER(LEFT(node.node_id, 4)) AS hash,
+           COUNT(*)::integer AS match_count,
+           MIN(node.node_id) AS node_id
+    FROM core.node_identity_nodes node
+    JOIN distinct_hashes hashes
+      ON LENGTH(hashes.hash) = 4
+     AND hashes.hash = UPPER(LEFT(node.node_id, 4))
+    WHERE node.lat IS NOT NULL
+      AND node.lon IS NOT NULL
+      AND (node.role IS NULL OR node.role = 2)
+    GROUP BY UPPER(LEFT(node.node_id, 4))
+    UNION ALL
+    SELECT UPPER(LEFT(node.node_id, 6)) AS hash,
+           COUNT(*)::integer AS match_count,
+           MIN(node.node_id) AS node_id
+    FROM core.node_identity_nodes node
+    JOIN distinct_hashes hashes
+      ON LENGTH(hashes.hash) = 6
+     AND hashes.hash = UPPER(LEFT(node.node_id, 6))
+    WHERE node.lat IS NOT NULL
+      AND node.lon IS NOT NULL
+      AND (node.role IS NULL OR node.role = 2)
+    GROUP BY UPPER(LEFT(node.node_id, 6))
+  ), hop_eval AS MATERIALIZED (
+    SELECT trimmed.observation_id,
+           hop.ord,
+           COALESCE(node_prefixes.match_count, 0) AS match_count,
+           node_prefixes.node_id
+    FROM trimmed
+    CROSS JOIN LATERAL unnest(trimmed.hops) WITH ORDINALITY hop(hash, ord)
+    LEFT JOIN node_prefixes ON node_prefixes.hash = hop.hash
+  ), decoded_rollup AS MATERIALIZED (
+    SELECT trimmed.observation_id,
+           CARDINALITY(trimmed.hops) >= 2
+             AND COUNT(hop_eval.ord) = CARDINALITY(trimmed.hops)
+             AND COALESCE(BOOL_AND(hop_eval.match_count = 1), FALSE)
+             AND COUNT(DISTINCT hop_eval.node_id)
+                   FILTER (WHERE hop_eval.match_count = 1) = CARDINALITY(trimmed.hops)
+             AS fully_decoded,
+           CARDINALITY(trimmed.hops)::smallint AS candidate_hops,
+           string_agg(
+             UPPER(LEFT(hop_eval.node_id, 6)),
+             ' -> ' ORDER BY hop_eval.ord
+           ) FILTER (WHERE hop_eval.match_count = 1) AS candidate_path,
+           array_agg(hop_eval.node_id ORDER BY hop_eval.ord)
+             FILTER (WHERE hop_eval.match_count = 1) AS candidate_node_ids
+    FROM trimmed
+    LEFT JOIN hop_eval ON hop_eval.observation_id = trimmed.observation_id
+    GROUP BY trimmed.observation_id, trimmed.hops
+  ), decoded AS MATERIALIZED (
+    SELECT source_rows.*,
+           decoded_rollup.fully_decoded,
+           CASE WHEN decoded_rollup.fully_decoded
+             THEN decoded_rollup.candidate_hops ELSE NULL END AS decoded_hops,
+           CASE WHEN decoded_rollup.fully_decoded
+             THEN decoded_rollup.candidate_path ELSE NULL END AS decoded_path,
+           CASE WHEN decoded_rollup.fully_decoded
+             THEN decoded_rollup.candidate_node_ids ELSE NULL END AS decoded_node_ids
+    FROM source_rows
+    JOIN decoded_rollup USING (observation_id)
+  ), written AS (
     INSERT INTO mesh.multibyte_path_facts (
       observation_id, observed_at, packet_hash, network, rx_node_id, src_node_id,
       topic, topic_prefix, path_hashes, path_hash_size_bytes,
       visibility_ok, is_private, visibility_generation,
       fully_decoded, decoded_hops, decoded_path, decoded_node_ids
     )
-    ${projectedFactSelect('$3')}
+    SELECT
+      observation_id, observed_at, packet_hash, network, rx_node_id, src_node_id,
+      topic, topic_prefix, path_hashes, path_hash_size_bytes,
+      current_visibility_ok, NOT current_visibility_ok, $3::bigint,
+      fully_decoded, decoded_hops, decoded_path, decoded_node_ids
+    FROM decoded
     ON CONFLICT (observation_id) DO UPDATE SET
       observed_at = EXCLUDED.observed_at,
       packet_hash = EXCLUDED.packet_hash,
@@ -359,13 +308,8 @@ export function multibyteFactBackfillSql(range: FactRange = 'time'): string {
       decoded_path = EXCLUDED.decoded_path,
       decoded_node_ids = EXCLUDED.decoded_node_ids,
       updated_at = NOW()
-    WHERE mesh.multibyte_path_facts.visibility_generation <= EXCLUDED.visibility_generation
     RETURNING 1
-  )${paged ? `
-  SELECT (SELECT COUNT(*)::integer FROM written) AS affected_rows,
-         (SELECT COUNT(*)::integer FROM page) AS page_rows,
-         last.time::text AS cursor_time, last.observation_id AS cursor_id
-  FROM (SELECT time, observation_id FROM page ORDER BY time DESC, observation_id DESC LIMIT 1) last` : `, state AS (
+  ), state AS (
     INSERT INTO mesh.multibyte_path_fact_state (
       singleton, visibility_generation, covered_from, covered_through, row_count, updated_at
     )
@@ -385,10 +329,11 @@ export function multibyteFactBackfillSql(range: FactRange = 'time'): string {
       END,
       row_count = EXCLUDED.row_count,
       updated_at = NOW()
-    WHERE mesh.multibyte_path_fact_state.visibility_generation <= EXCLUDED.visibility_generation
-    RETURNING row_count
+    RETURNING 1
   )
-  SELECT row_count::integer AS affected_rows FROM state`}`;
+  SELECT COUNT(*)::integer AS affected_rows
+  FROM written
+  CROSS JOIN state`;
 }
 
 export async function backfillMultibytePathFacts(
@@ -441,42 +386,6 @@ export async function ensureMultibyteFactsCoverWindow(
   if (await multibyteFactsCoverWindow(query, input)) {
     return { backfilled: false, affectedRows: 0 };
   }
-  const bounds = [input.windowStart.toISOString(), input.cutoff.toISOString(), input.visibilityGeneration];
-  let cursorTime: string | null = null;
-  let cursorId: string | null = null;
-  let affectedRows = 0;
-  let coveredRows = 0;
-  for (;;) {
-    const page: { rows: { affected_rows: number; page_rows: number; cursor_time: string; cursor_id: string }[] } =
-      await query(multibyteFactBackfillSql('next-page'), [...bounds, cursorTime, cursorId]);
-    const last = page.rows[0];
-    if (!last) break;
-    if (!last.cursor_time || !last.cursor_id || (cursorTime === last.cursor_time && cursorId === last.cursor_id)) {
-      throw new Error('INVALID_MULTIBYTE_FACT_CURSOR');
-    }
-    cursorTime = last.cursor_time;
-    cursorId = last.cursor_id;
-    affectedRows += last.affected_rows;
-    coveredRows += last.page_rows;
-  }
-
-  // Only advertise the entire requested window after the last page and a fresh
-  // policy check. Ingestion maintains facts for rows inserted behind the cursor.
-  const published = await query(`INSERT INTO mesh.multibyte_path_fact_state
-    (singleton, visibility_generation, covered_from, covered_through, row_count, updated_at)
-    SELECT TRUE, $3::bigint, $1::timestamptz, $2::timestamptz, $4::bigint, NOW()
-    FROM ops.public_visibility_state v JOIN ops.packet_visibility_materialization_state m USING (singleton)
-    WHERE v.singleton AND v.generation = $3 AND m.visibility_generation = v.generation
-      AND NOT EXISTS (SELECT 1 FROM ops.privacy_rematerialization_queue WHERE status IN ('pending','processing','failed'))
-    ON CONFLICT (singleton) DO UPDATE SET
-      visibility_generation = EXCLUDED.visibility_generation,
-      covered_from = CASE WHEN mesh.multibyte_path_fact_state.visibility_generation = EXCLUDED.visibility_generation
-        THEN LEAST(mesh.multibyte_path_fact_state.covered_from, EXCLUDED.covered_from) ELSE EXCLUDED.covered_from END,
-      covered_through = CASE WHEN mesh.multibyte_path_fact_state.visibility_generation = EXCLUDED.visibility_generation
-        THEN GREATEST(mesh.multibyte_path_fact_state.covered_through, EXCLUDED.covered_through) ELSE EXCLUDED.covered_through END,
-      row_count = EXCLUDED.row_count, updated_at = EXCLUDED.updated_at
-    WHERE mesh.multibyte_path_fact_state.visibility_generation <= EXCLUDED.visibility_generation
-    RETURNING singleton`, [...bounds, coveredRows]);
-  if (!published.rows.length) throw new Error('MULTIBYTE_FACT_VISIBILITY_CHANGED');
-  return { backfilled: true, affectedRows };
+  const result = await backfillMultibytePathFacts(query, input);
+  return { backfilled: true, affectedRows: result.affectedRows };
 }

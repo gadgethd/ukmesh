@@ -44,28 +44,13 @@ RUN GOOS=js GOARCH=wasm go build -o /out/hopreach.wasm ./wasm \
 # either way, not a functional requirement.
 FROM ubuntu:26.04@sha256:3131b4cc82a783df6c9df078f86e01819a13594b865c2cad47bd1bca2b7063bb
 ARG SOURCE_REVISION=unknown
-ARG SOURCE_REPOSITORY=https://github.com/gadgethd/hopreach
 ARG VERSION=v0.1.32+ukmesh
 LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
-      org.opencontainers.image.source="${SOURCE_REPOSITORY}" \
+      org.opencontainers.image.source="https://github.com/gadgethd/hopreach" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="AGPL-3.0-only WITH Commons-Clause"
-ARG USE_AZURE_UBUNTU_MIRROR=false
-# A hosted Azure replica can lack an update/security index during sync. APT
-# tries the original signed Ubuntu suite if a file is missing on that replica.
-RUN if [ "$USE_AZURE_UBUNTU_MIRROR" = true ]; then \
-      set -e; \
-      for archive in archive security; do \
-        mirrors="/etc/apt/ubuntu-$archive.mirrors"; \
-        printf 'https://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://%s.ubuntu.com/ubuntu/\tpriority:2\n' "$archive" > "$mirrors"; \
-        sed -i -E "s#https?://$archive[.]ubuntu[.]com/ubuntu/?#mirror+file:$mirrors#g" /etc/apt/sources.list.d/ubuntu.sources; \
-      done; \
-    fi
-# Ubuntu's minimal runtime installs its own CA bundle in this step. The build
-# stage supplies trusted roots for the first HTTPS update and package downloads.
-RUN --mount=type=bind,from=wasmbuild,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/build-ca.crt \
-    apt-get -o Acquire::https::CaInfo=/tmp/build-ca.crt -o APT::Update::Error-Mode=any update \
-  && apt-get -o Acquire::https::CaInfo=/tmp/build-ca.crt install -y --no-install-recommends \
+RUN apt-get -o APT::Update::Error-Mode=any update \
+  && apt-get install -y --no-install-recommends \
        nginx cron curl libvulkan1 mesa-vulkan-drivers ca-certificates \
   && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/default
 
@@ -76,12 +61,10 @@ COPY --from=wasmbuild /out/hopreach.wasm /usr/share/nginx/html/hopreach.wasm
 COPY --from=wasmbuild /out/wasm_exec.js /usr/share/nginx/html/wasm_exec.js
 COPY docker/entrypoint.sh /entrypoint.sh
 COPY docker/default.conf.template /etc/nginx/conf.d/default.conf.template
-COPY docker/gpu-worker.nginx.conf /etc/nginx/snippets/hopreach-gpu-worker.conf
 COPY docker/config.docker.yaml /config/config.yaml
 COPY LICENSE UPSTREAM_COMMIT /usr/share/doc/hopreach/
 RUN chmod +x /entrypoint.sh /app/hopreach /app/hopreach-shareapi \
   && mkdir -p /data/dem-cache /data/shared-plans /var/cache/nginx/dem-tiles \
-  && ln -s /data/.hopreach.lock /tmp/hopreach.lock \
   && chown -R www-data:www-data /var/cache/nginx/dem-tiles
 
 # The only environment variable HopReach's own binaries read — everything
@@ -91,7 +74,7 @@ RUN chmod +x /entrypoint.sh /app/hopreach /app/hopreach-shareapi \
 ENV HOPREACH_CONFIG=/config/config.yaml
 
 VOLUME ["/data/dem-cache", "/data/shared-plans"]
-EXPOSE 80 8083
+EXPOSE 80
 
 # nginx starts immediately at container boot (see docker/entrypoint.sh) and
 # is healthy as soon as it's serving, independent of whether the first

@@ -151,6 +151,15 @@ func TestValidate(t *testing.T) {
 		{"non-positive image_width", func(c *Config) { c.Coverage.ImageWidth = 0 }, true},
 		{"non-positive precision_width", func(c *Config) { c.Coverage.PrecisionWidth = -1 }, true},
 		{"invalid gpu.mode", func(c *Config) { c.GPU.Mode = "turbo" }, true},
+		{"require_gpu without a broker address", func(c *Config) {
+			c.GPU.Remote.RequireGPU = true
+			c.GPU.Remote.BrokerAddr = ""
+		}, true},
+		{"require_gpu with a broker address", func(c *Config) {
+			c.GPU.Remote.RequireGPU = true
+			c.GPU.Remote.BrokerAddr = "127.0.0.1:8081"
+		}, false},
+		{"negative max_wait_seconds", func(c *Config) { c.GPU.Remote.MaxWaitSeconds = -1 }, true},
 		{"scope_observation enabled with non-positive window_hours", func(c *Config) {
 			c.CoreScope.ScopeObservation.Enabled = true
 			c.CoreScope.ScopeObservation.WindowHours = 0

@@ -1,3 +1,9 @@
+/* Shared path-modal styles — used by StatsPage (Decoded Path) and the UK feed
+   (Predicted Repeater Tree). Extracted from stats-page.css on 2026-08-01 so the
+   feed modal no longer loses its styling (regression from commit 83d770a, which
+   removed these rules from globals.css but only kept them in stats-page.css,
+   which the feed page never imports). */
+
 .stats-page__path-modal {
   background: var(--bg-panel);
   border: 1px solid var(--border-bright);

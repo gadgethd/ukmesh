@@ -1,8 +1,5 @@
-import '../docs-pages.css';
-import React, { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router';
+import React, { useState } from 'react';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
-import { getCurrentSite } from '../../config/site.js';
 
 const HARDWARE = [
   { id: 'v4', name: 'Heltec WiFi LoRa 32 V4', detail: 'ESP32-S3 · 868 MHz · OLED · USB-C · Li-Po', usb: 'USB-C', boot: 'Hold PRG while tapping RST if Web Serial cannot find the board.' },
@@ -13,36 +10,22 @@ const HARDWARE = [
 
 export const UKInstallPage: React.FC = () => {
   const [hardwareId, setHardwareId] = useState<(typeof HARDWARE)[number]['id']>('v4');
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
-  }, [hash]);
-  const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
-  const broker = new URL(mqttEnrollmentUrl);
   const hardware = HARDWARE.find((entry) => entry.id === hardwareId)!;
   return (
   <>
 
-    <div className="site-content site-prose install-page setup-field">
+    <div className="site-content site-prose install-page">
 
-      <header className="install-page__intro">
-        <h1>Install MeshCore</h1>
-        <p>Get a handheld on air, connect an observer to UK Mesh, or check what your existing radio is reporting.</p>
-        <nav aria-label="Setup guides" className="install-page__guides">
-          <a href="#companion-radio">Set up a companion radio</a>
-          <a href="#mqtt-observer">Connect an MQTT observer</a>
-          <Link to="/health-check">Troubleshoot a connection</Link>
-        </nav>
-      </header>
-
-      <section className="prose-section" id="companion-radio">
+      <section className="prose-section">
         <h2 className="install-page__heading">
           <span className="prose-step">1</span>
           What you need
         </h2>
         <p>
           A companion node is a handheld or portable device you use to send and receive messages on the mesh.
-          Select your board for its USB connection and boot instructions.
+          Any ESP32-based LoRa board supported by MeshCore will work. The most common choice in the UK
+          is the <strong>Heltec WiFi LoRa 32 V4</strong>. It has a built-in OLED display,
+          USB-C charging, integrated battery management, and costs around &pound;25&ndash;&pound;35.
         </p>
 
         <div className="hw-cards">
@@ -57,13 +40,32 @@ export const UKInstallPage: React.FC = () => {
             <div className="hw-card__name">{entry.name}</div>
             <div className="hw-card__detail">{entry.detail}</div>
           </button>)}
+          {/* Legacy card markup intentionally replaced by the interactive selector.
+          <div className="hw-card hw-card--recommended">
+            <div className="hw-card__badge">Recommended</div>
+            <div className="hw-card__name">Heltec WiFi LoRa 32 V4</div>
+            <div className="hw-card__detail">ESP32-S3 · 868 MHz · OLED · USB-C · Li-Po</div>
+          </div>
+          <div className="hw-card">
+            <div className="hw-card__name">Heltec WiFi LoRa 32 V3</div>
+            <div className="hw-card__detail">ESP32 · 868 MHz · OLED · USB-C</div>
+          </div>
+          <div className="hw-card">
+            <div className="hw-card__name">LILYGO T3S3</div>
+            <div className="hw-card__detail">ESP32-S3 · 868 MHz · E-Paper optional</div>
+          </div>
+          <div className="hw-card">
+            <div className="hw-card__name">Heltec Mesh Node T114</div>
+            <div className="hw-card__detail">nRF52840 · 868 MHz · Ultra-compact</div>
+          </div>
+          */}
         </div>
         <div className="prose-note" role="status">
           <strong>{hardware.name}:</strong> use a {hardware.usb} data cable. {hardware.boot}
         </div>
 
         <p className="prose-note">
-          <strong>You will also need:</strong> a USB cable to match your board (USB-C for V4/V3), a
+          <strong>You will also need:</strong> a USB cable to match your board (USB-C for V4/V3), an Android
           phone to run the MeshCore companion app, and optionally a 3.7 V Li-Po battery to run the board untethered.
         </p>
       </section>
@@ -96,7 +98,8 @@ export const UKInstallPage: React.FC = () => {
           </li>
         </ol>
         <p className="prose-note">
-          If your board does not appear in the port list, follow the boot instructions for the board you selected above.
+          If your board does not appear in the port list, try holding the <strong>BOOT</strong> button
+          while plugging in the USB cable to enter bootloader mode.
         </p>
       </section>
 
@@ -151,7 +154,8 @@ export const UKInstallPage: React.FC = () => {
         <p>
           Check the{' '}
           <a href="https://app.ukmesh.com">live map</a>{' '}
-          to see if your node appears. You can ask for help on the MeshCore Discord.
+          to see if your node appears. Come say hello on the MeshCore Discord.
+          DM <strong>sudogadget</strong> if you have any questions.
         </p>
         <a
           href="https://meshcore.gg/"
@@ -173,7 +177,7 @@ export const UKInstallPage: React.FC = () => {
           connected to the node over USB. The bridge publishes what the node hears to the shared UK Mesh broker.
         </p>
         <div className="prose-note">
-          Start with <a href="#mqtt-registration">Get MQTT access</a> to register your observer.
+          <strong>Access is by request.</strong> Message <strong>sudogadget</strong> on Discord to get MQTT credentials before setting this up.
         </div>
         <div className="code-block" tabIndex={0} aria-label="Observer configuration example">
           <pre>{'curl -fsSL https://raw.githubusercontent.com/Cisien/meshcoretomqtt/main/install.sh | bash'}</pre>
@@ -182,8 +186,8 @@ export const UKInstallPage: React.FC = () => {
           During setup, enable packet logging, choose the correct IATA code for your location, and add one extra broker with:
         </p>
         <div className="code-block" tabIndex={0} aria-label="Observer service command example">
-          <pre>{`Server hostname/IP: ${broker.hostname}
-Port [1883]: ${broker.port || '443'}
+          <pre>{`Server hostname/IP: mqtt.ukmesh.com
+Port [1883]: 443
 Use WebSockets transport? [y/N]: y
 Use TLS/SSL encryption? [y/N]: y
 Verify TLS certificates? [Y/n]: y
@@ -191,9 +195,11 @@ Choose authentication method [1-3] [1]: 1
 Username: <your username>
 Password: <your password>`}</pre>
         </div>
-        <p className="prose-note">Broker URL <code>{mqttEnrollmentUrl}</code></p>
+        <p className="prose-note">
+          Topic format:
+        </p>
         <div className="code-block" tabIndex={0} aria-label="Observer verification command example">
-          <pre>{mqttEnrollmentTopic}</pre>
+          <pre>{'meshcore/<IATA>/{PUBLIC_KEY}/packets'}</pre>
         </div>
         <div className="prose-note">
           <strong>Alternative: no Raspberry Pi?</strong> Use the{' '}
@@ -204,11 +210,11 @@ Password: <your password>`}</pre>
         <p>
           The firmware default <code>meshcore</code> is incomplete for this broker. Your MQTT login may succeed
           while the broker denies every publish, leaving the device invisible on the dashboard.
-          In the flasher, read the device settings and select the broker slot for <code>{broker.hostname}</code>.
+          In the flasher, read the device settings and select the broker slot for <code>mqtt.ukmesh.com</code>.
           Set <strong>IATA</strong> to your location code and <strong>Topic root</strong> to:
         </p>
         <div className="code-block" tabIndex={0} aria-label="Firmware MQTT topic root">
-          <pre>{mqttEnrollmentTopic}</pre>
+          <pre>{'meshcore/{IATA}/{PUBLIC_KEY}/packets'}</pre>
         </div>
         <p>
           Keep the braces: the firmware inserts your configured IATA and full node public key.
@@ -218,7 +224,7 @@ Password: <your password>`}</pre>
         </p>
         <div className="code-block" tabIndex={0} aria-label="Firmware MQTT topic root repair commands">
           <pre>{`set mqtt.1.iata NCL
-set mqtt.1.topic.root ${mqttEnrollmentTopic}
+set mqtt.1.topic.root meshcore/{IATA}/{PUBLIC_KEY}/packets
 get mqtt.1.iata
 get mqtt.1.topic.root`}</pre>
         </div>
@@ -229,7 +235,8 @@ get mqtt.1.topic.root`}</pre>
           so the owner grant can be checked. Keep passwords and private keys private.
           A successful MQTT connection alone does not prove that publishing or owner linking works.
         </p>
-        <h3 id="mqtt-registration">Register your observer</h3>
+        <h3>Request access</h3>
+        <p>The API records a provisioning request; MQTT password creation remains operator-controlled so credentials are never exposed by the public site.</p>
         <ObserverRegistrationForm />
       </section>
 

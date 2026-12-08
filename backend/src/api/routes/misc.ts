@@ -3,7 +3,7 @@ import type { QueryResultRow } from 'pg';
 import { resolvePublicNetworkScope } from '../../http/requestScope.js';
 import { normalizeObserverQuery } from '../utils/observer.js';
 import { expandResolverScope } from '../../networks.js';
-import { networkFilters } from '../../platform/query/networkFilters.js';
+import { networkFilters } from '../utils/networkFilters.js';
 import { getPublicRuntimeFeatureConfig } from '../../features.js';
 import { isPublicChannelName } from '../../mqtt/channelRegistry.js';
 import {
@@ -238,7 +238,7 @@ export function registerMiscRoutes(router: Router, deps: MiscRouteDeps): void {
         limit,
         cursor: decodePlannedNodeCursor(req.query['cursor']),
       });
-      res.setHeader('Cache-Control', 'private, no-cache, must-revalidate');
+      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
       res.json(page);
     } catch (err) {
       if ((err as Error).message === 'INVALID_PLANNED_NODE_CURSOR') {

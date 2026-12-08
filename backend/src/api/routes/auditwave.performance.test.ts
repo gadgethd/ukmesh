@@ -1,4 +1,3 @@
-import { mockRuntimeQuery } from '../../db/fixtures/mockRuntimeQuery.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -8,9 +7,9 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import pg, { type QueryResultRow } from 'pg';
 import express, { Router, type RequestHandler } from 'express';
-import { getNodeHistory } from '../../repositories/nodeReads.js';
+import { getNodeHistory } from '../../db/index.js';
 import { rfValidationRows } from '../../repositories/networkAnalysis.js';
-import { networkFilters } from '../../platform/query/networkFilters.js';
+import { networkFilters } from '../utils/networkFilters.js';
 import { registerExportRoutes } from './exports.js';
 
 const perfTest = process.env['AUDITWAVE_PERF_TESTS'] === '1' ? test : test.skip;
@@ -64,7 +63,7 @@ perfTest('EXPLAIN actual history queries for Lyneham, Gadget and an empty id, in
     ['empty', '0'.repeat(64), 24],
     ['lyneham-max-window', 'C42E3FE2D99234E0E41967C1B70E49FA6F955AD5B8448A06EC2978AB0FF9E79E', 672],
   ] as const) {
-    const mocked = mockRuntimeQuery(t, measuredQuery(`history-${name}`));
+    const mocked = t.mock.method(pg.Pool.prototype, 'query', measuredQuery(`history-${name}`));
     try {
       const rows = await getNodeHistory(id, hours, 'ukmesh');
       assert.ok(rows.length <= 500);

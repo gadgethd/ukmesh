@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   backfillMultibyteObservationIds,
   backfillMultibytePathFacts,
-  ensureMultibyteFactsCoverWindow,
   listMultibyteFactChunks,
   multibyteFactBackfillSql,
   multibyteFactsCoverWindow,
@@ -20,13 +19,8 @@ test('multibyte fact backfill keys every observation row instead of packet hashe
   assert.match(sql, /p\.observation_id IS NOT NULL/);
   assert.match(sql, /ON CONFLICT \(observation_id\)/);
   assert.doesNotMatch(sql, /ON CONFLICT \(packet_hash\)/);
-  assert.match(sql, /identity_nodes AS MATERIALIZED/);
+  assert.match(sql, /distinct_hashes AS MATERIALIZED/);
   assert.match(sql, /node_prefixes AS MATERIALIZED/);
-  assert.match(sql, /SELECT DISTINCT network, endpoints, path_hashes, path_hash_size_bytes, hop_limit/);
-  assert.match(sql, /decoded AS MATERIALIZED/);
-  assert.match(sql, /LEFT JOIN decoded USING \(network, endpoints, path_hashes, path_hash_size_bytes, hop_limit\)/);
-  assert.match(sql, /FROM unnest\(trimmed\.hops\) WITH ORDINALITY/);
-  assert.doesNotMatch(sql, /source_rows AS MATERIALIZED|hop_eval AS MATERIALIZED/);
   assert.doesNotMatch(sql, /meshcore_decode_multibyte_path/);
 });
 
@@ -168,44 +162,4 @@ test('coverage fence rejects a state from another privacy generation', async () 
   });
   assert.equal(ready, false);
   assert.deepEqual(calls, [[9, '2026-08-02T00:00:00.000Z']]);
-});
-
-const coldWindow = {
-  windowStart: new Date('2026-08-01'), cutoff: new Date('2026-08-09'), visibilityGeneration: 7,
-};
-
-test('cold rebuild carries exact boundaries and publishes once after consuming every page', async () => {
-  const cursor = '2026-08-01 05:00:00.123456+00';
-  const id = '00000000-0000-0000-0000-000000000010';
-  const calls: string[] = [];
-  const result = await ensureMultibyteFactsCoverWindow(async (sql, params) => {
-    calls.push(sql);
-    if (calls.length === 1) return { rows: [{ ready: false }] };
-    if (calls.length === 2) {
-      assert.deepEqual(params?.slice(3), [null, null]);
-      return { rows: [{ affected_rows: 3, page_rows: 5, cursor_time: cursor, cursor_id: id }] };
-    }
-    if (calls.length === 3) {
-      assert.deepEqual(params?.slice(3), [cursor, id]);
-      return { rows: [] };
-    }
-    assert.equal(params?.[3], 5);
-    return { rows: [{ singleton: true }] };
-  }, coldWindow);
-  assert.deepEqual(result, { backfilled: true, affectedRows: 3 });
-  assert.equal(calls.length, 4);
-  assert.ok(calls.slice(0, 3).every(sql => !sql.includes('INSERT INTO mesh.multibyte_path_fact_state')));
-  assert.match(calls[3]!, /m.visibility_generation = v.generation/);
-});
-
-test('a failed page leaves coverage unpublished and a changed policy rejects publication', async () => {
-  let published = false;
-  await assert.rejects(ensureMultibyteFactsCoverWindow(async sql => {
-    if (sql.includes('INSERT INTO mesh.multibyte_path_facts')) throw new Error('interrupted');
-    if (sql.includes('INSERT INTO mesh.multibyte_path_fact_state')) published = true;
-    return { rows: [] };
-  }, coldWindow), /interrupted/);
-  assert.equal(published, false);
-  await assert.rejects(ensureMultibyteFactsCoverWindow(async () => ({ rows: [] }), coldWindow),
-    /MULTIBYTE_FACT_VISIBILITY_CHANGED/);
 });

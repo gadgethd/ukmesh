@@ -1,16 +1,12 @@
-import { mockRuntimeQuery } from './fixtures/mockRuntimeQuery.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import pg from 'pg';
-import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
-import { getNodes } from '../repositories/nodeReads.js';
-import { getRecentMessages, getRecentPackets, getRecentPacketEvents } from '../repositories/packetReads.js';
-import { getMultibytePathSegments, getViableLinks } from '../repositories/topologyReads.js';
+import { getNodes, getRecentMessages, getRecentPackets, getRecentPacketEvents, getMultibytePathSegments, getViableLinks } from './index.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from './fixtures/baseSchema.js';
 import { processNextPrivacyRematerialization } from '../workers/privacy-rematerialization.js';
 import { createNodeRepository } from '../repositories/nodes.js';
-import { networkFilters } from '../platform/query/networkFilters.js';
+import { networkFilters } from '../api/utils/networkFilters.js';
 
 const url = process.env['TEST_REGIONS_DATABASE_URL'];
 const local = url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname);
@@ -18,13 +14,20 @@ const local = url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname);
 test('region reads preserve identity/privacy semantics and use indexes in real PostgreSQL plans', {
   skip: local ? false : 'disposable loopback PostgreSQL fixture required', timeout: 120_000,
 }, async (t) => {
-  const fixture = await createDisposableDatabase(t, url!, 'meshcore_regions');
-  const pool = new pg.Pool({ connectionString: fixture.url, max: 2, options: POST_MOVE_SEARCH_PATH });
-  fixture.addCleanup(() => pool.end());
-  const query = <T extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, params?: unknown[]) => pool.query<T>(sql, params);
+  const admin = new pg.Pool({ connectionString: url, max: 1 });
+  const name = `meshcore_regions_${process.pid}_${Date.now()}`;
+  await admin.query(`CREATE DATABASE "${name}"`);
+  const owned = new URL(url!);
+  owned.pathname = `/${name}`;
+  const pool = new pg.Pool({ connectionString: owned.toString(), max: 2, options: POST_MOVE_SEARCH_PATH });
+  // Capture the original method before redirecting application pools to our fixture.
+  const query = pool.query.bind(pool);
   const previousMode = process.env['MQTT_INGEST_MODE'];
-  fixture.addCleanup(() => {
+  t.after(async () => {
     t.mock.restoreAll();
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
     if (previousMode === undefined) delete process.env['MQTT_INGEST_MODE'];
     else process.env['MQTT_INGEST_MODE'] = previousMode;
   });
@@ -60,7 +63,7 @@ test('region reads preserve identity/privacy semantics and use indexes in real P
   while (await processNextPrivacyRematerialization(pool, { chunkPauseMs: 0 })) { /* fixture only */ }
   await query('ANALYZE');
   const calls: Array<{ sql: string; params?: unknown[] }> = [];
-  mockRuntimeQuery(t, (sql: string, params?: unknown[]) => {
+  t.mock.method(pg.Pool.prototype, 'query', (sql: string, params?: unknown[]) => {
     calls.push({ sql, params });
     return query(sql, params);
   });
@@ -104,9 +107,6 @@ test('region reads preserve identity/privacy semantics and use indexes in real P
     const serialized = JSON.stringify(plan);
     assert.match(serialized, /Index (?:Only )?Scan|Bitmap Index Scan/);
     const visit = (node: Record<string, unknown>) => {
-      // Adaptive lookup plans include an inactive bulk branch. Check the
-      // scans PostgreSQL actually executes for this small regional scope.
-      if (node['Actual Loops'] === 0) return;
       if (node['Node Type'] === 'Seq Scan') {
         assert.doesNotMatch(String(node['Relation Name']), /^(?:nodes|core.region_scope_members|_hyper_.*_chunk)$/,
           `unbounded regional read: ${serialized}`);

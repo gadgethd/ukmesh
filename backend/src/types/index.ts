@@ -12,7 +12,6 @@ export interface Node {
 export type WSMessageType = 'packet' | 'node_update' | 'node_upsert' | 'initial_state' | 'link_update';
 
 export interface WSMessage {
-  cursor?: string;
   type: WSMessageType;
   data: unknown;
   ts: number;

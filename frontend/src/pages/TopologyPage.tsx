@@ -1,12 +1,10 @@
-import React, { lazy, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
-import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
+import { TopologyMap } from '../components/Map/TopologyMap.js';
 import { getCurrentSite } from '../config/site.js';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { fetchJson, withScopeParams } from '../utils/api.js';
 import './network-intelligence.css';
-
-const TopologyMap = lazy(() => import('../components/Map/TopologyMap.js').then(module => ({ default: module.TopologyMap })));
 
 type TopologyNode = {
   nodeId: string;
@@ -61,7 +59,6 @@ export const TopologyPage: React.FC = () => {
   const observer = site.observerId;
   const [payload, setPayload] = useState<TopologyPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [strongOnly, setStrongOnly] = useState(false);
   const [rfValidation, setRfValidation] = useState<RfValidationPayload | null>(null);
@@ -74,24 +71,22 @@ export const TopologyPage: React.FC = () => {
     setPayload(null);
     setError(null);
     setSelectedNodeId(null);
-    if (privacyGeneration < 1) return () => controller.abort();
     fetchJson<TopologyPayload>(
       withScopeParams('/api/topology?limit=300', { network, observer }),
       { signal: controller.signal, cache: 'no-store' },
       { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024 },
     )
-      .then(result => { if (!controller.signal.aborted) setPayload(result); })
+      .then(setPayload)
       .catch((reason: unknown) => {
         if ((reason as DOMException).name !== 'AbortError') setError((reason as Error).message);
       });
     return () => controller.abort();
-  }, [network, observer, privacyGeneration, attempt]);
+  }, [network, observer, privacyGeneration]);
 
   useEffect(() => {
     const controller = new AbortController();
     setRfValidation(null);
     setRfError(false);
-    if (privacyGeneration < 1) return () => controller.abort();
     fetchJson<RfValidationPayload>(
       withScopeParams('/api/rf-validation?limit=100', { network, observer }),
       { signal: controller.signal, cache: 'no-store' },
@@ -150,8 +145,8 @@ export const TopologyPage: React.FC = () => {
         </label>
       </header>
 
-      {error && <div className="topology-page__error" role="alert"><p>{error}</p><button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry topology</button></div>}
-      {!payload && !error && <div className="topology-page__pending"><LoadingIndicator label="Loading network topology…" variant="inline" /></div>}
+      {error && <div className="topology-page__error" role="alert">{error}</div>}
+      {!payload && !error && <LoadingIndicator label="Loading network topology…" variant="inline" />}
 
       {payload && (
         <>
@@ -165,7 +160,6 @@ export const TopologyPage: React.FC = () => {
           </div>
 
           <div className="topology-page__workspace">
-            <LazyMapBoundary className="topology-page__map" label="Geographic repeater topology map">
             <TopologyMap
               nodes={plot.nodes}
               links={plot.links}
@@ -178,7 +172,6 @@ export const TopologyPage: React.FC = () => {
               privacyGeneration={privacyGeneration}
               onNodeSelect={setSelectedNodeId}
             />
-            </LazyMapBoundary>
 
             <aside className="topology-page__hubs">
               <h2>{selected ? 'Selected repeater' : 'Most connected'}</h2>

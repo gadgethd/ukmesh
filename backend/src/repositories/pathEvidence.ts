@@ -41,25 +41,13 @@ export async function reactivateHistoricPathNodes(
   // evidence that the listed relay actually handled this packet.
   if ((routeType !== 0 && routeType !== 1) || (sizeBytes !== 2 && sizeBytes !== 3)) return [];
 
-  return reactivateHistoricPathNodeBatch(query, {
-    hints: new Map(pathHashes.map(hash => [hash, seenAt.getTime()])),
-    sizeBytes, network,
-  });
-}
-
-/** Apply the latest observation for each relay prefix from a committed batch. */
-export async function reactivateHistoricPathNodeBatch(
-  query: QueryFn,
-  { hints, sizeBytes, network }: { hints: ReadonlyMap<string, number>; sizeBytes: 2 | 3; network?: string },
-): Promise<HistoricPathNode[]> {
   const prefixLength = sizeBytes * 2;
-  const latest = new Map<string, number>();
-  for (const [rawHash, seenAt] of hints) {
-    const hash = String(rawHash).trim().toUpperCase();
-    if (hash.length !== prefixLength || !/^[0-9A-F]+$/.test(hash)) continue;
-    latest.set(hash, Math.max(latest.get(hash) ?? seenAt, seenAt));
-  }
-  if (latest.size === 0) return [];
+  const hashes = Array.from(new Set(
+    pathHashes
+      .map((hash) => String(hash).trim().toUpperCase())
+      .filter((hash) => hash.length === prefixLength && /^[0-9A-F]+$/.test(hash)),
+  ));
+  if (hashes.length === 0) return [];
 
   const networkScope = network === 'test'
     ? "n.network = 'test'"
@@ -67,43 +55,42 @@ export async function reactivateHistoricPathNodeBatch(
   // prefixLength is restricted above to 4 or 6, allowing the matching
   // functional indexes to be used without interpolating caller input.
   const result = await query<HistoricPathNode>(
-    `WITH input AS (
-       SELECT hash, seen_at FROM unnest($1::text[], $2::timestamptz[]) AS hints(hash, seen_at)
+    `WITH input(hash) AS (
+       SELECT UNNEST($1::text[])
+     ),
+     candidates AS (
+       SELECT n.node_id, i.hash
+       FROM core.nodes n
+       JOIN input i ON UPPER(LEFT(n.node_id, ${prefixLength})) = i.hash
+       WHERE (n.role = 2 OR n.role IS NULL)
+         AND ${networkScope}
+         AND n.lat BETWEEN -90 AND 90
+         AND n.lon BETWEEN -180 AND 180
+         AND NOT (ABS(n.lat) < 1e-9 AND ABS(n.lon) < 1e-9)
+     ),
+     unique_hashes AS (
+       SELECT hash
+       FROM candidates
+       GROUP BY hash
+       HAVING COUNT(*) = 1
      ),
      matched AS (
-       SELECT hit.node_id, i.seen_at
-       FROM input i
-       CROSS JOIN LATERAL (
-         SELECT MIN(relay.node_id) AS node_id
-         FROM (
-           SELECT n.node_id
-           FROM core.nodes n
-           WHERE UPPER(LEFT(n.node_id, ${prefixLength})) = i.hash
-             AND (n.role = 2 OR n.role IS NULL)
-             AND ${networkScope}
-             AND n.lat BETWEEN -90 AND 90
-             AND n.lon BETWEEN -180 AND 180
-             AND NOT (ABS(n.lat) < 1e-9 AND ABS(n.lon) < 1e-9)
-           -- A second eligible relay makes the prefix ambiguous.
-           LIMIT 2
-         ) relay
-         HAVING COUNT(*) = 1
-       ) hit
+       SELECT c.node_id
+       FROM candidates c
+       JOIN unique_hashes u ON u.hash = c.hash
      ),
-     -- This live-map hint is best-effort. A busy relay is retried by later
-     -- traffic; waiting here can deadlock with the authoritative ingest writer.
      locked AS MATERIALIZED (
-       SELECT n.node_id, m.seen_at
+       SELECT n.node_id
        FROM core.nodes n
        JOIN matched m ON m.node_id = n.node_id
        WHERE n.last_path_evidence_at IS NULL
-          OR n.last_path_evidence_at < m.seen_at
+          OR n.last_path_evidence_at < $2::timestamptz
        ORDER BY n.node_id
-       FOR UPDATE OF n SKIP LOCKED
+       FOR UPDATE OF n
      ),
      updated AS (
        UPDATE core.nodes n
-       SET last_path_evidence_at = locked.seen_at
+       SET last_path_evidence_at = $2::timestamptz
        FROM locked
        WHERE n.node_id = locked.node_id
        RETURNING
@@ -122,7 +109,7 @@ export async function reactivateHistoricPathNodeBatch(
          n.network
      )
      SELECT * FROM updated ORDER BY node_id`,
-    [[...latest.keys()], Array.from(latest.values(), time => new Date(time).toISOString())],
+    [hashes, seenAt.toISOString()],
   );
   return result.rows;
 }

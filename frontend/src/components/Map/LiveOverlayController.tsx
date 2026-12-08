@@ -2,12 +2,11 @@ import React, { useEffect, useMemo } from 'react';
 import type * as maplibregl from 'maplibre-gl';
 import { DeckGLOverlay } from './DeckGLOverlay.js';
 import { AnimatedPathOverlay, type AerialPath } from './AnimatedPathOverlay.js';
-import { useArcs, useNodeMetadata } from '../../hooks/useNodes.js';
-import { PROHIBITED_NODE_MARKER } from '../../utils/pathing.js';
+import { useArcs, useNodeMap } from '../../hooks/useNodes.js';
 import { usePacketPathOverlay } from '../../hooks/usePacketPathOverlay.js';
-import { packetObserverIds } from '../../features/pathing/model.js';
-import type { ResolvedPathRoute } from '../../features/pathing/model.js';
-import type { Filters } from '../../types/filters.js';
+import { packetObserverIds } from '../../hooks/packetPathOverlayUtils.js';
+import type { ResolvedPathRoute } from '../../hooks/packetPathOverlayUtils.js';
+import type { Filters } from '../FilterPanel/FilterPanel.js';
 import { buildHiddenCoordMask, hasCoords, maskNodePoint, maskPoint } from '../../utils/pathing.js';
 import { useOverlayStore } from '../../store/overlayStore.js';
 
@@ -78,10 +77,10 @@ export const LiveOverlayController: React.FC<LiveOverlayControllerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [losProfilesKey],
   );
-  const nodes = useNodeMetadata();
+  const nodes = useNodeMap();
   const arcs = useArcs();
   const nodeCoordinateKey = useMemo(() => Array.from(nodes.values())
-    .map((node) => `${node.node_id}:${node.lat ?? ''}:${node.lon ?? ''}:${node.name?.includes(PROHIBITED_NODE_MARKER) ? 1 : 0}`)
+    .map((node) => `${node.node_id}:${node.lat ?? ''}:${node.lon ?? ''}:${node.name?.includes('🚫') ? 1 : 0}`)
     .sort()
     .join('|'), [nodes]);
   const nodeElevationKey = useMemo(() => Array.from(nodes.values())

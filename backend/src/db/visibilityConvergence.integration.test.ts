@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
+import { publicPacketPrivacySql } from '../api/utils/networkFilters.js';
 import { convergePacketVisibility } from '../privacy/convergence.js';
 import {
   createPrivacyGenerationReconciler,
@@ -436,48 +436,6 @@ test('local TimescaleDB visibility-fence reproduction, regression and convergenc
     await pool.query('UPDATE packets SET is_private = FALSE, visibility_ok = TRUE');
     await pool.query('UPDATE packet_paths SET is_private = FALSE, visibility_ok = TRUE');
   };
-
-  await t.test('idle packet privacy reads skip per-packet queue scans', async () => {
-    await reset();
-    await addNode();
-    await pool.query(`INSERT INTO packets
-      (packet_hash,topic,network,src_node_id,rx_node_id,path_hashes,path_hash_size_bytes)
-      VALUES
-        ('direct','fixture','ukmesh',$1,NULL,NULL,NULL),
-        ('received','fixture','ukmesh',NULL,$1,NULL,NULL),
-        ('path','fixture','teesside',NULL,NULL,ARRAY['AABB'],2),
-        ('external','fixture','othernet',NULL,NULL,ARRAY['AABB'],2),
-        ('public','fixture','ukmesh',NULL,NULL,NULL,NULL)`, [nodeId]);
-    await pool.query('UPDATE packets SET is_private = FALSE, visibility_ok = TRUE');
-    const select = `SELECT packet_hash FROM packets p
-      WHERE ${publicPacketPrivacySql('p')} ORDER BY packet_hash`;
-    const publicRows = (await pool.query(select)).rows;
-    assert.deepEqual(publicRows.map(row => row.packet_hash), ['direct', 'external', 'path', 'public', 'received']);
-
-    type PlanNode = { Alias?: string; 'Actual Loops': number; Plans?: PlanNode[] };
-    const loops = async () => {
-      const result = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${select}`);
-      const plan: PlanNode = result.rows[0]['QUERY PLAN'][0].Plan;
-      const scanLoops = (node: PlanNode): number[] => [
-        ...(node.Alias === 'remat' ? [node['Actual Loops']] : []),
-        ...(node.Plans ?? []).flatMap(scanLoops),
-      ];
-      return scanLoops(plan);
-    };
-    const idle = await loops();
-    assert.ok(idle.length > 0 && idle.every(count => count === 0));
-
-    await pool.query(`INSERT INTO ops.privacy_rematerialization_queue (node_id,network,target,status)
-      VALUES ($1,'ukmesh','packets','pending')`, [nodeId]);
-    for (const status of ['pending', 'processing', 'failed']) {
-      await pool.query('UPDATE ops.privacy_rematerialization_queue SET status = $1', [status]);
-      assert.deepEqual((await pool.query(select)).rows,
-        [{ packet_hash: 'external' }, { packet_hash: 'public' }], status);
-    }
-    assert.ok((await loops()).some(count => count > 0));
-    await pool.query("UPDATE ops.privacy_rematerialization_queue SET status = 'done'");
-    assert.deepEqual((await pool.query(select)).rows, publicRows);
-  });
 
   await t.test('dry-run is read-only, full convergence repairs both stores and pending/exhausted work, repeated apply is inert', async () => {
     await seedStaleRows();

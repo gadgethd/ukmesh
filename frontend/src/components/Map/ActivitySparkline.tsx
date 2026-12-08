@@ -1,33 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { fetchJson, withScopeParams } from '../../utils/api.js';
-import { scopeIsReady, scopeKey, type PublicScope } from '../../utils/scope.js';
+import { withScopeParams } from '../../utils/api.js';
+import { getCurrentSite } from '../../config/site.js';
 
 type HistoryRow = { time: string };
 
 type Props = {
   nodeId: string;
-  scope: PublicScope;
   hours?: number;
 };
 
 /** Tiny 24h activity sparkline from /api/nodes/:id/history. */
-export const ActivitySparkline: React.FC<Props> = ({ nodeId, scope, hours = 24 }) => {
+export const ActivitySparkline: React.FC<Props> = ({ nodeId, hours = 24 }) => {
   const [buckets, setBuckets] = useState<number[] | null>(null);
   const [error, setError] = useState(false);
-  const key = scopeKey(scope);
+  const site = getCurrentSite();
 
   useEffect(() => {
     const controller = new AbortController();
     setBuckets(null);
     setError(false);
-    if (!scopeIsReady(scope)) return;
     const endpoint = withScopeParams(
       `/api/nodes/${encodeURIComponent(nodeId)}/history?hours=${hours}`,
-      scope,
+      { network: site.networkFilter, observer: site.observerId },
     );
-    void fetchJson<HistoryRow[]>(endpoint, { signal: controller.signal })
+    void fetch(endpoint, { signal: controller.signal })
+      .then((res) => (res.ok ? (res.json() as Promise<HistoryRow[]>) : Promise.reject(new Error('bad'))))
       .then((rows) => {
-        if (controller.signal.aborted) return;
         const counts = new Array(hours).fill(0) as number[];
         const now = Date.now();
         const windowMs = hours * 3_600_000;
@@ -44,13 +42,13 @@ export const ActivitySparkline: React.FC<Props> = ({ nodeId, scope, hours = 24 }
         setBuckets(counts);
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted && (err as DOMException).name !== 'AbortError') {
+        if ((err as DOMException).name !== 'AbortError') {
           setError(true);
           setBuckets([]);
         }
       });
     return () => controller.abort();
-  }, [hours, nodeId, key]);
+  }, [hours, nodeId, site.networkFilter, site.observerId]);
 
   const { points, max, total } = useMemo(() => {
     if (!buckets || buckets.length === 0) {

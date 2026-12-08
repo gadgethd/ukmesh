@@ -1,11 +1,5 @@
 name: ${COMPOSE_PROJECT_NAME:-meshcore-analytics}
 
-x-service-journal: &service-journal
-  driver: journald
-  options:
-    tag: "{{.Name}}"
-    labels: "com.docker.compose.service,com.docker.compose.project"
-
 x-anubis-base: &anubis-base
   image: ghcr.io/techarohq/anubis@sha256:5cf4c0d6c7ea01a356c6685a779971bdd28d6a5a4a6719201f73a9c4ae108db0
   restart: always
@@ -17,26 +11,16 @@ x-anubis-base: &anubis-base
     - no-new-privileges:true
   tmpfs:
     - /tmp:rw,noexec,nosuid,size=16m,mode=1777
-  logging: *service-journal
+  logging: &json-log-limits
+    driver: journald
+    options:
+      tag: "{{.Name}}"
+      labels: "com.docker.compose.service,com.docker.compose.project"
   volumes:
     - ./anubis/botPolicy.yaml:/data/botPolicy.yaml:ro
 
 x-internal-hosts: &internal-hosts
   {}  # Docker's internal DNS handles service name resolution
-
-# Standalone workers use their own credential for every runtime pool. The general
-# query API is called HTTP inside databaseRuntime, but has worker privileges here.
-x-worker-database: &worker-database
-  DATABASE_URL: ${MESHCORE_WORKER_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}}
-  MESHCORE_HTTP_DATABASE_URL: ${MESHCORE_WORKER_DATABASE_URL:-}
-  MESHCORE_WORKER_DATABASE_URL: ${MESHCORE_WORKER_DATABASE_URL:-}
-  MESHCORE_INGEST_DATABASE_URL: ${MESHCORE_WORKER_DATABASE_URL:-}
-  DATABASE_ROLE_ENFORCEMENT: ${DATABASE_ROLE_ENFORCEMENT:-false}
-  DATABASE_POOL_MAX: ${WORKER_DATABASE_POOL_MAX:-2}
-
-x-analytics-db-env: &analytics-db-env
-  DATABASE_ANALYTICS_RANDOM_PAGE_COST: ${DATABASE_ANALYTICS_RANDOM_PAGE_COST:-4}
-  DATABASE_ANALYTICS_EFFECTIVE_CACHE_SIZE: ${DATABASE_ANALYTICS_EFFECTIVE_CACHE_SIZE:-512MB}
 
 x-application-hardening: &application-hardening
   read_only: true
@@ -47,116 +31,68 @@ x-application-hardening: &application-hardening
   tmpfs:
     - /tmp:rw,noexec,nosuid,size=64m,mode=1777
 
-# Static origins can serve their own files even if an upstream fails its probe.
-x-static-origin-health: &static-origin-health
-  test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/index.html"]
-  interval: 30s
-  timeout: 10s
-  retries: 6
-  start_period: 15s
-
-x-backend-image: &backend-image
-  image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
-  build:
-    context: .
-    dockerfile: Dockerfile.backend
-    args:
-      SOURCE_REVISION: ${SOURCE_REVISION:-local}
-
-# Both workloads use the same policy, persisted data and link queue limits.
-x-backend-environment: &backend-environment
-  MQTT_INGEST_ENABLED: ${MQTT_INGEST_ENABLED:-true}
-  DATABASE_URL: ${MESHCORE_HTTP_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}}
-  MESHCORE_HTTP_DATABASE_URL: ${MESHCORE_HTTP_DATABASE_URL:-}
-  MESHCORE_INGEST_DATABASE_URL: ${MESHCORE_INGEST_DATABASE_URL:-}
-  MESHCORE_WORKER_DATABASE_URL: ${MESHCORE_WORKER_DATABASE_URL:-}
-  DATABASE_ROLE_ENFORCEMENT: ${DATABASE_ROLE_ENFORCEMENT:-false}
-  OWNER_DATABASE_POOL_MAX: ${OWNER_DATABASE_POOL_MAX:-2}
-  MQTT_BROKER_URL: ${MQTT_BROKER_URL:-ws://mosquitto:9001}
-  MQTT_USERNAME: ${MQTT_USERNAME:-backend}
-  REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
-  METRICS_PORT: ${METRICS_PORT:-9091}
-  PACKET_IDENTITY_READ_AUTHORITY: ${PACKET_IDENTITY_READ_AUTHORITY:-uid}
-  MESHCORE_CHANNEL_SECRETS: ${MESHCORE_CHANNEL_SECRETS:-}
-  OWNER_DATABASE_URL: ${OWNER_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${OWNER_POSTGRES_DB:-meshcore_owner_auth}}
-  OWNER_MQTT_USERNAME_MAP: ${OWNER_MQTT_USERNAME_MAP:-}
-  PUBLIC_DECRYPT_CHANNELS: ${PUBLIC_DECRYPT_CHANNELS:-}
-  OWNER_AUTHORIZATION_MODE: ${OWNER_AUTHORIZATION_MODE:-enforce}
-  OWNER_ACL_MODE: ${OWNER_ACL_MODE:-apply}
-  MQTT_AUDIT_MAX_NODES_PER_USER: ${MQTT_AUDIT_MAX_NODES_PER_USER:-256}
-  MQTT_AUDIT_RETENTION_DAYS: ${MQTT_AUDIT_RETENTION_DAYS:-30}
-  OWNER_PACKET_SHARE_ENCRYPTION_KEY: ${OWNER_PACKET_SHARE_ENCRYPTION_KEY:-}
-  # The public feed is the authentication-locked UKmesh Mosquitto endpoint.
-  # The URL is display/configuration metadata; packets already flow through
-  # this broker, and opted-in owners receive a read-only ACL grant.
-  PUBLIC_FEED_PUBLISH_ENABLED: ${PUBLIC_FEED_PUBLISH_ENABLED:-false}
-  PUBLIC_FEED_BROKER_URL: ${PUBLIC_FEED_BROKER_URL:-}
-  DATABASE_STATEMENT_TIMEOUT_MS: ${DATABASE_STATEMENT_TIMEOUT_MS:-30000}
-  DATABASE_SKIP_SCHEMA_INIT: "true"
-  MQTT_INGEST_MODE: ${MQTT_INGEST_MODE:-durable}
-  MQTT_RAM_STREAM_KEY: ${MQTT_RAM_STREAM_KEY:-meshcore:ingest:pending}
-  PATH_BETA_PRERESOLVE_ENABLED: ${PATH_BETA_PRERESOLVE_ENABLED:-0}
-  PATH_BETA_PRERESOLVE_MIN_INTERVAL_MS: ${PATH_BETA_PRERESOLVE_MIN_INTERVAL_MS:-10000}
-  PATH_RESOLVE_WORKERS: ${PATH_RESOLVE_WORKERS:-1}
-  PATH_RESOLVE_BACKGROUND_QUEUE_MAX: ${PATH_RESOLVE_BACKGROUND_QUEUE_MAX:-1}
-  PATH_RESOLVE_INTERACTIVE_QUEUE_MAX: ${PATH_RESOLVE_INTERACTIVE_QUEUE_MAX:-32}
-  PATH_RESOLVE_END_TO_END_TIMEOUT_MS: ${PATH_RESOLVE_END_TO_END_TIMEOUT_MS:-15000}
-  PATH_RESOLVE_UNIQUE_INFLIGHT_MAX: ${PATH_RESOLVE_UNIQUE_INFLIGHT_MAX:-34}
-  PATH_RESOLVE_OBSERVER_VARIANTS_PER_PACKET_MAX: ${PATH_RESOLVE_OBSERVER_VARIANTS_PER_PACKET_MAX:-4}
-  PATH_SINGLE_HISTORY_HOURS: ${PATH_SINGLE_HISTORY_HOURS:-168}
-  PATH_SINGLE_MAX_OBSERVERS: ${PATH_SINGLE_MAX_OBSERVERS:-128}
-  PATH_MULTI_HISTORY_WINDOW_HOURS: ${PATH_MULTI_HISTORY_WINDOW_HOURS:-168}
-  PATH_MULTI_MAX_SCAN_ROWS: ${PATH_MULTI_MAX_SCAN_ROWS:-2048}
-  PATH_MULTI_MAX_OBSERVERS: ${PATH_MULTI_MAX_OBSERVERS:-128}
-  LINK_QUEUE_V3_PRODUCER_ENABLED: ${LINK_QUEUE_V3_PRODUCER_ENABLED:-1}
-  LINK_QUEUE_V3_MAX_JOBS: ${LINK_QUEUE_V3_MAX_JOBS:-5000}
-  LINK_QUEUE_V3_MAX_BYTES: ${LINK_QUEUE_V3_MAX_BYTES:-67108864}
-  LINK_QUEUE_V3_MAX_PAYLOAD_BYTES: ${LINK_QUEUE_V3_MAX_PAYLOAD_BYTES:-32768}
-  LINK_QUEUE_V3_DEAD_MAX_JOBS: ${LINK_QUEUE_V3_DEAD_MAX_JOBS:-1000}
-  LINK_QUEUE_V3_DEAD_MAX_BYTES: ${LINK_QUEUE_V3_DEAD_MAX_BYTES:-33554432}
-  LINK_QUEUE_V3_DEAD_RETENTION_MS: ${LINK_QUEUE_V3_DEAD_RETENTION_MS:-2592000000}
-  NODE_ENV: production
-
 services:
   # Apply additive, versioned migrations once before the application starts.
   # Base schema creation remains in the database init hook for fresh volumes;
   # this service keeps existing volumes current while backend startup stays fast.
   db-migrate:
-    <<: [*internal-hosts, *backend-image, *application-hardening]
+    <<: [*internal-hosts, *application-hardening]
+    image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: "no"
-    logging: *service-journal
-    mem_limit: &db-migrate-memory "${MIGRATE_MEMORY_LIMIT:-256m}"
-    memswap_limit: *db-migrate-memory
+    logging: *json-log-limits
+    mem_limit: "256m"
+    memswap_limit: "256m"
     command: ["node", "dist/tools/migrate.js"]
     environment:
-      DATABASE_URL: ${MESHCORE_MIGRATE_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}}
-      MESHCORE_MIGRATE_DATABASE_URL: ${MESHCORE_MIGRATE_DATABASE_URL:-}
-      DATABASE_ROLE_ENFORCEMENT: ${DATABASE_ROLE_ENFORCEMENT:-false}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_STATEMENT_TIMEOUT_MS: 0
       NODE_ENV: production
     depends_on:
       timescaledb:
         condition: service_healthy
   backend:
-    <<: [*internal-hosts, *backend-image, *application-hardening]
+    <<: *internal-hosts
+    # The backend has a 30-second deadline to drain durable ingest on shutdown.
     stop_grace_period: ${BACKEND_STOP_GRACE_PERIOD:-40s}
+    image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+      args:
+        SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    mem_limit: &backend-memory "${BACKEND_MEMORY_LIMIT:-512m}"
-    memswap_limit: *backend-memory
-    cpu_shares: ${BACKEND_CPU_SHARES:-4096}
+    logging: *json-log-limits
+    mem_limit: "1g"
+    memswap_limit: "1g"
     environment:
-      <<: [*backend-environment, *analytics-db-env]
-      UKMESH_RUNTIME_ROLE: api
-      MQTT_INGEST_HEALTH_URL: http://mqtt-ingest:3000/readyz
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: meshcore-backend
       OWNER_DATABASE_APPLICATION_NAME: meshcore-backend-owner-auth
       OWNER_DATABASE_ADMIN_APPLICATION_NAME: meshcore-backend-owner-auth-admin
+      MQTT_BROKER_URL: ${MQTT_BROKER_URL:-ws://mosquitto:9001}
+      MQTT_USERNAME: ${MQTT_USERNAME:-backend}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+      MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:-meshcore-analytics-ingest}
       MESHCORE_SITE_ID: ${MESHCORE_SITE_ID:-ukmesh}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required}
       PORT: ${PORT:-3000}
       OBSERVER_REGISTRATION_WEBHOOK_URL: ${OBSERVER_REGISTRATION_WEBHOOK_URL:-}
+      METRICS_PORT: ${METRICS_PORT:-9091}
+      PACKET_IDENTITY_READ_AUTHORITY: ${PACKET_IDENTITY_READ_AUTHORITY:-uid}
+      MESHCORE_CHANNEL_SECRETS: ${MESHCORE_CHANNEL_SECRETS:-}
+      MESHCORE_REGION_NAMES: ${MESHCORE_REGION_NAMES:-eng-ne,Europe,Global}
+      OWNER_DATABASE_URL: ${OWNER_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${OWNER_POSTGRES_DB:-meshcore_owner_auth}}
+      OWNER_MQTT_USERNAME_MAP: ${OWNER_MQTT_USERNAME_MAP:-}
+      PUBLIC_DECRYPT_CHANNELS: ${PUBLIC_DECRYPT_CHANNELS:-}
+      OWNER_AUTHORIZATION_MODE: ${OWNER_AUTHORIZATION_MODE:-enforce}
+      OWNER_ACL_MODE: ${OWNER_ACL_MODE:-apply}
       OWNER_ACL_UNMANAGED_USERS: ${OWNER_ACL_UNMANAGED_USERS:-backend,test,test2}
       OWNER_ACL_ALLOW_EMPTY_USERS: ${OWNER_ACL_ALLOW_EMPTY_USERS:-}
       OWNER_ACL_PUBLIC_FEED_READ_USERS: ${OWNER_ACL_PUBLIC_FEED_READ_USERS:-}
@@ -164,15 +100,20 @@ services:
       OWNER_AUTH_INVENTORY_BASELINE_PATH: ${OWNER_AUTH_INVENTORY_BASELINE_PATH:-}
       OWNER_ACL_SHADOW_PATH: /tmp/meshcore-owner-acl.shadow
       MOSQUITTO_ACL_PATH: /mosquitto/config/acl
-      MQTT_SELF_ENROLLMENT: ${MQTT_SELF_ENROLLMENT:-false}
-      MQTT_ENROLLMENT_ORIGIN: ${MQTT_ENROLLMENT_ORIGIN:-https://ukmesh.com}
       OWNER_ACL_RELOAD_URL: http://mosquitto-reloader:8080/reload
       OWNER_ACL_RELOAD_TOKEN: ${JWT_SECRET:?JWT_SECRET required}
-      MQTT_AUDIT_MAX_OBSERVATIONS_PER_SCAN: ${MQTT_AUDIT_MAX_OBSERVATIONS_PER_SCAN:-4096}
       OWNER_COOKIE_SECRET: ${OWNER_COOKIE_SECRET:-}
+      OWNER_PACKET_SHARE_ENCRYPTION_KEY: ${OWNER_PACKET_SHARE_ENCRYPTION_KEY:-}
+      OWNER_PACKET_SHARE_POLL_INTERVAL_MS: ${OWNER_PACKET_SHARE_POLL_INTERVAL_MS:-5000}
+      OWNER_PACKET_SHARE_BATCH_SIZE: ${OWNER_PACKET_SHARE_BATCH_SIZE:-25}
       OWNER_LAST_HOP_PREWARM_INTERVAL_MS: ${OWNER_LAST_HOP_PREWARM_INTERVAL_MS:-900000}
       OWNER_LAST_HOP_PREWARM_NODE_DELAY_MS: ${OWNER_LAST_HOP_PREWARM_NODE_DELAY_MS:-150}
       OWNER_LAST_HOP_PREWARM_CONCURRENCY: ${OWNER_LAST_HOP_PREWARM_CONCURRENCY:-1}
+      # The public feed is the authentication-locked UKmesh Mosquitto endpoint.
+      # The URL is display/configuration metadata; packets already flow through
+      # this broker, and opted-in owners receive a read-only ACL grant.
+      PUBLIC_FEED_PUBLISH_ENABLED: ${PUBLIC_FEED_PUBLISH_ENABLED:-false}
+      PUBLIC_FEED_BROKER_URL: ${PUBLIC_FEED_BROKER_URL:-}
       OPERATOR_SITE_TOKEN: ${OPERATOR_SITE_TOKEN:?OPERATOR_SITE_TOKEN required}
       TRUSTED_PROXY_PEERS: ${TRUSTED_PROXY_PEERS:-172.30.0.10,172.30.0.11,172.30.0.12}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3003,http://localhost:3004,https://ukmesh.com,https://www.ukmesh.com,https://app.ukmesh.com,https://test.ukmesh.com}
@@ -183,20 +124,54 @@ services:
       PUBLIC_FEATURE_HEATMAP_ENABLED: ${PUBLIC_FEATURE_HEATMAP_ENABLED:-false}
       PUBLIC_FEATURE_REGION_SCOPING_ENABLED: ${PUBLIC_FEATURE_REGION_SCOPING_ENABLED:-false}
       PUBLIC_FEATURE_CONFIG_TTL_SECONDS: ${PUBLIC_FEATURE_CONFIG_TTL_SECONDS:-30}
-      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-8}
-      STATS_DB_QUERY_CONCURRENCY: ${STATS_DB_QUERY_CONCURRENCY:-1}
-      STATS_BACKFILL_DURATION_BUDGET_MS: ${STATS_BACKFILL_DURATION_BUDGET_MS:-}
-      STATS_BACKFILL_QUERY_TIMEOUT_MS: ${STATS_BACKFILL_QUERY_TIMEOUT_MS:-}
+      # API and ingest use the OLTP deadline; identity/chart analyses use the
+      # separate analytics pool and retain its longer query budget.
+      DATABASE_STATEMENT_TIMEOUT_MS: ${DATABASE_STATEMENT_TIMEOUT_MS:-30000}
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-16}
+      STATS_DB_QUERY_CONCURRENCY: ${STATS_DB_QUERY_CONCURRENCY:-2}
+      # Reads stay off until the hourly rollup carries the privacy dimension:
+      # the ingest-built rollup counts private/invisible packets, which the
+      # public chart path filters out, so enabling this today over-counts.
       STATS_AGGREGATE_READS_ENABLED: ${STATS_AGGREGATE_READS_ENABLED:-false}
       STATS_AGGREGATE_SHADOW_ENABLED: ${STATS_AGGREGATE_SHADOW_ENABLED:-false}
-      STATS_QUERY_DURATION_BUDGET_MS: ${STATS_QUERY_DURATION_BUDGET_MS:-}
-      STATS_CHART_QUERY_TIMEOUT_MS: ${STATS_CHART_QUERY_TIMEOUT_MS:-}
+      # The 17-dimension chart snapshot takes ~170 s end to end; a 60 s
+      # per-query budget aborted every refresh and froze the published
+      # snapshot. Keep these above the measured cost of the slowest
+      # dimension and shrink the dimensions instead (see #57).
+      STATS_QUERY_DURATION_BUDGET_MS: ${STATS_QUERY_DURATION_BUDGET_MS:-300000}
+      STATS_CHART_QUERY_TIMEOUT_MS: ${STATS_CHART_QUERY_TIMEOUT_MS:-300000}
       WARMUP_NETWORKS: ${WARMUP_NETWORKS:-ukmesh}
+      DATABASE_SKIP_SCHEMA_INIT: "true"
       WS_INITIAL_STATE_ENABLED: "1"
-      WS_INITIAL_STATE_CONCURRENCY: ${WS_INITIAL_STATE_CONCURRENCY:-8}
       WS_INITIAL_STATE_DB_TIMEOUT_MS: ${WS_INITIAL_STATE_DB_TIMEOUT_MS:-30000}
       WS_INITIAL_STATE_MAX_BYTES: ${WS_INITIAL_STATE_MAX_BYTES:-16777216}
+      MQTT_MAX_PAYLOAD_BYTES: ${MQTT_MAX_PAYLOAD_BYTES:-65536}
+      MQTT_INGEST_CONNECTIONS: ${MQTT_INGEST_CONNECTIONS:-1}
+      MQTT_INGEST_SHARE_GROUP: ${MQTT_INGEST_SHARE_GROUP:-meshcore-ingest}
+      MQTT_INGEST_FLUSH_MS: ${MQTT_INGEST_FLUSH_MS:-10}
+      # The 30s lifecycle deadline reserves 25s for MQTT disconnect and queue drain.
+      MQTT_INGEST_QUEUE_MAX: ${MQTT_INGEST_QUEUE_MAX:-1000}
+      MQTT_INGEST_MODE: ${MQTT_INGEST_MODE:-durable}
+      MQTT_RAM_BATCH_SIZE: ${MQTT_RAM_BATCH_SIZE:-100}
+      MQTT_RAM_MAX_AGE_MS: ${MQTT_RAM_MAX_AGE_MS:-120000}
+      MQTT_RAM_QUEUE_MAX_PACKETS: ${MQTT_RAM_QUEUE_MAX_PACKETS:-5000}
+      MQTT_RAM_QUEUE_MAX_BYTES: ${MQTT_RAM_QUEUE_MAX_BYTES:-33554432}
+      MQTT_RAM_STREAM_KEY: ${MQTT_RAM_STREAM_KEY:-meshcore:ingest:pending}
+      MQTT_RAM_CONSUMER_GROUP: ${MQTT_RAM_CONSUMER_GROUP:-ingest-writers}
+      MQTT_RAM_CONSUMER_NAME: ${MQTT_RAM_CONSUMER_NAME:-backend}
+      MQTT_RAM_DRAIN_DEADLINE_MS: ${MQTT_RAM_DRAIN_DEADLINE_MS:-600000}
       MQTT_RAM_PUBLIC_READ_TOKEN: ${MQTT_RAM_PUBLIC_READ_TOKEN:-}
+      PATH_RESOLVE_WORKERS: ${PATH_RESOLVE_WORKERS:-2}
+      PATH_RESOLVE_BACKGROUND_QUEUE_MAX: ${PATH_RESOLVE_BACKGROUND_QUEUE_MAX:-128}
+      PATH_RESOLVE_INTERACTIVE_QUEUE_MAX: ${PATH_RESOLVE_INTERACTIVE_QUEUE_MAX:-32}
+      PATH_RESOLVE_END_TO_END_TIMEOUT_MS: ${PATH_RESOLVE_END_TO_END_TIMEOUT_MS:-15000}
+      PATH_RESOLVE_UNIQUE_INFLIGHT_MAX: ${PATH_RESOLVE_UNIQUE_INFLIGHT_MAX:-34}
+      PATH_RESOLVE_OBSERVER_VARIANTS_PER_PACKET_MAX: ${PATH_RESOLVE_OBSERVER_VARIANTS_PER_PACKET_MAX:-4}
+      PATH_SINGLE_HISTORY_HOURS: ${PATH_SINGLE_HISTORY_HOURS:-168}
+      PATH_SINGLE_MAX_OBSERVERS: ${PATH_SINGLE_MAX_OBSERVERS:-128}
+      PATH_MULTI_HISTORY_WINDOW_HOURS: ${PATH_MULTI_HISTORY_WINDOW_HOURS:-168}
+      PATH_MULTI_MAX_SCAN_ROWS: ${PATH_MULTI_MAX_SCAN_ROWS:-2048}
+      PATH_MULTI_MAX_OBSERVERS: ${PATH_MULTI_MAX_OBSERVERS:-128}
       LAZY_PATH_HISTORY_WINDOW_HOURS: ${LAZY_PATH_HISTORY_WINDOW_HOURS:-168}
       LAZY_PATH_MAX_OBSERVATIONS: ${LAZY_PATH_MAX_OBSERVATIONS:-2048}
       LAZY_PATH_MAX_OBSERVERS: ${LAZY_PATH_MAX_OBSERVERS:-128}
@@ -212,6 +187,16 @@ services:
       SPAM_MESSAGE_ANALYSIS_BUDGET_MS: ${SPAM_MESSAGE_ANALYSIS_BUDGET_MS:-5000}
       SPAM_MESSAGE_DB_TIMEOUT_MS: ${SPAM_MESSAGE_DB_TIMEOUT_MS:-15000}
       STATS_UNIQUE_INFLIGHT_MAX: ${STATS_UNIQUE_INFLIGHT_MAX:-32}
+      LINK_QUEUE_V3_PRODUCER_ENABLED: ${LINK_QUEUE_V3_PRODUCER_ENABLED:-1}
+      LINK_QUEUE_V3_MAX_JOBS: ${LINK_QUEUE_V3_MAX_JOBS:-5000}
+      LINK_QUEUE_V3_MAX_BYTES: ${LINK_QUEUE_V3_MAX_BYTES:-67108864}
+      LINK_QUEUE_V3_MAX_PAYLOAD_BYTES: ${LINK_QUEUE_V3_MAX_PAYLOAD_BYTES:-32768}
+      LINK_QUEUE_V3_DEAD_MAX_JOBS: ${LINK_QUEUE_V3_DEAD_MAX_JOBS:-1000}
+      LINK_QUEUE_V3_DEAD_MAX_BYTES: ${LINK_QUEUE_V3_DEAD_MAX_BYTES:-33554432}
+      LINK_QUEUE_V3_DEAD_RETENTION_MS: ${LINK_QUEUE_V3_DEAD_RETENTION_MS:-2592000000}
+      MQTT_AUDIT_MAX_OBSERVATIONS_PER_SCAN: ${MQTT_AUDIT_MAX_OBSERVATIONS_PER_SCAN:-4096}
+      MQTT_AUDIT_MAX_NODES_PER_USER: ${MQTT_AUDIT_MAX_NODES_PER_USER:-256}
+      MQTT_AUDIT_RETENTION_DAYS: ${MQTT_AUDIT_RETENTION_DAYS:-30}
       LINK_REBUILD_LEASE_MS: ${LINK_REBUILD_LEASE_MS:-120000}
       WS_MAX_PAYLOAD_BYTES: ${WS_MAX_PAYLOAD_BYTES:-65536}
       WS_MAX_QUEUE_BYTES: ${WS_MAX_QUEUE_BYTES:-8388608}
@@ -232,14 +217,15 @@ services:
       DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_SHA256: ${DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_SHA256:-}
       DATA_LIFECYCLE_RECEIPT_MAX_AGE_DAYS: ${DATA_LIFECYCLE_RECEIPT_MAX_AGE_DAYS:-7}
       SYNTHETIC_SUCCESS_TTL_MS: ${SYNTHETIC_SUCCESS_TTL_MS:-960000}
+      NODE_ENV: production
     depends_on:
       db-migrate:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
-      - ./mosquitto:/mosquitto/config
       - mosquitto_log:/mosquitto/log:ro
+      - ./mosquitto:/mosquitto/config
       - timescaledb_data:/health-volumes/database:ro
       - redis_data:/health-volumes/redis:ro
       - srtm_data:/health-volumes/terrain:ro
@@ -249,62 +235,13 @@ services:
       - ${OWNER_AUTH_INVENTORY_HOST_DIR:-./backup-receipts}:/owner-auth-inventory:ro
     group_add:
       - "1883"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api-readyz >/dev/null"]
-      interval: 30s
-      timeout: 10s
-      retries: 6
-      start_period: 30s
-
-  mqtt-ingest:
-    <<: [*internal-hosts, *backend-image, *application-hardening]
-    # The lifecycle deadline reserves time for MQTT disconnect and queue drain.
-    stop_grace_period: ${MQTT_INGEST_STOP_GRACE_PERIOD:-${BACKEND_STOP_GRACE_PERIOD:-40s}}
-    restart: always
-    logging: *service-journal
-    mem_limit: &mqtt-ingest-memory "${MQTT_INGEST_MEMORY_LIMIT:-512m}"
-    memswap_limit: *mqtt-ingest-memory
-    cpu_shares: ${MQTT_INGEST_CPU_SHARES:-2048}
-    environment:
-      <<: *backend-environment
-      UKMESH_RUNTIME_ROLE: ingest
-      PORT: "3000"
-      DATABASE_APPLICATION_NAME: meshcore-mqtt-intake
-      OWNER_DATABASE_APPLICATION_NAME: meshcore-mqtt-intake-owner-auth
-      DATABASE_POOL_MAX: ${MQTT_INGEST_RUNTIME_POOL_MAX:-2}
-      MQTT_PASSWORD: ${MQTT_PASSWORD}
-      MQTT_INGEST_PASSWORD_FILE: /run/ukmesh-mqtt/password
-      MQTT_CLIENT_ID: ${MQTT_CLIENT_ID:-meshcore-analytics-ingest}
-      MQTT_DELIVERY_PROBE_TOPIC_PREFIX: ${MQTT_DELIVERY_PROBE_TOPIC_PREFIX:-}
-      MESHCORE_REGION_NAMES: ${MESHCORE_REGION_NAMES:-eng-ne,Europe,Global}
-      OWNER_PACKET_SHARE_POLL_INTERVAL_MS: ${OWNER_PACKET_SHARE_POLL_INTERVAL_MS:-5000}
-      OWNER_PACKET_SHARE_BATCH_SIZE: ${OWNER_PACKET_SHARE_BATCH_SIZE:-25}
-      MQTT_MAX_PAYLOAD_BYTES: ${MQTT_MAX_PAYLOAD_BYTES:-65536}
-      MQTT_INGEST_CONNECTIONS: ${MQTT_INGEST_CONNECTIONS:-1}
-      MQTT_INGEST_SHARE_GROUP: ${MQTT_INGEST_SHARE_GROUP:-meshcore-ingest}
-      MQTT_INGEST_FLUSH_MS: ${MQTT_INGEST_FLUSH_MS:-0}
-      MQTT_BROKER_BACKLOG_MONITOR: ${MQTT_BROKER_BACKLOG_MONITOR:-false}
-      # The 30s lifecycle deadline reserves 25s for MQTT disconnect and queue drain.
-      MQTT_INGEST_QUEUE_MAX: ${MQTT_INGEST_QUEUE_MAX:-1000}
-      MQTT_RAM_BATCH_SIZE: ${MQTT_RAM_BATCH_SIZE:-100}
-      MQTT_RAM_MAX_AGE_MS: ${MQTT_RAM_MAX_AGE_MS:-120000}
-      MQTT_RAM_QUEUE_MAX_PACKETS: ${MQTT_RAM_QUEUE_MAX_PACKETS:-5000}
-      MQTT_RAM_QUEUE_MAX_BYTES: ${MQTT_RAM_QUEUE_MAX_BYTES:-33554432}
-      MQTT_RAM_CONSUMER_GROUP: ${MQTT_RAM_CONSUMER_GROUP:-ingest-writers}
-      MQTT_RAM_CONSUMER_NAME: ${MQTT_RAM_CONSUMER_NAME:-backend}
-      MQTT_RAM_DRAIN_DEADLINE_MS: ${MQTT_RAM_DRAIN_DEADLINE_MS:-600000}
-    depends_on:
-      db-migrate:
-        condition: service_completed_successfully
-    volumes:
-      - type: bind
-        source: ${MQTT_INGEST_PASSWORD_HOST_DIR:-./deploy/mqtt-credentials}
-        target: /run/ukmesh-mqtt
-        read_only: true
-        bind:
-          create_host_path: false
-    group_add:
-      - "1883"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/readyz >/dev/null"]
       interval: 30s
@@ -321,12 +258,12 @@ services:
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    mem_limit: &path-learning-worker-memory "${PATH_LEARNING_MEMORY_LIMIT:-512m}"
-    memswap_limit: *path-learning-worker-memory
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     command: ["node", "dist/workers/path-learning.js"]
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: meshcore-path-learning
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
@@ -340,7 +277,6 @@ services:
       PATH_LEARNING_RUN_DEADLINE_MS: ${PATH_LEARNING_RUN_DEADLINE_MS:-2700000}
       PATH_LEARNING_INTERVAL_MS: ${PATH_LEARNING_INTERVAL_MS:-3600000}
       NODE_ENV: production
-      NODE_OPTIONS: ${PATH_LEARNING_NODE_OPTIONS:---max-old-space-size=192 --max-semi-space-size=8}
     depends_on:
       db-migrate:
         condition: service_completed_successfully
@@ -354,12 +290,12 @@ services:
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    mem_limit: &health-worker-memory "${HEALTH_WORKER_MEMORY_LIMIT:-192m}"
-    memswap_limit: *health-worker-memory
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     command: ["node", "dist/workers/health.js"]
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: meshcore-health-worker
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
@@ -378,7 +314,6 @@ services:
       DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_SHA256: ${DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_SHA256:-}
       DATA_LIFECYCLE_RECEIPT_MAX_AGE_DAYS: ${DATA_LIFECYCLE_RECEIPT_MAX_AGE_DAYS:-7}
       NODE_ENV: production
-      NODE_OPTIONS: ${HEALTH_WORKER_NODE_OPTIONS:---max-old-space-size=96 --max-semi-space-size=8}
     depends_on:
       db-migrate:
         condition: service_completed_successfully
@@ -400,61 +335,24 @@ services:
       context: ./tagger-worker
       dockerfile: Dockerfile
     restart: always
-    logging: *service-journal
-    mem_limit: &tagger-worker-memory "${TAGGER_MEMORY_LIMIT:-128m}"
-    memswap_limit: *tagger-worker-memory
+    logging: *json-log-limits
+    mem_limit: "256m"
+    memswap_limit: "256m"
     cpus: 1.0
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: ukmesh-tagger-worker
-      TYPESAFE_API_URL: ${TYPESAFE_API_URL:-https://api.typesafe.ai/v1/systemone}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
-      TYPESAFE_MODEL: ${TYPESAFE_MODEL:-jev-latest}
-      TAGGER_BACKEND: ${TAGGER_BACKEND:-jev}
+      # Tagger backend: 'local' = the UKMesh tagger on the pinned GPU lane
+      # (reached through the GPU gateway); 'jev' = the TypeSafe cloud call.
+      TAGGER_BACKEND: ${TAGGER_BACKEND:-local}
       TAGGER_MODEL_ID: ${TAGGER_MODEL_ID:-ukmesh-tagger/run-base4}
-      TAGGER_URL: ${TAGGER_URL:-}
+      TAGGER_URL: ${TAGGER_URL:-http://100.127.15.104:1240/v1/tag/batch}
       TAGGER_API_KEY: ${TAGGER_API_KEY:-}
       TAGGER_START: ${TAGGER_START:-}
       TAGGER_POLL_S: ${TAGGER_POLL_S:-5}
       TAGGER_CALL_FLOOR_S: ${TAGGER_CALL_FLOOR_S:-0.5}
       PYTHONDONTWRITEBYTECODE: "1"
-
-      MALLOC_ARENA_MAX: 2
-      MALLOC_TRIM_THRESHOLD_: 131072
-  region-snapshot-worker:
-    <<: [*internal-hosts, *application-hardening]
-    image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
-      args:
-        SOURCE_REVISION: ${SOURCE_REVISION:-local}
-    restart: always
-    logging: *service-journal
-    cpus: 1.0
-    cpu_shares: ${REGION_SNAPSHOT_CPU_SHARES:-2048}
-    mem_limit: &region-snapshot-worker-memory "${REGION_SNAPSHOT_MEMORY_LIMIT:-1g}"
-    memswap_limit: *region-snapshot-worker-memory
-    command: ["node", "--max-old-space-size=128", "dist/workers/region-snapshot.js"]
-    environment:
-      <<: [*worker-database, *analytics-db-env]
-      DATABASE_APPLICATION_NAME: meshcore-region-snapshot
-      DATABASE_SKIP_SCHEMA_INIT: "true"
-      MESHCORE_REGION_NAMES: ${MESHCORE_REGION_NAMES:-}
-      MESHCORE_CHANNEL_SECRETS: ${MESHCORE_CHANNEL_SECRETS:-}
-      REGION_SCOPE_WINDOW_DAYS: ${REGION_SCOPE_WINDOW_DAYS:-92}
-      REGION_SCOPE_MAX_PACKETS: ${REGION_SCOPE_MAX_PACKETS:-550000}
-      REGION_SCOPE_MAX_NODES: ${REGION_SCOPE_MAX_NODES:-100000}
-      REGION_SCOPE_WORK_MEM_KB: ${REGION_SCOPE_WORK_MEM_KB:-16384}
-      REGION_SCOPE_BITMAP_SCAN: ${REGION_SCOPE_BITMAP_SCAN:-auto}
-      REGION_SCOPE_STATEMENT_TIMEOUT_MS: ${REGION_SCOPE_STATEMENT_TIMEOUT_MS:-120000}
-      REGION_SCOPE_RUN_TIMEOUT_MS: ${REGION_SCOPE_RUN_TIMEOUT_MS:-180000}
-      REGION_SCOPE_POLL_MS: ${REGION_SCOPE_POLL_MS:-30000}
-      REGION_SCOPE_MAX_AGE_MS: ${REGION_SCOPE_MAX_AGE_MS:-900000}
-      NODE_ENV: production
-    depends_on:
-      db-migrate:
-        condition: service_completed_successfully
 
   privacy-remat-worker:
     <<: [*internal-hosts, *application-hardening]
@@ -465,12 +363,12 @@ services:
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    mem_limit: &privacy-remat-worker-memory "${PRIVACY_REMAT_MEMORY_LIMIT:-192m}"
-    memswap_limit: *privacy-remat-worker-memory
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     command: ["node", "dist/workers/privacy-rematerialization.js"]
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: meshcore-privacy-remat
       DATABASE_SKIP_SCHEMA_INIT: "true"
       DATABASE_STATEMENT_TIMEOUT_MS: 900000
@@ -478,7 +376,6 @@ services:
       PRIVACY_REMAT_MAX_ATTEMPTS: ${PRIVACY_REMAT_MAX_ATTEMPTS:-8}
       PRIVACY_REMAT_CHUNK_PAUSE_MS: ${PRIVACY_REMAT_CHUNK_PAUSE_MS:-500}
       NODE_ENV: production
-      NODE_OPTIONS: ${PRIVACY_REMAT_NODE_OPTIONS:---max-old-space-size=96 --max-semi-space-size=8}
     depends_on:
       db-migrate:
         condition: service_completed_successfully
@@ -492,12 +389,12 @@ services:
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    mem_limit: &synthetic-monitor-memory "${SYNTHETIC_MEMORY_LIMIT:-128m}"
-    memswap_limit: *synthetic-monitor-memory
+    logging: *json-log-limits
+    mem_limit: "256m"
+    memswap_limit: "256m"
     command: ["node", "dist/workers/synthetic-monitor.js"]
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: meshcore-synthetic-monitor
       DATABASE_SKIP_SCHEMA_INIT: "true"
       SYNTHETIC_BASE_URL: http://backend:3000
@@ -510,12 +407,15 @@ services:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://alert-receiver:8080/alerts}
       ALERT_RECEIVER_TOKEN: ${ALERT_RECEIVER_TOKEN:-}
       NODE_ENV: production
-      NODE_OPTIONS: ${SYNTHETIC_NODE_OPTIONS:---max-old-space-size=96 --max-semi-space-size=8}
     volumes:
       - synthetic_alert_data:/var/lib/meshcore-synthetic
     depends_on:
       db-migrate:
         condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+      alert-receiver:
+        condition: service_started
 
   link-backfill-worker:
     <<: [*internal-hosts, *application-hardening]
@@ -525,13 +425,13 @@ services:
       dockerfile: Dockerfile.backend
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
-    restart: "no"
-    logging: *service-journal
-    mem_limit: &link-backfill-worker-memory "${LINK_BACKFILL_MEMORY_LIMIT:-192m}"
-    memswap_limit: *link-backfill-worker-memory
+    restart: on-failure:3
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     command: ["node", "dist/workers/link-backfill.js"]
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       MQTT_BROKER_URL: ${MQTT_BROKER_URL:-ws://mosquitto:9001}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
@@ -541,6 +441,8 @@ services:
     depends_on:
       db-migrate:
         condition: service_completed_successfully
+      backend:
+        condition: service_healthy
       link-worker:
         condition: service_healthy
 
@@ -553,12 +455,12 @@ services:
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    mem_limit: &link-worker-memory "${LINK_WORKER_MEMORY_LIMIT:-768m}"
-    memswap_limit: *link-worker-memory
+    logging: *json-log-limits
+    mem_limit: "2g"
+    memswap_limit: "2g"
     cpus: 2.0
     environment:
-      <<: *worker-database
+      DATABASE_URL: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}
       DATABASE_APPLICATION_NAME: meshcore-link-worker
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
@@ -576,8 +478,6 @@ services:
       LINK_QUEUE_V3_DEAD_RETENTION_MS: ${LINK_QUEUE_V3_DEAD_RETENTION_MS:-2592000000}
       SRTM_MAX_LINK_TILES: ${SRTM_MAX_LINK_TILES:-64}
       SRTM_CACHE_MAX_BYTES: ${SRTM_CACHE_MAX_BYTES:-21474836480}
-      MALLOC_ARENA_MAX: 2
-      MALLOC_TRIM_THRESHOLD_: 131072
     volumes:
       - srtm_data:/data/srtm
     healthcheck:
@@ -590,7 +490,9 @@ services:
       db-migrate:
         condition: service_completed_successfully
 
-  # Coordinate and publish RF coverage using the private remote GPU worker.
+  # Canonical whole-region RF calculator. HopReach owns propagation and
+  # raster output; UK Mesh supplies only the internal data adapter, versioned
+  # boundary, orchestration profile, and native map consumer.
   hopreach:
     <<: *internal-hosts
     image: ${HOPREACH_IMAGE:-meshcore-analytics-hopreach:local}
@@ -598,26 +500,23 @@ services:
       context: ./third_party/hopreach
       dockerfile: Dockerfile
       args:
-        VERSION: v0.1.32-ukmesh.5-dev
-        SOURCE_REVISION: ${HOPREACH_SOURCE_REVISION:-${SOURCE_REVISION:-local}}
-        SOURCE_REPOSITORY: https://github.com/gadgethd/ukmesh
+        VERSION: v0.1.32-ukmesh.3
+        SOURCE_REVISION: ${SOURCE_REVISION:-local}
     restart: always
-    logging: *service-journal
-    cpus: ${HOPREACH_CPUS:-1.0}
-    mem_limit: &hopreach-memory "${HOPREACH_MEMORY_LIMIT:-512m}"
-    memswap_limit: *hopreach-memory
+    logging: *json-log-limits
+    cpus: ${HOPREACH_CPUS:-4.0}
+    mem_limit: ${HOPREACH_MEMORY_LIMIT:-8g}
+    memswap_limit: ${HOPREACH_MEMORY_LIMIT:-8g}
     environment:
       HOPREACH_CONFIG: /config/config.yaml
-      GOMAXPROCS: ${HOPREACH_CPU_WORKERS:-1}
-    ports:
-      - "127.0.0.1:${HOPREACH_GPU_WORKER_PORT:-19101}:8083"
+      GOMAXPROCS: ${HOPREACH_CPU_WORKERS:-4}
     volumes:
       - rf_coverage_data:/data
-      - ${HOPREACH_CONFIG_PATH:-./rf-coverage/config.ukmesh.yaml}:/config/config.yaml:ro
+      - ./rf-coverage/config.ukmesh.yaml:/config/config.yaml:ro
       - ./rf-coverage/boundaries/uk-operational-v1.geojson:/config/uk-operational-v1.geojson:ro
     depends_on:
       backend:
-        condition: service_started
+        condition: service_healthy
 
   app-ukmesh:
     <<: [*internal-hosts, *application-hardening]
@@ -633,9 +532,12 @@ services:
         VITE_SITE: ukmesh
         VITE_RF_COVERAGE_ENABLED: ${RF_COVERAGE_ENABLED:-true}
     restart: always
-    logging: *service-journal
-    mem_limit: &app-ukmesh-memory "${APP_MEMORY_LIMIT:-48m}"
-    memswap_limit: *app-ukmesh-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
+    depends_on:
+      backend:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3003:8080"
     networks:
@@ -648,7 +550,12 @@ services:
       - /tmp:rw,noexec,nosuid,size=16m,mode=1777
       - /var/cache/nginx:rw,noexec,nosuid,size=32m,uid=101,gid=101,mode=0755
       - /var/run:rw,noexec,nosuid,size=4m,uid=101,gid=101,mode=0755
-    healthcheck: *static-origin-health
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null && wget -qO- http://127.0.0.1:8080/readyz >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 15s
 
   website-ukmesh:
     <<: [*internal-hosts, *application-hardening]
@@ -662,14 +569,17 @@ services:
         VITE_BUILD_TARGET: public-website
         VITE_SITE: ukmesh
     restart: always
-    logging: *service-journal
-    mem_limit: &website-ukmesh-memory "${WEBSITE_MEMORY_LIMIT:-48m}"
-    memswap_limit: *website-ukmesh-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     ports:
       - "127.0.0.1:3004:8080"
     networks:
       default:
         ipv4_address: 172.30.0.11
+    depends_on:
+      backend:
+        condition: service_healthy
     volumes:
       - ${TERRAIN_TILES_PATH:-./terrain-tiles}:/terrain-tiles:ro
       - ./tropo-data:/usr/share/nginx/html/tropo/data:ro
@@ -677,11 +587,15 @@ services:
       - /tmp:rw,noexec,nosuid,size=16m,mode=1777
       - /var/cache/nginx:rw,noexec,nosuid,size=32m,uid=101,gid=101,mode=0755
       - /var/run:rw,noexec,nosuid,size=4m,uid=101,gid=101,mode=0755
-    healthcheck: *static-origin-health
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null && wget -qO- http://127.0.0.1:8080/readyz >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 15s
 
   mesh-health-check-data-init:
     <<: *application-hardening
-    logging: *service-journal
     image: ${HEALTHCHECK_IMAGE:-meshcore-analytics-health-check:local}
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
@@ -693,8 +607,8 @@ services:
         chmod 0750 /app/data
     restart: "no"
     network_mode: "none"
-    mem_limit: &mesh-health-check-data-init-memory "${HEALTHCHECK_INIT_MEMORY_LIMIT:-64m}"
-    memswap_limit: *mesh-health-check-data-init-memory
+    mem_limit: "64m"
+    memswap_limit: "64m"
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
@@ -710,11 +624,11 @@ services:
       dockerfile: Dockerfile.mesh-health-check
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
-        MESH_HEALTH_CHECK_REF: ${HEALTHCHECK_SOURCE_REF:-}
+        MESH_HEALTH_CHECK_REF: ${HEALTHCHECK_SOURCE_REF:?HEALTHCHECK_SOURCE_REF full commit required}
     restart: always
-    logging: *service-journal
-    mem_limit: &mesh-health-check-memory "${HEALTHCHECK_MEMORY_LIMIT:-128m}"
-    memswap_limit: *mesh-health-check-memory
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     environment:
       PORT: "3090"
       APP_TITLE: ${HEALTHCHECK_APP_TITLE:-UKMesh Health Check}
@@ -759,17 +673,14 @@ services:
       - "127.0.0.1:3090:3090"
     volumes:
       - mesh_health_check_data:/app/data
+      - ./healthcheck-overrides/index.html:/app/public/index.html:ro
+      - ./healthcheck-overrides/share.html:/app/public/share.html:ro
+      - ./healthcheck-overrides/sw.js:/app/public/sw.js:ro
+      - ./healthcheck-overrides/ukmesh-theme.css:/app/public/ukmesh-theme.css:ro
     healthcheck:
       # The upstream app has no /healthz route; its SPA fallback returns 200
       # there even when the API is unavailable. Probe a real JSON endpoint.
-      test:
-        - CMD-SHELL
-        - >-
-          headers=$$(wget -qS -O /dev/null http://127.0.0.1:3090/api/bootstrap 2>&1) &&
-          printf '%s\n' "$$headers" | awk '
-            $$1 ~ /^HTTP\// { ok = ($$2 >= 200 && $$2 < 300); json = 0 }
-            tolower($$1) == "content-type:" && index(tolower($$0), "application/json") { json = 1 }
-            END { exit !(ok && json) }'
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3090/api/bootstrap').then(r=>process.exit(r.ok && (r.headers.get('content-type') || '').includes('application/json') ? 0 : 1)).catch(()=>process.exit(1))\""]
       interval: 30s
       timeout: 10s
       retries: 6
@@ -785,8 +696,6 @@ services:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
         VITE_APP_HOSTNAME: ${VITE_DEV_APP_HOSTNAME:-test.ukmesh.com}
         VITE_BUILD_TARGET: dev-website
-        VITE_DEV_TOOL_EMBEDS: ${VITE_DEV_TOOL_EMBEDS:-false}
-        VITE_DEV_MQTT_URL: ${VITE_DEV_MQTT_URL:-}
         VITE_NETWORK: test
         VITE_SITE: dev
         VITE_OBSERVER_ID: ${VITE_DEV_OBSERVER_ID:-}
@@ -796,21 +705,29 @@ services:
         VITE_SITE_HOME_URL: ${VITE_DEV_SITE_HOME_URL:-https://test.ukmesh.com}
     restart: always
     profiles: [dev]
-    logging: *service-journal
-    mem_limit: &website-dev-memory "${WEBSITE_DEV_MEMORY_LIMIT:-48m}"
-    memswap_limit: *website-dev-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     ports:
       - "127.0.0.1:3006:8080"
     networks:
       default:
         ipv4_address: 172.30.0.12
+    depends_on:
+      backend:
+        condition: service_healthy
     volumes:
       - ${TERRAIN_TILES_PATH:-./terrain-tiles}:/terrain-tiles:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m,mode=1777
       - /var/cache/nginx:rw,noexec,nosuid,size=32m,uid=101,gid=101,mode=0755
       - /var/run:rw,noexec,nosuid,size=4m,uid=101,gid=101,mode=0755
-    healthcheck: *static-origin-health
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 15s
 
   # ── Anubis bot protection ─────────────────────────────────────────────────────
   # One sidecar per public HTTP service. Cloudflare Tunnel routes to these
@@ -820,8 +737,8 @@ services:
 
   anubis-website-ukmesh:
     <<: [*anubis-base, *internal-hosts]
-    mem_limit: &anubis-website-ukmesh-memory "${ANUBIS_WEBSITE_MEMORY_LIMIT:-64m}"
-    memswap_limit: *anubis-website-ukmesh-memory
+    mem_limit: "128m"
+    memswap_limit: "128m"
     environment:
       ED25519_PRIVATE_KEY_HEX: "${ANUBIS_ED25519_PRIVATE_KEY_HEX:?ANUBIS_ED25519_PRIVATE_KEY_HEX required}"
       BIND: ":8923"
@@ -842,8 +759,8 @@ services:
 
   anubis-app-ukmesh:
     <<: [*anubis-base, *internal-hosts]
-    mem_limit: &anubis-app-ukmesh-memory "${ANUBIS_APP_MEMORY_LIMIT:-64m}"
-    memswap_limit: *anubis-app-ukmesh-memory
+    mem_limit: "128m"
+    memswap_limit: "128m"
     environment:
       ED25519_PRIVATE_KEY_HEX: "${ANUBIS_ED25519_PRIVATE_KEY_HEX:?ANUBIS_ED25519_PRIVATE_KEY_HEX required}"
       BIND: ":8923"
@@ -864,8 +781,8 @@ services:
 
   anubis-health-check:
     <<: [*anubis-base, *internal-hosts]
-    mem_limit: &anubis-health-check-memory "${ANUBIS_HEALTHCHECK_MEMORY_LIMIT:-64m}"
-    memswap_limit: *anubis-health-check-memory
+    mem_limit: "128m"
+    memswap_limit: "128m"
     environment:
       ED25519_PRIVATE_KEY_HEX: "${ANUBIS_ED25519_PRIVATE_KEY_HEX:?ANUBIS_ED25519_PRIVATE_KEY_HEX required}"
       BIND: ":8923"
@@ -892,9 +809,9 @@ services:
   cloudflared:
     image: cloudflare/cloudflared@sha256:e39ee8da81ad5e05d77f38d2f51c60ca51bf2a8450ac3abab50c17fdb91d91bf
     restart: always
-    logging: *service-journal
-    mem_limit: &cloudflared-memory "${TUNNEL_MEMORY_LIMIT:-128m}"
-    memswap_limit: *cloudflared-memory
+    logging: *json-log-limits
+    mem_limit: "256m"
+    memswap_limit: "256m"
     user: "65532:65532"
     read_only: true
     cap_drop:
@@ -912,6 +829,8 @@ services:
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
+      backend:
+        condition: service_healthy
       anubis-website-ukmesh:
         condition: service_started
       anubis-app-ukmesh:
@@ -923,12 +842,9 @@ services:
     <<: *internal-hosts
     image: grafana/loki@sha256:5fe9fa99e9a747297cdf0239a5b25d192d8f668bd6505b09beef4dffcab5aac2
     restart: always
-    logging: *service-journal
-    mem_limit: &loki-memory "${LOKI_MEMORY_LIMIT:-192m}"
-    memswap_limit: *loki-memory
-    environment:
-      GOGC: ${LOKI_GOGC:-50}
-      GOMEMLIMIT: ${LOKI_GOMEMLIMIT:-112MiB}
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     command: -config.file=/etc/loki/loki.yaml
     read_only: true
     cap_drop:
@@ -956,11 +872,8 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    mem_limit: &alloy-memory "${ALLOY_MEMORY_LIMIT:-128m}"
-    memswap_limit: *alloy-memory
-    environment:
-      # Soft Go runtime budget; keep native/journal overhead below the hard cap.
-      GOMEMLIMIT: ${ALLOY_GOMEMLIMIT:-96MiB}
+    mem_limit: "256m"
+    memswap_limit: "256m"
     user: "473:473"
     group_add:
       - "${JOURNAL_GID:-999}"
@@ -981,15 +894,7 @@ services:
       - /etc/machine-id:/etc/machine-id:ro
       - alloy_data:/var/lib/alloy
     healthcheck:
-      test:
-        - CMD
-        - /bin/bash
-        - -ec
-        - >-
-          exec 3<>/dev/tcp/127.0.0.1/12345;
-          printf 'GET /-/ready HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
-          IFS=' ' read -r -t 2 protocol status rest <&3;
-          [[ "$$protocol" == HTTP/1.[01] && "$$status" == 200 ]]
+      test: ["CMD", "/bin/alloy", "validate", "/etc/alloy/config.alloy"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -1002,12 +907,11 @@ services:
     <<: *internal-hosts
     image: prom/prometheus@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
     restart: always
-    logging: *service-journal
-    mem_limit: &prometheus-memory "${PROMETHEUS_MEMORY_LIMIT:-320m}"
-    memswap_limit: *prometheus-memory
+    logging: *json-log-limits
+    mem_limit: "256m"
+    memswap_limit: "256m"
     command:
       - --config.file=/etc/prometheus/prometheus.yml
-      - --auto-gomemlimit.ratio=${PROMETHEUS_GOMEMLIMIT_RATIO:-0.60}
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=8GB
     read_only: true
@@ -1030,6 +934,10 @@ services:
       retries: 5
       start_period: 20s
     depends_on:
+      backend:
+        condition: service_healthy
+      alertmanager:
+        condition: service_healthy
       postgres-exporter:
         condition: service_healthy
       redis-exporter:
@@ -1043,9 +951,9 @@ services:
     <<: *internal-hosts
     image: grafana/grafana:12.4.15@sha256:2894082f6cf7081aefdc1389265c04000812309208c190d75e8c65f7a30e4b7e
     restart: always
-    logging: *service-journal
-    mem_limit: &grafana-memory "${GRAFANA_MEMORY_LIMIT:-192m}"
-    memswap_limit: *grafana-memory
+    logging: *json-log-limits
+    mem_limit: "512m"
+    memswap_limit: "512m"
     read_only: true
     cap_drop:
       - ALL
@@ -1057,7 +965,6 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD required}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GOMEMLIMIT: ${GRAFANA_GOMEMLIMIT:-80MiB}
     volumes:
       - ./logging/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./logging/grafana/dashboards:/etc/grafana/dashboards:ro
@@ -1086,9 +993,9 @@ services:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
     command: ["node", "dist/workers/alert-receiver.js"]
     restart: always
-    logging: *service-journal
-    mem_limit: &alert-receiver-memory "${ALERT_RECEIVER_MEMORY_LIMIT:-96m}"
-    memswap_limit: *alert-receiver-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     read_only: true
     cap_drop:
       - ALL
@@ -1108,7 +1015,7 @@ services:
     volumes:
       - alert_receiver_data:/var/lib/meshcore-alerts
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz >/dev/null"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -1118,9 +1025,9 @@ services:
     <<: *internal-hosts
     image: prom/alertmanager@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
     restart: always
-    logging: *service-journal
-    mem_limit: &alertmanager-memory "${ALERTMANAGER_MEMORY_LIMIT:-64m}"
-    memswap_limit: *alertmanager-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
@@ -1142,23 +1049,26 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    depends_on:
+      alert-receiver:
+        condition: service_healthy
 
   postgres-exporter:
     <<: *internal-hosts
     image: quay.io/prometheuscommunity/postgres-exporter@sha256:fb96c4413985d4b23ab02b19022b3d70a86c8e0a62f41ab15ebb6f4673781a5d
     restart: always
-    logging: *service-journal
-    mem_limit: &postgres-exporter-memory "${POSTGRES_EXPORTER_MEMORY_LIMIT:-32m}"
-    memswap_limit: *postgres-exporter-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     read_only: true
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     environment:
-      DATA_SOURCE_NAME: ${POSTGRES_EXPORTER_DATABASE_URL:-postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}?sslmode=disable}
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-meshcore}:${POSTGRES_PASSWORD}@timescaledb:5432/${POSTGRES_DB:-meshcore}?sslmode=disable
     healthcheck:
-      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/"]
+      test: ["CMD", "/bin/postgres_exporter", "--version"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -1166,9 +1076,9 @@ services:
     <<: *internal-hosts
     image: oliver006/redis_exporter@sha256:4c8000eb3525e0f6ed1327499861e272fcce358a9e7a87dd9db74c44607e6d8e
     restart: always
-    logging: *service-journal
-    mem_limit: &redis-exporter-memory "${REDIS_EXPORTER_MEMORY_LIMIT:-48m}"
-    memswap_limit: *redis-exporter-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     read_only: true
     cap_drop:
       - ALL
@@ -1187,9 +1097,9 @@ services:
     <<: *internal-hosts
     image: prom/node-exporter@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
     restart: always
-    logging: *service-journal
-    mem_limit: &node-exporter-memory "${NODE_EXPORTER_MEMORY_LIMIT:-32m}"
-    memswap_limit: *node-exporter-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     pid: host
     command:
       - --path.rootfs=/host
@@ -1204,7 +1114,7 @@ services:
     volumes:
       - /:/host:ro,rslave
     healthcheck:
-      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/"]
+      test: ["CMD", "/bin/node_exporter", "--version"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -1213,9 +1123,9 @@ services:
     <<: *internal-hosts
     image: prom/blackbox-exporter@sha256:a50c4c0eda297baa1678cd4dc4712a67fdea713b832d43ce7fcc5f9bea05094d
     restart: always
-    logging: *service-journal
-    mem_limit: &blackbox-exporter-memory "${BLACKBOX_EXPORTER_MEMORY_LIMIT:-32m}"
-    memswap_limit: *blackbox-exporter-memory
+    logging: *json-log-limits
+    mem_limit: "128m"
+    memswap_limit: "128m"
     command: ["--config.file=/etc/blackbox_exporter/config.yml"]
     read_only: true
     cap_drop:
@@ -1225,7 +1135,7 @@ services:
     volumes:
       - ./logging/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
     healthcheck:
-      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9115/-/healthy"]
+      test: ["CMD", "/bin/blackbox_exporter", "--version"]
       interval: 30s
       timeout: 5s
       retries: 5

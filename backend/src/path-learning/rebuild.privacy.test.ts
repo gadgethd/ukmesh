@@ -1,12 +1,13 @@
-import { dropPrivatePrefixRows, isPrivatePathPrefix } from './evidence.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { QueryResultRow } from 'pg';
 import {
+  dropPrivatePrefixRows,
+  isPrivatePathPrefix,
   pathLearningNetworksSql,
   pathLearningTrainingPacketsSql,
 } from './rebuild.js';
-import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
+import { publicPacketPrivacySql } from '../api/utils/networkFilters.js';
 import {
   createPathingRepository,
   privatePrefixPathFilterSql,
@@ -45,14 +46,6 @@ test('training keeps its route, time and sampling predicates beside the privacy 
   assert.match(fallback, /\$1::timestamptz/);
   assert.match(fallback, /\$2::timestamptz/);
   assert.match(fallback, /LIMIT \$3/);
-});
-
-test('network discovery groups eligible observations without selecting a DISTINCT SkipScan', () => {
-  const sql = pathLearningNetworksSql();
-  assert.match(sql, /^SELECT network\s+FROM mesh\.packets/);
-  assert.match(sql, /network IS NOT NULL/);
-  assert.match(sql, /GROUP BY network\s+ORDER BY network\s+LIMIT 33$/);
-  assert.ok(sql.includes(publicPacketPrivacySql()));
 });
 
 test('publication drops every prior whose prefix resolves onto a private node', () => {

@@ -9,7 +9,7 @@ import { buildResolvedAerialPaths } from './LiveOverlayController.js';
 import {
   aggregateCanonicalPath,
   type MultiObserverBetaResponse,
-} from '../../features/pathing/model.js';
+} from '../../hooks/packetPathOverlayUtils.js';
 
 function response(packetHash: string, observerLon: number): MultiObserverBetaResponse {
   return {

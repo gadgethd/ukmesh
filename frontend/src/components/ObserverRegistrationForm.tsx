@@ -1,40 +1,29 @@
-import './observer-registration.css';
-import { DeviceEnrollmentForm } from './DeviceEnrollmentForm.js';
-import { FormEvent, useEffect, useRef, useState } from 'react';
-import { fetchJson } from '../utils/api.js';
+import { FormEvent, useState } from 'react';
 
-function OperatorRegistrationForm() {
+export function ObserverRegistrationForm() {
   const [publicKey, setPublicKey] = useState('');
   const [iata, setIata] = useState('');
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setSubmitting(true);
     setMessage(null);
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    fetchJson('/api/observers/register', {
+    fetch('/api/observers/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ publicKey, iata, name, contact }),
-      signal: controller.signal,
-    }, { maxBytes: 64 * 1024, readErrorMessage: true,
-      validate: (value): value is { requestId: string } => !!value && typeof value === 'object'
-        && 'requestId' in value && typeof value.requestId === 'string',
     })
-      .then((value) => {
-        if (controller.signal.aborted) return;
+      .then(async (response) => {
+        const value = await response.json().catch(() => ({})) as { error?: string; requestId?: string };
+        if (!response.ok) throw new Error(value.error ?? `HTTP ${response.status}`);
         setMessage(`Request ${value.requestId ?? ''} submitted. An operator will provision the MQTT account.`);
       })
-      .catch((error: Error) => { if (!controller.signal.aborted) setMessage(error.message); })
-      .finally(() => { if (!controller.signal.aborted) setSubmitting(false); });
+      .catch((error: Error) => setMessage(error.message))
+      .finally(() => setSubmitting(false));
   };
 
   return (
@@ -49,20 +38,4 @@ function OperatorRegistrationForm() {
       {message && <p className="prose-note" role="status">{message}</p>}
     </form>
   );
-}
-
-export function ObserverRegistrationForm() {
-  const [existingOwner, setExistingOwner] = useState(false);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  useEffect(() => {
-    const request = new AbortController();
-    fetch('/api/mqtt-enrollment/options', { cache: 'no-store', signal: request.signal })
-      .then(r => r.ok ? r.json() : null).then(value => { if (!request.signal.aborted) { setExistingOwner(value?.existingOwner === true); setEnabled(value?.enabled === true); } })
-      .catch(() => { if (!request.signal.aborted) setEnabled(false); });
-    return () => request.abort();
-  }, []);
-  if (enabled === null) return <p role="status">Checking enrollment availability…</p>;
-  if (!enabled) return <OperatorRegistrationForm />;
-  return <><DeviceEnrollmentForm existingOwner={existingOwner} /><details><summary>Request help with older firmware or account recovery</summary>
-    <OperatorRegistrationForm /></details></>;
 }

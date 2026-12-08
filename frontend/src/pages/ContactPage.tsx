@@ -1,4 +1,3 @@
-import './docs-pages.css';
 import React from 'react';
 
 export const ContactPage: React.FC = () => (

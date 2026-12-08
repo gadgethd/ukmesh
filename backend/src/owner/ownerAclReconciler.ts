@@ -1,23 +1,21 @@
 import fs from 'node:fs';
-import { query } from '../db/runtime.js';
+import { query } from '../db/index.js';
 import {
   getAppliedOwnerAclArtifact,
   getOwnerAclReadiness,
   getOwnerAuthorizationSnapshot,
-  initOwnerAuthDb,
   saveOwnerAclArtifact,
   syncOperatorConfiguredOwnerGrants,
   updateOwnerAclState,
-} from './ownerAuth.js';
+} from '../db/ownerAuth.js';
 import {
   readAclFile,
   reloadMosquitto,
   renderOwnerAcl,
   writeAclAtomically,
 } from '../mqtt/aclManager.js';
-import { allowedEmptyAclUsers, configuredPublicFeedReaders, ownerGrantConfigGeneration, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
+import { ownerGrantConfigGeneration, parseOwnerGrantConfig } from './ownerGrantConfig.js';
 import { convergeOwnerAcl, createOwnerAclReadinessRecovery, createOwnerAclReconciliation } from './ownerAclConvergence.js';
-import { createOwnerAclRuntime } from './ownerAclRuntime.js';
 import { getPublicFeedConfig } from './publicFeedConfig.js';
 import {
   getActivePublicFeedReaderUsernames,
@@ -31,6 +29,27 @@ function ownerAclMode(): OwnerAclMode {
   return value;
 }
 
+function unmanagedAclUsers(): string[] {
+  return String(process.env['OWNER_ACL_UNMANAGED_USERS'] ?? 'backend,test,test2')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function allowedEmptyAclUsers(): string[] {
+  return String(process.env['OWNER_ACL_ALLOW_EMPTY_USERS'] ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function configuredPublicFeedReaders(): string[] {
+  return String(process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 function systemReadwriteAclTopics(): string[] {
   return String(process.env['OWNER_ACL_SYSTEM_READWRITE_TOPICS'] ?? 'public/#')
     .split(',')
@@ -39,15 +58,7 @@ function systemReadwriteAclTopics(): string[] {
 }
 
 const reconciliation = createOwnerAclReconciliation(reconcileOwnerAuthorizationPass);
-const runtime = createOwnerAclRuntime({
-  initialize: initOwnerAuthDb,
-  reconcile: reconcileOwnerAuthorization,
-  refreshIntervalMs: () => {
-    const interval = Number(process.env['OWNER_ACL_RECONCILE_INTERVAL_MS'] ?? 60_000);
-    return Number.isFinite(interval) ? Math.max(10_000, Math.min(interval, 2_147_483_647)) : 60_000;
-  },
-  reportError: (error) => console.error('[owner-acl] reconciliation failed:', error instanceof Error ? error.message : String(error)),
-});
+let reconcileTimer: NodeJS.Timeout | null = null;
 
 const recoverReadiness = createOwnerAclReadinessRecovery({
   readState: getOwnerAclReadiness,
@@ -132,15 +143,25 @@ function reconcileOwnerAuthorizationPass(): Promise<void> {
   });
 }
 
-export function startOwnerAuthorizationReconciler(): void {
-  runtime.start();
-}
-
-export function ownerAuthorizationAvailable(): boolean {
-  return runtime.isAvailable();
+export async function startOwnerAuthorizationReconciler(): Promise<void> {
+  const intervalMs = Number(process.env['OWNER_ACL_RECONCILE_INTERVAL_MS'] ?? 60_000);
+  const execute = () => {
+    void reconcileOwnerAuthorization().catch((error: Error) => {
+      console.error('[owner-acl] reconciliation failed:', error.message);
+    });
+  };
+  // The persisted ACL may reflect an older deployment. Reconcile it before
+  // the HTTP listener can serve owner-protected data; subsequent refreshes may
+  // retry in the background because the startup invariant is already current.
+  await reconcileOwnerAuthorization();
+  reconcileTimer = setInterval(execute, Math.max(10_000, intervalMs));
+  reconcileTimer.unref();
 }
 
 export async function stopOwnerAuthorizationReconciler(): Promise<void> {
-  await runtime.stop();
+  if (reconcileTimer) {
+    clearInterval(reconcileTimer);
+    reconcileTimer = null;
+  }
   await reconciliation.waitForIdle();
 }

@@ -1,4 +1,3 @@
-import { registerMqttEnrollment } from './mqttEnrollment.js';
 import type { Request, Response, Router } from 'express';
 import { createOwnerRepository } from '../../owner/ownerRepository.js';
 import { createOwnerService } from '../../owner/ownerService.js';
@@ -87,7 +86,9 @@ type OwnerRouteDeps = {
   withTransaction?: PacketShareTransactionFn;
 };
 
-export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): OwnerService {
+let registeredOwnerService: OwnerService | null = null;
+
+export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): void {
   const repository = createOwnerRepository({
     query: deps.query,
   });
@@ -106,8 +107,8 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     repository,
     invalidateOwnerNodeIdCache: deps.invalidateOwnerNodeIdCache,
   });
+  registeredOwnerService = service;
 
-  const stopEnrollment = registerMqttEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
   const csrfCookieName = 'meshcore_owner_csrf';
   const csrfProtection = requireDoubleSubmitCsrf(csrfCookieName);
   const setCsrfCookie = (req: Request, res: Response): string => {
@@ -704,5 +705,11 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     }
     res.json({ ok: true });
   });
-  return { ...service, close() { stopEnrollment(); service.close(); } };
+}
+
+// Exposes the registered owner service so the app bootstrap can start background
+// work (e.g. the owner last-hop cache prewarm) against the same instance the
+// routes use. Returns null when the routes have not been registered yet.
+export function getRegisteredOwnerService(): OwnerService | null {
+  return registeredOwnerService;
 }

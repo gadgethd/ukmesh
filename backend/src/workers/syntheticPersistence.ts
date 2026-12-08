@@ -1,4 +1,4 @@
-import { query } from '../db/runtime.js';
+import { query } from '../db/index.js';
 
 export type SyntheticCheckResult = {
   name: string;

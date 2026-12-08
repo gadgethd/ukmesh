@@ -77,10 +77,7 @@ func TestRasterSupersampledChunkedMatchesUnchunked(t *testing.T) {
 	defer grid.Close()
 
 	eUnchunked := compute.New()
-	want, err := RasterSupersampled(eUnchunked, grid, sites, bounds, servedWidth, supersample, p, 190, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := RasterSupersampled(eUnchunked, grid, sites, bounds, servedWidth, supersample, p, 190, nil)
 	if want == nil {
 		t.Fatal("RasterSupersampled returned nil")
 	}

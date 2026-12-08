@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { pool, query } from '../db/runtime.js';
+import { pool, query } from '../db/index.js';
 import type { BoundedRunStatus } from './boundedRun.js';
 import { assertAnalysisPublicationLease } from './publicationFence.js';
-import { LeaseMetricTracker } from './leaseMetricTracker.js';
 import {
   analysisRetirement,
   normalizeRetiredAnalysisState,
   RETIRED_ANALYSIS_WORKLOADS,
 } from './workloadPolicy.js';
-import { analysisActiveLeases, analysisLeaseEventsTotal, analysisLeaseTrackingDropsTotal } from '../metrics/analysis.js';
-import { boundedAnalysisWorkloadLabel } from '../metrics/labels.js';
+import {
+  analysisActiveLeases,
+  analysisLeaseEventsTotal,
+  boundedAnalysisWorkloadLabel,
+} from '../metrics.js';
 
 export { normalizeRetiredAnalysisState } from './workloadPolicy.js';
 
@@ -30,17 +32,22 @@ const ANALYSIS_RUN_OWNER = String(
   process.env['ANALYSIS_RUN_OWNER']
     ?? `${os.hostname()}:${process.pid}`,
 ).slice(0, 200);
-const metricActiveRuns = new LeaseMetricTracker(4_096,
-  (workload, count) => analysisActiveLeases.set({ workload }, count),
-  (workload, reason) => analysisLeaseTrackingDropsTotal.inc({ workload, outcome: reason }));
-setInterval(() => metricActiveRuns.sweep(), 30_000).unref();
+const metricActiveRuns = new Map<string, Set<string>>();
 
-function trackMetricLease(workload: string, runId: string, deadlineAt: Date): void {
-  metricActiveRuns.track(workload, runId, Date.now() + ANALYSIS_RUN_LEASE_MS, deadlineAt.getTime());
+function trackMetricLease(workload: string, runId: string): void {
+  const label = boundedAnalysisWorkloadLabel(workload);
+  const runs = metricActiveRuns.get(label) ?? new Set<string>();
+  runs.add(runId);
+  metricActiveRuns.set(label, runs);
+  analysisActiveLeases.set({ workload: label }, runs.size);
 }
 
-function untrackMetricLease(runId: string): void {
-  metricActiveRuns.remove(runId);
+function untrackMetricLease(workload: string, runId: string): void {
+  const label = boundedAnalysisWorkloadLabel(workload);
+  const runs = metricActiveRuns.get(label) ?? new Set<string>();
+  runs.delete(runId);
+  metricActiveRuns.set(label, runs);
+  analysisActiveLeases.set({ workload: label }, runs.size);
 }
 
 export type AnalysisRunHandle = {
@@ -212,8 +219,8 @@ export async function beginAnalysisRun(
       ],
     );
     await client.query('COMMIT');
-    if (active?.active_run_id) untrackMetricLease(active.active_run_id);
-    trackMetricLease(input.workload, runId, inserted.rows[0]!.run_deadline_at);
+    if (active?.active_run_id) untrackMetricLease(input.workload, active.active_run_id);
+    trackMetricLease(input.workload, runId);
     analysisLeaseEventsTotal.inc({
       workload: boundedAnalysisWorkloadLabel(input.workload),
       outcome: active?.active_run_id ? 'reclaimed' : 'acquired',
@@ -291,10 +298,9 @@ export async function heartbeatAnalysisRun(handle: AnalysisRunHandle): Promise<v
       workload: boundedAnalysisWorkloadLabel(handle.workload),
       outcome: 'heartbeat_lost',
     });
-    untrackMetricLease(handle.runId);
+    untrackMetricLease(handle.workload, handle.runId);
     throw new AnalysisRunLeaseLostError(handle.runId);
   }
-  trackMetricLease(handle.workload, handle.runId, handle.deadlineAt);
   analysisLeaseEventsTotal.inc({
     workload: boundedAnalysisWorkloadLabel(handle.workload),
     outcome: 'heartbeat',
@@ -547,7 +553,7 @@ export async function finishAnalysisRun(
     );
     if (cleared.rows.length !== 1) throw new AnalysisRunLeaseLostError(handle.runId);
     await client.query('COMMIT');
-    untrackMetricLease(handle.runId);
+    untrackMetricLease(handle.workload, handle.runId);
     analysisLeaseEventsTotal.inc({
       workload: boundedAnalysisWorkloadLabel(handle.workload),
       outcome: input.status,

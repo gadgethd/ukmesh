@@ -1,12 +1,10 @@
-import { initializeMetrics } from './metrics/runtime.js';
 import http, { type Server } from 'node:http';
-import { metricsRegistry } from './metrics/registry.js';
+import { metricsRegistry } from './metrics.js';
 
 let server: Server | null = null;
 
-export function startMetricsServer(port: number, host = '0.0.0.0'): Server {
+export function startMetricsServer(port: number): Server {
   if (server) return server;
-  initializeMetrics();
   server = http.createServer(async (req, res) => {
     if (req.method !== 'GET' || req.url !== '/metrics') {
       res.writeHead(404, { 'content-type': 'application/json' });
@@ -22,7 +20,7 @@ export function startMetricsServer(port: number, host = '0.0.0.0'): Server {
       res.end('{"error":"metrics unavailable"}');
     }
   });
-  server.listen(port, host, () => {
+  server.listen(port, '0.0.0.0', () => {
     console.log(`[metrics] listening on internal port ${port}`);
   });
   return server;

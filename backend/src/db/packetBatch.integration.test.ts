@@ -1,14 +1,12 @@
-import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
-import { createPublicPolicyReader } from '../privacy/policyReader.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import pg from 'pg';
 import { Redis } from 'ioredis';
-import { networkFilters } from '../platform/query/networkFilters.js';
+import { networkFilters } from '../api/utils/networkFilters.js';
 import {
   deleteExpiredRows,
   RETENTION_TARGETS,
-} from '../health/retention.js';
+} from '../health/status.js';
 import { backfillMultibytePathFacts } from '../stats/multibytePathFacts.js';
 import { createStatsRepository } from '../stats/statsRepository.js';
 import {
@@ -32,7 +30,7 @@ import {
   provisionOperatorRoles,
 } from './fixtures/baseSchema.js';
 import { processNextPrivacyRematerialization } from '../workers/privacy-rematerialization.js';
-import { packetAlreadyPersisted } from './observationIdentity.js';
+import { packetAlreadyPersisted } from '../mqtt/observationIdentity.js';
 import { admitPacketToRam, configureRamStore } from '../ram/liveStore.js';
 import { readRecentWithPending, resolvePendingSummaries } from '../ram/liveRead.js';
 import { createRamWriter } from '../ram/writer.js';
@@ -268,7 +266,6 @@ test('base schema and every migration apply to a brand-new database', {
     'node_identity_links_node_a_idx',
     'node_identity_links_node_b_idx',
     'node_identity_links_pair_uidx',
-    'node_identity_links_viable_metrics_idx',
     'node_identity_sightings_network_node_idx',
     'node_identity_sightings_node_network_uidx',
   ]);
@@ -398,7 +395,7 @@ test('F06 real PG snapshot and Redis expiry preserve the captured handoff', {
       await snapshot.query('ROLLBACK');
       snapshot.release();
     }
-  }, { limit: 10, network: 'ukmesh', loadPolicy: createPublicPolicyReader((sql,params)=>pool.query(sql,params)), resolveAliases: async () => new Map(),
+  }, { limit: 10, network: 'ukmesh', resolveAliases: async () => new Map(),
     resolveSummaries: entries=>resolvePendingSummaries(entries,(sql,params)=>pool.query(sql,params)) });
   assert.deepEqual(merged.map((row) => row.packet_hash), [input.packetHash]);
   const later = await readRecentWithPending(async () => (await pool.query(`
@@ -406,7 +403,7 @@ test('F06 real PG snapshot and Redis expiry preserve the captured handoff', {
            (SELECT generation::text FROM ops.public_visibility_state WHERE singleton) AS _policy_generation,
            0 AS _representative_rank,
            1::int AS rx_count, 0::int AS tx_count FROM packets`)).rows,
-  { limit: 10, network: 'ukmesh', loadPolicy: createPublicPolicyReader((sql,params)=>pool.query(sql,params)), resolveAliases: async () => new Map(),
+  { limit: 10, network: 'ukmesh', resolveAliases: async () => new Map(),
     resolveSummaries: entries=>resolvePendingSummaries(entries,(sql,params)=>pool.query(sql,params)) });
   assert.deepEqual(new Set(later.map((row) => row.packet_hash)), new Set([input.packetHash, '61'.repeat(32)]));
   const durableIds = (await pool.query('SELECT observation_id::text FROM packets')).rows.map((row) => row.observation_id);
@@ -416,11 +413,19 @@ test('F06 real PG snapshot and Redis expiry preserve the captured handoff', {
 });
 
 test('F07 historical and compressed observations enter the complete ledger atomically', {
-  skip: databaseUrl ? false : 'TEST_INGEST_DATABASE_URL is not configured', timeout: 120_000,
+  skip: databaseUrl ? false : 'TEST_INGEST_DATABASE_URL is not configured',
 }, async (t) => {
-  const fixture = await createDisposableDatabase(t, databaseUrl!, 'meshcore_f07');
-  const pool = new Pool({ connectionString: fixture.url, max: 3, options: POST_MOVE_SEARCH_PATH });
-  fixture.addCleanup(() => pool.end());
+  const admin = new Pool({ connectionString: databaseUrl, max: 1 });
+  const name = `meshcore_f07_${process.pid}_${Date.now()}`;
+  const url = new URL(databaseUrl as string);
+  url.pathname = `/${name}`;
+  await admin.query(`CREATE DATABASE "${name}"`);
+  const pool = new Pool({ connectionString: url.toString(), max: 3, options: POST_MOVE_SEARCH_PATH });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
+  });
   await applyBaseSchema(pool);
   await provisionOperatorRoles(pool);
   const restoreF07Approval = approveBaseSchemaBootstrap();
@@ -482,9 +487,7 @@ test('F07 historical and compressed observations enter the complete ledger atomi
   } as unknown as pg.Pool;
   const migration = runMigrations(contended);
   try {
-    await Promise.race([entering, migration.then(() => {
-      throw new Error('migration finished before reaching the ledger fence');
-    })]);
+    await entering;
     // Prove the migration is waiting on this exact writer, not a sleep.
     for (let attempt = 0; ; attempt += 1) {
       const blocked = await pool.query('SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked', [migrationPid]);
@@ -495,7 +498,8 @@ test('F07 historical and compressed observations enter the complete ledger atomi
     await holder.query(`INSERT INTO packets (time, packet_hash, topic, network, raw_hex)
       VALUES ($1, 'commit-before-lock-release', 'meshcore/ZZZ/old/packets', 'ukmesh', '00')`, [new Date()]);
   } finally {
-    try { await holder.query('COMMIT'); } finally { holder.release(); }
+    await holder.query('COMMIT');
+    holder.release();
   }
   await migration;
   const copied = await pool.query(`SELECT l.observation_id::text, p.packet_hash
@@ -766,14 +770,22 @@ test('privacy rename commits and rematerializes a compressed chunk above the old
 test('packet batch atomically coalesces observer, sighting, and stats writes', {
   skip: databaseUrl ? false : 'TEST_INGEST_DATABASE_URL is not configured',
 }, async (t) => {
-  const fixture = await createDisposableDatabase(t, databaseUrl!, 'meshcore_coalesce');
+  const admin = new Pool({ connectionString: databaseUrl, max: 1 });
+  const name = `meshcore_coalesce_${process.pid}_${Date.now()}`;
+  await admin.query(`CREATE DATABASE "${name}"`);
+  const ownedUrl = new URL(databaseUrl!);
+  ownedUrl.pathname = `/${name}`;
   const pool = new Pool({
-    connectionString: fixture.url,
+    connectionString: ownedUrl.toString(),
     application_name: 'meshcore-ingest-integration-test',
     options: POST_MOVE_SEARCH_PATH,
     max: 2,
   });
-  fixture.addCleanup(() => pool.end());
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
+  });
 
   // This fixture owns its ledger, so the base-schema bootstrap approval stays
   // out of it, but 072_backend_grants.sql still requires the operator roles.

@@ -21,8 +21,7 @@ trap cleanup EXIT
   ALERT_RECEIVER_PORT="$port" \
   ALERT_RECEIVER_PATH="$tmp_dir/alerts.jsonl" \
   ALERT_RECEIVER_TOKEN="$receiver_token" \
-  ALERT_FORWARD_URL="" \
-  exec node --import tsx src/workers/alert-receiver.ts
+  node --import tsx src/workers/alert-receiver.ts
 ) >"$tmp_dir/receiver.log" 2>&1 &
 receiver_pid="$!"
 
@@ -43,7 +42,7 @@ node -e '
   }
 ' "$tmp_dir/health.json"
 
-# Delivery readiness fails in archive-only mode; process liveness is separate.
+# Readiness fails in archive-only mode so Compose never starts Alertmanager.
 ready_code="$(curl --silent --output "$tmp_dir/ready.json" --write-out '%{http_code}' "http://127.0.0.1:${port}/readyz")"
 test "$ready_code" = 503
 node -e '

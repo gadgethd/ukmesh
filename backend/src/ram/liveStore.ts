@@ -26,7 +26,7 @@ import {
   decodeRamStreamValue,
   accountedRamEntryBytes,
   encodePendingEntry,
-  RAM_ENTRY_FIELD,
+  entryFieldName,
   getRamAdmissionKey,
   getRamCommittedKey,
   getRamConsumerGroup,
@@ -39,7 +39,18 @@ import {
   RAM_REDIS_HEADROOM_BYTES,
   type RamPendingEntry,
 } from './protocol.js';
-import { ramAdmissionDuration, ramAdmissionsTotal, ramEarliestPendingAge, ramPendingDepth, ramRetainedDepth, ramPelDepth, ramOldestPelAge, ramQueueBytes, ramQueueReservedBytes, ramQueueDepth } from '../metrics/ram.js';
+import {
+  ramAdmissionDuration,
+  ramAdmissionsTotal,
+  ramEarliestPendingAge,
+  ramPendingDepth,
+  ramRetainedDepth,
+  ramPelDepth,
+  ramOldestPelAge,
+  ramQueueBytes,
+  ramQueueReservedBytes,
+  ramQueueDepth,
+} from '../metrics.js';
 
 /** Minimal surface this module needs; keeps unit tests free of a live Redis. */
 export interface RamStoreRedis {
@@ -302,7 +313,7 @@ export async function admitPacketToRam(
     // capacity check.
     const runAdmission = () => client.eval(
       ADMIT_SCRIPT, 3, key, getRamQueueBytesKey(), getRamAdmissionKey(deliveryKey),
-      maxPackets, maxBytes, entryBytes, RAM_ENTRY_FIELD, value,
+      maxPackets, maxBytes, entryBytes, entryFieldName(), value,
       delivery?.redelivered ? 1 : 0,
       RAM_REDIS_HEADROOM_BYTES,
     );

@@ -13,14 +13,12 @@ docker compose -f docker-compose.yml -f docker-compose.live.yml \
 ```
 
 The overlay treats that bridge as external and reserves
-`172.30.0.10`–`172.30.0.30` for the analytics proxies and tunnel. This keeps
+`172.18.30.10`–`172.18.30.30` for the analytics proxies and tunnel. This keeps
 the backend trusted-proxy allowlist exact without attempting to delete or
 renumber unrelated endpoints. It also publishes this stack's Prometheus on
 `127.0.0.1:9092` because the host's independent isolated-network Prometheus
-owns port 9090. The base application Compose file uses separately managed
-data-plane services. CI combines it with `docker-compose.ci.yml` on a dedicated
-`172.30.0.0/24` network; the contributor helper and restore drill use their own
-owned stacks. Do not apply the live external-network overlay to those fixtures.
+owns port 9090. Fresh, CI, and isolated restore environments must use only
+`docker-compose.yml` and its dedicated `172.30.0.0/24` network.
 
 ## Browser operator access
 
@@ -60,11 +58,9 @@ Dependabot groups weekly dependency updates for the backend, frontend, and GitHu
 
 ## Clean bootstrap
 
-Set every required value in `.env`, including the Anubis signing key. For a
-local Health Check image build, initialise the pinned submodule and use
-`bash scripts/healthcheck-source.sh --verify` for `HEALTHCHECK_SOURCE_REF`.
-Before starting Mosquitto, load the environment and run
-`scripts/bootstrap-mosquitto.sh`. The helper creates a
+Set every required value in `.env`, including the immutable
+`HEALTHCHECK_SOURCE_REF` and Anubis signing key. Before starting Mosquitto, load
+the environment and run `scripts/bootstrap-mosquitto.sh`. The helper creates a
 backend-only read ACL and password file, refuses partial or symlinked state, and
 does not replace an existing credential set.
 
@@ -75,55 +71,6 @@ materialized generations differ or privacy work remains pending/failed. The
 `privacy:converge` command defaults to a read-only inventory. Its explicit apply
 mode locks policy/data writers and reclassifies both retained packet stores
 before publishing a verified generation; it requires a maintenance window.
-
-## Region snapshot worker
-
-`region-snapshot-worker` uses the backend image and its worker database role
-(`MESHCORE_WORKER_DATABASE_URL`, with `DATABASE_URL` fallback). It polls every
-30 seconds, rebuilding when the ready visibility generation changes or the
-snapshot exceeds 15 minutes. Pending/failed privacy work prevents rebuilding;
-resolve that first using the [privacy convergence runbook](privacy-convergence.md).
-HTTP requests never run this analytical rebuild.
-
-The worker reads the entire 92-day window in a single repeatable-read snapshot.
-Each SQL unit takes up to 32,768 index entries, or fewer when
-`REGION_SCOPE_MAX_PACKETS` is lower. All observations sharing its last hash
-stay together. The ordered reducer spans all units. The worker caps nodes at
-100,000 and unscoped elements at three times the node limit. Each unit has
-a 120-second deadline and publication has a five-second lock deadline.
-The supervisor allows 180 seconds between completed units and at most
-12 minutes overall (SIGTERM, then SIGKILL after two seconds). Compose limits the combined worker
-to one CPU and 1 GiB without swap; parent/child V8 heaps are capped at
-128/640 MiB. Source row caps do not promise a fixed byte size: pathological
-rows can still exhaust the child, which fails without publishing partial data.
-
-A due public chart refresh and the signed release chart preflight can take
-the shared analytics slot after the region worker finishes a packet range.
-During that handoff the region worker keeps its source snapshot, reducer and
-publisher lock. Its per-unit timer resumes when it reacquires the slot. The
-12-minute total deadline includes the handoff. Readers receive an existing same-generation
-snapshot immediately while a single refresh waits for the next checkpoint. Full DEV startup
-starts ingress first and prepares charts before starting a new region worker.
-A chart preflight failure still starts the worker and leaves startup failed.
-
-Failures retry with exponential backoff, capped at five minutes; a newer
-ready generation can retry immediately. Capacity/decode failures retain the
-last committed snapshot. If its privacy certificate is old, APIs continue to
-withhold it. Inspect worker logs and the source counts before changing
-`REGION_SCOPE_MAX_PACKETS`, `REGION_SCOPE_MAX_NODES`, the window, or deadlines;
-qualify any higher limit against available memory and database load. All
-settings have finite clamps in `backend/src/regions/rebuildSettings.ts`.
-
-The worker explicitly allows a complete empty public corpus to replace an old
-snapshot after privacy convergence. The manual `regions:rebuild` tool requires
-`REGION_SCOPE_ALLOW_EMPTY=1` for that operation. Both paths reject a nonempty
-corpus when no packet decodes. A session advisory lock excludes competing
-publishers, including manual invocations; process death releases the lock.
-
-Metrics expose health, publication time, running state and fixed worker
-outcomes on container port 9091. The local development helper binds this
-worker's metrics to loopback port 9092; that helper is separate from the live
-Compose overlay's Prometheus port.
 
 ## Legacy schema-16 compatibility cutover
 
@@ -157,49 +104,14 @@ Never set this approval on a fresh database or for any other missing migration.
 
 ## Metrics
 
-The provisioned **MeshCore — Public performance** dashboard shows bounded public
-route p95, selected cache hit ratios and anonymous document LCP/CLS/INP samples.
-Browser metrics arrive at `/api/telemetry/web-vitals`; the endpoint accepts only
-six fixed public paths, a metric name and a bounded numeric value. Reports omit
-cookies, referrers, query/hash values, identifiers and interaction attribution.
-They update aggregate process metrics and create no database rows.
-
 Prometheus scrapes the backend registry from `backend:9091/metrics` on the
 internal Compose network. Port 9091 is deliberately not published by Compose or
 proxied by Nginx; `/metrics` on a public website origin must return 404.
 
-The browser sends at most one sample per metric per document and supports
-`?telemetry=off`. Samples remain attributed to the initial document route across
-client-side navigation. INP is absent until a real interaction is observed; lab
-navigation results do not substitute for field INP. Check sample counts and
-delivery after deployment before interpreting percentiles. Public samples are
-diagnostic input, not authenticated availability or release-gate evidence.
-The first reported lifecycle sample is retained; interactions after returning
-to an already-backgrounded document do not produce additional samples.
-
-### PublicRouteP95High
-
-This warning requires at least 100 successful requests in five minutes and a
-server-observed p95 above one second for ten minutes. Inspect the affected
-fixed route, SQL plans, backend queues and cache outcomes. Compare against the
-qualified fixture and current visibility generation before changing query or
-cache behavior. The operational warning threshold does not replace the tighter
-before/after performance qualification budgets.
-
-### PublicCacheHitRateLow
-
-This warning covers `api_stats`, `api_charts`, `topology_dto` and `stats_observer`.
-It requires at least 100 lookups in five minutes and a hit ratio below 20% for
-15 minutes, including a cache that has never recorded a hit. Check expiry,
-scope distribution, concurrent refresh failures and privacy-generation churn.
-Preserve the fresh authority/publication fences while diagnosing invalidations.
-
-
 ## Health endpoints
 
-- `GET /healthz` checks whether that process is serving HTTP.
-- `GET /api-readyz` checks the API's database connection. Docker uses this for the `backend` container.
-- `GET /readyz` on the API checks database access, MQTT intake and owner authorization. It returns `503` when a dependency is degraded. The `mqtt-ingest` container checks its own database connection and broker transport at its private `GET /readyz` endpoint.
+- `GET /healthz` is a process liveness check. It deliberately remains healthy during an MQTT outage so Docker does not restart an otherwise functioning API in a loop.
+- `GET /readyz` checks database access and MQTT connectivity. It returns `503` with per-dependency state when the real-time platform is not ready.
 - `GET /api/health` returns worker history and a top-level `status` (`healthy`, `degraded`, or `critical`) plus machine-readable `problems`.
 
 Current problem codes cover stale public ingest, worker queue backlog, disk pressure, and frontend error spikes. External monitoring should alert on `readyz` failures and critical `/api/health` problems, while allowing a short deploy/reconnect grace period.
@@ -233,17 +145,46 @@ docker compose exec backend node dist/tools/backfillStatsRollups.js --apply --ho
 ```
 
 The first command is a read-only inventory. The checkpoint and the rollup
-slice commit together, so interruption resumes without double-counting. The
-`STATS_AGGREGATE_READS_ENABLED` and `STATS_AGGREGATE_SHADOW_ENABLED` settings
+slice commit together, so interruption resumes without double-counting.
+The `STATS_AGGREGATE_READS_ENABLED` and `STATS_AGGREGATE_SHADOW_ENABLED` settings
 accept comma-separated network names; `true` retains the all-network mode.
-Start with `STATS_AGGREGATE_SHADOW_ENABLED=ukmesh` while reads remain disabled.
-Public chart responses and stored snapshots always use the visibility-filtered
-packet source. Snapshot version 3 expires previous results that may have
-included private counts. The hourly rollup combines public and private packets
-in the same buckets. Use the read switch for isolated repository benchmarks
-and the shadow switch to compare counts in a running service.
+Reads are **off by default**.
 
-Once the aggregate-writing backend is live, reconcile the partial cutover hour:
+Rollup rows carry the same privacy dimension the raw path filters on: `is_private`
+and `visibility_ok` are part of the row key, and `visibility_generation` records
+the `ops.public_visibility_state` generation the row was accumulated under. The
+read path applies exactly the raw predicate — `visibility_ok IS TRUE AND
+is_private IS NOT TRUE` at the current generation — and refuses rollups entirely
+while a privacy rematerialisation is pending, processing or failed, because the
+raw predicate excludes packets per node and a pre-aggregated row cannot.
+
+Rows written before migration 138 carry the defaults (`is_private=false`,
+`visibility_ok=true`, `visibility_generation=0`), which read as public and are
+wrong until rebuilt. After the migration, rebuild the affected hours:
+
+```bash
+docker compose exec backend node dist/tools/backfillStatsRollups.js \
+  --apply --rebuild-hours 24
+```
+
+The rebuild takes the writer lock one hour at a time, is idempotent per hour and
+ignores the one-shot historical checkpoint; raise `--rebuild-hours` to cover the
+whole retained window before enabling reads.
+
+When reads are enabled, the path is self-checking: before any chart is built from
+the rollups the backend counts the whole hours that should exist in the seven-day
+window at the current generation and compares them with the hours actually
+present and current. If any hour is missing or stale — a deploy that has not been
+backfilled, a rollup gap, or a generation bump after convergence — the request is
+served by the legacy raw queries and logs
+`[stats-aggregate-coverage] rollups incomplete; serving raw charts` with the
+missing-hour count. A failed coverage probe counts as incomplete, so an inability
+to check never produces a short chart. `stats:parity-audit` compares the rollup
+against filtered raw and is the gate before reads are enabled.
+
+Start a per-network rollout with `STATS_AGGREGATE_SHADOW_ENABLED=ukmesh`. The
+bounded aggregate query and its legacy comparison run off the response path even
+in this shadow-only mode.
 
 ```bash
 docker compose exec backend node dist/tools/backfillStatsRollups.js \
@@ -277,36 +218,34 @@ an output-size guard. It does not measure rows scanned inside PostgreSQL, so
 keep reviewing query plans and database scan telemetry before enabling reads on
 additional networks.
 
-When a refresh fails, public requests can reuse the last complete snapshot for
-the same network and privacy generation. The next request can retry after one
-minute. Consecutive failures double that interval up to five minutes. A new
-privacy generation or a backend release preflight can refresh immediately.
+Production aggregate reads combine maintained full-hour rows with raw boundary
+fragments, preserving the legacy exact rolling 24-hour/seven-day windows while
+keeping raw work bounded to partial hours.
 
-Public chart routes compute counts from visibility-filtered packet rows. The
-hourly rollup is available to diagnostic and shadow comparisons.
+Canonical chart responses are also stored in `stats_chart_snapshots` after
+completeness, scope, age, privacy-generation, and 2 MiB payload checks. Schema
+version 2 snapshots survive a backend restart: a fresh snapshot is returned
+directly, and a stale snapshot remains available for up to six hours while one
+refresh runs in the background. Newer snapshots cannot be overwritten by an
+older concurrent refresh. A public/private visibility change immediately
+invalidates both memory and durable entries, and a generation publication fence
+prevents an in-flight old computation from being cached. Observer-filtered chart
+responses are never persisted.
 
-Canonical snapshots survive process restarts in
-`analytics.stats_chart_snapshot_versions`, keyed by network and schema version.
-The current schema is version 4. A fresh
-snapshot serves immediately. An older snapshot from the same visibility
-generation can serve while one refresh runs. Publishing checks the generation
-again and preserves the newer snapshot when refreshes overlap. A policy change
-invalidates both memory and durable entries. Observer-specific results stay
-outside this shared store.
-
-To restore a chart snapshot, capture a complete canonical network response from
-a release using the same chart schema and visibility generation. Run the import
-tool against the migrated database:
+For the first migration to durable snapshots, capture a current successful
+canonical response from the still-running release and pipe it to the candidate
+backend tool after migration 031 has been applied:
 
 ```bash
 npm run stats:seed-chart-snapshot -- --network ukmesh < verified-ukmesh-charts.json
 ```
 
-The tool accepts a network-wide response generated after the current policy
-change, within six hours. It checks the original schema and generation and
-rejects observer or section projections. After a schema or generation change,
-generate a fresh canonical response on the candidate. Verify its schema version,
-generation and timestamp before directing traffic to the new instance.
+The tool reads JSON only from stdin and rejects incomplete, cross-scope,
+future-dated, more-than-six-hour-old, oversized, or pre-visibility-change input.
+It binds the response to the current generation and fails if that generation
+changes during publication. Verify the stored `scope_key`, schema version,
+visibility generation, `generated_at`, and payload byte count before restarting
+the serving backend. Do not seed an observer-filtered response.
 
 ## HopReach RF coverage
 
@@ -333,19 +272,7 @@ verification, checkpoint restart tests, and rollback. Do not delete the
 
 ## Public status and maintenance
 
-The machine-readable `/api/health` contract includes the configured
-`MAINTENANCE_ACTIVE=1` and bounded `MAINTENANCE_MESSAGE` notice. The former
-website `/health` page moved to `/health-check`. This route embeds the
-Health Check service and keeps the site navigation visible. Keep maintenance
-text free of hostnames, credentials, addresses and private node identities.
-
-## Tagger service
-
-The tagger defaults to Jev. Set `TYPESAFE_API_URL`, `TYPESAFE_API_KEY` and
-`TYPESAFE_MODEL` for that service. To use a local model endpoint, set
-`TAGGER_BACKEND=local`, `TAGGER_URL` and `TAGGER_MODEL_ID`. Supply
-`TAGGER_API_KEY` when the endpoint requires authentication. The full DEV
-overlay selects its own local fixture endpoint.
+The public `/health` page polls the aggregated `/api/health` contract every minute. Set `MAINTENANCE_ACTIVE=1` and `MAINTENANCE_MESSAGE` during a planned window; the API and page show the notice without leaking hostnames, credentials, addresses, or private node identities.
 
 ## Operational runbooks
 
@@ -355,114 +282,13 @@ overlay selects its own local fixture endpoint.
 - [SRTM cache, alert delivery, observer review, and planned publication](runbook-srtm-alerts-observers.md)
 - [Database compression and retention gates](db-lifecycle.md)
 
-### Restart MQTT ingest or the API independently
-
-In DEV, use `scripts/dev-all.sh restart mqtt-ingest` for the broker-facing
-process, or `scripts/dev-all.sh restart backend` for HTTP and WebSockets. A
-restart uses the current built image. Verify `docker compose ps`, the relevant
-readiness check and recovery of the MQTT delivery probe after reconnect.
-
-For the first rollout from the combined runtime, recreate `backend` with the
-split-capable image first. Once the old process has exited, start `mqtt-ingest`
-with the same broker endpoint, username, client ID and persistent broker data
-store. For a rollback that returns to a combined image, stop `mqtt-ingest`
-before starting the combined backend. The DEV launcher checks this handoff.
-
-During an API restart, MQTT keeps committing observations. During an ingest
-restart, the broker queues eligible QoS 1 deliveries for the existing session.
-The offline guarantee requires the broker to retain that session and enough
-backlog capacity for the outage. Check queue depth, queued bytes and the drop
-counter. QoS 0 can lose messages in flight. Clients reconnecting to WebSockets
-receive the existing bounded initial snapshot and can use the HTTP packet
-history for earlier committed observations.
-
-### MqttIngestDown
-
-The dedicated ingest readiness check is failing. Check `docker compose ps
-mqtt-ingest`, its broker connection and its database access. Keep the broker
-session and volume intact. If a targeted restart is needed, restart
-`mqtt-ingest` and verify that commit and acknowledgement counters advance.
-
-### DEV recovery and storage
-
-The DEV database, broker, Redis, companion services, and LAN entry points use
-Docker's `unless-stopped` restart policy. An intentional stop remains in effect.
-Migration and initialisation jobs finish and exit. The main API and ingest
-services each keep their own restart policy and readiness check.
-
-The sample Redis service writes an append-only file to the `sample-redis`
-volume and syncs it once a second. Preserve that volume during a restart or
-rebuild. The MQTT durable commit boundary remains PostgreSQL. Restore Redis
-state from the old volume before switching an existing DEV installation from
-an anonymous volume.
-
-Local archive replay pauses below the qualification disk reserve of 10 GiB.
-It retains its cursor and resumes automatically once 10.5 GiB is available.
-`scripts/dev-all.sh replay status` reports `pauseReason: disk-reserve` when
-the guard is active. This pause applies only to the archive player. The broker
-and MQTT ingest keep running. Preserve databases, fixture stores and evidence
-when reclaiming disk space.
-
-WebSocket snapshots prewarm once on startup. After expiry, the first reader
-refreshes the snapshot. DEV permits two concurrent snapshot builds and reads
-the 24-hour message history through the analytics pool, leaving the HTTP pool
-available for interactive reads. The synthetic monitor still exercises full
-snapshot delivery.
-
-### Rotate the ingest password on the current broker
-
-Mount a private directory as `MQTT_INGEST_PASSWORD_HOST_DIR` for MQTT ingest.
-The default is `deploy/mqtt-credentials`, which is excluded from Git and Docker
-builds. Keep the `password` file readable by the ingest user and writable only
-by the operator. A missing file leaves the environment credential in use. The
-file contains one UTF-8 password. It can end in a single newline.
-
-Apply the broker's password change and reload Mosquitto. Put the candidate
-password in a separate file in the mounted directory and rename it over
-`password`. The ingest process tests the candidate on a separate clean session with a
-QoS 1 round trip. On success it reconnects the existing persistent client and
-checks session resumption and delivery before reporting completion. Public HTTP
-and the packet processor continue running through the reconnect. A rejected
-candidate leaves the previous credential selected. A broker reload can close
-the previous connection. In that case, recovery with the old password also
-requires restoring it on the broker. Retain a protected copy of both files
-until the new session is verified.
-
-The file controls only the password. A different broker or MQTT principal
-requires a separate ACL and backlog handoff. The WebSocket and database privacy
-checks remain independent of the transport credentials.
-
-### Add a verified MQTT owner
-
-Use `scripts/newuser.sh` from the managed deployment. Give it the exact node
-public key with `--confirm-owner-grant`. The script can create the broker
-credential and verify login before recording the owner grant. Broker log
-discovery alone supplies a fingerprint for review. Confirm every key being
-granted.
-
-The recorded grant is audited and stays pending until the running reconciler
-applies the ACL. The command verifies the active grant, generation and broker
-file. If it reports pending readback, retry the same explicit approval with
-`--watch` for the existing credential, or `--link` for an existing owner.
-Previously revoked grants require a separate reauthorization review. Normal
-provisioning completes through its own readback without a backend restart.
-Deployment readiness still compares any configured inventory baseline against
-the current policy. Promote approved evidence using the procedure below.
-
 ### Owner authorization baseline refresh
 
-`/readyz` validates owner accounts, grants, configured grants and ACL evidence
-against `OWNER_AUTH_INVENTORY_BASELINE_PATH`. Unexplained inventory or permission
-drift fails closed. A verified transition limited to public-feed read permissions
-can converge without replacing the baseline; see [the exact certificate rules](privacy-convergence.md#owner-acl-readiness-convergence).
-Review approved grant changes before generating a replacement baseline.
-
-The static website and map have their own health checks. MQTT or owner ACL
-problems can degrade `/readyz` while the site continues serving its HTML and
-assets. Owner login and protected owner routes return a retryable error if the
-initial ACL pass has not completed. The backend retries that pass separately
-from live ingest and public HTTP. `/readyz` remains the aggregate deployment
-and restore check.
+`/readyz` fails closed when the current owner accounts, grants, configured grants,
+or ACL generations differ from `OWNER_AUTH_INVENTORY_BASELINE_PATH`. This means
+an owner grant or `OWNER_MQTT_USERNAME_MAP` entry changed after the baseline was
+recorded. Drift is expected after every approved grant change and is not itself
+an incident, but it must be reviewed before the baseline is refreshed.
 
 1. Identify the change from the audit trail and confirm it was approved:
 
@@ -480,32 +306,18 @@ and restore check.
    scripts/refresh-owner-baseline.sh
    ```
 
-3. Activate it after reviewing the printed counts and generations. Use a stable
-   `OWNER_AUTH_INVENTORY_BASELINE_PATH=/owner-auth-inventory/current.json` for
-   live activation. To adopt it, first seed `current.json` in the mounted host
-   directory with the currently validated baseline, preserving its permissions.
-   Apply that path to the backend once, using its existing image. Later updates
-   can replace the file while the backend is running.
-
-   ```bash
-   scripts/refresh-owner-baseline.sh --activate-live
-   ```
-
-   With a legacy versioned baseline path, use the existing activation flow.
+3. Activate it after reviewing the printed counts/generations:
 
    ```bash
    scripts/refresh-owner-baseline.sh --apply --recreate
    curl -fsS http://127.0.0.1:3000/readyz
    ```
 
-The script validates the new file against the live inventory. Live activation
-preserves the active file's permissions and retains the prior bytes under a
-timestamped filename. The existing automatic baseline job uses live activation
-when `current.json` is configured and its narrow authorization checks pass.
-Roll back by restoring the corresponding approved owner
-policy and atomically replacing `current.json` with its reviewed baseline. The
-legacy activation instead backs up `.env` and repoints the path before recreating
-only the backend.
+The script refuses to overwrite an existing baseline, backs up `.env` before
+editing, keeps the previous baseline for rollback, and validates the new file
+against the live inventory before activation. To roll back, point
+`OWNER_AUTH_INVENTORY_BASELINE_PATH` at the previous file and recreate the
+backend.
 
 Use the `/operations`, `/observer-registrations`, and operator audit pages for
 normal mutations. They enforce authorization, CSRF, typed confirmation,
@@ -521,9 +333,8 @@ Prometheus `runbook_url` annotations.
 ### BackendDown
 
 Check `docker compose ps backend`, then backend logs and the container OOM/exit
-state. Restart only `backend`, or roll it back to a compatible signed API image
-if it repeatedly fails. Coordinate a session handoff before using a combined
-image from before the split.
+state. If the process is stopped, restart only `backend`; if it repeatedly
+fails, keep ingest stopped and roll back to the prior signed digest.
 
 ### BackendNotReady
 
@@ -531,8 +342,8 @@ Read `/readyz` and act on the named dependency. Check PostgreSQL, Redis, and
 Mosquitto before restarting the API. Liveness remaining green is expected
 during a dependency outage.
 
-Inspect backend logs and `meshcore_mqtt_connection_monitor_healthy` for broker-log
-read and audit-write failures. `init:EACCES` or `poll:EACCES` means the backend
+`checks.mqttConnectionMonitor` reports broker-log read and audit-write failures
+when MQTT ingest is enabled. `init:EACCES` or `poll:EACCES` means the backend
 cannot read `MOSQUITTO_LOG_PATH`; inspect that mount's ownership and permissions.
 `audit:<code>` means an observation could not be persisted. Idle log polls do
 not clear that failure; a later successful audit write does. Logs remain
@@ -580,14 +391,13 @@ The [2026-10-23 evidence review](reviews/20261023-ukmesh-broker.md) records exac
 keys, clients, commands, windows, and counts. Four retained broker archives
 contain **2,356** `/raw` denials from `ESP32_a806F8`, on
 `meshcore/LBA/8CA23B78908F366D2D9F63EFE4A5726D685332FD3EC9AFF1B3B6CFF22EC2AE8A/raw`.
-The dated review's current-log snapshot contained zero further denials from
-that client; these counts are historical, not current host readback.
+The current-log snapshot contains zero further denials from that client.
 Accepted `/packets` messages for the same key are present in the archive.
 
-In that dated review, `meshmonitor-observer-nevrg6ol` authenticated as `nick`. It had
+The current `meshmonitor-observer-nevrg6ol` authenticates as `nick`. It has
 **zero denied publishes** in the retained files and accepted packets on
 `meshcore/EXT/67969D8FF8A2DE6FFF873638CCAB3F70E38111BE3BD599F75E9D21D907B217B5/packets`.
-The ACL inspected for that review granted this key's packet/status/neighbor topics. Historical
+The live ACL already grants this key's packet/status/neighbor topics. Historical
 broker output preserved in shared memory shows `meshmonitor-observer-qy92lten`
 denied on this key's `/status` and `/packets` topics; it does not establish a
 current fault. `EXT` is a valid IATA covered by the ACL's `+` segment.
@@ -681,15 +491,6 @@ Check the `health-worker` container, database reachability, and its last
 successful snapshot. Restart only that worker; public health may be stale but
 the API should remain available.
 
-### RegionSnapshotUnavailable
-
-The region worker has reported no fresh privacy-certified snapshot for ten
-minutes. Check `region-snapshot-worker` logs, its last publication timestamp,
-and privacy readiness. Resolve pending privacy work first. Investigate source
-capacity, decode failures, statement deadlines or child memory failures before
-tuning limits. Restarting cannot make an old privacy certificate valid; keep
-the API's withholding behavior until a complete rebuild succeeds.
-
 ### WorkerMetricsDown
 
 Identify the `role` label, inspect that worker's health endpoint and container
@@ -719,12 +520,10 @@ signed backup/restore runbook.
 
 If a scheduled Timescale policy logs `failed to start a background worker`,
 compare `SHOW max_worker_processes` with
-`SHOW timescaledb.max_background_workers` and `SHOW max_parallel_workers`.
-Lean DEV defaults to 34 PostgreSQL worker slots and 27 Timescale workers. The
-Timescale limit covers the launcher, up to 22 database schedulers and four
-concurrent policy jobs on the qualification VM. Count all databases with the
-extension installed and check the scheduled job overlap.
-Correct the configuration, restart TimescaleDB and require the policy's next
+`SHOW timescaledb.max_background_workers`. The Compose default reserves 24
+PostgreSQL worker slots for the image's current 16-worker Timescale setting,
+its launcher/database schedulers, and logical-replication headroom. Correct the
+configuration and restart only TimescaleDB; then require the policy's next
 manual or scheduled run to succeed before closing the incident.
 
 ### DatabasePoolSaturated
@@ -821,13 +620,18 @@ Run the backup immediately, verify the signature/checksum, and perform the
 isolated drill. Investigate target capacity or scheduling after a fresh
 verified receipt restores the recovery guarantee.
 
-### On-demand chart refresh failures
+### StatsChartSnapshotStale
 
-If a client reports stale data, inspect the `snapshot.generatedAt` value from
-`/api/stats/charts` and look for `[stats] chart refresh failed` or
-`STATS_QUERY_BUDGET_EXCEEDED` in backend logs. Chart refresh runs on request.
-A refresh aborts the snapshot when a dimension exceeds its budget. Identify
-the slow dimension and measure it before changing its query budget.
+The statistics pages serve the newest published chart snapshot, so a stale
+snapshot means the charts are frozen while live ingest keeps flowing. Check
+`meshcore_stats_chart_snapshot_age_seconds{scope="ukmesh"}` and the backend log
+for `[stats] chart refresh failed` and `STATS_QUERY_BUDGET_EXCEEDED`. The
+refresh aborts the whole snapshot when one dimension exceeds its per-query
+budget, so identify the slow dimension and make it cheaper (aggregate read or a
+narrower window) instead of raising the budget without a measured cost. A
+stored snapshot older than the current public visibility generation is never
+served; if the gauge sits at the last successful publish, the refresh loop is
+failing rather than idle.
 
 ### TelemetryIntegrityFailures
 
@@ -850,11 +654,9 @@ is written only after packet-batch commit. The broker session is
 ### Feed history contract
 
 `GET /api/feed/messages?channel=<scope>&limit<=50` — up to 50 unique
-historical messages per public channel, a query upper bound of 90 days, dedup
-by packet hash. Actual availability is limited by the 30-day content-retention
-policy and retained rows. Uses an
-ordered keyset-paginated packet scan (100-row pages and bounded distinct-hash
-selection, with oversampling before the final public projection to 50 rows) so it stays fast under TimescaleDB load; observer-stat
+historical messages per channel, 90-day bound, dedup by packet hash. Uses an
+ordered keyset-paginated packet scan (500-row pages, in-memory hash dedup,
+early stop at 50) so it stays fast under TimescaleDB load; observer-stat
 aggregation is bounded on the history path only (live WS path keeps full
 aggregation). UI merges history under live WS messages; `initial_state`
 still delivers 200. See `docs/decryption.md` for the join.
@@ -917,20 +719,6 @@ Normal packet/content retention, compression, signed backups and the host disk
 exhaustion forecast continue to apply. Compression reduces retained metadata;
 it does not make an infinite exact identity history occupy bounded disk.
 
-### MqttBrokerBacklog
-
-Full local DEV subscribes to the three exact Mosquitto system topics for
-stored messages, stored bytes, and dropped publications. An external broker
-can opt in with `MQTT_BROKER_BACKLOG_MONITOR=true` and read grants for those
-topics. Backlog metrics are broker-wide and include retained messages.
-
-The warning uses half of the local 10,000-message or 16 MiB per-session
-capacity as an early indicator. A rise in dropped publications is critical.
-Check the subscriber's commit and PUBACK rates, the active stored message
-count, and the broker log before retrying a session. Keep the persistent
-session and its storage intact. Confirm any suspected gap against committed
-observations. A publisher's PUBACK measures broker acceptance.
-
 ### MqttDeliveryStalled
 
 The ingest connection publishes a non-retained QoS 1 nonce every 30 seconds on
@@ -948,7 +736,7 @@ count, and `meshcore_mqtt_wire_ack_duration_seconds_count`.
 
 Every reconnect explicitly subscribes again and waits for actual SUBACKs before
 starting the probe. MQTT.js automatic resubscription is disabled so its cached
-empty subscription result cannot be mistaken for an ACL denial. The ingest service's
+empty subscription result cannot be mistaken for an ACL denial. The backend's
 40-second container stop grace allows its 30-second durable drain to finish;
 keep `BACKEND_STOP_GRACE_PERIOD` longer than any custom shutdown deadline.
 
@@ -960,16 +748,12 @@ measurements keep their source timestamp; expired samples, offline Wills and
 undated retained status cannot renew observer presence.
 
 Observer activity at `/api/stats/observers/live` is privacy-filtered and scoped
-to the last 15 minutes, with a bounded 60-second cache. The Packets view gets
-its filter options from `/api/feed/regions`, which lists public observer region
-codes seen in the past seven days for the requested scope.
+to the last 15 minutes, with a bounded 60-second cache. The Stats page refreshes
+this independently of historical charts. Charts regenerate every 30 minutes
+in the background; the previous complete snapshot remains available during
+refresh, and the page displays its generation time rather than its fetch time.
 
-Historical charts refresh when a client requests `/api/stats/charts` and the
-snapshot is more than 30 minutes old. The previous complete snapshot remains
-available within its retention window during the refresh. Use its
-`snapshot.generatedAt` value to check when it was computed.
-
-### ObserverRegistrationWebhookFailing
+## ObserverRegistrationWebhookFailing
 
 Observer registrations are announced to the operator Discord webhook configured
 by `OBSERVER_REGISTRATION_WEBHOOK_URL`. Delivery is fire-and-forget: a failed

@@ -541,38 +541,29 @@ test('migration 133 rejects a duplicate (time, observation_id) and reports a val
     'only an isolated loopback test database is permitted',
   );
 
-  const admin = new pg.Client({ connectionString: fixtureDatabaseUrl });
-  await admin.connect();
+  const admin = new pg.Pool({ connectionString: fixtureDatabaseUrl, max: 1 });
   const name = `meshcore_identity_133_${process.pid}_${Date.now()}`;
+  await admin.query(`CREATE DATABASE "${name}"`);
   const owned = new URL(fixtureDatabaseUrl);
   owned.pathname = `/${name}`;
-  const client = new pg.Client({ connectionString: owned.toString() });
-  let created = false;
+  const pool = new pg.Pool({ connectionString: owned.toString(), max: 1 });
   t.after(async () => {
-    try {
-      if (created) {
-        await client.end();
-        await admin.query(`DROP DATABASE IF EXISTS "${name}"`);
-      }
-    } finally {
-      await admin.end();
-    }
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
   });
-  await admin.query(`CREATE DATABASE "${name}"`);
-  created = true;
-  await client.connect();
 
   const instant = '2026-11-02T09:00:00.000Z';
   const first = randomUUID();
   const second = randomUUID();
-  await client.query(`
+  await pool.query(`
     CREATE SCHEMA mesh;
     CREATE TABLE mesh.packets (
       time TIMESTAMPTZ NOT NULL,
       observation_id UUID
     );
   `);
-  await client.query(
+  await pool.query(
     `INSERT INTO mesh.packets (time, observation_id) VALUES ($1::timestamptz, $2::uuid), ($1::timestamptz, $3::uuid)`,
     [instant, first, second],
   );
@@ -585,18 +576,18 @@ test('migration 133 rejects a duplicate (time, observation_id) and reports a val
      WHERE observation_id IS NOT NULL
      GROUP BY time, observation_id
     HAVING count(*) > 1`;
-  const before = await client.query(duplicateCheck);
+  const before = await pool.query(duplicateCheck);
   assert.equal(before.rowCount, 0, 'the fixture must be duplicate-free before migration 133 is applied');
 
   const sql = readFileSync(
     new URL('../db/migrations/133_packets_observation_id_unique.sql', import.meta.url),
     'utf8',
   );
-  await client.query('BEGIN');
-  await client.query(sql);
-  await client.query('COMMIT');
+  await pool.query('BEGIN');
+  await pool.query(sql);
+  await pool.query('COMMIT');
 
-  const catalog = await client.query<{ indisunique: boolean; indisvalid: boolean; indisready: boolean }>(`
+  const catalog = await pool.query<{ indisunique: boolean; indisvalid: boolean; indisready: boolean }>(`
     SELECT i.indisunique, i.indisvalid, i.indisready
       FROM pg_index i
      WHERE i.indexrelid = 'mesh.packets_time_observation_id_uidx'::regclass
@@ -605,7 +596,7 @@ test('migration 133 rejects a duplicate (time, observation_id) and reports a val
   assert.deepEqual(catalog.rows[0], { indisunique: true, indisvalid: true, indisready: true });
 
   await assert.rejects(
-    client.query(
+    pool.query(
       'INSERT INTO mesh.packets (time, observation_id) VALUES ($1::timestamptz, $2::uuid)',
       [instant, first],
     ),
@@ -618,7 +609,7 @@ test('migration 133 rejects a duplicate (time, observation_id) and reports a val
   );
 
   // Rows with no observation id stay outside the key, as the backfill assumes.
-  await client.query(
+  await pool.query(
     'INSERT INTO mesh.packets (time, observation_id) VALUES ($1::timestamptz, NULL), ($1::timestamptz, NULL)',
     [instant],
   );
