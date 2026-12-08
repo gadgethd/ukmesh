@@ -3,7 +3,7 @@ import { defineCachePolicy } from '../cache/policy.js';
 export const WS_CACHE_POLICIES = Object.freeze({
   viableLinksCache: defineCachePolicy({
     id: 'ws_viable_links',
-    source: 'src/ws/server.ts',
+    source: 'src/ws/initialSnapshot.ts',
     disposition: 'bounded-cache',
     name: 'ws_viable_links',
     maxEntries: 50,
@@ -16,7 +16,7 @@ export const WS_CACHE_POLICIES = Object.freeze({
   }),
   initialStateCache: defineCachePolicy({
     id: 'ws_initial_state',
-    source: 'src/ws/server.ts',
+    source: 'src/ws/initialSnapshot.ts',
     disposition: 'bounded-cache',
     name: 'ws_initial_state',
     maxEntries: 128,
