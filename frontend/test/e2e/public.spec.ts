@@ -357,10 +357,10 @@ test('phone layouts give primary content the full available width', async ({ pag
   await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
 });
 
-test('setup submenus distinguish registration from the setup guide', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-  await page.route('**/api/**', route => route.fulfill({ json: {} }));
-  for (const width of [390, 1440]) {
+for (const width of [390, 1440]) {
+  test(`setup submenus distinguish registration from the setup guide at ${width}px`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/install#mqtt-registration');
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
@@ -376,8 +376,8 @@ test('setup submenus distinguish registration from the setup guide', async ({ pa
       expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await link.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
     }
-  }
-});
+  });
+}
 
 test('every statistics tab is visible on a phone without horizontal scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
