@@ -16,9 +16,7 @@ import {
   NODE_STALE_AFTER_MS,
   OPENFREEMAP_STYLE_DARK,
   OPENFREEMAP_STYLE_LIGHT,
-  TERRAIN_DEM_SOURCE,
 } from './mapConfig.js';
-import { TERRAIN_CONFIG } from '../../config/terrain.js';
 import type { CustomLosPoint } from '../../types/customLos.js';
 import { NodeDock } from './NodeDock.js';
 import { fetchNodeLinks, activateNodeLinksScope } from '../../features/map/nodeLinks.js';
@@ -33,61 +31,9 @@ import { scopeKey } from '../../utils/scope.js';
 import { createLiveMapSources } from './liveMapSources.js';
 import { useCommittedRef } from '../../hooks/useCommittedRef.js';
 
-// Keep a live DEM source across basemap changes. Removing it while a worker
-// initializes can strand MapLibre 6.11's in-flight DEM actor. A fresh vector
-// metadata URL still forces the failed basemap source to be replaced.
-function setBasemapStyle(map: maplibregl.Map, style: string | maplibregl.StyleSpecification, revision: number): void {
-  // An initial style that never loaded cannot be a diff/transform base.
-  // MapLibre queues transforms until style.load, which would strand fallback.
-  if (!map.getStyle()) {
-    map.setStyle(style, { diff: false });
-    return;
-  }
-  map.setStyle(style, {
-    diff: true,
-    transformStyle: (previous, next) => {
-      const sources = { ...next.sources };
-      const basemap = sources[BASEMAP_VECTOR_SOURCE_ID];
-      if (basemap?.type === 'vector' && basemap.url) {
-        sources[BASEMAP_VECTOR_SOURCE_ID] = { ...basemap, url: refreshBasemapMetadataUrl(basemap.url, revision) };
-      }
-      const terrain = previous?.sources['terrain-dem'];
-      const layers = [...next.layers];
-      if (terrain?.type === 'raster-dem') {
-        sources['terrain-dem'] = terrain;
-        const hillshade = previous?.layers.find(layer => layer.id === 'hillshade');
-        if (hillshade && !layers.some(layer => layer.id === hillshade.id)) {
-          const firstSymbol = layers.findIndex(layer => layer.type === 'symbol');
-          layers.splice(firstSymbol < 0 ? layers.length : firstSymbol, 0, hillshade);
-        }
-      }
-      return { ...next, sources, layers, ...(terrain ? { terrain: previous?.terrain } : {}) };
-    },
-  });
-}
-
-import {
-  applyMapOverlayTheme,
-  installMapSourcesAndLayers,
-} from './mapSourceLayers.js';
-import {
-  BASEMAP_RETRY_TIMEOUT_MS,
-  BASEMAP_SOURCE_LOAD_TIMEOUT_MS,
-  BASEMAP_VECTOR_SOURCE_ID,
-  createBasemapHealth,
-  decideBasemapAction,
-  isSuccessfulBasemapTile,
-  noteFallback,
-  noteRetryStarted,
-  noteSourceData,
-  noteStyleLoaded,
-  basemapWatchdogDelay,
-  noteTileError,
-  refreshBasemapMetadataUrl,
-  type BasemapPhase,
-} from './basemapHealth.js';
-import { buildFallbackStyle, FALLBACK_RASTER_SOURCE_ID, installFallbackMarkers, loadFallbackCities } from './basemapFallback.js';
-import { applyBasemapLabelTheme, installUkPlaceLabels } from './basemapLabels.js';
+import { refreshBasemapMetadataUrl, type BasemapPhase } from './basemapHealth.js';
+import { buildFallbackStyle } from './basemapFallback.js';
+import { bindBasemapRecovery, reattachMapStyle, restoreMapTerrain, setBasemapStyle } from './mapStyleLifecycle.js';
 
 export function MapLibreMap({
   showLinks,
@@ -150,14 +96,11 @@ export function MapLibreMap({
   const scheduleRefresh = liveSources.schedule;
   useEffect(() => liveSources.start(), [liveSources]);
 
-  const basemapHealthRef = useRef(createBasemapHealth());
   const basemapModeRef = useRef<'remote' | 'fallback'>('remote');
-  const basemapTimerRef = useRef<number | null>(null);
   const basemapNonceRef = useRef(Date.now());
   const basemapPhaseRef = useRef<BasemapPhase>('loading');
   const basemapRetryRef = useRef<() => void>(() => {});
   const basemapStartRef = useRef<() => void>(() => {});
-  const fallbackMarkersCleanupRef = useRef<(() => void) | null>(null);
   const mapReadyNotifiedRef = useRef(false);
   const [basemapPhase, setBasemapPhase] = useState<BasemapPhase>('loading');
 
@@ -205,7 +148,7 @@ export function MapLibreMap({
     isLight: () => mapLightRef.current, linksVisible: () => showLinksRef.current,
     onSelectNode: nodeId => onNodeSelectRef.current?.(nodeId),
   });
-  const updatePlannedLinks = legacy.updateLinks;
+  const { updateLinks: updatePlannedLinks, rehydrate: rehydratePlanningLayers } = legacy;
 
   // Cursor crosshair while in custom LOS mode or plan repeater mode
   useEffect(() => {
@@ -236,61 +179,25 @@ export function MapLibreMap({
   }, []);
 
   const restoreTerrain = useCallback((map: maplibregl.Map, animatePitch = false) => {
-    if (!showTerrainRef.current) return;
-    try {
-      if (!map.getSource('terrain-dem')) {
-        map.addSource('terrain-dem', TERRAIN_DEM_SOURCE);
-        const src = map.getSource('terrain-dem') as maplibregl.RasterDEMTileSource | undefined;
-        src?.on('error', (e: maplibregl.ErrorEvent) => console.error('[terrain] source error:', e));
-      }
-      if (!map.getLayer('hillshade')) {
-        const hillshadeLayer = {
-          id: 'hillshade', type: 'hillshade' as const, source: 'terrain-dem', minzoom: 7,
-          paint: {
-            'hillshade-exaggeration': 0.7,
-            'hillshade-shadow-color': '#000000',
-            'hillshade-highlight-color': '#ffffff',
-            'hillshade-illumination-anchor': 'viewport' as const,
-          },
-        };
-        if (map.getLayer('node-dots')) map.addLayer(hillshadeLayer, 'node-dots');
-        else map.addLayer(hillshadeLayer);
-      }
-      map.setSky({ 'atmosphere-blend': 0.5 });
-      map.setMaxPitch(85);
-      map.setTerrain(TERRAIN_CONFIG);
-      if (animatePitch) map.easeTo({ pitch: 45, duration: 600 });
-    } catch (err) {
-      console.error('[terrain] restore failed:', err);
-    }
-  }, []);
+    if (showTerrainRef.current) restoreMapTerrain(map, animatePitch);
+  }, [showTerrainRef]);
 
   const rehydrateMapStyle = useCallback((map: maplibregl.Map, animateTerrain = false) => {
     mapLoadedRef.current = true;
-    installMapSourcesAndLayers(map, {
+    const light = mapLightRef.current;
+    reattachMapStyle(map, {
       showLinks: showLinksRef.current,
-      mapLight: mapLightRef.current,
+      light,
+      fallback: basemapModeRef.current === 'fallback',
+      showTerrain: showTerrainRef.current,
+      animateTerrain,
+      selectedNodeId: selectedNodeIdRef.current,
+      allowsRemoteLabels: () => mapRef.current === map && mapLoadedRef.current
+        && basemapModeRef.current === 'remote' && light === mapLightRef.current,
+      resetLiveSources: liveSources.reset,
+      restorePlanningLayers: () => rehydratePlanningLayers(map),
     });
-    applyMapOverlayTheme(map, mapLightRef.current ? 'light' : 'dark');
-    if (basemapModeRef.current !== 'fallback') {
-      applyBasemapLabelTheme(map, mapLightRef.current ? 'light' : 'dark');
-      void installUkPlaceLabels(map, mapLightRef.current ? 'light' : 'dark');
-    }
-
-    // setStyle removes all application sources and layers, so force every
-    // source to refresh from the current refs after installing the new style.
-    liveSources.reset();
-
-    legacy.rehydrate(map);
-
-    const selectedFilter: maplibregl.FilterSpecification = [
-      '==', ['get', 'node_id'], selectedNodeIdRef.current ?? '__none__',
-    ];
-    if (map.getLayer('node-dots-selected-halo')) map.setFilter('node-dots-selected-halo', selectedFilter);
-    if (map.getLayer('node-dots-selected')) map.setFilter('node-dots-selected', selectedFilter);
-
-    restoreTerrain(map, animateTerrain);
-  }, [refreshMapSources, restoreTerrain]);
+  }, [liveSources, mapLightRef, rehydratePlanningLayers, selectedNodeIdRef, showLinksRef, showTerrainRef]);
 
   useEffect(() => {
     scheduleRefresh();
@@ -326,7 +233,6 @@ export function MapLibreMap({
     setMapError(null);
     hasLoadedStyleRef.current = false;
     styleUrlRef.current = mapLight ? OPENFREEMAP_STYLE_LIGHT : OPENFREEMAP_STYLE_DARK;
-    basemapHealthRef.current = noteStyleLoaded(createBasemapHealth(), Date.now());
 
     let map: maplibregl.Map;
     try {
@@ -375,33 +281,7 @@ export function MapLibreMap({
       if (mapRef.current === map) mapLoadedRef.current = Boolean(map.getStyle());
     };
 
-    let basemapWatchdogHandle: number | null = null;
     let interactionsInstalled = false;
-    let fallbackRasterLoaded = false;
-    const loggedBasemapErrors = new Set<string>();
-
-    const clearBasemapWatchdog = () => {
-      if (basemapWatchdogHandle !== null) {
-        window.clearTimeout(basemapWatchdogHandle);
-        basemapWatchdogHandle = null;
-      }
-      basemapTimerRef.current = null;
-    };
-
-    const publishBasemapPhase = (phase: BasemapPhase) => {
-      if (basemapPhaseRef.current === phase) return;
-      basemapPhaseRef.current = phase;
-      setBasemapPhase(phase);
-    };
-
-    const remoteStyleUrl = () => (
-      mapLightRef.current ? OPENFREEMAP_STYLE_LIGHT : OPENFREEMAP_STYLE_DARK
-    );
-    /** Fetch a style past any cached copy so a poisoned style cannot win twice. */
-    const styleWithNonce = (url: string) => (
-      `${url}${url.includes('?') ? '&' : '?'}v=${basemapNonceRef.current}`
-    );
-
     const notifyMapReady = () => {
       if (mapReadyNotifiedRef.current) return;
       mapReadyNotifiedRef.current = true;
@@ -411,184 +291,26 @@ export function MapLibreMap({
       onMapReady?.(map);
     };
 
-    const refreshFallbackMarkers = () => {
-      fallbackMarkersCleanupRef.current?.();
-      fallbackMarkersCleanupRef.current = null;
-      void loadFallbackCities()
-        .then((cities) => {
-          if (mapRef.current !== map || basemapModeRef.current !== 'fallback' || fallbackRasterLoaded) return;
-          fallbackMarkersCleanupRef.current = installFallbackMarkers(map, cities);
-        })
-        .catch(() => {
-          // The outline still renders without labels.
-        });
-    };
 
-    function applyFallbackBasemap(reason: string) {
-      if (basemapModeRef.current === 'fallback') return;
-      basemapModeRef.current = 'fallback';
-      basemapHealthRef.current = noteFallback(basemapHealthRef.current, reason);
-      publishBasemapPhase('fallback');
-      clearBasemapWatchdog();
-      console.warn('[basemap] using bundled fallback:', reason);
-      try {
-        setBasemapStyle(map, buildFallbackStyle(mapLightRef.current ? 'light' : 'dark'), basemapNonceRef.current);
-      } catch (error) {
-        console.error('[basemap] fallback style failed:', error);
-      }
-    }
-
-    function armBasemapWatchdog(timeoutMs: number) {
-      clearBasemapWatchdog();
-      basemapWatchdogHandle = window.setTimeout(() => {
-        basemapWatchdogHandle = null;
-        basemapTimerRef.current = null;
-        if (mapRef.current !== map) return;
-        if (basemapModeRef.current === 'fallback') return;
-        if (basemapPhaseRef.current === 'healthy') return;
-        recoverBasemap(`no basemap source data within ${timeoutMs}ms`);
-      }, timeoutMs);
-    }
-
-    function recoverBasemap(reason: string) {
-      const decision = decideBasemapAction(basemapHealthRef.current, Date.now());
-      if (decision === 'none') {
-        // A timer can fire just before the attempt's deadline.
-        const remaining = basemapWatchdogDelay(basemapHealthRef.current, Date.now());
-        if (remaining !== null) armBasemapWatchdog(remaining);
-        return;
-      }
-      if (decision === 'fallback') {
-        applyFallbackBasemap(reason);
-        return;
-      }
-      basemapHealthRef.current = noteRetryStarted(basemapHealthRef.current, Date.now());
-      basemapNonceRef.current += 1;
-      publishBasemapPhase('retrying');
-      console.warn('[basemap] retrying with cache-busted style:', reason);
-      try {
-        mapLoadedRef.current = false;
-        setBasemapStyle(map, styleWithNonce(remoteStyleUrl()), basemapNonceRef.current);
-      } catch {
-        applyFallbackBasemap(reason);
-        return;
-      }
-      armBasemapWatchdog(BASEMAP_RETRY_TIMEOUT_MS);
-    }
-
-    // Manual retry from the map chip: fresh cache-busted attempt, fall back
-    // again if it still cannot produce source data.
-    basemapRetryRef.current = () => {
-      basemapModeRef.current = 'remote';
-      fallbackMarkersCleanupRef.current?.();
-      fallbackMarkersCleanupRef.current = null;
-      basemapNonceRef.current += 1;
-      const now = Date.now();
-      basemapHealthRef.current = noteRetryStarted(createBasemapHealth(), now);
-      publishBasemapPhase('retrying');
-      try {
-        styleUrlRef.current = remoteStyleUrl();
-        mapLoadedRef.current = false;
-        setBasemapStyle(map, styleWithNonce(remoteStyleUrl()), basemapNonceRef.current);
-      } catch {
-        applyFallbackBasemap('manual retry failed');
-        return;
-      }
-      armBasemapWatchdog(BASEMAP_RETRY_TIMEOUT_MS);
-    };
-
-    const handleSourceData = (rawEvent: unknown) => {
-      const event = rawEvent as { sourceId?: string; tile?: { state?: string } };
-      if (basemapModeRef.current === 'fallback') {
-        if (event.sourceId === FALLBACK_RASTER_SOURCE_ID && event.tile?.state === 'loaded') {
-          fallbackRasterLoaded = true;
-          fallbackMarkersCleanupRef.current?.();
-          fallbackMarkersCleanupRef.current = null;
-        }
-        return;
-      }
-      if (!isSuccessfulBasemapTile(event)) return;
-      basemapHealthRef.current = noteSourceData(
-        basemapHealthRef.current, BASEMAP_VECTOR_SOURCE_ID, true, Date.now(),
-      );
-      clearBasemapWatchdog();
-      publishBasemapPhase('healthy');
-    };
-
+    const recovery = bindBasemapRecovery(map, {
+      isCurrent: () => mapRef.current === map,
+      mapLightRef, styleUrlRef, mapLoadedRef, hasLoadedStyleRef,
+      basemapModeRef, basemapNonceRef, basemapPhaseRef, setBasemapPhase,
+      watchLoading, rehydrateMapStyle, installInteractionHandlers, notifyMapReady,
+    });
+    basemapRetryRef.current = recovery.retry;
+    basemapStartRef.current = recovery.restartHealth;
     const handleError = (event: maplibregl.ErrorEvent) => {
-      const error = (event as unknown as { error?: Error }).error;
-      const message = String(error?.message ?? error ?? 'map error');
-      // Terrain DEM gaps are expected at the edge of the tile set and are not a
-      // basemap failure (the telemetry noise filter already ignores them).
-      if (message.includes('/terrain-tiles/')) return;
-      // Basemap failures are owned by the watchdog and the status chip; raising
-      // the blocking modal as well would fight the automatic retry/fallback.
-      const isBasemapFailure = /tile|style|sprite|glyph|worker|source|ajax|fetch|texture|webgl|context/i.test(message);
-      if (isBasemapFailure && basemapModeRef.current !== 'fallback') {
-        if (!loggedBasemapErrors.has(message) && loggedBasemapErrors.size < 20) {
-          loggedBasemapErrors.add(message);
-          console.warn('[basemap] error:', message);
-        }
-        basemapHealthRef.current = noteTileError(basemapHealthRef.current, Date.now(), message);
-        if (decideBasemapAction(basemapHealthRef.current, Date.now()) !== 'none') {
-          recoverBasemap(message);
-        }
-        return;
+      if (!recovery.handleError(event) && waitingForLoad) {
+        setMapError('The map could not load. Check your connection, then retry.');
       }
-      if (waitingForLoad) setMapError('The map could not load. Check your connection, then retry.');
     };
-
     watchLoading();
     map.on('idle', handleIdle);
     map.on('error', handleError);
     map.on('webglcontextlost', handleContextLost);
     map.on('styledataloading', handleStyleLoading);
     map.on('webglcontextrestored', watchLoading);
-    map.on('sourcedata', handleSourceData);
-
-    // Start the basemap clock immediately: a style that never loads is also a
-    // dead basemap, and `style.load` would never fire to arm this.
-    basemapHealthRef.current = noteStyleLoaded(createBasemapHealth(), Date.now());
-    armBasemapWatchdog(BASEMAP_SOURCE_LOAD_TIMEOUT_MS);
-
-    const handleStyleLoad = () => {
-      // App-initiated style loads get a fresh blocking budget; a basemap retry
-      // must not push the 15 s modal past the automatic fallback.
-      if (basemapPhaseRef.current !== 'retrying') watchLoading();
-      if (basemapModeRef.current === 'fallback') {
-        fallbackRasterLoaded = false;
-        mapLoadedRef.current = true;
-        rehydrateMapStyle(map, false);
-        installInteractionHandlers();
-        refreshFallbackMarkers();
-        notifyMapReady();
-        return;
-      }
-      const targetStyle = remoteStyleUrl();
-      if (styleUrlRef.current !== targetStyle) {
-        styleUrlRef.current = targetStyle;
-        mapLoadedRef.current = false;
-        setBasemapStyle(map, styleWithNonce(targetStyle), basemapNonceRef.current);
-        return;
-      }
-      rehydrateMapStyle(map, !hasLoadedStyleRef.current);
-      hasLoadedStyleRef.current = true;
-      installInteractionHandlers();
-      notifyMapReady();
-
-      basemapHealthRef.current = noteStyleLoaded(basemapHealthRef.current, Date.now());
-      const basemapSource = map.getSource(BASEMAP_VECTOR_SOURCE_ID);
-      if (!basemapSource) {
-        // A style without the OpenFreeMap vector source (Regions/custom styles)
-        // has no remote basemap to heal.
-        publishBasemapPhase('healthy');
-        clearBasemapWatchdog();
-        return;
-      }
-      publishBasemapPhase(basemapPhaseRef.current === 'retrying' ? 'retrying' : 'loading');
-      const remaining = basemapWatchdogDelay(basemapHealthRef.current, Date.now());
-      if (remaining !== null) armBasemapWatchdog(remaining);
-    };
 
     function installInteractionHandlers() {
       if (interactionsInstalled) return;
@@ -685,29 +407,10 @@ export function MapLibreMap({
       });
     }
 
-    map.on('style.load', handleStyleLoad);
-
-    basemapStartRef.current = () => {
-      basemapHealthRef.current = noteStyleLoaded(createBasemapHealth(), Date.now());
-      publishBasemapPhase('loading');
-      armBasemapWatchdog(BASEMAP_SOURCE_LOAD_TIMEOUT_MS);
-    };
-
-    map.on('sourcedataloading', (event) => {
-      if (event.sourceId !== BASEMAP_VECTOR_SOURCE_ID || !event.tile) return;
-      if (basemapHealthRef.current.phase !== 'healthy') return;
-      // A new viewport needs new tiles, even after an earlier viewport worked.
-      basemapHealthRef.current = noteStyleLoaded(basemapHealthRef.current, Date.now());
-      publishBasemapPhase('loading');
-      armBasemapWatchdog(BASEMAP_SOURCE_LOAD_TIMEOUT_MS);
-    });
-
-
     return () => {
       window.clearTimeout(loadTimer);
       map.off('idle', handleIdle);
       map.off('error', handleError);
-      map.off('sourcedata', handleSourceData);
       map.off('webglcontextlost', handleContextLost);
       map.off('styledataloading', handleStyleLoading);
       map.off('webglcontextrestored', watchLoading);
@@ -715,18 +418,12 @@ export function MapLibreMap({
       hasLoadedStyleRef.current = false;
       mapReadyNotifiedRef.current = false;
       liveSources.cancel();
-      clearBasemapWatchdog();
-      fallbackMarkersCleanupRef.current?.();
-      fallbackMarkersCleanupRef.current = null;
-      basemapModeRef.current = 'remote';
-      basemapHealthRef.current = createBasemapHealth();
-      basemapPhaseRef.current = 'loading';
+      recovery.dispose();
       basemapRetryRef.current = () => {};
       // A remount while the fallback was showing must not leave the chip up.
       setBasemapPhase('loading');
       basemapStartRef.current = () => {};
       setClashPathLines([]);
-      map.off('style.load', handleStyleLoad);
       map.remove();
       mapRef.current = null;
     };
