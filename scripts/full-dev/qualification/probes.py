@@ -24,6 +24,20 @@ def inspected_containers() -> dict:
     return {item["Name"].lstrip("/"): item for item in json.loads(docker(["inspect", *listing]).stdout)}
 
 
+def monitor_process_epochs() -> dict[str, str]:
+    services = {'ukmesh-full-prometheus-1': 'http://127.0.0.1:9090/-/ready',
+                'ukmesh-full-grafana-1': 'http://127.0.0.1:3010/api/health'}
+    rows = json.loads(docker(['inspect', *services]).stdout)
+    states = {row['Name'].lstrip('/'): row['State'] for row in rows}
+    if states.keys() != services.keys():
+        raise RuntimeError('independent monitor process inventory changed')
+    for name, endpoint in services.items():
+        if not states[name]['Running']:
+            raise RuntimeError('an independent monitor stopped during service recovery')
+        http_get(endpoint)
+    return {name: state['StartedAt'] for name, state in states.items()}
+
+
 def inventory(run: Path) -> dict:
     manifest = service_manifest()
     declared = coverage(REPO, manifest)
