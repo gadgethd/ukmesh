@@ -23,11 +23,6 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
   border: 0;
   background: var(--bg-base);
 }
-.site-tool-context {
-  padding-block: 8px;
-  border-bottom: 1px solid var(--border);
-}
-.site-tool-context p { margin: 0; }
 .site-select {
   min-height: var(--ukmesh-control);
   min-width: 126px;

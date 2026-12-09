@@ -7,7 +7,8 @@ const outputDir = path.resolve('dist/assets');
 const files = await readdir(outputDir);
 const { target = 'combined' } = JSON.parse(await readFile(path.resolve('dist/build-target.json'), 'utf8'));
 const devTarget = target === 'dev-website';
-const flasherScript = (file) => /^(?:McrsFlashPage|espFlasher|esptool)-[^.]+\.js$/.test(file);
+const flasherScript = (file) => /^(?:McrsFlashPage|LinkExistingRepeater|espFlasher|esptool)-[^.]+\.js$/.test(file);
+const healthCheckScript = (file) => /^HealthCheckPage-[^.]+\.js$/.test(file);
 const flasherStyles = (file) => /^McrsFlashPage-[^.]+\.css$/.test(file);
 const websiteTarget = target === 'public-website' || target === 'dev-website';
 
@@ -47,7 +48,7 @@ const budgets = [
   },
   {
     name: 'website and app JavaScript',
-    measure: await measure((file) => file.endsWith('.js') && !flasherScript(file)),
+    measure: await measure((file) => file.endsWith('.js') && !flasherScript(file) && !healthCheckScript(file)),
     // The two website artifacts also ship the on-demand statistics page.
     // Its cold graph is checked separately and other route limits still apply.
     raw: (websiteTarget ? 3_000 : 2_900) * KIB,
@@ -60,7 +61,14 @@ const budgets = [
     gzip: (websiteTarget ? 43 : 42) * KIB,
   },
   {
-    name: 'DEV-only MCRS flasher JavaScript',
+    name: 'Health Check route JavaScript',
+    measure: await measure(healthCheckScript),
+    raw: 9 * KIB,
+    gzip: 4 * KIB,
+    exactlyOne: websiteTarget,
+  },
+  {
+    name: 'DEV-only MCRS setup and linking JavaScript',
     measure: await measure(flasherScript),
     raw: 390 * KIB,
     gzip: 160 * KIB,

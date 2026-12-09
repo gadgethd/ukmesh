@@ -2,7 +2,6 @@ import { devMqttUrl, devPacketTopic } from './mcrsBroker.js';
 
 export type NetworkId = 'ukmesh' | 'test';
 export type SiteId = 'ukmesh' | 'dev';
-export const HEALTH_CHECK_URL = 'https://healthcheck.ukmesh.com';
 
 export type SiteConfig = {
   id: SiteId;
@@ -14,13 +13,11 @@ export type SiteConfig = {
   appUrl: string;
   appHomeUrl: string;
   mapHomeUrl: string;
-  healthCheckUrl: string;
   mqttEnrollmentUrl: string;
   mqttEnrollmentTopic: string;
   embeddedTools?: {
     mapUrl: string;
     fullMapUrl: string;
-    healthCheckUrl?: string;
     feedUrl: string;
     fullFeedUrl: string;
     packetFeedUrl?: string;
@@ -40,11 +37,10 @@ function localLinks() {
   const embeddedTools = useLan && port === '8083' ? {
     mapUrl: `${base(8082)}/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6`,
     fullMapUrl: `${base(8082)}/#/live`,
-    healthCheckUrl: `${base(8089)}/app`,
     feedUrl: `${base(8084)}/channels.html`,
     fullFeedUrl: `${base(8084)}/`,
   } : undefined;
-  return { appUrl: map, mapHomeUrl: map, appHomeUrl: base(useLan ? 8083 : 5173), healthCheckUrl: base(useLan ? 8089 : 3090), embeddedTools };
+  return { appUrl: map, mapHomeUrl: map, appHomeUrl: base(useLan ? 8083 : 5173), embeddedTools };
 }
 
 const devLinks = localLinks();
@@ -84,7 +80,6 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appUrl: 'https://app.ukmesh.com',
     appHomeUrl: 'https://ukmesh.com',
     mapHomeUrl: 'https://app.ukmesh.com',
-    healthCheckUrl: HEALTH_CHECK_URL,
     ...mqttEnrollmentDefaults,
     ...devLinks,
   },
@@ -98,7 +93,6 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
     appHomeUrl: envValue('VITE_SITE_HOME_URL', 'https://test.ukmesh.com'),
     mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
-    healthCheckUrl: HEALTH_CHECK_URL,
     mqttEnrollmentUrl: devEnrollmentUrl,
     mqttEnrollmentTopic: devEnrollmentUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
       ? mqttEnrollmentDefaults.mqttEnrollmentTopic

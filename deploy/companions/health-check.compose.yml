@@ -1,0 +1,37 @@
+services:
+  health-check:
+    image: ${HEALTHCHECK_IMAGE:?Set the reviewed Health Check image}
+    container_name: ukmesh-dev-enrollment-health-check
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    memswap_limit: 128m
+    tmpfs: ["/tmp:rw,nosuid,noexec,size=16m"]
+    environment:
+      APP_TITLE: UK Mesh Test Health Check
+      PORT: "3090"
+      TRUST_PROXY: "1"
+      MQTT_HOST: ukmesh-dev-enrollment-broker-1
+      MQTT_PORT: "1883"
+      MQTT_USERNAME: ${DEV_HEALTHCHECK_MQTT_USERNAME:?Set the isolated broker reader username}
+      MQTT_PASSWORD: ${DEV_HEALTHCHECK_MQTT_PASSWORD:?Set the isolated broker reader password}
+      MQTT_TOPIC: meshcore-test/+/+/packets,meshcore-test/+/+/status,meshcore-test/+/+/internal
+      DASH_BROKER_HOST: dev.ukmesh.com
+      TEST_CHANNEL_NAME: ${DEV_HEALTHCHECK_TEST_CHANNEL_NAME:-test}
+      TEST_CHANNEL_SECRET: ${DEV_HEALTHCHECK_TEST_CHANNEL_SECRET:?Set the selected DEV test channel key}
+      REGIONS_FILE: regions/uk.geojson
+      WEBSOCKET_ALLOWED_ORIGINS: https://dev.ukmesh.com
+    volumes:
+      - health-state:/app/data
+    logging:
+      driver: local
+      options: {max-size: 2m, max-file: "2"}
+networks:
+  default:
+    name: ukmesh-dev-enrollment_default
+    external: true
+volumes:
+  health-state:
+    name: ukmesh-dev-enrollment-health-state

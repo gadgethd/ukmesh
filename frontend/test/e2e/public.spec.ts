@@ -291,22 +291,45 @@ test('a named region survives reload and Back and opens the same scope on the ma
   await expect(map).toHaveCount(0);
 });
 
-test('Health Check reviews a public repeater without handing its identity to the other service', async ({ page }) => {
-  const key = 'A'.repeat(64);
+test('Health Check generates a test and shows observer reports on the UK Mesh page', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  const key = 'a'.repeat(64);
+  const otherKey = 'b'.repeat(64);
+  const id = '10000000-2000-3000-4000-500000000000';
+  const observer = { key, label: 'Fixture relay', region: 'Test region' };
+  const check = {
+    id, code: 'ABC123', expiresAt: Date.now() + 60_000, status: 'waiting', observedCount: 0,
+    expectedObservers: [observer], receipts: [],
+  };
   await page.route('**/api/**', route => {
-    const url = new URL(route.request().url());
-    if (url.pathname === '/api/nodes/map') {
-      return route.fulfill({ json: { nodes: [{ node_id: key, name: 'Public relay', role: 2 }] } });
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/health-check/bootstrap') return route.fulfill({ json: {
+      testChannel: { name: 'fixture-channel', configured: true },
+      observerDirectory: [observer, { key: otherKey, label: 'Other fixture relay' }],
+      defaultObserverKeys: [otherKey], availableRegions: ['Test region'],
+      turnstile: { enabled: false, verified: true, siteKey: '' },
+    } });
+    if (pathname === '/api/health-check/sessions') {
+      expect(route.request().postDataJSON()).toEqual({ expectedObserverKeys: [key] });
+      return route.fulfill({ status: 201, json: check });
     }
-    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+    if (pathname === '/api/health-check/sessions/' + id) return route.fulfill({ json: {
+      ...check, observedCount: 1, receipts: [{ observerKey: key, observerLabel: observer.label, rssi: -103, snr: 4 }],
+    } });
+    return route.fulfill({ json: {} });
   });
-  await installPublicPolicy(page);
   await page.goto(`/health-check?node=${key}`);
   await expect(page.getByRole('heading', { name: 'Health Check', exact: true })).toBeVisible();
-  await expect(page.getByText('Public relay', { exact: true })).toBeVisible();
-  const handoff = page.getByRole('link', { name: 'Open Health Check', exact: true });
-  await expect(handoff).toHaveAttribute('href', 'https://healthcheck.ukmesh.com');
-  await expect(handoff).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await expect(page.getByText('Choose observers (1 selected)')).toBeVisible();
+  await page.getByRole('button', { name: 'Generate test code' }).click();
+  await expect(page).toHaveURL(new RegExp('/health-check.*check=' + id));
+  await expect(page.getByText('ABC123', { exact: true })).toBeVisible();
+  await expect(page.getByText('#fixture-channel')).toBeVisible();
+  await expect(page.getByText('1 of 1 observers heard the test.')).toBeVisible();
+  await expect(page.getByText('Heard · -103 dBm · SNR 4 dB')).toBeVisible();
+  await expect(page.locator('a[href^="https://healthcheck.ukmesh.com"]')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 for (const width of [320, 390, 768, 1440]) {
