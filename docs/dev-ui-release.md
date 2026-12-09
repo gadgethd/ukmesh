@@ -81,6 +81,12 @@ include `deploy/companions/dev-tool-locations.conf` in the DEV virtual host
 to route allowlisted HTTP reads and WebSockets to the isolated companion
 instances. Keep their stores and MQTT broker on the DEV fixture network.
 
+When installing the standalone HTTPS assets, use the CoreScope live embed
+script and stylesheet from `scripts/full-dev/ui/assemble.py`. Serve both under
+`/ukmesh-theme/` and include them in the CoreScope document so its site navigation
+is hidden inside the live map. Link `/ukmesh-theme/beacon-packets.css` from the
+raw packets document to hide Beacon's tab strip when Packets is its only tab.
+
 For the isolated DEV enrollment listener set the backend origin to its HTTPS
 host and build with `VITE_DEV_MQTT_URL=wss://dev.ukmesh.com/mqtt`. The UI shows
 the test packet topic alongside the DEV endpoint.
