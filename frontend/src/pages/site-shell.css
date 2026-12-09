@@ -42,8 +42,7 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 }
 .site-select:hover { border-color: var(--accent); }
 .site-content {
-  max-width: var(--ukmesh-content);
-  margin: 0 auto;
+  min-inline-size: 0;
   padding-inline: var(--ukmesh-gutter);
 }
 

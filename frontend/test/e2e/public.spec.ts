@@ -428,6 +428,37 @@ test('every statistics tab is visible on a phone without horizontal scrolling', 
   await expect(tabs.getByRole('tab', { name: 'Signal' })).toHaveAttribute('aria-selected', 'true');
 });
 
+for (const [width, height] of [[320, 700], [768, 1024], [1024, 430], [2560, 1440]]) {
+  test(`inner pages use the available content width at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+    await page.route('**/api/**', route => {
+      const url = new URL(route.request().url());
+      return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+    });
+
+    for (const [path, selector] of [
+      ['/install', '.install-page__workflows'],
+      ['/contact', '.contact-page__options'],
+      ['/docs', '.site-static-document .prose-section'],
+      ['/login', '.owner-login__form'],
+      ['/stats', '.stats-page__summary'],
+    ]) {
+      await test.step(path, async () => {
+        await page.goto(path);
+        await expect(page.locator(selector).first()).toBeVisible();
+        const main = page.locator('#site-main');
+        const content = main.locator('.site-content').last();
+        const [mainBounds, contentBounds] = await Promise.all([main.boundingBox(), content.boundingBox()]);
+        expect(contentBounds!.x).toBeCloseTo(mainBounds!.x, 0);
+        expect(contentBounds!.width).toBeCloseTo(mainBounds!.width, 0);
+        const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(scrollWidth).toBeLessThanOrEqual(width);
+      });
+    }
+  });
+}
+
 test('tablet topology uses the full-width map workspace', async ({ page }) => {
   await installPublicPolicy(page);
   await page.setViewportSize({ width: 768, height: 667 });

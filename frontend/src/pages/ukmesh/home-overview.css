@@ -1,4 +1,8 @@
-.mesh-home { padding-block: 24px 48px; }
+.mesh-home {
+  max-inline-size: var(--ukmesh-content);
+  margin-inline: auto;
+  padding-block: 24px 48px;
+}
 .mesh-home .mesh-home__header {
   gap: 18px 28px;
   padding-block: 14px 22px;

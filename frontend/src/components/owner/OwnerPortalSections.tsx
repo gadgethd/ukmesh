@@ -27,10 +27,14 @@ export function OwnerLoginSection(props: {
       <h1>Login</h1>
       <p>Sign in with the MQTT username and password for your observer.</p>
       <form className="owner-login__form" onSubmit={props.onSubmit}>
-        <label className="owner-login__label" htmlFor="owner-username">MQTT username</label>
-        <input id="owner-username" className="owner-login__input" autoComplete="username" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.username} onChange={(event) => props.onUsername(event.target.value)} maxLength={128} />
-        <label className="owner-login__label" htmlFor="owner-key">MQTT password</label>
-        <input id="owner-key" className="owner-login__input" type="password" autoComplete="current-password" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.password} onChange={(event) => props.onPassword(event.target.value)} maxLength={256} />
+        <div className="owner-login__field">
+          <label className="owner-login__label" htmlFor="owner-username">MQTT username</label>
+          <input id="owner-username" className="owner-login__input" autoComplete="username" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.username} onChange={(event) => props.onUsername(event.target.value)} maxLength={128} />
+        </div>
+        <div className="owner-login__field">
+          <label className="owner-login__label" htmlFor="owner-key">MQTT password</label>
+          <input id="owner-key" className="owner-login__input" type="password" autoComplete="current-password" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.password} onChange={(event) => props.onPassword(event.target.value)} maxLength={256} />
+        </div>
         <button className="site-btn site-btn--primary owner-login__button" type="submit" disabled={props.submitting}>
           {props.submitting ? <LoadingIndicator label="Logging in..." variant="inline" /> : 'Login'}
         </button>

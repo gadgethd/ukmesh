@@ -185,7 +185,7 @@ function Flasher({ manual }: { manual: boolean }) {
           {!publicKey ? <>
             <p role="status">Firmware written and verified. If the repeater stays in bootloader mode, tap RST before connecting its console.</p>
             <button className="site-btn site-btn--primary" disabled={busy} onClick={connect}>Connect repeater console</button>
-          </> : <form className="mcrs-fields" onSubmit={submitSettings} autoComplete="off">
+          </> : <form className="mcrs-fields mcrs-fields--settings" onSubmit={submitSettings} autoComplete="off">
             <p>These settings go directly to the repeater over USB. UK Mesh receives your public key, username and signature during enrollment.</p>
             <fieldset disabled={busy}>
               <legend>Wi-Fi</legend>

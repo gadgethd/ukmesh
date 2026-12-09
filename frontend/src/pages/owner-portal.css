@@ -1,11 +1,11 @@
 /* ── Owner portal ─────────────────────────────────────────────────────── */
 .owner-login__form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
   margin-top: 14px;
-  max-width: 680px;
 }
+.owner-login__field { display: grid; min-inline-size: 0; gap: 6px; }
 .owner-login__label {
   color: var(--text-secondary);
   font-size: 13px;
@@ -25,6 +25,7 @@
   border-color: var(--accent);
 }
 .owner-login__button {
+  grid-column: 1 / -1;
   width: fit-content;
   min-width: 140px;
 }
@@ -950,6 +951,7 @@
   .owner-status-panel__sample { text-align: left; }
 }
 @media (max-width: 640px) {
+  .owner-login__form { grid-template-columns: minmax(0, 1fr); }
   .owner-summary-grid { grid-template-columns: 1fr; }
   .owner-dashboard-grid { grid-template-columns: 1fr; }
   .owner-panel--map,

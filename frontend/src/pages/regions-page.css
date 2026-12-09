@@ -9,8 +9,8 @@
 .regions-page__stats > div { display: flex; flex-direction: column; padding: 14px 16px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .regions-page__stats strong { color: var(--text-primary); font: 600 22px/1.2 var(--font-mono); }
 .regions-page__stats span { margin-top: 4px; color: var(--text-muted); font-size: 13px; }
-.regions-page__workspace { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
-.regions-page__map { position: relative; height: min(68vh, 680px); min-height: 520px; overflow: hidden; background: #07101d; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.regions-page__workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(13rem, min(27%, 25rem)); gap: 12px; }
+.regions-page__map { position: relative; height: clamp(20rem, 68dvh, 54rem); overflow: hidden; background: #07101d; border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .regions-page__map .map-area { height: 100%; }
 .regions-page__map-meta { position: absolute; top: 14px; left: 14px; z-index: 2; display: grid; gap: 2px; max-width: min(330px, calc(100% - 28px)); padding: 9px 11px; border: 1px solid rgba(104, 177, 216, 0.3); border-radius: var(--radius); background: rgba(2, 8, 16, 0.84); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24); color: var(--text-muted); font: 10px/1.35 var(--font-mono); pointer-events: none; }
 .regions-page__map-meta strong { color: var(--text-primary); font: 600 11px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
@@ -56,7 +56,7 @@
   .regions-page__toggle:has(.site-select) { display: grid; grid-template-columns: 60px minmax(0, 1fr); width: 100%; }
   .regions-page__toggle .site-select { width: 100%; min-width: 0; }
   .regions-page__stats { grid-template-columns: 1fr 1fr; }
-  .regions-page__map { min-height: 430px; height: 62vh; }
+  .regions-page__map { height: clamp(14rem, 62dvh, 40rem); }
   .regions-page__map-legend { right: 10px; bottom: 10px; max-width: calc(100% - 20px); }
 }
 

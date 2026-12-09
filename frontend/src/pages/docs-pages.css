@@ -1,6 +1,17 @@
 /* ── Prose content ─────────────────────────────────────────────────────── */
-.site-prose { padding: 32px 24px 56px; max-width: 980px; }
-.site-prose--wide { max-width: 1280px; }
+.site-prose { padding-block: clamp(20px, 3vw, 32px) 48px; overflow-wrap: anywhere; }
+.site-static-document .site-prose {
+  columns: 32rem 3;
+  column-gap: clamp(24px, 3vw, 48px);
+}
+.site-static-document .prose-section { break-inside: avoid-column; }
+.contact-page__options, .install-page__workflows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+  gap: 24px;
+  align-items: start;
+}
+.install-page__workflows > div { container-type: inline-size; }
 .prose-section { margin-bottom: 40px; }
 .prose-section h1 { margin-bottom: 10px; }
 .prose-section h2 {
@@ -134,9 +145,15 @@
 /* ── Hardware cards (install page) ─────────────────────────────────────── */
 .hw-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin: 20px 0;
+}
+@container (min-width: 25rem) {
+  .hw-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 48rem) {
+  .hw-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .hw-card {
   background: var(--bg-panel);
@@ -162,7 +179,7 @@
 /* ── Open source library grid ──────────────────────────────────────────── */
 .lib-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
   gap: 10px;
   margin-top: 16px;
 }
@@ -252,6 +269,7 @@
 /* ── Packet type cards ──────────────────────────────────────────────────── */
 
 .install-page__intro {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
@@ -290,8 +308,11 @@
 }
 .install-page__guides a:hover { background: var(--bg-hover); }
 .install-page__guides a span { color: var(--text-secondary); }
-@media (max-width: 520px) {
+@container (max-width: 20rem) {
   .install-page__guides { grid-template-columns: minmax(0, 1fr); }
+}
+@container (min-width: 46rem) {
+  .install-page__guides { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
 }
 .install-page [id] { scroll-margin-top: 5rem; }
 .install-page .install-page__heading {
@@ -346,12 +367,7 @@
 }
 
 @media (max-width: 640px) {
-  .site-prose { padding: 24px 16px 56px; }
-  .site-prose--wide { max-width: 100%; }
-  .prose-section--muted { padding: 20px; } }
-.site-static-document {
-  /* The article arrives after its heading. Keep the footer below the first viewport while it loads. */
-  min-block-size: 100svh;
+  .prose-section--muted { padding: 20px; }
 }
 
 .setup-field .install-page__intro { padding-block: 12px 20px; border-bottom: 1px solid var(--border); }
