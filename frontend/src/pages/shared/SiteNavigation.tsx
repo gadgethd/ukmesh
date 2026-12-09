@@ -93,7 +93,11 @@ export function SitePageFinder({ groups }: { groups: SiteNavigationGroup[] }) {
     <button ref={trigger} type="button" className="site-jump" aria-label="Find a page" aria-haspopup="dialog" onClick={open}>
       <NavigationIcon name="search" /><span>Find a page</span>
     </button>
-    <dialog ref={dialog} className="site-finder" aria-labelledby="site-finder-title">
+    <dialog ref={dialog} className="site-finder" aria-labelledby="site-finder-title" onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      close();
+    }}>
       <div className="site-finder__bar">
         <h2 id="site-finder-title">Find a page</h2>
         <button type="button" className="site-btn site-btn--ghost" onClick={close}>Close</button>
