@@ -15,7 +15,7 @@ export const UKLayout: React.FC = () => {
       brandName={site.displayName}
       footerName={site.footerName}
       appUrl={site.appUrl}
-      integratedMap={Boolean(site.embeddedTools)}
+      embeddedTools={Boolean(site.embeddedTools)}
     />
     </>
   );

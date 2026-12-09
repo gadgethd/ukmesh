@@ -2,7 +2,7 @@ import './home-overview.css';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { LiveStatsSection } from '../../components/LiveStatsSection.js';
-import { getCurrentSite } from '../../config/site.js';
+import { getCurrentSite, observerRegistrationLink } from '../../config/site.js';
 import { fetchJson, withScopeParams } from '../../utils/api.js';
 import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
 import { scopeKey } from '../../utils/scope.js';
@@ -100,7 +100,7 @@ export const UKHomePage: React.FC = () => {
         <div className="site-content mesh-home__choices">
           <Link to="/regions"><strong>Explore the network</strong><span>Browse regions and find the repeaters serving them.</span><span aria-hidden="true">↗</span></Link>
           <Link to="/install"><strong>Set up a radio</strong><span>Flash MeshCore, pair your phone and select the UK profile.</span><span aria-hidden="true">↗</span></Link>
-          <Link to="/install#mqtt-registration"><strong>Run an observer</strong><span>Register a device and send your first packet to UK Mesh.</span><span aria-hidden="true">↗</span></Link>
+          <Link to={observerRegistrationLink()}><strong>Run an observer</strong><span>Register a device and send your first packet to UK Mesh.</span><span aria-hidden="true">↗</span></Link>
         </div>
       </nav>
 

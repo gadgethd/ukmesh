@@ -95,7 +95,6 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           aria-haspopup="dialog"
           aria-controls="mobile-map-menu"
         >
-          <span className="mobile-menu-toggle__icon" aria-hidden="true">☰</span>
           <span className="mobile-menu-toggle__label">Layers</span>
           {activeFilterCount > 0 && (
             <span className="mobile-menu-toggle__badge" aria-hidden="true">{activeFilterCount}</span>
@@ -199,7 +198,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               </div>
             </section>
             <section className="mobile-menu__section" aria-label="Watchlist">
-              <WatchlistPanel />
+              <h3 className="mobile-menu__heading">Watchlist</h3>
+              <WatchlistPanel collapsible={false} />
             </section>
             </>}
           </div>

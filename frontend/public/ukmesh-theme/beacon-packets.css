@@ -1,0 +1,4 @@
+/* The UK Mesh header already links to the single enabled Beacon view. */
+#root nav[role="tablist"]:has(> [role="tab"]:only-child) {
+  display: none;
+}

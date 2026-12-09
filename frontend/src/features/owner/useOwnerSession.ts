@@ -3,7 +3,7 @@ import { POLLING } from '../../config/polling.js';
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
 import { ApiResponseError, fetchJson } from '../../utils/api.js';
 import { fetchOwnerCsrfToken, isOwnerSessionResponse, isRecord, lastHopSeriesCache,
-  ownerLoginCredentials, ownerLoginValidationError, publishOwnerSession,
+  ownerLoginCredentials, ownerLoginValidationError,
   type OwnerDashboard, type OwnerSessionResponse } from './model.js';
 
 export function useOwnerSession() {
@@ -20,7 +20,6 @@ export function useOwnerSession() {
     lastHopSeriesCache.clear();
     setOwnerSessionGeneration(value => value + 1);
     setDashboard(null); setOwnerSessionKey(null); setSelectedNodeId(''); setError(null);
-    publishOwnerSession(null);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -33,7 +32,6 @@ export function useOwnerSession() {
         if (controller.signal.aborted) return;
         setDashboard(json.dashboard);
         setOwnerSessionKey(json.mqttUsername ?? null);
-        publishOwnerSession(json.mqttUsername ?? null);
         if (json.dashboard.nodes[0]?.node_id) {
           setSelectedNodeId(json.dashboard.nodes[0].node_id);
         }
@@ -63,7 +61,6 @@ export function useOwnerSession() {
     if (signal.aborted) return;
     setDashboard(json.dashboard);
     setOwnerSessionKey(json.mqttUsername ?? ownerSessionKey);
-    publishOwnerSession(json.mqttUsername ?? ownerSessionKey);
     setSelectedNodeId((current) => (
       json.dashboard.nodes.some((node) => node.node_id === current)
         ? current
@@ -111,7 +108,6 @@ export function useOwnerSession() {
         setOwnerSessionGeneration(value => value + 1);
         setDashboard(json.dashboard);
         setOwnerSessionKey(json.mqttUsername ?? credentials.mqttUsername);
-        publishOwnerSession(json.mqttUsername ?? credentials.mqttUsername);
         if (json.dashboard.nodes[0]?.node_id) {
           setSelectedNodeId(json.dashboard.nodes[0].node_id);
         }

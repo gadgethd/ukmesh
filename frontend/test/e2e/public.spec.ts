@@ -5,6 +5,7 @@ import { publicFixture } from '../../scripts/lighthouse-fixtures.mjs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { devOrigin } from './localServers.js';
 
 async function installPublicPolicy(page: Page, regionScoping = false) {
   await page.route('**/api/runtime-config', route => route.fulfill({ json: {
@@ -119,7 +120,7 @@ test.describe('public Web Vitals delivery', () => {
           while (performance.now() < end) { /* bounded browser test interaction */ }
         }, { once: true });
       });
-      await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+      await page.getByRole('button', { name: 'All pages', exact: true }).click();
       await expect.poll(() => page.evaluate(() => (window as typeof window & { __vitalInteractionObserved: boolean }).__vitalInteractionObserved)).toBe(true);
       await page.evaluate(() => new Promise<void>(resolve => requestIdleCallback(() => resolve())));
       // Exit only after Event Timing and the library's idle processing have
@@ -308,31 +309,69 @@ test('Health Check reviews a public repeater without handing its identity to the
   await expect(handoff).toHaveAttribute('referrerpolicy', 'no-referrer');
 });
 
-for (const width of [375, 768]) {
-  test(`navigation collapses and can be toggled at ${width}px`, async ({ page }) => {
+for (const width of [320, 390, 768, 1440]) {
+  test(`primary pages and a single directory fit at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-    await page.route('**/api/**', (route) => route.fulfill({ json: {} }));
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.goto('/feed/packets');
 
-    await page.goto('/feed');
-
-    const menu = page.locator('#site-navigation');
-    const toggle = page.locator('button[aria-controls="site-navigation"]');
-    await expect(toggle).toBeVisible();
-    await expect(toggle).toHaveAttribute('aria-label', 'Open menu');
-    await expect(menu).toBeHidden();
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(nav).toBeVisible({ timeout: 20_000 });
+    const toggle = nav.getByRole('button', { name: 'All pages' });
+    const directory = nav.locator('#site-navigation');
+    await expect(directory).toBeHidden();
+    for (const name of ['Live Map (external app)', 'Feed', 'Setup', 'Owner portal']) {
+      const link = nav.getByRole('link', { name, exact: true });
+      await expect(link).toBeInViewport({ ratio: 1 });
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await expect(nav.getByRole('link', { name: 'Feed' })).toHaveAttribute('aria-current', 'page');
 
     await toggle.click();
-    await expect(menu).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(toggle).toHaveAttribute('aria-label', 'Close menu');
+    await expect(directory.locator('details, button')).toHaveCount(0);
+    await expect(directory.getByRole('link')).toHaveCount(13);
+    for (const link of await directory.getByRole('link').all()) {
+      await link.scrollIntoViewIfNeeded();
+      await expect(link).toBeInViewport({ ratio: 1 });
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await link.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
-    await page.keyboard.press('Escape');
-    await expect(menu).toBeHidden();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toHaveAttribute('aria-label', 'Open menu');
+    await directory.getByRole('link', { name: 'Radio guides' }).click();
+    await expect(page).toHaveURL(/\/docs$/);
+    await expect(directory).toBeHidden();
+    await page.goBack();
+    await expect(directory).toBeHidden();
   });
 }
+
+test('DEV map, chats and raw packets open directly from the header', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 660 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/tools/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }));
+  await page.goto(devOrigin);
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(nav).toBeVisible({ timeout: 20_000 });
+  for (const [name, destination, source] of [
+    ['Live map', '/live-map', '/tools/corescope/'],
+    ['Chats', '/feed', '/tools/beacon/channels.html'],
+    ['Packets', '/feed/packets', '/tools/beacon/packets.html'],
+  ]) {
+    const link = nav.getByRole('link', { name, exact: true });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await link.click();
+    await expect(page).toHaveURL(devOrigin + destination);
+    await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+    await expect(link).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('main iframe')).toHaveAttribute('src', new RegExp(`^${source}`));
+    await expect(page.getByRole('navigation', { name: 'Feed views' })).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
 
 test('phone layouts give primary content the full available width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
@@ -357,27 +396,15 @@ test('phone layouts give primary content the full available width', async ({ pag
   await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
 });
 
-for (const width of [390, 1440]) {
-  test(`setup submenus distinguish registration from the setup guide at ${width}px`, async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-    await page.route('**/api/**', route => route.fulfill({ json: {} }));
-    await page.setViewportSize({ width, height: 844 });
-    await page.goto('/install#mqtt-registration');
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-    const toggle = page.getByRole('button', { name: 'Open menu' });
-    if (await toggle.isVisible()) await toggle.click();
-    const setup = page.locator('.site-nav__group').filter({ has: page.locator('summary', { hasText: 'Setup' }) });
-    await setup.locator('summary').click();
-    await expect(setup.getByRole('link', { name: 'Register an observer' })).toHaveAttribute('aria-current', 'page');
-    await expect(setup.getByRole('link', { name: 'Set up a radio' })).not.toHaveAttribute('aria-current', 'page');
-    for (const link of await setup.getByRole('link').all()) {
-      await link.scrollIntoViewIfNeeded();
-      await expect(link).toBeInViewport({ ratio: 1 });
-      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      expect(await link.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
-    }
-  });
-}
+test('observer registration has its own active link in the directory', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto('/install#mqtt-registration');
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await nav.getByRole('button', { name: 'All pages' }).click();
+  await expect(nav.getByRole('link', { name: 'Register an observer' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: 'Setup', exact: true })).not.toHaveAttribute('aria-current', 'page');
+});
 
 test('every statistics tab is visible on a phone without horizontal scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -475,7 +502,7 @@ test('public site exposes its primary journeys', async ({ page }) => {
   await expect(page).toHaveURL(/\/install$/);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
-  await page.locator('.site-nav__group > summary').filter({ hasText: 'Tools' }).click();
+  await page.getByRole('button', { name: 'All pages' }).click();
   await page.getByRole('link', { name: 'Topology' }).click();
   await expect(page).toHaveURL(/\/topology$/);
   await expect(page.getByRole('heading', { name: 'Repeater topology' })).toBeVisible();
@@ -519,39 +546,30 @@ test('setup and observer enrollment use readable colours and touch-sized control
 });
 
 
-test('navigation groups support keyboard opening, Escape and mobile focus restoration', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-  await page.route('**/api/**', route => {
-    const url = new URL(route.request().url());
-    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
-  });
-  await page.goto('/');
-  const tools = page.locator('.site-nav__group > summary').filter({ hasText: 'Tools' });
-  await tools.focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('link', { name: 'Topology', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('link', { name: 'Topology', exact: true })).toBeHidden();
-  await expect(tools).toBeFocused();
+test('directory supports keyboard navigation and restores focus on Escape', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('link', { name: 'Live Map (external app)', exact: true })).toBeVisible();
-  const menu = page.locator('.site-nav__hamburger');
-  await menu.focus();
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto('/');
+  const toggle = page.getByRole('button', { name: 'All pages' });
+  const directory = page.locator('#site-navigation');
+  await toggle.focus();
   await page.keyboard.press('Enter');
-  const menuLinks = page.locator('.site-nav__links');
-  const explore = menuLinks.locator('summary').filter({ hasText: 'Explore' });
-  await page.keyboard.press('Tab');
-  await expect(menuLinks.getByRole('link', { name: 'Feed', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(explore).toBeFocused();
-  await page.keyboard.press('Enter');
+  await expect(directory.getByRole('link', { name: 'Topology', exact: true })).toBeVisible();
   for (const name of ['Repeaters', 'Regions']) {
     await page.keyboard.press('Tab');
-    await expect(menuLinks.getByRole('link', { name: name, exact: true })).toBeFocused();
+    await expect(directory.getByRole('link', { name, exact: true })).toBeFocused();
   }
   await page.keyboard.press('Escape');
-  await expect(menu).toBeFocused();
-  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await expect(directory).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  await toggle.press('Enter');
+  const result = await new AxeBuilder({ page }).include('.site-nav').analyze();
+  expect(result.violations.map(violation => ({
+    id: violation.id, targets: violation.nodes.map(node => node.target.join(' ')),
+  }))).toEqual([]);
 });
 
 test('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {
