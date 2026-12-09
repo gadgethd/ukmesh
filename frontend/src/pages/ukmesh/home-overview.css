@@ -1,61 +1,59 @@
-.mesh-home { padding-block: clamp(28px, 5vw, 70px) 0; }
-.mesh-home__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(13rem, 24ch);
-  gap: 16px 24px;
-  align-items: end;
-  margin-bottom: clamp(22px, 3vw, 40px);
-}
-.mesh-home__grid h1 {
-  margin: 0;
-  font-size: clamp(2.8rem, 6vw, 5.65rem);
-  line-height: 1.01;
-  font-weight: 740;
-  letter-spacing: -.066em;
-}
-.mesh-home__grid h1 em {
-  font: italic 400 .99em Georgia, serif;
-  letter-spacing: -.055em;
-  color: var(--accent);
-}
-.mesh-home__grid > p { margin: 0 0 4px; color: var(--text-secondary); font-size: 1rem; line-height: 1.55; }
+.mesh-home { padding-block: clamp(14px, 2.7vw, 40px) 0; }
 .mesh-home__map-panel {
+  --map-ground: #08121e;
   position: relative;
   isolation: isolate;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  min-height: clamp(370px, 34vw, 500px);
-  padding: clamp(20px, 5vw, 68px);
-  border-radius: 4px;
+  min-height: clamp(400px, 39vw, 520px);
+  padding: clamp(20px, 5vw, 70px);
+  border: 1px solid var(--border-bright);
+  border-radius: 6px;
   overflow: hidden;
-  color: #fff8ea;
-  background: #0f2528;
-  --text-primary: #fff8ea;
-  --text-secondary: #d4e1d7;
-  --bg-panel: #163136;
-  --border: #91ada4;
-  --accent: #dbedaa;
-  --ukmesh-accent-ink: #15261e;
-  --ukmesh-focus: #eff8cd;
+  background: var(--map-ground);
 }
 .mesh-home__map {
   position: absolute;
   inset: 0 0 0 auto;
   block-size: 100%;
-  inline-size: 82%;
+  inline-size: 83%;
   object-fit: cover;
-  object-position: 62% 49%;
-  z-index: -2;
+  object-position: 62% 50%;
+  filter: hue-rotate(14deg) saturate(1.4) brightness(1.19);
+  z-index: -3;
 }
 .mesh-home__map-panel::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(90deg, #0f2528 13%, rgb(15 37 40 / 96%) 24%, rgb(15 37 40 / 0%) 66%);
+  background: linear-gradient(90deg, var(--map-ground) 14%, rgb(8 18 30 / 93%) 30%, rgb(8 18 30 / 0%) 72%);
+}
+.mesh-home__reticle {
+  position: absolute;
+  z-index: -2;
+  inset: 50% auto auto 70%;
+  width: min(44%, 32rem);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background:
+    linear-gradient(transparent calc(50% - .5px), rgb(111 227 245 / 24%) 50%, transparent calc(50% + .5px)),
+    linear-gradient(90deg, transparent calc(50% - .5px), rgb(111 227 245 / 24%) 50%, transparent calc(50% + .5px)),
+    repeating-radial-gradient(circle closest-side, transparent 0 31%, rgb(111 227 245 / 34%) calc(31% + 1px) 32%, transparent calc(32% + 1px) 33.33%);
 }
 .mesh-home__intro { min-width: 0; max-width: 36rem; }
-.mesh-home__intro h2 { margin: 0 0 24px; font-size: clamp(2.4rem, 5.3vw, 5rem); line-height: .99; letter-spacing: -.055em; }
+.mesh-home__intro h1 {
+  display: grid;
+  margin: 0;
+  font-size: clamp(3.65rem, 8vw, 7.2rem);
+  line-height: .89;
+  font-weight: 780;
+  letter-spacing: -.071em;
+}
+.mesh-home__intro h1 span { color: var(--accent); }
+.mesh-home__intro > p { margin: 23px 0 20px; max-width: 35ch; font-size: 1.1rem; color: var(--text-secondary); line-height: 1.6; }
 .mesh-home__actions { display: flex; flex-wrap: wrap; gap: 9px; }
 .mesh-home__actions .site-btn { gap: 8px; font: 650 14px var(--font-body); }
 .site-home__lookup { max-width: 26rem; margin-top: 12px; }
@@ -76,9 +74,9 @@
   gap: 32px clamp(22px, 5vw, 70px);
   padding-block: clamp(30px, 5vw, 62px);
 }
-.mesh-home__activity, .site-stats-section { border-top: 2px solid var(--text-primary); padding-block: 12px 0; min-width: 0; }
+.mesh-home__activity, .site-stats-section { border-top: 1px solid var(--border-bright); padding-block: 14px 0; min-width: 0; }
 .mesh-home__activity-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; }
-.mesh-home__activity-head h2, .site-stats-section h2 { margin: 0; font-size: clamp(1.2rem, 2.1vw, 1.65rem); letter-spacing: -.035em; }
+.mesh-home__activity-head h2, .site-stats-section h2 { margin: 0; font-size: clamp(1.2rem, 2.1vw, 1.65rem); font-family: var(--font-mono); letter-spacing: -.015em; }
 .mesh-home__activity-head a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-underline-offset: .2em; font-size: .875rem; }
 .mesh-home__timestamp { color: var(--text-secondary); font-size: .84rem; }
 .mesh-home__events { list-style: none; margin: 0; padding: 0; }
@@ -90,9 +88,9 @@
 .site-stats-section .site-stat { display: grid; align-content: start; gap: 6px; padding: 0; }
 .site-stats-section .site-stat__value { color: var(--accent); font-size: clamp(1.35rem, 2.3vw, 2.35rem); font-weight: 720; font-variant-numeric: tabular-nums; }
 .site-stats-section .site-stat__label { color: var(--text-secondary); font-size: .85rem; }
-.mesh-home__start { background: #e5eadf; border-block: 1px solid var(--border); padding-block: 32px; }
+.mesh-home__start { background: var(--bg-panel); border-block: 1px solid var(--border); padding-block: 32px; }
 .mesh-home__start-inner { display: grid; grid-template-columns: minmax(10rem, .5fr) minmax(0, 1fr); gap: 12px 28px; }
-.mesh-home__start h2 { font: 400 clamp(2.4rem, 5vw, 4.8rem)/1 Georgia, serif; margin: 0; letter-spacing: -.05em; }
+.mesh-home__start h2 { font: 730 clamp(2.4rem, 5vw, 4.5rem)/1 var(--font-body); margin: 0; letter-spacing: -.05em; }
 .mesh-home__choices a {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -109,10 +107,10 @@
 
 @media (max-width: 800px) {
   .mesh-home__readings, .mesh-home__start-inner { grid-template-columns: minmax(0, 1fr); }
-  .mesh-home__grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .mesh-home__grid h1 { font-size: clamp(2.6rem, 9vw, 5rem); }
-  .mesh-home__grid > p { max-width: 46ch; }
-  .mesh-home__map-panel { align-items: end; }
-  .mesh-home__map { inline-size: 100%; object-position: 73% 42%; }
-  .mesh-home__map-panel::after { background: linear-gradient(0deg, #0f2528 4%, rgb(15 37 40 / 90%) 24%, rgb(15 37 40 / 0%) 65%); }
+  .mesh-home__intro h1 { font-size: clamp(3.15rem, 12vw, 5.5rem); }
+  .mesh-home__intro > p { margin-block: 16px; font-size: 1rem; }
+  .mesh-home__map-panel { align-items: end; min-height: 445px; }
+  .mesh-home__map { inline-size: 100%; object-position: 73% 12%; }
+  .mesh-home__reticle { inset: 35% auto auto 65%; width: 74%; }
+  .mesh-home__map-panel::after { background: linear-gradient(0deg, var(--map-ground) 0%, rgb(8 18 30 / 94%) 28%, rgb(8 18 30 / 0%) 80%); }
 }

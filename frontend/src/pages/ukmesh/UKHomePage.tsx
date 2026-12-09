@@ -54,14 +54,12 @@ export const UKHomePage: React.FC = () => {
   return (
     <>
       <section className="site-content mesh-home">
-        <div className="mesh-home__grid">
-          <h1>UK Mesh <em>Network</em></h1>
-          <p>Explore the UK’s MeshCore radio network, find your nearest repeater and get a radio on air.</p>
-        </div>
-        <div className="mesh-home__map-panel">
+        <div className="mesh-home__map-panel mesh-home__grid">
           <img className="mesh-home__map" src="/basemap/uk-overview.webp" alt="" width={920} height={650} fetchPriority="high" />
+          <span className="mesh-home__reticle" aria-hidden="true" />
           <div className="mesh-home__intro">
-            <h2>See the<br />live network</h2>
+            <h1>UK Mesh <span>Network</span></h1>
+            <p>Find nearby repeaters, follow MeshCore traffic across the UK and get your radio on air.</p>
             <div className="mesh-home__actions">
               <Link className="site-btn site-btn--primary" to={mapHref}>Open live map <span aria-hidden="true">↗</span></Link>
               <button type="button" className="site-btn site-btn--ghost" aria-expanded={searchOpen} aria-controls="home-repeater-search" onClick={() => setSearchOpen(open => !open)}>

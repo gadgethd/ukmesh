@@ -538,6 +538,19 @@ test('setup and observer enrollment use readable colours and touch-sized control
 });
 
 
+test('public navigation and its pages use the dark UK Mesh palette', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  for (const destination of [null, 'Explore', 'Setup']) {
+    if (destination) await nav.getByRole('link', { name: destination, exact: true }).click();
+    await expect(page.locator('main h1')).toBeVisible();
+    await expect(page.locator('.site-layout')).toHaveCSS('background-color', 'rgb(10, 16, 23)');
+    await expect(page.locator('.site-header')).toHaveCSS('background-color', 'rgb(16, 25, 35)');
+  }
+});
+
 test('keyboard navigation opens Explore and moves focus into the page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));

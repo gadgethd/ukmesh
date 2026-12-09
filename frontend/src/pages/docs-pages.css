@@ -334,7 +334,7 @@
 }
 
 .setup-field .install-page__intro { padding-block: 16px 24px; }
-.setup-field .install-page__intro h1 { font: 400 clamp(2.6rem, 6vw, 4.6rem)/1 Georgia, serif; letter-spacing: -.055em; }
+.setup-field .install-page__intro h1 { font: 730 clamp(2.6rem, 6vw, 4.6rem)/1 var(--font-body); letter-spacing: -.055em; }
 .setup-field .install-page__guides { margin-top: 12px; gap: 6px 16px; }
 .setup-field .install-page__guides a { padding: 5px 0; border-top: 1px solid var(--border); font-weight: 650; }
 .setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }

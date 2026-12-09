@@ -9,7 +9,6 @@ type SiteLayoutProps = {
 };
 
 const COOKIE_CONSENT_KEY = 'meshcore-cookie-consent-v1';
-const paperPages = new Set(['/', '/explore', '/install', '/docs', '/contact', '/open-source', '/privacy']);
 
 export function SiteLayout({ brandName, footerName, appUrl, embeddedTools }: SiteLayoutProps) {
   const statisticsRoute = useMatch('/stats');
@@ -23,7 +22,6 @@ export function SiteLayout({ brandName, footerName, appUrl, embeddedTools }: Sit
     window.scrollTo(0, 0);
     mainRef.current?.focus({ preventScroll: true });
   }, [pathname, hash]);
-  const paper = paperPages.has(pathname.replace(/\/+$/, '') || '/');
   const [cookieConsent, setCookieConsent] = useState(() => {
     try { return localStorage.getItem(COOKIE_CONSENT_KEY) === '1'; }
     catch { return false; }
@@ -36,7 +34,7 @@ export function SiteLayout({ brandName, footerName, appUrl, embeddedTools }: Sit
   };
 
   return (
-    <div className={paper ? 'site-layout site-layout--paper' : 'site-layout'}>
+    <div className="site-layout">
       <a href="#site-main" className="ui-skip-link">Skip to content</a>
       <header className="site-header">
         <div className="site-content site-header__inner">
