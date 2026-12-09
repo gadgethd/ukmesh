@@ -1,21 +1,18 @@
 /* ── Layout shell ──────────────────────────────────────────────────────── */
 .site-layout {
   --site-topbar: 60px;
-  --site-dock: calc(58px + env(safe-area-inset-bottom, 0px));
   display: grid;
   grid-template-columns: 216px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-height: 100vh;
   background: var(--bg-base);
   color: var(--text-primary);
 }
 .site-main { grid-column: 2; grid-row: 2; min-width: 0; }
-.site-footer { grid-column: 2; grid-row: 3; border-top: 1px solid var(--border); }
-.site-layout > .cookie-banner { grid-column: 2; grid-row: 4; }
+.site-layout > .cookie-banner { grid-column: 2; grid-row: 3; }
 @media (max-width: 1119px) {
-  .site-layout { display: flex; flex-direction: column; padding-bottom: var(--site-dock); }
+  .site-layout { display: flex; flex-direction: column; }
   .site-main { flex: 1; }
-  html:has(.site-layout) { scroll-padding-bottom: 70px; }
 }
 html:has(.site-layout) { scroll-padding-top: 72px; }
 .site-main--statistics { min-block-size: 100svh; }
@@ -49,10 +46,6 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
   margin: 0 auto;
   padding-inline: var(--ukmesh-gutter);
 }
-
-.site-layout .site-footer { background: var(--bg-panel); }
-.site-layout .site-footer a { color: var(--text-secondary); }
-.site-layout .site-footer a:hover { color: var(--accent); }
 
 @media (max-width: 860px) {
   html .site-content { padding-inline: 16px; }
@@ -122,16 +115,6 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
   margin-bottom: 16px;
 }
 
-
-/* ── Footer ────────────────────────────────────────────────────────────── */
-:is(.site-footer__inner, .site-footer__inner nav) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 20px;
-}
-.site-footer__inner { justify-content: space-between; padding-block: 10px; font-size: 14px; }
-.site-footer__inner a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: .2em; }
 
 .cookie-banner {
   position: fixed;
@@ -234,8 +217,8 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 .site-tool-workspace__actions .site-btn { gap: 4px; padding-inline: 8px; font-size: 12px; }
 .site-tool-workspace .site-tool-frame { block-size: max(28rem, calc(100dvh - var(--site-topbar) - 66px)); }
 @media (max-width: 1119px) {
-  .site-tool-workspace .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - var(--site-dock) - 66px)); }
+  .site-tool-workspace .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 66px)); }
 }
 @media (max-width: 500px) {
-  .site-tool-workspace .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - var(--site-dock) - 95px)); }
+  .site-tool-workspace .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 95px)); }
 }

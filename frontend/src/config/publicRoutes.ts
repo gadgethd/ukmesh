@@ -1,6 +1,5 @@
 export type PublicRouteComponent =
   | 'home'
-  | 'explore'
   | 'feed'
   | 'live-map'
   | 'health-check'
@@ -39,13 +38,6 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     component: 'home',
     title: 'UK Mesh Network — MeshCore LoRa Coverage & Live Map',
     description: 'Real-time analytics for the UK MeshCore LoRa mesh network. Live packet feed, repeater coverage maps, and install guides.',
-    sitemap: true,
-  },
-  {
-    path: '/explore',
-    component: 'explore',
-    title: 'Explore UK Mesh — Repeaters, Radio Guides and Network Tools',
-    description: 'Find repeaters, explore regions, set up a radio, and check UK Mesh network activity.',
     sitemap: true,
   },
   {
@@ -156,6 +148,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     sitemap: true,
   },
   { path: '/about', redirectTo: '/', sitemap: false },
+  { path: '/explore', redirectTo: '/', sitemap: false },
   { path: '/mqtt', redirectTo: '/install', sitemap: false },
 ] as const;
 

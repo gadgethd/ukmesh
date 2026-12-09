@@ -227,11 +227,11 @@ test('public statistics deep links, keyboard tabs, and decoded path details work
   await expect(page.getByText('Observer packet history')).toBeVisible();
 });
 
-test('public statistics can be reached from the page directory on a phone', async ({ page }) => {
+test('public statistics can be reached from Explore on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await installFixtures(page);
   await page.goto('/feed/packets');
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.getByRole('button', { name: 'Explore', exact: true }).click();
   await page.getByRole('link', { name: /^Statistics/ }).click();
   await expect(page).toHaveURL(/\/stats$/);
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');

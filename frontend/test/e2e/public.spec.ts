@@ -310,60 +310,69 @@ test('Health Check reviews a public repeater without handing its identity to the
 });
 
 for (const width of [320, 390, 768, 1440]) {
-  test(`direct navigation and the Explore page fit at ${width}px`, async ({ page }) => {
+  test(`sidebar links fit at ${width}px without a bottom bar`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
     await page.route('**/api/**', route => route.fulfill({ json: {} }));
     await page.goto('/feed/packets');
 
+    const explore = page.getByRole('button', { name: 'Explore', exact: true });
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    await expect(nav).toBeVisible({ timeout: 20_000 });
-    await expect(nav.getByRole('button')).toHaveCount(0);
-    for (const name of ['Live map (external app)', 'Feed', 'Explore', 'Setup']) {
-      const link = nav.getByRole('link', { name, exact: true });
-      await expect(link).toBeInViewport({ ratio: 1 });
-      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(width >= 1120 ? 38 : 44);
+    if (width < 1120) {
+      await expect(nav).toHaveCount(0);
+      await explore.click();
+    } else {
+      await expect(explore).toHaveCount(0);
     }
-    await expect(page.getByRole('link', { name: 'Owner portal', exact: true })).toBeInViewport({ ratio: 1 });
-    await expect(nav.getByRole('link', { name: width >= 1120 ? 'Packets' : 'Feed', exact: true }))
-      .toHaveAttribute('aria-current', 'page');
-
-    await nav.getByRole('link', { name: 'Explore', exact: true }).click();
-    await expect(page).toHaveURL(/\/explore$/);
-    await expect(page.getByRole('heading', { name: 'Explore UK Mesh' })).toBeVisible();
-    const directory = page.locator('.site-explore');
-    await expect(directory.getByRole('link')).toHaveCount(18);
-    const smallestTarget = await directory.getByRole('link').evaluateAll(links =>
+    await expect(nav).toBeVisible();
+    await expect(page.locator('.site-layout > footer')).toHaveCount(0);
+    await expect(nav.getByRole('link', { name: 'Explore', exact: true })).toHaveCount(0);
+    await expect(nav.getByRole('link', { name: 'Packets', exact: true })).toHaveAttribute('aria-current', 'page');
+    for (const [name, destination] of [
+      ['Owner portal', '/login'],
+      ['Discord (external app)', 'https://meshcore.gg/'],
+      ['Contact', '/contact'],
+      ['Open source', '/open-source'],
+      ['Privacy', '/privacy'],
+    ]) {
+      await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('href', destination);
+    }
+    const smallestTarget = await nav.getByRole('link').evaluateAll(links =>
       Math.min(...links.map(link => link.getBoundingClientRect().height)));
-    expect(smallestTarget).toBeGreaterThanOrEqual(44);
-    const privacy = directory.getByRole('link', { name: /^Privacy/ });
+    expect(smallestTarget).toBeGreaterThanOrEqual(width < 1120 ? 44 : 38);
+    const privacy = nav.getByRole('link', { name: 'Privacy', exact: true });
     await privacy.scrollIntoViewIfNeeded();
     await expect(privacy).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
 
-test('DEV map, chats and raw packets open directly from navigation', async ({ page }) => {
+test('DEV navigation offers embedded views and standalone CoreScope and Beacon links', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 660 });
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.route('**/tools/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }));
   await page.goto(devOrigin);
+  const explore = page.getByRole('button', { name: 'Explore', exact: true });
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(nav).toBeVisible({ timeout: 20_000 });
-  for (const [name, destination, source] of [
-    ['Live map', '/live-map', '/tools/corescope/'],
-    ['Chats', '/feed', '/tools/beacon/channels.html'],
-    ['Packets', '/feed/packets', '/tools/beacon/packets.html'],
+
+  await explore.click();
+  await expect(nav.getByRole('link', { name: 'CoreScope (external app)' })).toHaveAttribute('href', '/tools/corescope/#/live');
+  await expect(nav.getByRole('link', { name: 'Beacon (external app)' })).toHaveAttribute('href', '/tools/beacon/channels.html');
+
+  for (const [name, destination, source, fullView] of [
+    ['Live map', '/live-map', '/tools/corescope/', '/tools/corescope/#/live'],
+    ['Chats', '/feed', '/tools/beacon/channels.html', '/tools/beacon/channels.html'],
+    ['Packets', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/packets.html'],
   ]) {
     const link = nav.getByRole('link', { name, exact: true });
-    await expect(link).toBeInViewport({ ratio: 1 });
     await link.click();
     await expect(page).toHaveURL(devOrigin + destination);
-    await expect(nav.locator('[aria-current="page"]:visible')).toHaveCount(1);
-    await expect(link).toHaveAttribute('aria-current', 'page');
+    await expect(nav).toHaveCount(0);
     await expect(page.locator('main iframe')).toHaveAttribute('src', new RegExp(`^${source}`));
-    await expect(page.getByRole('navigation', { name: 'Feed views' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', fullView);
+    await explore.click();
+    await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
@@ -391,14 +400,15 @@ test('phone layouts give primary content the full available width', async ({ pag
   await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
 });
 
-test('observer registration remains reachable from Explore', async ({ page }) => {
+test('observer registration remains reachable from the sidebar', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
-  await page.goto('/explore');
-  await page.getByRole('link', { name: /^Register an observer/ }).click();
-  await expect(page).toHaveURL(/\/install#mqtt-registration$/);
+  await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(nav.getByRole('link', { name: 'Setup', exact: true })).toHaveAttribute('aria-current', 'page');
+  const register = nav.getByRole('link', { name: 'Register an observer', exact: true });
+  await register.click();
+  await expect(page).toHaveURL(/\/install#mqtt-registration$/);
+  await expect(register).toHaveAttribute('aria-current', 'page');
 });
 
 test('every statistics tab is visible on a phone without horizontal scrolling', async ({ page }) => {
@@ -499,8 +509,7 @@ test('public site exposes its primary journeys', async ({ page }) => {
   await expect(page).toHaveURL(/\/install$/);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
-  await page.getByRole('link', { name: /^Topology/ }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Topology' }).click();
   await expect(page).toHaveURL(/\/topology$/);
   await expect(page.getByRole('heading', { name: 'Repeater topology' })).toBeVisible();
   await expect(page.getByLabel('Geographic repeater topology map')).toBeVisible();
@@ -548,7 +557,7 @@ test('public navigation and its pages use the dark UK Mesh palette', async ({ pa
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  for (const destination of [null, 'Explore', 'Setup']) {
+  for (const destination of [null, 'Repeaters', 'Setup']) {
     if (destination) await nav.getByRole('link', { name: destination, exact: true }).click();
     await expect(page.locator('main h1')).toBeVisible();
     await expect(page.locator('.site-layout')).toHaveCSS('background-color', 'rgb(10, 16, 23)');
@@ -556,26 +565,27 @@ test('public navigation and its pages use the dark UK Mesh palette', async ({ pa
   }
 });
 
-test('keyboard navigation opens Explore and moves focus into the page', async ({ page }) => {
+test('mobile Explore supports keyboard navigation and returns focus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.goto('/');
-  const explore = page.getByRole('link', { name: 'Explore', exact: true });
-  await explore.focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Explore UK Mesh' })).toBeVisible();
-  await expect(page.locator('#site-main')).toBeFocused();
-  await page.keyboard.press('Tab');
-  const filter = page.getByRole('searchbox', { name: 'Filter pages' });
-  await expect(filter).toBeFocused();
-  await filter.fill('region');
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: /^Regions/ })).toBeFocused();
+  const explore = page.getByRole('button', { name: 'Explore', exact: true });
+  await explore.press('Enter');
+  const menu = page.getByRole('dialog', { name: 'Explore UK Mesh' });
+  await expect(menu.getByRole('button', { name: 'Close' })).toBeFocused();
   const result = await new AxeBuilder({ page }).include('.site-layout').analyze();
   expect(result.violations.map(violation => ({
     id: violation.id, targets: violation.nodes.map(node => node.target.join(' ')),
   }))).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(explore).toBeFocused();
+  await explore.press('Enter');
+  await menu.getByRole('link', { name: 'Regions', exact: true }).press('Enter');
+  await expect(page).toHaveURL(/\/regions$/);
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('#site-main')).toBeFocused();
 });
 
 test('page finder supports keyboard focus, search and direct navigation', async ({ page }) => {

@@ -13,10 +13,7 @@ export const UKLayout: React.FC = () => {
     <>
     <SeoHead />
     <JsonLd />
-    <SiteLayout
-      brandName={site.displayName}
-      footerName={site.footerName}
-    />
+    <SiteLayout brandName={site.displayName} />
     </>
   );
 };

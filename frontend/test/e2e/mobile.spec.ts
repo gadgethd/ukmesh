@@ -138,18 +138,20 @@ for (const [name, url] of routedViews) {
   });
 }
 
-test('Explore has a full-width page and one-tap destinations on mobile', async ({ page }) => {
+test('Explore opens sidebar links on mobile', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
   await page.goto(publicOrigin);
+  const explore = page.getByRole('button', { name: 'Explore', exact: true });
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await nav.getByRole('link', { name: 'Explore', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Explore UK Mesh' })).toBeVisible();
+  await explore.click();
+  await expect(page.getByRole('dialog', { name: 'Explore UK Mesh' })).toBeVisible();
   await expectNoViewportOverflow(page);
-  await page.getByRole('link', { name: /^Radio guides/ }).click();
+  await nav.getByRole('link', { name: 'Radio guides', exact: true }).click();
   await expect(page).toHaveURL(/\/docs$/);
-  await page.goBack();
-  await expect(nav.getByRole('link', { name: 'Explore', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(nav).toHaveCount(0);
+  await explore.click();
+  await expect(nav.getByRole('link', { name: 'Radio guides', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('phone home and feed give primary content the full available width', async ({ page }) => {

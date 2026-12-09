@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router';
 import { getSiteNavigation } from '../../config/siteNavigation.js';
-import { NavigationIcon, SiteNavigation, SitePageFinder } from './SiteNavigation.js';
+import { MobileSiteNavigation, NavigationIcon, SiteNavigation, SitePageFinder } from './SiteNavigation.js';
 
 type SiteLayoutProps = {
   brandName: string;
-  footerName: string;
 };
 
 const COOKIE_CONSENT_KEY = 'meshcore-cookie-consent-v1';
 
-export function SiteLayout({ brandName, footerName }: SiteLayoutProps) {
+export function SiteLayout({ brandName }: SiteLayoutProps) {
   const statisticsRoute = useMatch('/stats');
   const { pathname, search, hash } = useLocation();
   const [groups] = useState(getSiteNavigation);
@@ -53,26 +52,15 @@ export function SiteLayout({ brandName, footerName }: SiteLayoutProps) {
             <NavLink to="/login" aria-label="Owner portal" className="site-header__owner">
               <NavigationIcon name="owner" /><span>Owner portal</span>
             </NavLink>
+            <MobileSiteNavigation groups={groups} active={active} />
           </div>
         </div>
       </header>
-      <SiteNavigation groups={groups} active={page ?? active} />
+      <SiteNavigation groups={groups} active={active} />
 
       <main ref={mainRef} className={statisticsRoute ? 'site-main site-main--statistics' : 'site-main'} id="site-main" tabIndex={-1}>
         <Outlet />
       </main>
-
-      <footer className="site-footer">
-        <div className="site-content site-footer__inner">
-          <strong>{footerName}</strong>
-          <nav aria-label="About UK Mesh">
-            <a href="https://meshcore.gg/" target="_blank" rel="noopener noreferrer">Discord</a>
-            <Link to="/contact">Contact</Link>
-            <Link to="/open-source">Open source</Link>
-            <Link to="/privacy">Privacy</Link>
-          </nav>
-        </div>
-      </footer>
 
       {!cookieConsent && (
         <div className="cookie-banner" role="dialog" aria-live="polite" aria-label="Cookie notice">
