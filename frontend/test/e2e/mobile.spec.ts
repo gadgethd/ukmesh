@@ -239,9 +239,10 @@ test('map controls and disclaimer leave the map usable on a phone', async ({ pag
   const lineOfSight = page.getByRole('button', { name: 'Line of sight' });
   await expect(lineOfSight).toBeVisible();
   expect((await lineOfSight.boundingBox())?.width ?? 0).toBeGreaterThan(100);
-  await expect(page.getByRole('heading', { name: 'Watchlist' })).toBeVisible();
-  await expect(page.getByText(/Star nodes, searches, regions/)).toBeVisible();
-  await expect(page.locator('.mobile-menu details')).toHaveCount(0);
+  const settings = page.getByRole('dialog', { name: 'Map settings' });
+  await expect(settings.getByRole('heading', { name: 'Watchlist' })).toBeVisible();
+  await expect(settings.getByText(/Star nodes, searches, regions/)).toBeVisible();
+  await expect(settings.locator('details')).toHaveCount(0);
   const controlsBox = await page.locator('.mobile-controls').boundingBox();
   expect(controlsBox?.height ?? PHONE.height).toBeLessThan(PHONE.height * 0.42);
   const mapBox = await page.locator('.map-area').boundingBox();
