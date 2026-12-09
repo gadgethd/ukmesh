@@ -11,7 +11,7 @@
   gap: 24px;
   align-items: start;
 }
-.install-page__workflows > div { container-type: inline-size; }
+.install-page__companion { container-type: inline-size; }
 .prose-section { margin-bottom: 40px; }
 .prose-section h1 { margin-bottom: 10px; }
 .prose-section h2 {
@@ -319,6 +319,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  font-size: 18px;
 }
 .install-page .prose-step {
   display: inline-grid;

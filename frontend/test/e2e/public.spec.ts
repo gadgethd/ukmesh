@@ -745,6 +745,23 @@ test('companion activity distinguishes an outage from a quiet day', async ({ pag
   await expect(page.getByText('No public companion messages in the last 24 hours.')).toBeVisible();
 });
 
+test('companion radio steps and MQTT observer setup are separate guides', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto('/install');
+
+  const companion = page.getByRole('region', { name: 'Companion radio', exact: true });
+  const observer = page.getByRole('region', { name: 'Add an MQTT observer', exact: true });
+  await expect(companion.getByRole('heading', { level: 3 })).toHaveText([
+    /^1\s*What you need$/, /^2\s*Flash the firmware$/, /^3\s*Configure your node$/, /^4\s*Get on the network$/,
+  ]);
+  await expect(observer.getByRole('heading', { level: 2 })).toHaveText('Add an MQTT observer');
+  await page.getByRole('link', { name: 'Connect an MQTT observer' }).click();
+  await expect(page).toHaveURL(/#mqtt-observer$/);
+  await expect(observer.getByRole('heading', { level: 2 })).toBeInViewport();
+});
+
 test('install guide links work on a direct phone visit with 200% text', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));

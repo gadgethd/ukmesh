@@ -37,12 +37,13 @@ export const UKInstallPage: React.FC = () => {
       </header>
 
       <div className="install-page__workflows">
-        <div>
-          <section className="prose-section" id="companion-radio">
-            <h2 className="install-page__heading">
+        <section className="prose-section install-page__companion" id="companion-radio" aria-labelledby="companion-radio-title">
+          <h2 id="companion-radio-title">Companion radio</h2>
+          <section className="prose-section">
+            <h3 className="install-page__heading">
               <span className="prose-step">1</span>
               What you need
-            </h2>
+            </h3>
             <p>
               A companion node is a handheld or portable device you use to send and receive messages on the mesh.
               Select your board for its USB connection and boot instructions.
@@ -72,10 +73,10 @@ export const UKInstallPage: React.FC = () => {
           </section>
 
           <section className="prose-section">
-            <h2 className="install-page__heading">
+            <h3 className="install-page__heading">
               <span className="prose-step">2</span>
               Flash the firmware
-            </h2>
+            </h3>
             <p>
               Everything is done in the browser, no software to install. You need Chrome or Edge (Web Serial API required).
             </p>
@@ -104,10 +105,10 @@ export const UKInstallPage: React.FC = () => {
           </section>
 
           <section className="prose-section">
-            <h2 className="install-page__heading">
+            <h3 className="install-page__heading">
               <span className="prose-step">3</span>
               Configure your node
-            </h2>
+            </h3>
             <p>
               Install the <strong>MeshCore</strong> companion app on your phone. Official clients are
               available on Android (Google Play) and iOS (App Store).
@@ -141,10 +142,10 @@ export const UKInstallPage: React.FC = () => {
           </section>
 
           <section className="prose-section">
-            <h2 className="install-page__heading">
+            <h3 className="install-page__heading">
               <span className="prose-step">4</span>
               Get on the network
-            </h2>
+            </h3>
             <p>
               If your node is on and configured to the Public channel, and within range of any
               UK Mesh repeater, you should be able to send and receive messages straight away.
@@ -165,13 +166,10 @@ export const UKInstallPage: React.FC = () => {
               Join us on Discord →
             </a>
           </section>
-        </div>
+        </section>
 
-        <section className="prose-section" id="mqtt-observer">
-          <h2 className="install-page__heading">
-            <span className="prose-step">5</span>
-            Add an MQTT observer
-          </h2>
+        <section className="prose-section" id="mqtt-observer" aria-labelledby="mqtt-observer-title">
+          <h2 id="mqtt-observer-title">Add an MQTT observer</h2>
           <p>
             If you want your repeater or room server to feed the public dashboards, run an observer bridge on a Linux host
             connected to the node over USB. The bridge publishes what the node hears to the shared UK Mesh broker.
