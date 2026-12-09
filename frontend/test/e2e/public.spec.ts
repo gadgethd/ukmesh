@@ -294,7 +294,7 @@ test('a named region survives reload and Back and opens the same scope on the ma
 test('Health Check generates a test and shows observer reports on the UK Mesh page', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-  const key = 'a'.repeat(64);
+  const key = 'A'.repeat(64);
   const otherKey = 'b'.repeat(64);
   const id = '10000000-2000-3000-4000-500000000000';
   const observer = { key, label: 'Fixture relay', region: 'Test region' };
@@ -319,7 +319,7 @@ test('Health Check generates a test and shows observer reports on the UK Mesh pa
     } });
     return route.fulfill({ json: {} });
   });
-  await page.goto(`/health-check?node=${key}`);
+  await page.goto(`/health-check?node=${key.toLowerCase()}`);
   await expect(page.getByRole('heading', { name: 'Health Check', exact: true })).toBeVisible();
   await expect(page.getByText('Choose observers (1 selected)')).toBeVisible();
   await page.getByRole('button', { name: 'Generate test code' }).click();

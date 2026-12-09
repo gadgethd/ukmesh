@@ -101,8 +101,10 @@ export default function HealthCheckPage() {
 
   const selectedRegion = config?.availableRegions.includes(region) ? region : '';
   const observers = config?.observerDirectory.filter(observer => !selectedRegion || observer.region === selectedRegion) ?? [];
-  const defaultSelection = keyPattern.test(requestedNode) && observers.some(observer => observer.key === requestedNode)
-    ? [requestedNode] : selectedRegion ? observers.map(observer => observer.key) : config?.defaultObserverKeys ?? [];
+  const requestedObserver = keyPattern.test(requestedNode)
+    ? observers.find(observer => observer.key.toLowerCase() === requestedNode) : undefined;
+  const defaultSelection = requestedObserver
+    ? [requestedObserver.key] : selectedRegion ? observers.map(observer => observer.key) : config?.defaultObserverKeys ?? [];
   const selection = picked ?? defaultSelection;
   const needsVerification = config?.turnstile.enabled && !config.turnstile.verified;
 
