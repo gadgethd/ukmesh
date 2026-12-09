@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, Navigate, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
 import { boards, loadFirmware, loadFirmwareCatalog } from './firmware.js';
 import { checkDevFirmware, checkDevice, readPublicKey, readWifiStatus, signChallenge, withMcrsConsole } from './serial.js';
 import { writeMqttSettings, writeRepeaterSettings, type RepeaterSettings } from './settings.js';
-import { LinkExistingRepeater } from './LinkExistingRepeater.js';
 import './mcrs-flash.css';
 
 const stages = ['Firmware', 'Repeater setup', 'Wi-Fi check', 'Registration'];
@@ -16,7 +15,7 @@ const emptySettings: RepeaterSettings = {
 export function McrsFlashPage() {
   const { search } = useLocation();
   const mode = new URLSearchParams(search).get('mode');
-  if (mode === 'link') return <LinkExistingRepeater />;
+  if (mode === 'link') return <Navigate to="/login?view=link-repeater" replace />;
   return <Flasher key={search} manual={mode === 'manual'} />;
 }
 

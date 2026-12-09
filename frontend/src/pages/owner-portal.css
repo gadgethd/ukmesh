@@ -1,4 +1,10 @@
 /* ── Owner portal ─────────────────────────────────────────────────────── */
+.owner-link-repeater {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.owner-link-repeater .observer-registration { max-width: none; }
 .owner-login__form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

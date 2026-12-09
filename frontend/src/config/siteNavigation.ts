@@ -47,7 +47,6 @@ export function getSiteNavigation(): SiteNavigationGroup[] {
       ...(flasher ? [
         { to: '/flash', label: 'Flash a repeater', description: 'Install MCRS and register or link your repeater.', aliases: 'usb mcrs firmware', icon: 'flash' },
         { to: '/flash?mode=manual', label: 'Register observer', description: 'Create MQTT credentials for an existing repeater.', aliases: 'enrol signup', icon: 'register' },
-        { to: '/flash?mode=link', label: 'Link a repeater', description: 'Connect an existing repeater to your owner account over USB.', aliases: 'claim pair public key', icon: 'link' },
       ] satisfies SiteDestination[] : [
         { to: '/install#mqtt-registration', label: 'Register observer', description: 'Set up MQTT enrollment for your repeater.', aliases: 'enrol signup', icon: 'register' },
       ] satisfies SiteDestination[]),
