@@ -132,7 +132,7 @@ function Flasher({ manual }: { manual: boolean }) {
   return <div className="site-content mcrs-page">
     <header className="mcrs-header site-data-heading">
       <Link to="/install">Installation guides</Link>
-      <h1>{manual ? 'Register an existing observer' : 'MCRS repeater flasher'}</h1>
+      <h1>{manual ? 'Register observer' : 'MCRS repeater flasher'}</h1>
       <p>{manual ? 'Use the manual enrollment form for a configured repeater or Linux bridge.'
         : 'Flash your repeater over USB, connect it to Wi‑Fi and register it as an observer on the UK Mesh test network.'}</p>
       {manual ? <Link to="/flash">Open the USB flasher</Link> : <Link to="/flash?mode=manual">Manual enrollment for existing observers</Link>}

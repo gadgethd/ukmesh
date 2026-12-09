@@ -17,7 +17,14 @@ export type SiteConfig = {
   healthCheckUrl: string;
   mqttEnrollmentUrl: string;
   mqttEnrollmentTopic: string;
-  embeddedTools?: { mapUrl: string; fullMapUrl: string; healthCheckUrl?: string; feedUrl: string; packetFeedUrl?: string };
+  embeddedTools?: {
+    mapUrl: string;
+    fullMapUrl: string;
+    healthCheckUrl?: string;
+    feedUrl: string;
+    fullFeedUrl: string;
+    packetFeedUrl?: string;
+  };
 };
 
 function localLinks() {
@@ -35,6 +42,7 @@ function localLinks() {
     fullMapUrl: `${base(8082)}/#/live`,
     healthCheckUrl: `${base(8089)}/app`,
     feedUrl: `${base(8084)}/channels.html`,
+    fullFeedUrl: `${base(8084)}/`,
   } : undefined;
   return { appUrl: map, mapHomeUrl: map, appHomeUrl: base(useLan ? 8083 : 5173), healthCheckUrl: base(useLan ? 8089 : 3090), embeddedTools };
 }
@@ -45,6 +53,7 @@ const devHttpsTools: SiteConfig['embeddedTools'] = import.meta.env['VITE_DEV_TOO
       mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
       fullMapUrl: '/tools/corescope/#/live',
       feedUrl: '/tools/beacon/channels.html',
+      fullFeedUrl: '/tools/beacon/',
       packetFeedUrl: '/tools/beacon/packets.html',
     }
   : undefined;

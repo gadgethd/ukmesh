@@ -240,7 +240,7 @@ get mqtt.1.topic.root`}</pre>
           <p>Flash MCRS, configure Wi-Fi and register your repeater over USB.</p>
           <p>
             <Link to="/flash" className="site-btn site-btn--primary">Open the MCRS flasher</Link>{' '}
-            <Link to="/flash?mode=manual" className="site-btn site-btn--ghost">Register an existing observer</Link>
+            <Link to="/flash?mode=manual" className="site-btn site-btn--ghost">Register observer</Link>
           </p>
         </> : <ObserverRegistrationForm />}
       </section>

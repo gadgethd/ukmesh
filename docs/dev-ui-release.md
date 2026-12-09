@@ -75,8 +75,8 @@ with their local images.
 ### HTTPS DEV companion workspaces
 
 Build only the DEV website with `VITE_DEV_TOOL_EMBEDS=true`. Its same-origin
-paths are `/tools/corescope/`, `/tools/beacon/channels.html` and
-`/tools/beacon/packets.html`. Install the companion assets at those paths and
+paths are `/tools/corescope/`, `/tools/beacon/`, `/tools/beacon/channels.html`
+and `/tools/beacon/packets.html`. Install the companion assets at those paths and
 include `deploy/companions/dev-tool-locations.conf` in the DEV virtual host
 to route allowlisted HTTP reads and WebSockets to the isolated companion
 instances. Keep their stores and MQTT broker on the DEV fixture network.
@@ -86,6 +86,12 @@ script and stylesheet from `scripts/full-dev/ui/assemble.py`. Serve both under
 `/ukmesh-theme/` and include them in the CoreScope document so its site navigation
 is hidden inside the live map. Link `/ukmesh-theme/beacon-packets.css` from the
 raw packets document to hide Beacon's tab strip when Packets is its only tab.
+
+Build Beacon Web in companion mode with the base path `/tools/beacon/`. Publish
+its generated `index.html` at `/tools/beacon/` with the generated assets. Load
+the same-origin DEV Beacon runtime configuration before the entry script,
+with API base `/tools/beacon/api/v1` and WebSocket path `/tools/beacon/ws`. Keep
+the Packets-only runtime configuration and stylesheet on `packets.html`.
 
 For the isolated DEV enrollment listener set the backend origin to its HTTPS
 host and build with `VITE_DEV_MQTT_URL=wss://dev.ukmesh.com/mqtt`. The UI shows

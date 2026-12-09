@@ -165,7 +165,7 @@ browserTest('MCRS flasher is readable on a narrow unsupported browser and offers
     const accessibility = await new AxeBuilder({ page }).include('.mcrs-page').analyze();
     assert.deepEqual(accessibility.violations.map(issue => issue.id), []);
     await page.getByRole('link', { name: 'Manual enrollment for existing observers' }).click();
-    await expect(page.getByRole('heading', { name: 'Register an existing observer' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Register observer' })).toBeVisible();
   } finally {
     await browser.close();
   }

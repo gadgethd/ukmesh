@@ -337,7 +337,9 @@ for (const width of [320, 390, 768, 1440]) {
     ]) {
       await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('href', destination);
     }
-    const smallestTarget = await nav.getByRole('link').evaluateAll(links =>
+    const links = nav.getByRole('link');
+    await expect(nav.locator('a > svg[aria-hidden="true"]')).toHaveCount(await links.count());
+    const smallestTarget = await links.evaluateAll(links =>
       Math.min(...links.map(link => link.getBoundingClientRect().height)));
     expect(smallestTarget).toBeGreaterThanOrEqual(width < 1120 ? 44 : 38);
     const privacy = nav.getByRole('link', { name: 'Privacy', exact: true });
@@ -358,12 +360,12 @@ test('DEV navigation offers embedded views and standalone CoreScope and Beacon l
 
   await explore.click();
   await expect(nav.getByRole('link', { name: 'CoreScope (external app)' })).toHaveAttribute('href', '/tools/corescope/#/live');
-  await expect(nav.getByRole('link', { name: 'Beacon (external app)' })).toHaveAttribute('href', '/tools/beacon/channels.html');
+  await expect(nav.getByRole('link', { name: 'Beacon (external app)' })).toHaveAttribute('href', '/tools/beacon/');
 
   for (const [name, destination, source, fullView] of [
     ['Live map', '/live-map', '/tools/corescope/', '/tools/corescope/#/live'],
-    ['Chats', '/feed', '/tools/beacon/channels.html', '/tools/beacon/channels.html'],
-    ['Packets', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/packets.html'],
+    ['Chats', '/feed', '/tools/beacon/channels.html', '/tools/beacon/'],
+    ['Packets', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/'],
   ]) {
     const link = nav.getByRole('link', { name, exact: true });
     await link.click();
@@ -405,7 +407,7 @@ test('observer registration remains reachable from the sidebar', async ({ page }
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  const register = nav.getByRole('link', { name: 'Register an observer', exact: true });
+  const register = nav.getByRole('link', { name: 'Register observer', exact: true });
   await register.click();
   await expect(page).toHaveURL(/\/install#mqtt-registration$/);
   await expect(register).toHaveAttribute('aria-current', 'page');
