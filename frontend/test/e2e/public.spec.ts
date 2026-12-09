@@ -386,7 +386,7 @@ test('phone layouts give primary content the full available width', async ({ pag
 
   await page.goto('/');
   const homeGrid = page.locator('.mesh-home__grid');
-  const introBox = await page.locator('.mesh-home__map-panel').boundingBox();
+  const introBox = await page.getByRole('region', { name: 'Live network stats' }).boundingBox();
   const panelBox = await page.getByRole('region', { name: 'Recent network activity' }).boundingBox();
   expect(introBox?.width ?? 0).toBeGreaterThan(330);
   expect(panelBox?.width ?? 0).toBeGreaterThan(330);
@@ -490,9 +490,12 @@ test('public site exposes its primary journeys', async ({ page }) => {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'UK Mesh Network' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'How MeshCore works', exact: true }))
+    .toHaveAttribute('href', '#how-meshcore-works');
+  await expect(page.locator('img[src*="uk-overview.webp"]')).toHaveCount(0);
   const localLinks = page.getByRole('navigation', { name: 'Get on air' });
   await expect(localLinks.getByRole('link')).toHaveCount(3);
-  await expect(page.getByRole('region', { name: 'UK map' }).getByRole('link', { name: /^Browse regions/ }))
+  await expect(page.getByRole('region', { name: 'How MeshCore works' }).getByRole('link', { name: /^Browse regions/ }))
     .toHaveAttribute('href', '/regions');
   await expect(localLinks.getByRole('link', { name: /^Test a radio/ })).toHaveAttribute('href', '/health-check');
   await expect(localLinks.getByRole('link', { name: /^Run an observer/ })).toHaveAttribute('href', '/install#mqtt-registration');
@@ -661,13 +664,39 @@ test('network counts distinguish an invalid response, zero and a failed refresh'
   const stats = page.locator('.site-stats-section');
   await expect(stats).toContainText('Network counts are unavailable.');
   await expect(stats.getByText('International contacts')).toHaveCount(0);
-  counts = { packetsDay: 42, totalNodes: 6, internationalNodes: 0 };
+  counts = { packetsDay: 42, nodesDay: 4, longestHop: 8, totalNodes: 6, internationalNodes: 0 };
   await stats.getByRole('button', { name: 'Retry network stats' }).click();
   await expect(stats.locator('.site-stat').filter({ hasText: 'International contacts' })).toHaveText('0International contacts');
+  await expect(stats).toContainText('1.75 observations per hour');
+  await expect(stats.locator('.site-stat').filter({ hasText: 'Most hops in a 30-day window' })).toContainText('8 hops');
   counts = {};
   await page.clock.fastForward(331_000);
   await expect(stats).toContainText('Showing the last network counts');
   await expect(stats).toContainText('42');
+});
+
+test('homepage activity refreshes and retains the last successful packet list', async ({ page }) => {
+  await page.clock.install();
+  let packets: unknown = [];
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: url.pathname === '/api/packets/recent' ? packets : publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  await page.goto('/');
+  const activity = page.getByRole('region', { name: 'Recent network activity' });
+  await expect(activity).toContainText('No recent public packets.');
+  packets = [{ packet_hash: 'fixture-advert', packet_type: 4, time: '2026-12-09T16:00:00Z' }];
+  await page.clock.fastForward(70_000);
+  await expect(activity.getByText('Node advert')).toBeVisible();
+  packets = {};
+  await page.clock.fastForward(70_000);
+  await expect(activity).toContainText('Showing the last snapshot.');
+  await expect(activity.getByText('Node advert')).toBeVisible();
+  packets = [{ packet_hash: 'fixture-trace', packet_type: 9, time: '2026-12-09T16:01:00Z' }];
+  await activity.getByRole('button', { name: 'Retry packets' }).click();
+  await expect(activity.getByText('Trace', { exact: true })).toBeVisible();
+  await expect(activity.getByText('Node advert')).toHaveCount(0);
 });
 
 test('companion activity distinguishes an outage from a quiet day', async ({ page }) => {

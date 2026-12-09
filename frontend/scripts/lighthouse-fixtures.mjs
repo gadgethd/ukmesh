@@ -58,7 +58,7 @@ export function publicFixture(path, query = new URLSearchParams()) {
     case '/api/stats/charts': return chartFixture;
     case '/api/stats/observers/live': return { generatedAt: fixtureTime, windowMinutes: 15, visibilityGeneration: 1,
       regions: [{ iata: 'TST', activeObservers: 2, lastPacketAt: fixtureTime }] };
-    case '/api/stats': return { totalNodes: 24, packetsDay: 120, longestHop: 4, internationalNodes: 0 };
+    case '/api/stats': return { totalNodes: 24, packetsDay: 120, nodesDay: 12, longestHop: 4, internationalNodes: 0 };
     case '/api/regions/summary': return { generatedAt: at, windowDays: 92, regions: [{ name: 'synthetic-region',
       packetsTotal: 1000, memberCount: 24, repeaterMemberCount: 24, confidence: 'confirmed', firstSeen: at,
       lastSeen: at, members }] };
