@@ -120,7 +120,7 @@ test.describe('public Web Vitals delivery', () => {
           while (performance.now() < end) { /* bounded browser test interaction */ }
         }, { once: true });
       });
-      await page.getByRole('button', { name: 'All pages', exact: true }).click();
+      await page.getByRole('heading', { level: 1 }).click();
       await expect.poll(() => page.evaluate(() => (window as typeof window & { __vitalInteractionObserved: boolean }).__vitalInteractionObserved)).toBe(true);
       await page.evaluate(() => new Promise<void>(resolve => requestIdleCallback(() => resolve())));
       // Exit only after Event Timing and the library's idle processing have
@@ -310,7 +310,7 @@ test('Health Check reviews a public repeater without handing its identity to the
 });
 
 for (const width of [320, 390, 768, 1440]) {
-  test(`primary pages and a single directory fit at ${width}px`, async ({ page }) => {
+  test(`direct navigation and the Explore page fit at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
     await page.route('**/api/**', route => route.fulfill({ json: {} }));
@@ -318,33 +318,25 @@ for (const width of [320, 390, 768, 1440]) {
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     await expect(nav).toBeVisible({ timeout: 20_000 });
-    const toggle = nav.getByRole('button', { name: 'All pages' });
-    const directory = nav.locator('#site-navigation');
-    await expect(directory).toBeHidden();
-    for (const name of ['Live Map (external app)', 'Feed', 'Setup', 'Owner portal']) {
+    await expect(nav.getByRole('button')).toHaveCount(0);
+    for (const name of ['Live Map (external app)', 'Feed', 'Explore', 'Setup', 'Owner portal']) {
       const link = nav.getByRole('link', { name, exact: true });
       await expect(link).toBeInViewport({ ratio: 1 });
       expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     await expect(nav.getByRole('link', { name: 'Feed' })).toHaveAttribute('aria-current', 'page');
 
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(directory.locator('details, button')).toHaveCount(0);
-    await expect(directory.getByRole('link')).toHaveCount(13);
+    await nav.getByRole('link', { name: 'Explore', exact: true }).click();
+    await expect(page).toHaveURL(/\/explore$/);
+    await expect(page.getByRole('heading', { name: 'Explore UK Mesh' })).toBeVisible();
+    const directory = page.locator('.site-explore');
+    await expect(directory.getByRole('link')).toHaveCount(10);
     for (const link of await directory.getByRole('link').all()) {
       await link.scrollIntoViewIfNeeded();
       await expect(link).toBeInViewport({ ratio: 1 });
       expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      expect(await link.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(14);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-
-    await directory.getByRole('link', { name: 'Radio guides' }).click();
-    await expect(page).toHaveURL(/\/docs$/);
-    await expect(directory).toBeHidden();
-    await page.goBack();
-    await expect(directory).toBeHidden();
   });
 }
 
@@ -380,7 +372,7 @@ test('phone layouts give primary content the full available width', async ({ pag
 
   await page.goto('/');
   const homeGrid = page.locator('.mesh-home__grid');
-  const introBox = await page.locator('.mesh-home__intro').boundingBox();
+  const introBox = await page.locator('.mesh-home__map-panel').boundingBox();
   const panelBox = await page.getByRole('region', { name: 'Recent network activity' }).boundingBox();
   expect(introBox?.width ?? 0).toBeGreaterThan(330);
   expect(panelBox?.width ?? 0).toBeGreaterThan(330);
@@ -396,14 +388,14 @@ test('phone layouts give primary content the full available width', async ({ pag
   await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
 });
 
-test('observer registration has its own active link in the directory', async ({ page }) => {
+test('observer registration remains reachable from Explore', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
-  await page.goto('/install#mqtt-registration');
+  await page.goto('/explore');
+  await page.getByRole('link', { name: /^Register an observer/ }).click();
+  await expect(page).toHaveURL(/\/install#mqtt-registration$/);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await nav.getByRole('button', { name: 'All pages' }).click();
-  await expect(nav.getByRole('link', { name: 'Register an observer' })).toHaveAttribute('aria-current', 'page');
-  await expect(nav.getByRole('link', { name: 'Setup', exact: true })).not.toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: 'Setup', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('every statistics tab is visible on a phone without horizontal scrolling', async ({ page }) => {
@@ -483,9 +475,9 @@ test('public site exposes its primary journeys', async ({ page }) => {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'UK Mesh Network' })).toBeVisible();
-  const localLinks = page.getByRole('navigation', { name: 'Explore the network' });
+  const localLinks = page.getByRole('navigation', { name: 'Get on air' });
   await expect(localLinks.getByRole('link')).toHaveCount(3);
-  await expect(localLinks.getByRole('link', { name: /^Explore the network/ })).toHaveAttribute('href', '/regions');
+  await expect(localLinks.getByRole('link', { name: /^Explore regions/ })).toHaveAttribute('href', '/regions');
   await expect(localLinks.getByRole('link', { name: /^Run an observer/ })).toHaveAttribute('href', '/install#mqtt-registration');
   await page.getByRole('button', { name: 'Find a repeater' }).click();
   await expect(page.getByRole('combobox', { name: 'Find a repeater' })).toBeFocused();
@@ -502,8 +494,8 @@ test('public site exposes its primary journeys', async ({ page }) => {
   await expect(page).toHaveURL(/\/install$/);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
-  await page.getByRole('button', { name: 'All pages' }).click();
-  await page.getByRole('link', { name: 'Topology' }).click();
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.getByRole('link', { name: /^Topology/ }).click();
   await expect(page).toHaveURL(/\/topology$/);
   await expect(page.getByRole('heading', { name: 'Repeater topology' })).toBeVisible();
   await expect(page.getByLabel('Geographic repeater topology map')).toBeVisible();
@@ -546,30 +538,55 @@ test('setup and observer enrollment use readable colours and touch-sized control
 });
 
 
-test('directory supports keyboard navigation and restores focus on Escape', async ({ page }) => {
+test('keyboard navigation opens Explore and moves focus into the page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.goto('/');
-  const toggle = page.getByRole('button', { name: 'All pages' });
-  const directory = page.locator('#site-navigation');
-  await toggle.focus();
+  const explore = page.getByRole('link', { name: 'Explore', exact: true });
+  await explore.focus();
   await page.keyboard.press('Enter');
-  await expect(directory.getByRole('link', { name: 'Topology', exact: true })).toBeVisible();
-  for (const name of ['Repeaters', 'Regions']) {
-    await page.keyboard.press('Tab');
-    await expect(directory.getByRole('link', { name, exact: true })).toBeFocused();
-  }
-  await page.keyboard.press('Escape');
-  await expect(directory).toBeHidden();
-  await expect(toggle).toBeFocused();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-
-  await toggle.press('Enter');
-  const result = await new AxeBuilder({ page }).include('.site-nav').analyze();
+  await expect(page.getByRole('heading', { name: 'Explore UK Mesh' })).toBeVisible();
+  await expect(page.locator('#site-main')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: /^Repeaters/ })).toBeFocused();
+  const result = await new AxeBuilder({ page }).include('.site-layout').analyze();
   expect(result.violations.map(violation => ({
     id: violation.id, targets: violation.nodes.map(node => node.target.join(' ')),
   }))).toEqual([]);
+});
+
+test('a waiting worker stays quiet across visits while another tab keeps a draft', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await context.route('**/__update-draft', route => route.fulfill({
+    contentType: 'text/html', body: '<title>Draft fixture</title><label>Draft <input></label>',
+  }));
+  await context.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto(origin + '/__update-draft');
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js?build=legacy-fixture', { type: 'module', updateViaCache: 'none' });
+    await navigator.serviceWorker.ready;
+  });
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await page.getByRole('textbox', { name: 'Draft' }).fill('Fixture draft');
+
+  const site = await context.newPage();
+  await site.goto(origin);
+  for (let visit = 0; visit < 3; visit += 1) {
+    await expect(site.getByRole('heading', { name: 'UK Mesh Network' })).toBeVisible({ timeout: 20_000 });
+    await site.waitForFunction(async () => {
+      const waiting = (await navigator.serviceWorker.getRegistration())?.waiting;
+      return waiting?.scriptURL === location.origin + '/sw.js';
+    });
+    await expect(site.getByText('Site update ready')).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'Draft' })).toHaveValue('Fixture draft');
+    if (visit < 2) await site.reload();
+  }
+  await page.close();
+  await site.goto('about:blank');
+  await site.goto(origin);
+  await site.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL === location.origin + '/sw.js');
 });
 
 test('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {

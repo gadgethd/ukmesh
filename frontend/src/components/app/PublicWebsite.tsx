@@ -12,6 +12,7 @@ const UKLayout = lazy(() => import('../../pages/ukmesh/UKLayout.js').then(({ UKL
 const UKHomePage = lazy(() => import('../../pages/ukmesh/UKHomePage.js').then(({ UKHomePage: Component }) => ({ default: Component })));
 const UKInstallPage = lazy(() => import('../../pages/ukmesh/UKInstallPage.js').then(({ UKInstallPage: Component }) => ({ default: Component })));
 const UKFeedPage = lazy(() => import('../../pages/ukmesh/UKFeedPage.js').then(({ UKFeedPage: Component }) => ({ default: Component })));
+const ExplorePage = lazy(() => import('../../pages/ukmesh/ExplorePage.js'));
 const HealthCheckPage = lazy(() => import('../../pages/ukmesh/HealthCheckPage.js'));
 const LiveMapPage = lazy(() => import('../../pages/ukmesh/LiveMapPage.js'));
 const UKRepeaterSearchPage = lazy(() => import('../../pages/ukmesh/UKRepeaterSearchPage.js').then(({ UKRepeaterSearchPage: Component }) => ({ default: Component })));
@@ -29,6 +30,7 @@ const NotFoundPage = lazy(() => import('../../pages/NotFoundPage.js').then(({ No
 
 const PUBLIC_ROUTE_ELEMENTS: Record<PublicRouteComponent, React.ReactElement> = {
   home: <UKHomePage />,
+  explore: <ExplorePage />,
   feed: <UKFeedPage />,
   'live-map': <LiveMapPage />,
   'health-check': <HealthCheckPage />,

@@ -368,7 +368,7 @@ export function createServiceWorkerRuntime(environment) {
       || isAppNavigation(request, environment.origin)
     ),
     install: async () => {
-      // No skipWaiting here: activation is controlled by an explicit message.
+      // The browser activates this worker when existing clients close.
       await readMetadata();
     },
     activate: async () => {

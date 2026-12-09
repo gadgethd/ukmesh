@@ -231,8 +231,8 @@ test('public statistics can be reached from the page directory on a phone', asyn
   await page.setViewportSize({ width: 375, height: 812 });
   await installFixtures(page);
   await page.goto('/feed/packets');
-  await page.getByRole('button', { name: 'All pages' }).click();
-  await page.getByRole('link', { name: 'Statistics', exact: true }).click();
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.getByRole('link', { name: /^Statistics/ }).click();
   await expect(page).toHaveURL(/\/stats$/);
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Observed packets (24h)', { exact: true })).toBeVisible();

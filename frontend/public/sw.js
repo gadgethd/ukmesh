@@ -9,7 +9,7 @@ const runtime = createServiceWorkerRuntime({
 });
 
 self.addEventListener('install', (event) => {
-  // Deliberately remain in "waiting" until the page sends ACTIVATE_UPDATE.
+  // Use the browser’s normal waiting period while existing clients are open.
   event.waitUntil(runtime.install());
 });
 

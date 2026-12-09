@@ -31,6 +31,7 @@ export const UKInstallPage: React.FC = () => {
         <nav aria-label="Setup guides" className="install-page__guides">
           <a href="#companion-radio">Set up a companion radio</a>
           <a href="#mqtt-observer">Connect an MQTT observer</a>
+          {hasMcrsFlasher() && <Link to="/flash">Flash a repeater</Link>}
           <Link to="/health-check">Troubleshoot a connection</Link>
         </nav>
       </header>

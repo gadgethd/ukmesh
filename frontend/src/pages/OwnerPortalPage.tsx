@@ -46,7 +46,6 @@ export const OwnerPortalPage: React.FC = () => {
 
       <div
         className="site-content site-prose site-prose--wide owner-field"
-        data-update-blocking={submitting || Boolean(mqttUsername) || Boolean(mqttPassword) ? 'true' : undefined}
       >
         {loading ? <LoadingIndicator label="Checking login session..." variant="block" /> : null}
         {!loading && !dashboard ? (
