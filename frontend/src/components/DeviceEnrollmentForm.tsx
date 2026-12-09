@@ -1,5 +1,6 @@
 import { observerSerial, signWithObserver } from './observerSerial.js';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { getCurrentSite } from '../config/site.js';
 
 type Step = 'loading' | 'start' | 'challenge' | 'configuring' | 'available' | 'ready' | 'waiting' | 'receiving';
@@ -14,7 +15,7 @@ export type ConnectedObserver = {
   publicKey: string;
   reconnect: () => Promise<void>;
   sign: (digest: string) => Promise<string>;
-  applyMqtt: (username: string, password: string) => Promise<void>;
+  applyMqtt?: (username: string, password: string) => Promise<void>;
 };
 
 class EnrollmentError extends Error {
@@ -23,22 +24,24 @@ class EnrollmentError extends Error {
 
 async function post(action: string, body: object = {}, signal?: AbortSignal): Promise<Reply> {
   const r = await fetch('/api/mqtt-enrollment/' + action, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal,
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal,
   });
-  if (!r.ok) throw new EnrollmentError(r.status, r.status === 422 ? 'Invalid username.' : r.status === 410 ? 'This enrollment session has expired.' :
+  if (!r.ok) throw new EnrollmentError(r.status, r.status === 401 ? 'Your owner session changed. Sign in again to link this repeater.' : r.status === 422 ? 'Invalid username.' : r.status === 410 ? 'This enrollment session has expired.' :
     r.status === 409 ? 'Check the signature. If the username or device is already registered, start again with another username or use account recovery.' :
     r.status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Enrollment service unavailable. Try again.');
   return r.json();
 }
 
-async function deviceStatus(publicKey: string | undefined, claim: boolean, signal?: AbortSignal) {
-  const body = { ...(publicKey && { publicKey }), ...(claim && { claim: true }) };
+async function deviceStatus(publicKey: string | undefined, expectedOwner: string | null, claim: boolean, signal?: AbortSignal) {
+  const body = { expectedOwner, ...(publicKey && { publicKey }), ...(claim && { claim: true }) };
   const reply = await post('status', body, signal);
   if (publicKey && reply.publicKey !== publicKey) throw new Error('The enrollment service could not verify the connected repeater.');
   return reply;
 }
 
-export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner: boolean; device?: ConnectedObserver }) {
+export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false }: {
+  ownerUsername?: string; device?: ConnectedObserver; linkOnly?: boolean;
+}) {
   const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
   const [handle, setHandle] = useState('');
   const [key, setKey] = useState('');
@@ -49,11 +52,16 @@ export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner:
   const [existingPassword, setExistingPassword] = useState('');
   const [mqttApplied, setMqttApplied] = useState(false);
   const publicKey = device?.publicKey;
+  const expectedOwner = ownerUsername ?? null;
+  const applyMqtt = device?.applyMqtt;
+  const mqttReady = step === 'ready' || step === 'waiting' || step === 'receiving';
+  const linked = Boolean(ownerUsername) && (mqttReady || step === 'available');
+  const [signInRequired, setSignInRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    deviceStatus(publicKey, false, controller.signal).then(r => {
+    deviceStatus(publicKey, expectedOwner, false, controller.signal).then(r => {
       if (controller.signal.aborted) return;
       if (r.digest) setDigest(r.digest);
       setCredentials(r);
@@ -61,48 +69,57 @@ export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner:
     }).catch(e => {
       if (!controller.signal.aborted) {
         setStep('start');
-        if (e instanceof EnrollmentError && e.status === 422) setError(e.message);
+        if (e instanceof EnrollmentError && e.status === 401) setSignInRequired(true);
+        else if (e instanceof EnrollmentError && e.status === 422) setError(e.message);
       }
     });
     return () => controller.abort();
-  }, [publicKey]);
+  }, [expectedOwner, publicKey]);
   useEffect(() => {
+    if (linkOnly && linked) return;
     if (step !== 'configuring' && step !== 'ready' && step !== 'waiting') return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const r = await deviceStatus(publicKey, false, controller.signal);
+        const r = await deviceStatus(publicKey, expectedOwner, false, controller.signal);
         if (controller.signal.aborted) return;
         if (r.state) setStep(r.state);
         if (r.username) setCredentials(previous => ({ ...previous, username: r.username }));
       } catch (e) {
         if (controller.signal.aborted) return;
         setError((e as Error).message);
+        if (e instanceof EnrollmentError && e.status === 401) { setSignInRequired(true); setStep('start'); return; }
         if (e instanceof EnrollmentError && (e.status === 410 || e.status === 422 || (publicKey && e.status === 409))) { setStep('start'); setCredentials({}); return; }
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     };
     timer = setTimeout(poll, 5000);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [publicKey, step]);
+  }, [expectedOwner, linked, linkOnly, publicKey, step]);
+  if (signInRequired) return <p role="alert">Your owner session changed. <Link to="/login">Open the owner dashboard to sign in.</Link></p>;
+  if (linkOnly && linked) return <div className="observer-registration">
+    <p role="status">Repeater linked to <strong>{ownerUsername}</strong>.</p>
+    <Link className="site-btn site-btn--primary" to="/login">Open owner dashboard</Link>
+  </div>;
   return <form className="observer-registration" onSubmit={async e => {
     e.preventDefault();
     setBusy(true); setError('');
     try {
       if (step === 'start') {
-        const r = await post('start', { publicKey: publicKey ?? key.trim(), handle: existingOwner ? undefined : handle });
+        const r = await post('start', { publicKey: publicKey ?? key.trim(), expectedOwner, handle: ownerUsername ? undefined : handle });
         setDigest(r.digest!); setStep('challenge');
       } else if (step === 'challenge') {
         const signature = device ? await device.sign(digest) : sig.trim();
-        await post('prove', { signature });
+        await post('prove', { signature, expectedOwner });
         setSig(''); setStep('configuring');
       } else if (step === 'available') {
-        const r = await deviceStatus(publicKey, true);
+        const r = await deviceStatus(publicKey, expectedOwner, true);
         setCredentials(r); setStep(r.state ?? 'configuring');
       }
     } catch (e) {
       setError((e as Error).message);
+      if (e instanceof EnrollmentError && e.status === 401) setSignInRequired(true);
       if (e instanceof EnrollmentError && (e.status === 422 || e.status === 410)) {
         setStep('start');
         setSig('');
@@ -111,11 +128,12 @@ export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner:
       }
     } finally { setBusy(false); }
   }}>
+    {ownerUsername && <p>Owner account <strong>{ownerUsername}</strong></p>}
     <ol className="enrollment-progress" aria-label="Enrollment progress">
-      {enrollmentStages.map((stage, index) => <li key={stage} aria-current={index === stageByStep[step] ? 'step' : undefined}>{stage}</li>)}
+      {(linkOnly ? ['Device', 'Verify', 'Link'] : enrollmentStages).map((stage, index) => <li key={stage} aria-current={index === stageByStep[step] ? 'step' : undefined}>{stage}</li>)}
     </ol>
     {step === 'loading' && <p role="status">Checking enrollment session…</p>}
-    {step === 'start' && <>{!existingOwner && <><label>Choose your MQTT username
+    {step === 'start' && <>{!ownerUsername && <><label>Choose your MQTT username
       <input required value={handle} maxLength={24} pattern={'[a-z][a-z0-9\\-]{0,23}'} autoCapitalize="none" spellCheck={false}
         onInvalid={e => e.currentTarget.setCustomValidity('Invalid username.')}
         onChange={e => { e.target.setCustomValidity(''); setHandle(e.target.value); setError(''); }} aria-describedby="mqtt-username-help" /></label>
@@ -136,16 +154,17 @@ export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner:
       }}>Sign with USB device</button>}
       <label>Device signature<input required value={sig} pattern="[0-9A-Fa-f]{128}" maxLength={128} autoComplete="off" onChange={e => setSig(e.target.value)} /></label>
       <button className="site-btn site-btn--primary" disabled={busy}>Verify ownership</button></>}
-    {step === 'configuring' && <p role="status">Configuring broker access…</p>}
-    {step === 'available' && <button className="site-btn site-btn--primary" disabled={busy}>Show MQTT settings</button>}
-    {['ready','waiting','receiving'].includes(step) && <>
+    {step === 'configuring' && <p role="status">{linkOnly ? 'Linking the repeater to your dashboard…' : 'Configuring broker access…'}</p>}
+    {linked && <p role="status">Repeater linked. <Link to="/login">Open owner dashboard</Link></p>}
+    {step === 'available' && <button className="site-btn site-btn--primary" disabled={busy}>{ownerUsername ? 'Continue to MQTT setup' : 'Show MQTT settings'}</button>}
+    {mqttReady && <>
       <dl className="enrollment-credentials">
         <div><dt>Broker</dt><dd><code>{mqttEnrollmentUrl}</code></dd></div>
         <div><dt>Username</dt><dd><code>{credentials.username}</code></dd></div>
         <div><dt>Packet topic</dt><dd><code>{mqttEnrollmentTopic}</code></dd></div>
       </dl>
       {credentials.password && <p>Save your MQTT password now. It is displayed once. <code>{credentials.password}</code></p>}
-      {device && step !== 'receiving' ? <>
+      {applyMqtt && step !== 'receiving' ? <>
         <p>This writes the DEV broker to MQTT slot 1 on the connected repeater.</p>
         {!credentials.password && <label>Existing MQTT password
           <input type="password" autoComplete="current-password" value={existingPassword} onChange={event => setExistingPassword(event.target.value)} />
@@ -153,7 +172,7 @@ export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner:
         <button type="button" className="site-btn site-btn--primary" disabled={busy || mqttApplied || !credentials.username || !(credentials.password || existingPassword)} onClick={async () => {
           setBusy(true); setError('');
           try {
-            await device.applyMqtt(credentials.username!, credentials.password ?? existingPassword);
+            await applyMqtt(credentials.username!, credentials.password ?? existingPassword);
             setExistingPassword(''); setMqttApplied(true);
           } catch (e) {
             setError((e as Error).message);
@@ -164,7 +183,8 @@ export function DeviceEnrollmentForm({ existingOwner, device }: { existingOwner:
         {mqttApplied && <p>Send a packet from a nearby MeshCore radio. The repeater can also forward traffic it hears.</p>}
       </> : !device && <>
         <p>Use WebSockets with TLS certificate verification and username/password authentication. Set your IATA code and packet topic, then reconnect the observer.</p>
-        {!credentials.password && <p>Use your existing MQTT password. If you missed the one-time display, use account recovery below.</p>}
+        {!credentials.password && <p>{ownerUsername ? 'Use the MQTT password you already use for this account.'
+          : 'If you missed the one-time password display, use account recovery below.'}</p>}
       </>}
       <p role="status">{step === 'receiving' ? 'Packet received. Your observer is connected.' : 'Waiting for a packet from your observer…'}</p></>}
     {device && (step === 'challenge' || step === 'ready' || step === 'waiting') && (

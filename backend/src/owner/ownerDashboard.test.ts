@@ -103,3 +103,20 @@ test('owner dashboard prefers the freshest authorized key when same-name keys ar
   assert.deepEqual(nodes[0].members, [liveKey, staleKey].sort());
   assert.equal(nodes[0].advert_count, 2147);
 });
+
+test('authorized unobserved repeaters appear until a dashboard identity arrives', () => {
+  const first = 'A1'.repeat(32);
+  const alias = 'B2'.repeat(32);
+  const pending = 'C3'.repeat(32);
+  const rows = [row({ canonical_id: first, members: [first, alias] })];
+
+  const nodes = groupOwnerNodes(rows, [alias, pending, pending.toLowerCase()]);
+  assert.deepEqual(nodes.map(node => node.node_id), [alias, pending]);
+  assert.equal(nodes[1]?.pending, true);
+  assert.equal(nodes[1]?.last_seen, null);
+  assert.deepEqual(nodes[1]?.members, [pending]);
+
+  const afterReport = groupOwnerNodes([...rows, row({ canonical_id: pending, members: [pending] })], [alias, pending]);
+  assert.equal(afterReport.length, 2);
+  assert.ok(afterReport.every(node => !node.pending));
+});

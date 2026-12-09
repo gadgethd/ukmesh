@@ -14,6 +14,7 @@ export type OwnerNode = {
   lon: number | null;
   iata: string | null;
   role: number | null;
+  pending?: boolean;
 };
 
 export function nodeRoleLabel(role: number | null): string {

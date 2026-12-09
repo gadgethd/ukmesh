@@ -4,6 +4,7 @@ import { ObserverRegistrationForm } from '../../components/ObserverRegistrationF
 import { boards, loadFirmware, loadFirmwareCatalog } from './firmware.js';
 import { checkDevFirmware, checkDevice, readPublicKey, readWifiStatus, signChallenge, withMcrsConsole } from './serial.js';
 import { writeMqttSettings, writeRepeaterSettings, type RepeaterSettings } from './settings.js';
+import { LinkExistingRepeater } from './LinkExistingRepeater.js';
 import './mcrs-flash.css';
 
 const stages = ['Firmware', 'Repeater setup', 'Wi-Fi check', 'Registration'];
@@ -14,7 +15,9 @@ const emptySettings: RepeaterSettings = {
 
 export function McrsFlashPage() {
   const { search } = useLocation();
-  return <Flasher key={search} manual={new URLSearchParams(search).get('mode') === 'manual'} />;
+  const mode = new URLSearchParams(search).get('mode');
+  if (mode === 'link') return <LinkExistingRepeater />;
+  return <Flasher key={search} manual={mode === 'manual'} />;
 }
 
 function Flasher({ manual }: { manual: boolean }) {

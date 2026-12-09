@@ -13,6 +13,7 @@ export function useOwnerLive({ privacyGeneration, ownerSessionGeneration, dashbo
   setSelectedNodeId: (nodeId: string) => void; ownerSessionKey: string | null; clearOwnerSession: () => void;
 }) {
   const hasDashboard = dashboard !== null;
+  const selectedPending = dashboard?.nodes.some(node => node.node_id === selectedNodeId && node.pending);
   const [liveResult, setLiveResult] = useState<{ scope: string; data: OwnerLiveResponse } | null>(null);
   const [liveFailureScope, setLiveFailureScope] = useState<string | null>(null);
   const [lastHopResult, setLastHopResult] = useState<{ scope: string; points: LastHopStrengthPoint[] } | null>(null);
@@ -27,7 +28,7 @@ export function useOwnerLive({ privacyGeneration, ownerSessionGeneration, dashbo
     setCompareNodeIds([]); setComparisonResult(null); setLastHopResult(null); setLastHopError(null);
   }, [ownerSessionKey, ownerSessionGeneration]);
   const liveScope = `owner-live:${ownerSessionGeneration}:${ownerSessionKey ?? 'none'}:${privacyGeneration}:${selectedNodeId}`;
-  const live = liveResult?.scope === liveScope ? liveResult.data : null;
+  const live = !selectedPending && liveResult?.scope === liveScope ? liveResult.data : null;
   const lastHopViewScope = `${liveScope}|window:${lastHopWindow}`;
   const lastHopStrength = lastHopResult?.scope === lastHopViewScope ? lastHopResult.points : [];
   const compareKey = compareNodeIds.join('|');
@@ -51,7 +52,7 @@ export function useOwnerLive({ privacyGeneration, ownerSessionGeneration, dashbo
         if (next.length === 1) setSelectedNodeId(next[0]!);
         return next;
       }
-      const base = current.length > 0 ? current : (selectedNodeId ? [selectedNodeId] : []);
+      const base = current.length > 0 ? current : (selectedNodeId && !selectedPending ? [selectedNodeId] : []);
       return base.includes(nodeId) ? base : [...base, nodeId];
     });
   };
@@ -71,7 +72,7 @@ export function useOwnerLive({ privacyGeneration, ownerSessionGeneration, dashbo
     setLiveResult({ scope: liveScope, data: json });
     setLiveFailureScope(null);
   }, {
-    enabled: hasDashboard && Boolean(ownerSessionKey) && Boolean(selectedNodeId),
+    enabled: hasDashboard && Boolean(ownerSessionKey) && Boolean(selectedNodeId) && !selectedPending,
     scopeKey: liveScope,
     intervalMs: POLLING.ownerLive,
     timeoutMs: POLLING.ownerTimeout,
@@ -109,7 +110,7 @@ export function useOwnerLive({ privacyGeneration, ownerSessionGeneration, dashbo
       setLastHopLoading(false);
     }
   }, {
-    enabled: hasDashboard && Boolean(ownerSessionKey) && Boolean(selectedNodeId),
+    enabled: hasDashboard && Boolean(ownerSessionKey) && Boolean(selectedNodeId) && !selectedPending,
     scopeKey: `owner-last-hop:${lastHopScope}:${selectedNodeId}`,
     intervalMs: POLLING.ownerHistory,
     timeoutMs: POLLING.ownerHistoryTimeout,

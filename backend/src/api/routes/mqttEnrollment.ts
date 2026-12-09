@@ -23,7 +23,12 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
   const origin = process.env['MQTT_ENROLLMENT_ORIGIN'] ?? '';
   const enabled = process.env['MQTT_SELF_ENROLLMENT'] === 'true' && URL.canParse(origin)
     && new URL(origin).protocol === 'https:' && new URL(origin).origin === origin && (process.env['OWNER_ACL_MODE'] ?? 'apply') === 'apply';
-  router.get('/mqtt-enrollment/options', (req, res) => { res.set('Cache-Control','no-store').json({ enabled, existingOwner: enabled && Boolean(ports.getOwnerSession(req)) }); });
+  router.get('/mqtt-enrollment/options', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const owner = enabled ? ports.getOwnerSession(req) : null;
+    if (owner && !await ports.requireOwnerSession(req, res)) return;
+    res.json({ enabled, existingOwner: Boolean(owner), ...(owner && { ownerUsername: owner.mqttUsername }) });
+  });
 
   let busy = false;
   const timer = enabled ? setInterval(async () => {
@@ -40,6 +45,10 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     if (!enabled) { res.sendStatus(404); return; }
     if (!ports.isSecureRequest(req) || req.get('origin') !== origin || !req.is('application/json')) {
       res.sendStatus(403); return;
+    }
+    const expectedOwner = req.body?.expectedOwner;
+    if (expectedOwner !== undefined && expectedOwner !== (ports.getOwnerSession(req)?.mqttUsername ?? null)) {
+      res.sendStatus(401); return;
     }
     next();
   });
@@ -92,6 +101,10 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
     const { getAppliedOwnerAclArtifact, getOwnerAclReadiness, getOwnerNodeIdsForUsername } = await import('../../owner/ownerAuth.js');
     const row = session && await getEnrollment(session);
     if (!row) { res.sendStatus(410); return; }
+    const expectedOwner = req.body?.expectedOwner;
+    if (expectedOwner !== undefined && expectedOwner !== (row.additional ? row.mqtt_username : null)) {
+      res.sendStatus(409); return;
+    }
     const publicKey = req.body?.publicKey;
     if (publicKey !== undefined && (typeof publicKey !== 'string' || publicKey.toUpperCase() !== row.node_id)) {
       res.sendStatus(409); return;

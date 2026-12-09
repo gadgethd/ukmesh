@@ -51,19 +51,34 @@ function OperatorRegistrationForm() {
   );
 }
 
-export function ObserverRegistrationForm({ device }: { device?: ConnectedObserver } = {}) {
-  const [existingOwner, setExistingOwner] = useState(false);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+type EnrollmentOptions = { enabled: boolean; ownerUsername?: string; signedOut?: boolean };
+
+export function useEnrollmentOptions() {
+  const [options, setOptions] = useState<EnrollmentOptions | null>(null);
   useEffect(() => {
     const request = new AbortController();
-    fetch('/api/mqtt-enrollment/options', { cache: 'no-store', signal: request.signal })
-      .then(r => r.ok ? r.json() : null).then(value => { if (!request.signal.aborted) { setExistingOwner(value?.existingOwner === true); setEnabled(value?.enabled === true); } })
-      .catch(() => { if (!request.signal.aborted) setEnabled(false); });
+    fetch('/api/mqtt-enrollment/options', { cache: 'no-store', credentials: 'same-origin', signal: request.signal })
+      .then(async response => {
+        if (response.status === 401) return { enabled: true, signedOut: true };
+        if (!response.ok) return { enabled: false };
+        const value = await response.json();
+        const ownerUsername = value.existingOwner === true && typeof value.ownerUsername === 'string' && value.ownerUsername
+          ? value.ownerUsername : undefined;
+        return { enabled: value.enabled === true, ownerUsername };
+      })
+      .then(value => { if (!request.signal.aborted) setOptions(value); })
+      .catch(() => { if (!request.signal.aborted) setOptions({ enabled: false }); });
     return () => request.abort();
   }, []);
-  if (enabled === null) return <p role="status">Checking enrollment availability…</p>;
-  if (!enabled && device) return <p role="alert">Self-service enrollment is unavailable. Try again later or open manual registration.</p>;
-  if (!enabled) return <OperatorRegistrationForm />;
-  return <><DeviceEnrollmentForm existingOwner={existingOwner} device={device} /><details><summary>Request help with older firmware or account recovery</summary>
+  return options;
+}
+
+export function ObserverRegistrationForm({ device }: { device?: ConnectedObserver } = {}) {
+  const options = useEnrollmentOptions();
+  if (!options) return <p role="status">Checking enrollment availability…</p>;
+  if (options.signedOut) return <p>Your session has expired. <a href="/login">Sign in to link your repeater.</a></p>;
+  if (!options.enabled && device) return <p role="alert">Self-service enrollment is unavailable. Try again later or open manual registration.</p>;
+  if (!options.enabled) return <OperatorRegistrationForm />;
+  return <><DeviceEnrollmentForm ownerUsername={options.ownerUsername} device={device} /><details><summary>Request help with older firmware or account recovery</summary>
     <OperatorRegistrationForm /></details></>;
 }

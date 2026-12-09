@@ -73,7 +73,7 @@ export function getEnrollment(session: string) {
 
 export async function confirmEnrollment(session: string, signature: string, owner: string | null) {
   const row = await getEnrollment(session);
-  if (!row || (row.additional && row.mqtt_username !== owner)) return false;
+  if (!row || ((row.additional ? row.mqtt_username : null) !== owner)) return false;
   if (!await verifyEnrollmentSignature(row.node_id, row.digest, signature)) return false;
   if (row.state !== 'challenge') return true;
   const configured = parseOwnerGrantConfig(process.env['OWNER_MQTT_USERNAME_MAP'] ?? '');

@@ -35,6 +35,8 @@
 }
 .mcrs-panel h2 { margin: 0 0 .6rem; line-height: 1.2; scroll-margin-block-start: 5rem; }
 .mcrs-panel p { margin: 0 0 .7rem; }
+.mcrs-panel a.site-btn--primary { color: var(--bg-base); }
+.mcrs-panel .mcrs-actions + p { margin-block-start: .8rem; }
 .mcrs-panel .observer-registration { padding: 0; border: 0; max-width: none; }
 .mcrs-panel .observer-registration p { margin: 0; }
 .mcrs-fields, .mcrs-pair {

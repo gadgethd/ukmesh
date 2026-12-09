@@ -99,6 +99,18 @@ test('device challenges bind the session, expire and serialize competing exact-k
   assert.deepEqual((await client.query('SELECT source FROM core.owner_grant_audit')).rows, [{source:'device-signature'}]);
   const grant = (await client.query('SELECT mqtt_username FROM core.owner_account_nodes')).rows[0];
   assert.deepEqual(await auth.getOwnerNodeIdsForUsername(grant.mqtt_username), [key]);
+  const additional = await store.startEnrollment('https://ukmesh.test', otherKey, grant.mqtt_username);
+  assert.ok(additional);
+  const additionalProof = sign(null, Buffer.from('UKMesh MQTT enrollment v1:' + additional.digest), other.privateKey).toString('hex');
+  assert.equal(await store.confirmEnrollment(additional.session, additionalProof, null), false);
+  assert.equal(await store.confirmEnrollment(additional.session, additionalProof, 'different-account'), false);
+  assert.equal(await store.confirmEnrollment(additional.session, additionalProof, grant.mqtt_username), true);
+  const linked = await store.getEnrollment(additional.session);
+  assert.equal(linked?.state, 'installed');
+  assert.equal(linked?.delivery_salt, null);
+  assert.deepEqual((await auth.getOwnerNodeIdsForUsername(grant.mqtt_username)).sort(), [key, otherKey].sort());
+  assert.equal(await store.installQueuedCredential(), undefined);
+  assert.equal(installs.length, 3);
   const occupied = await issue();
   await assert.rejects(store.confirmEnrollment(occupied.session, occupied.signature, null), store.InvalidEnrollmentUsername);
   await client.query('UPDATE core.owner_account_nodes SET revoked_at=now()');
