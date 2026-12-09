@@ -5,7 +5,7 @@ export function ToolFrame({ src, title, heading, provider, fullViewUrl = src }: 
   title: string;
   heading?: string;
   provider?: string;
-  fullViewUrl?: string;
+  fullViewUrl?: string | false;
 }) {
   const [attempt, setAttempt] = useState(0);
   const frameKey = `${src}:${attempt}`;
@@ -28,7 +28,7 @@ export function ToolFrame({ src, title, heading, provider, fullViewUrl = src }: 
       <div className="site-tool-workspace__actions">
         {(slowFrame === frameKey && !loaded) && <span role="status">Taking longer to load</span>}
         <button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Reload view</button>
-        <a href={fullViewUrl} target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost">Open full view <span aria-hidden="true">↗</span></a>
+        {fullViewUrl && <a href={fullViewUrl} target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost">Open full view <span aria-hidden="true">↗</span></a>}
       </div>
     </header>
     <iframe key={frameKey} className="site-tool-frame" src={src} title={title} referrerPolicy="no-referrer"

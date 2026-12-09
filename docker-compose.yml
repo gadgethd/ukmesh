@@ -717,6 +717,7 @@ services:
     memswap_limit: *mesh-health-check-memory
     environment:
       PORT: "3090"
+      EMBEDDED_BASE_PATH: /tools/health-check
       APP_TITLE: ${HEALTHCHECK_APP_TITLE:-UKMesh Health Check}
       APP_EYEBROW: ${HEALTHCHECK_APP_EYEBROW:-MeshCore Observer Coverage}
       APP_HEADLINE: ${HEALTHCHECK_APP_HEADLINE:-Check your UK mesh reach.}

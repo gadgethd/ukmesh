@@ -12,6 +12,7 @@ services:
     environment:
       APP_TITLE: UK Mesh Test Health Check
       PORT: "3090"
+      EMBEDDED_BASE_PATH: /tools/health-check
       TRUST_PROXY: "1"
       MQTT_HOST: ukmesh-dev-enrollment-broker-1
       MQTT_PORT: "1883"

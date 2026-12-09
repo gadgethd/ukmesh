@@ -82,8 +82,8 @@ code with the restricted role, and removes its fixture.
 
 ### Health Check
 
-The UK Mesh Health Check page uses the same-origin
-`/api/health-check/` routes. The public site uses its existing Health Check
+The UK Mesh Health Check page embeds the guided fork under
+`/tools/health-check/`. The public site uses its existing Health Check
 service. The isolated DEV gateway uses the service in
 [`health-check.compose.yml`](health-check.compose.yml), which subscribes to
 the DEV broker only and has its own observer and result volume.
