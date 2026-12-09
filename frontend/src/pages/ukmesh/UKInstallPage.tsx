@@ -29,10 +29,10 @@ export const UKInstallPage: React.FC = () => {
         <h1>Install MeshCore</h1>
         <p>Get a handheld on air, connect an observer to UK Mesh, or check what your existing radio is reporting.</p>
         <nav aria-label="Setup guides" className="install-page__guides">
-          <a href="#companion-radio">Set up a companion radio</a>
-          <a href="#mqtt-observer">Connect an MQTT observer</a>
-          {hasMcrsFlasher() && <Link to="/flash">Flash a repeater</Link>}
-          <Link to="/health-check">Troubleshoot a connection</Link>
+          <a href="#companion-radio"><strong>Set up a companion radio</strong><span>Install firmware and configure UK radio settings.</span></a>
+          <a href="#mqtt-observer"><strong>Connect an MQTT observer</strong><span>Find broker settings and enrollment steps.</span></a>
+          {hasMcrsFlasher() && <Link to="/flash"><strong>Flash a repeater</strong><span>Install MCRS, connect Wi-Fi and register over USB.</span></Link>}
+          <Link to="/health-check"><strong>Troubleshoot a connection</strong><span>Find out which observers heard your radio.</span></Link>
         </nav>
       </header>
 

@@ -161,7 +161,7 @@ export const RegionsPage: React.FC = () => {
 
   return (
     <div className="regions-page site-content">
-      <header className="regions-page__header">
+      <header className="regions-page__header site-data-heading">
         <div>
           <h1>MeshCore regions</h1>
           <p>

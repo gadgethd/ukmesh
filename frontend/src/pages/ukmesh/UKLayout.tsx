@@ -4,6 +4,8 @@ import { SiteLayout } from '../shared/SiteLayout.js';
 import { SeoHead } from '../../components/SeoHead.js';
 import { JsonLd } from '../../components/JsonLd.js';
 import '../site-shell.css';
+import '../site-navigation.css';
+import '../site-workspace.css';
 
 export const UKLayout: React.FC = () => {
   const site = getCurrentSite();
@@ -14,8 +16,6 @@ export const UKLayout: React.FC = () => {
     <SiteLayout
       brandName={site.displayName}
       footerName={site.footerName}
-      appUrl={site.appUrl}
-      embeddedTools={Boolean(site.embeddedTools)}
     />
     </>
   );

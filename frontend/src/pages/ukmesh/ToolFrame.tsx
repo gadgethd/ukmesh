@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export function ToolFrame({ src, title, heading }: { src: string; title: string; heading?: string }) {
+export function ToolFrame({ src, title, heading, provider }: { src: string; title: string; heading?: string; provider?: string }) {
   const [attempt, setAttempt] = useState(0);
   const frameKey = `${src}:${attempt}`;
   const [loadedFrame, setLoadedFrame] = useState('');
@@ -14,14 +14,17 @@ export function ToolFrame({ src, title, heading }: { src: string; title: string;
   }, [frameKey, loaded]);
 
   return <section className="site-tool-workspace" aria-label={title}>
-    <div className="site-tool-workspace__bar">
-      {heading ? <h1>{heading}</h1> : <strong>{title}</strong>}
+    <header className="site-tool-workspace__bar">
+      <div className="site-tool-workspace__name">
+        {heading ? <h1>{heading}</h1> : <strong>{title}</strong>}
+        {provider && <span className="site-tool-workspace__source">{provider}</span>}
+      </div>
       <div className="site-tool-workspace__actions">
         {(slowFrame === frameKey && !loaded) && <span role="status">Taking longer to load</span>}
         <button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Reload view</button>
         <a href={src} target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost">Open full view <span aria-hidden="true">↗</span></a>
       </div>
-    </div>
+    </header>
     <iframe key={frameKey} className="site-tool-frame" src={src} title={title} referrerPolicy="no-referrer"
       sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
       allow="clipboard-write; geolocation; fullscreen" onLoad={() => setLoadedFrame(frameKey)} />

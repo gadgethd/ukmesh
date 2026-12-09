@@ -253,10 +253,16 @@
 
 .install-page__intro {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  margin-bottom: 32px;
+  margin-bottom: 26px;
 }
-.install-page__intro h1 { margin: 0; }
+.install-page__intro h1 {
+  margin: 0;
+  font: 720 clamp(1.85rem, 3.1vw, 3.05rem)/1.12 var(--font-body);
+  letter-spacing: -.05em;
+  overflow-wrap: anywhere;
+}
 .install-page__intro p {
   color: var(--text-secondary);
   font-size: 1rem;
@@ -264,13 +270,28 @@
   max-width: 60ch;
   margin: 0;
 }
-.install-page__guides { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.install-page__guides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--border);
+  background: var(--border);
+}
 .install-page__guides a {
-  display: inline-flex;
-  align-items: center;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
   min-height: 44px;
+  padding: 12px 14px;
+  background: var(--bg-panel);
   color: var(--accent);
-  text-underline-offset: 3px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.install-page__guides a:hover { background: var(--bg-hover); }
+.install-page__guides a span { color: var(--text-secondary); }
+@media (max-width: 520px) {
+  .install-page__guides { grid-template-columns: minmax(0, 1fr); }
 }
 .install-page [id] { scroll-margin-top: 5rem; }
 .install-page .install-page__heading {
@@ -333,8 +354,5 @@
   min-block-size: 100svh;
 }
 
-.setup-field .install-page__intro { padding-block: 16px 24px; }
-.setup-field .install-page__intro h1 { font: 730 clamp(2.6rem, 6vw, 4.6rem)/1 var(--font-body); letter-spacing: -.055em; }
-.setup-field .install-page__guides { margin-top: 12px; gap: 6px 16px; }
-.setup-field .install-page__guides a { padding: 5px 0; border-top: 1px solid var(--border); font-weight: 650; }
+.setup-field .install-page__intro { padding-block: 12px 20px; border-bottom: 1px solid var(--border); }
 .setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }

@@ -62,7 +62,7 @@ export function PublicWebsite() {
           const chats = route.path === '/feed';
           const source = chats ? tools.feedUrl : tools.packetFeedUrl;
           const title = chats ? 'Beacon channel messages' : 'Beacon raw packet feed';
-          if (source) element = <ToolFrame title={title} heading={chats ? 'Chats' : 'Packets'} src={source} />;
+          if (source) element = <ToolFrame title={title} heading={chats ? 'Chats' : 'Packets'} provider="Beacon" src={source} />;
         }
         return route.path === '/'
           ? <Route key={route.path} index element={element} />

@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router';
+import { getSiteNavigation } from '../../config/siteNavigation.js';
+import { NavigationIcon, SiteNavigation, SitePageFinder } from './SiteNavigation.js';
 
 type SiteLayoutProps = {
   brandName: string;
   footerName: string;
-  appUrl: string;
-  embeddedTools?: boolean;
 };
 
 const COOKIE_CONSENT_KEY = 'meshcore-cookie-consent-v1';
 
-export function SiteLayout({ brandName, footerName, appUrl, embeddedTools }: SiteLayoutProps) {
+export function SiteLayout({ brandName, footerName }: SiteLayoutProps) {
   const statisticsRoute = useMatch('/stats');
-  const { pathname, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const [groups] = useState(getSiteNavigation);
+  const destinations = groups.flatMap(group => group.links);
+  const page = destinations.find(link => link.to === pathname);
+  const active = destinations.find(link => link.to === pathname + search + hash) ?? page;
+  const section = groups.find(group => active && group.links.includes(active))?.label;
   const previousPage = useRef(pathname);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -37,23 +42,21 @@ export function SiteLayout({ brandName, footerName, appUrl, embeddedTools }: Sit
     <div className="site-layout">
       <a href="#site-main" className="ui-skip-link">Skip to content</a>
       <header className="site-header">
-        <div className="site-content site-header__inner">
-          <Link to="/" className="site-header__brand">
+        <div className="site-header__inner">
+          <Link to="/" className="site-header__brand" aria-label={`${brandName} home`}>
             <img src="/favicon.svg" alt="" width={30} height={30} />
             {brandName}
           </Link>
-          <nav className="site-nav" aria-label="Main navigation">
-            {embeddedTools
-              ? <NavLink to="/live-map">Live map</NavLink>
-              : <a href={appUrl} aria-label="Live Map (external app)">Live map</a>}
-            <NavLink to="/feed" end={Boolean(embeddedTools)}>{embeddedTools ? 'Chats' : 'Feed'}</NavLink>
-            {embeddedTools && <NavLink to="/feed/packets">Packets</NavLink>}
-            <NavLink to="/explore">Explore</NavLink>
-            <NavLink to="/install">Setup</NavLink>
-            <NavLink to="/login" aria-label="Owner portal" className="site-nav__owner">Owner <span>portal</span></NavLink>
-          </nav>
+          {active && <span className="site-header__location" aria-hidden="true">{section} <span>/</span> {active.label}</span>}
+          <div className="site-header__actions">
+            <SitePageFinder groups={groups} />
+            <NavLink to="/login" aria-label="Owner portal" className="site-header__owner">
+              <NavigationIcon name="owner" /><span>Owner portal</span>
+            </NavLink>
+          </div>
         </div>
       </header>
+      <SiteNavigation groups={groups} active={page ?? active} />
 
       <main ref={mainRef} className={statisticsRoute ? 'site-main site-main--statistics' : 'site-main'} id="site-main" tabIndex={-1}>
         <Outlet />

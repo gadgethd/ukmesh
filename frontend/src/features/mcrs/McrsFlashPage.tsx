@@ -130,7 +130,7 @@ function Flasher({ manual }: { manual: boolean }) {
     setSettings(current => ({ ...current, [key]: key === 'iata' ? value.toUpperCase() : value }));
 
   return <div className="site-content mcrs-page">
-    <header className="mcrs-header">
+    <header className="mcrs-header site-data-heading">
       <Link to="/install">Installation guides</Link>
       <h1>{manual ? 'Register an existing observer' : 'MCRS repeater flasher'}</h1>
       <p>{manual ? 'Use the manual enrollment form for a configured repeater or Linux bridge.'
