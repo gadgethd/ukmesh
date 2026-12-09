@@ -317,6 +317,7 @@ for (const width of [320, 390, 768, 1440]) {
     await page.goto('/feed/packets');
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(nav).toBeVisible({ timeout: 20_000 });
     const toggle = nav.getByRole('button', { name: 'All pages' });
     const directory = nav.locator('#site-navigation');
     await expect(directory).toBeHidden();
@@ -354,6 +355,7 @@ test('DEV map, chats and raw packets open directly from the header', async ({ pa
   await page.route('**/tools/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }));
   await page.goto(devOrigin);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(nav).toBeVisible({ timeout: 20_000 });
   for (const [name, destination, source] of [
     ['Live map', '/live-map', '/tools/corescope/'],
     ['Chats', '/feed', '/tools/beacon/channels.html'],

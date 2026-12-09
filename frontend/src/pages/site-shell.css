@@ -162,8 +162,9 @@ button.site-nav__toggle {
   .site-nav__primary .site-nav__link {
     justify-content: center;
     text-align: center;
-    padding-inline: 4px;
-    flex: 1;
+    padding-inline: 2px;
+    flex: 1 0 auto;
+    white-space: nowrap;
   }
   .site-nav__directory-pages { padding: 10px 8px; }
   .site-nav__directory-pages:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }

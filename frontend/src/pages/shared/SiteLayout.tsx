@@ -40,16 +40,16 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
     }
   });
 
-  const renderLink = ([to, label]: readonly [string, string]) => {
-    const currentPath = pathname.replace(/\/+$/, '');
-    const currentPage = currentPath === '/install' && hash === '#mqtt-registration' ? currentPath + hash
-      : !embeddedTools && currentPath === '/feed/packets' ? '/feed'
-      : currentPath;
-    return <Link key={to} to={to} className="site-nav__link" aria-current={to === currentPage ? 'page' : undefined}>
+  const currentPath = pathname.replace(/\/+$/, '');
+  const currentPage = currentPath === '/install' && hash === '#mqtt-registration' ? currentPath + hash
+    : !embeddedTools && currentPath === '/feed/packets' ? '/feed'
+    : currentPath;
+  const renderLink = ([to, label]: readonly [string, string]) => (
+    <Link key={to} to={to} className="site-nav__link" aria-current={to === currentPage ? 'page' : undefined}>
       {label}
       {to === '/spam' && activeSpamIncidents > 0 && <span className="site-nav__badge" aria-label={`${activeSpamIncidents} active incidents`}>{activeSpamIncidents}</span>}
-    </Link>;
-  };
+    </Link>
+  );
 
   useEffect(() => {
     setActiveSpamIncidents(0);
@@ -67,8 +67,17 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
     const handlePointerDown = (event: PointerEvent) => {
       if (!directoryRef.current?.contains(event.target as Node)) setDirectoryOpen(false);
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setDirectoryOpen(false);
+      directoryTrigger.current?.focus();
+    };
     document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [directoryOpen]);
 
   const acceptCookies = () => {
@@ -92,13 +101,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ brandName, footerName, a
           ref={directoryRef}
           className="site-nav__directory"
           onBlur={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setDirectoryOpen(false);
-          }}
-          onKeyDown={event => {
-            if (event.key !== 'Escape' || !directoryOpen) return;
-            event.stopPropagation();
-            setDirectoryOpen(false);
-            directoryTrigger.current?.focus();
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setDirectoryOpen(false);
           }}
         >
           <button
