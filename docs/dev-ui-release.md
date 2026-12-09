@@ -84,7 +84,11 @@ instances. Keep their stores and MQTT broker on the DEV fixture network.
 When installing the standalone HTTPS assets, use the CoreScope live embed
 script and stylesheet from `scripts/full-dev/ui/assemble.py`. Serve both under
 `/ukmesh-theme/` and include them in the CoreScope document so its site navigation
-is hidden inside the live map. Link `/ukmesh-theme/beacon-packets.css` from the
+is hidden inside the live map. Run
+`python3 scripts/full-dev/ui/corescope_icons.py <staged-corescope-public-directory>`
+before publishing CoreScope at `/tools/corescope/`. This prepares the icon sprite
+and versions the changed assets so cached references load the new sprite. Link
+`/ukmesh-theme/beacon-packets.css` from the
 raw packets document to hide Beacon's tab strip when Packets is its only tab.
 
 Build Beacon Web in companion mode with the base path `/tools/beacon/`. Publish
