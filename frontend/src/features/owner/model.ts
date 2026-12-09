@@ -89,13 +89,8 @@ export function isPacketSharingOwner(username: string | null | undefined): boole
   return typeof username === 'string' && username.trim().length > 0;
 }
 
-import { OWNER_SESSION_EVENT } from '../../utils/appEvents.js';
 const LAST_HOP_EXCLUDED_COOKIE = 'meshcore-owner-last-hop-hidden-v1';
 const LAST_HOP_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
-
-export function publishOwnerSession(mqttUsername: string | null) {
-  window.dispatchEvent(new CustomEvent(OWNER_SESSION_EVENT, { detail: { mqttUsername } }));
-}
 
 function readCookieValue(key: string): string | null {
   if (typeof document === 'undefined') return null;

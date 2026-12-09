@@ -1,5 +1,5 @@
 import React, { lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, NavLink } from 'react-router';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { PUBLIC_ROUTES, type PublicRouteComponent } from '../../config/publicRoutes.js';
 import { getCurrentSite, hasMcrsFlasher } from '../../config/site.js';
 import { ToolFrame } from '../../pages/ukmesh/ToolFrame.js';
@@ -60,16 +60,7 @@ export function PublicWebsite() {
           const chats = route.path === '/feed';
           const source = chats ? tools.feedUrl : tools.packetFeedUrl;
           const title = chats ? 'Beacon channel messages' : 'Beacon raw packet feed';
-          element = <>
-            <nav className="site-tool-links" aria-label="Feed views">
-              <NavLink end to="/feed">Chats</NavLink>
-              <NavLink end to="/feed/packets">Packets</NavLink>
-            </nav>
-            {source ? <>
-              <h1 className="ui-visually-hidden">Feed</h1>
-              <ToolFrame title={title} src={source} />
-            </> : element}
-          </>;
+          if (source) element = <ToolFrame title={title} heading={chats ? 'Chats' : 'Packets'} src={source} />;
         }
         return route.path === '/'
           ? <Route key={route.path} index element={element} />

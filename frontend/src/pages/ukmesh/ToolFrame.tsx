@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export function ToolFrame({ src, title }: { src: string; title: string }) {
+export function ToolFrame({ src, title, heading }: { src: string; title: string; heading?: string }) {
   const [attempt, setAttempt] = useState(0);
   const frameKey = `${src}:${attempt}`;
   const [loadedFrame, setLoadedFrame] = useState('');
@@ -15,7 +15,7 @@ export function ToolFrame({ src, title }: { src: string; title: string }) {
 
   return <section className="site-tool-workspace" aria-label={title}>
     <div className="site-tool-workspace__bar">
-      <strong>{title}</strong>
+      {heading ? <h1>{heading}</h1> : <strong>{title}</strong>}
       <div className="site-tool-workspace__actions">
         {(slowFrame === frameKey && !loaded) && <span role="status">Taking longer to load</span>}
         <button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Reload view</button>

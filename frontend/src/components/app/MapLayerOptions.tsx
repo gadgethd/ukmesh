@@ -28,10 +28,9 @@ export function MapLayerOptions({ filters, onChange, heatmapEnabled, rfCoverageE
   </React.Fragment>);
   return <>
     {renderRows(false)}
-    <details className="map-advanced-layers" open={rows.some(row => row.advanced && filters[row.key])}>
-      <summary>Advanced layers</summary>
-      <p>3D terrain changes map height. Hex clashes mark nodes with matching short IDs.</p>
+    <div className="map-advanced-layers">
+      <h4>Advanced layers</h4>
       {renderRows(true)}
-    </details>
+    </div>
   </>;
 }

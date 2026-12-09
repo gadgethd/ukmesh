@@ -679,6 +679,7 @@
 .timeline-control__body p { margin: 5px 0 0; color: var(--text-muted); font-size: 11px; }
 
 .watchlist-panel { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 7px; }
+.watchlist-panel--expanded { margin-top: 0; border-top: 0; padding: 0; }
 .watchlist-panel summary {
   display: flex;
   justify-content: flex-start;
@@ -703,6 +704,7 @@
 }
 .watchlist-panel p { margin: 7px 0 0; color: var(--text-muted); font-size: 11px; }
 .watchlist-panel ul { max-height: 170px; margin: 7px 0 0; padding: 0; overflow: auto; list-style: none; }
+.watchlist-panel--expanded ul { max-height: none; overflow: visible; }
 .watchlist-panel li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 2px; border-bottom: 1px solid var(--border); }
 .watchlist-panel li > a { min-width: 0; overflow: hidden; color: var(--text-secondary); font-size: 11px; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .watchlist-panel li > a:hover, .watchlist-panel li > a:focus-visible { color: var(--amber); text-decoration: underline; }
@@ -1290,16 +1292,12 @@
   overflow: hidden;
   white-space: normal;
 }
-.map-advanced-layers > summary {
-  padding: 12px 8px;
+.map-advanced-layers > h4 {
+  margin: 8px 0 2px;
+  padding: 8px 8px 2px;
+  border-top: 1px solid var(--border);
   color: var(--text-secondary);
-  cursor: pointer;
-}
-.map-advanced-layers > p {
-  margin: 0 8px 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 13px;
 }
 .mobile-map-overlay {
   position: fixed;
@@ -2208,10 +2206,6 @@
     border-color: var(--accent);
     color: var(--accent);
     background: rgba(0, 196, 255, 0.14);
-  }
-  .mobile-menu-toggle__icon {
-    font-size: 14px;
-    line-height: 1;
   }
   .mobile-menu-toggle__badge {
     display: inline-flex;

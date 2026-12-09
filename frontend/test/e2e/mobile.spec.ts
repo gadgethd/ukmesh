@@ -138,17 +138,17 @@ for (const [name, url] of routedViews) {
   });
 }
 
-test('shared navigation stays compact and dismisses without navigation', async ({ page }) => {
+test('page directory dismisses without navigation', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
 
-  const openMenu = page.getByRole('button', { name: 'Open menu' });
+  const openMenu = page.getByRole('button', { name: 'All pages' });
   await openMenu.click();
   const menu = page.locator('#site-navigation');
   await expect(menu).toBeVisible();
   const box = await menu.boundingBox();
-  expect(box?.height ?? PHONE.height).toBeLessThan(PHONE.height * 0.45);
+  expect(box?.height ?? PHONE.height).toBeLessThan(PHONE.height - 100);
   expect(box?.width ?? PHONE.width).toBeLessThan(PHONE.width);
 
   await page.keyboard.press('Escape');
@@ -158,19 +158,19 @@ test('shared navigation stays compact and dismisses without navigation', async (
   await expect(menu).toBeHidden();
 });
 
-test('shared navigation collapses before tablet links can wrap', async ({ page }) => {
+test('tablet page directory closes from its trigger', async ({ page }) => {
   await page.setViewportSize({ width: 768, height: 667 });
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
 
   const menu = page.locator('#site-navigation');
-  const openMenu = page.getByRole('button', { name: 'Open menu' });
+  const openMenu = page.getByRole('button', { name: 'All pages' });
   await expect(openMenu).toBeVisible();
   await expect(menu).toBeHidden();
 
   await openMenu.click();
   await expect(menu).toBeVisible();
-  await page.getByRole('button', { name: 'Close menu' }).click();
+  await openMenu.click();
   await expect(menu).toBeHidden();
 });
 
@@ -239,7 +239,9 @@ test('map controls and disclaimer leave the map usable on a phone', async ({ pag
   const lineOfSight = page.getByRole('button', { name: 'Line of sight' });
   await expect(lineOfSight).toBeVisible();
   expect((await lineOfSight.boundingBox())?.width ?? 0).toBeGreaterThan(100);
-  await expect(page.locator('.mobile-menu .watchlist-panel')).not.toHaveAttribute('open', '');
+  await expect(page.getByRole('heading', { name: 'Watchlist' })).toBeVisible();
+  await expect(page.getByText(/Star nodes, searches, regions/)).toBeVisible();
+  await expect(page.locator('.mobile-menu details')).toHaveCount(0);
   const controlsBox = await page.locator('.mobile-controls').boundingBox();
   expect(controlsBox?.height ?? PHONE.height).toBeLessThan(PHONE.height * 0.42);
   const mapBox = await page.locator('.map-area').boundingBox();
@@ -277,7 +279,6 @@ test('mobile map menu floats over the map; feed hides behind the Live chip', asy
   await page.getByRole('button', { name: /Layers/ }).click();
   await expect(page.locator('.mobile-menu')).toBeVisible();
   const terrain = page.getByRole('button', { name: '3D Terrain' });
-  await page.locator('.mobile-menu .map-advanced-layers > summary').click();
   await expect(terrain).toBeVisible();
   await terrain.click();
   await expect(terrain).toHaveAttribute('aria-pressed', 'true');

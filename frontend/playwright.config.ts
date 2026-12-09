@@ -57,7 +57,7 @@ export default defineConfig({
       reuseExistingServer,
     },
     {
-      command: `VITE_APP_HOSTNAME=app.invalid VITE_SITE=dev npm run dev -- --config playwright.vite.config.ts --host 127.0.0.1 --port ${portBase + 2} --strictPort`,
+      command: `VITE_APP_HOSTNAME=app.invalid VITE_SITE=dev VITE_DEV_TOOL_EMBEDS=true npm run dev -- --config playwright.vite.config.ts --host 127.0.0.1 --port ${portBase + 2} --strictPort`,
       port: portBase + 2,
       reuseExistingServer,
     },
