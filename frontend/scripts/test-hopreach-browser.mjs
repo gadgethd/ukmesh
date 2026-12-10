@@ -110,7 +110,9 @@ try {
     }
     const section = page.getByRole('navigation', { name: 'Main navigation' }).getByText('Analysis', { exact: true })
       .filter({ visible: true }).locator('..');
-    await expect(section.getByRole('link', { name: 'HopReach', exact: true })).toHaveAttribute('href', '/hopreach');
+    const destination = section.getByRole('link', { name: 'HopReach', exact: true });
+    await expect(destination).toHaveAttribute('href', '/hopreach');
+    await expect.poll(() => destination.locator('use').evaluate(icon => icon.getBBox().width)).toBeGreaterThan(0);
     if (compactNavigation) await page.keyboard.press('Escape');
     const finder = page.getByRole('button', { name: 'Find a page' });
     await finder.click();

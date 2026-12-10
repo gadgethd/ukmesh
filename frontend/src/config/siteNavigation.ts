@@ -55,7 +55,7 @@ export function getSiteNavigation(): SiteNavigationGroup[] {
     ] },
     { label: 'Analysis', links: [
       ...(hopReachEnabled ? [
-        { to: '/hopreach', label: 'HopReach', description: 'Check terrain-aware coverage and plan repeater sites.', aliases: 'radio rf coverage planner simulator replay', icon: 'radar' },
+        { to: '/hopreach', label: 'HopReach', description: 'Plan repeaters and check RF coverage.', aliases: 'simulator replay', icon: 'radar' },
       ] satisfies SiteDestination[] : []),
       { to: '/stats', label: 'Statistics', description: 'Review traffic, paths and signal strength.', aliases: 'charts telemetry analytics', icon: 'stats' },
       { to: '/tropo', label: 'Tropo forecast', description: 'Check the five-day forecast for tropospheric ducting.', aliases: 'propagation weather', icon: 'weather' },
