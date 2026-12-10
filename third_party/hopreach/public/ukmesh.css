@@ -20,7 +20,7 @@ body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font
 #stats { gap: 6px 14px; }
 #stats .stat { color: var(--ukmesh-muted); }
 #map { background: var(--ukmesh-bg); }
-.ukmesh-dark-tiles { filter: grayscale(.88) brightness(.53) contrast(1.16) hue-rotate(170deg); }
+.ukmesh-dark-tiles { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(1.05); }
 #map-tools { font-weight: 650; }
 #map-tools button {
   background: var(--ukmesh-panel);

@@ -94,21 +94,23 @@
   }
   document.getElementById("map-declutter-toggle").addEventListener("click", toggleMapDeclutter);
 
-  const baseLayers = {
+  const osmUrl = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const osmAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  const osmOptions = { attribution: osmAttribution, maxZoom: 19, referrerPolicy: "origin" };
+  const baseLayers = cfg.ukmesh ? {
+    "Dark": L.tileLayer(osmUrl, { ...osmOptions, className: "ukmesh-dark-tiles" }),
+    "Streets": L.tileLayer(osmUrl, osmOptions),
+  } : {
     // _nolabels (not _all): place names/roads are drawn separately, in the
     // "labels" pane below, which sits *above* the coverage overlay — see
     // that pane's setup further down. Using _all here as well as the
     // separate labels layer would just double the text up.
-    "Dark": cfg.ukmesh ? L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-      className: "ukmesh-dark-tiles",
-    }) : L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png", {
+    "Dark": L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
       maxZoom: 19,
     }),
     "Streets": L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: osmAttribution,
       maxZoom: 19,
     }),
     "Satellite": L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
@@ -122,7 +124,29 @@
   };
   const BASEMAP_STORAGE_KEY = "hopreach.basemap";
   const savedBasemap = localStorage.getItem(BASEMAP_STORAGE_KEY);
-  const initialBasemap = baseLayers[savedBasemap] ? savedBasemap : "Dark";
+  const initialBasemap = Object.hasOwn(baseLayers, savedBasemap) ? savedBasemap : "Dark";
+  if (cfg.ukmesh) {
+    let outlineRequested = false;
+    async function showBasemapOutline() {
+      if (outlineRequested) return;
+      outlineRequested = true;
+      try {
+        const response = await fetch("/basemap/uk-land.geojson");
+        if (!response.ok) throw new Error("UK outline unavailable");
+        const land = await response.json();
+        const pane = map.createPane("ukmesh-outline");
+        pane.style.zIndex = "190";
+        pane.style.pointerEvents = "none";
+        L.geoJSON(land, {
+          pane: "ukmesh-outline", interactive: false, attribution: "Natural Earth",
+          style: { color: "#2f4a63", weight: 1.4, fillColor: "#121a23", fillOpacity: 1 },
+        }).addTo(map);
+      } catch {
+        // Keep the workspace usable even when both basemap resources are unavailable.
+      }
+    }
+    for (const layer of Object.values(baseLayers)) layer.on("tileerror", showBasemapOutline);
+  }
   baseLayers[initialBasemap].addTo(map);
 
   const layersControl = L.control.layers(baseLayers, {}, { collapsed: true, position: "topright" }).addTo(map);

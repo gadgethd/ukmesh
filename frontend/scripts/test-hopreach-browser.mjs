@@ -81,11 +81,14 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const origin = 'http://127.0.0.1:' + server.address().port;
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
-async function newContext(width) {
+async function newContext(width, blockBasemap = false) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
   await context.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await context.route('**/*', route => {
     if (route.request().url().startsWith(origin)) return route.continue();
+    if (blockBasemap && new URL(route.request().url()).hostname === 'tile.openstreetmap.org') {
+      return route.fulfill({ status: 403 });
+    }
     return route.fulfill({ contentType: 'image/png', body: png });
   });
   return context;
@@ -98,7 +101,9 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    const basemap = page.waitForRequest(request => new URL(request.url()).hostname === 'tile.openstreetmap.org');
     await page.goto(origin + '/hopreach');
+    assert.equal((await (await basemap).allHeaders()).referer, origin + '/');
     await expect(page.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
     const explore = page.getByRole('button', { name: 'Explore', exact: true });
     const compactNavigation = width < 1120;
@@ -195,6 +200,18 @@ try {
     await context.close();
     console.log(`HopReach workspace passed at ${width}px`);
   }
+  const blockedContext = await newContext(390, true);
+  await blockedContext.addInitScript(() => localStorage.setItem('hopreach.basemap', 'Satellite'));
+  const blockedPage = await blockedContext.newPage();
+  await blockedPage.goto(origin + '/hopreach');
+  const blockedFrame = blockedPage.frameLocator('iframe[title="HopReach coverage and planning"]');
+  await expect(blockedFrame.locator('.leaflet-ukmesh-outline-pane svg path').first()).toBeVisible();
+  await expect(blockedFrame.locator('.leaflet-control-attribution')).toContainText('Natural Earth');
+  await expect(blockedFrame.locator('.ukmesh-dark-tiles')).toBeAttached();
+  await blockedFrame.locator('#plan-toggle').click();
+  await expect(blockedFrame.locator('#plan-panel')).toBeVisible();
+  await blockedContext.close();
+  console.log('HopReach uses the configured dark map and shows the UK outline when tiles are blocked.');
 } finally {
   await browser.close();
   server.closeAllConnections();
