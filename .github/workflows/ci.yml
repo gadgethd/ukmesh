@@ -342,7 +342,7 @@ jobs:
           trap 'docker stop "$container" >/dev/null' EXIT
           address=$(docker port "$container" 8080/tcp)
           origin="http://$address"
-          curl -fsS --retry 10 --retry-connrefused "$origin/hopreach" -o /dev/null
+          curl -fsS --retry 10 --retry-all-errors --retry-max-time 30 --max-time 5 "$origin/hopreach" -o /dev/null
           curl -fsSI "$origin/tools/hopreach/" | grep -qi 'X-Frame-Options: SAMEORIGIN'
           curl -fsSI "$origin/tools/hopreach/hopreach.wasm" | grep -qi 'Content-Type: application/wasm'
           for route in /tools/hopreach/data/calibration.json /api/hopreach/admin /internal/rf-coverage-public/meta.json; do
