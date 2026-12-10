@@ -1860,14 +1860,11 @@
     try {
       // Only structural data — no coverage raster — is ever sent; see
       // cmd/shareapi.
-      const position = ({ lat, lon, antennaHeightM }) => ({ lat, lon, antennaHeightM });
-      const payload = config.ukmesh
-        ? { repeaters: plan.repeaters.map(position), overrides: plan.overrides.map(site => ({ ...position(site), pubkey: site.pubkey })) }
-        : { name: plan.name, repeaters: plan.repeaters, hopChains: plan.hopChains, overrides: plan.overrides, notes: plan.notes };
+      const { name, repeaters, hopChains, overrides, notes } = plan;
       const resp = await fetch(planApi, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ name, repeaters, hopChains, overrides, notes }),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const { url } = await resp.json();
@@ -1884,24 +1881,9 @@
     }
   }
 
-  document.getElementById("plan-share").addEventListener("click", () => {
-    if (!config.ukmesh) {
-      void sharePlan();
-      return;
-    }
-    const result = document.getElementById("plan-share-result");
-    result.classList.remove("hidden");
-    if (plan.repeaters.length + plan.overrides.length === 0) {
-      result.textContent = "Add or adjust a repeater to share a plan.";
-      return;
-    }
-    const create = document.createElement("button");
-    create.type = "button";
-    create.textContent = "Create link";
-    create.addEventListener("click", () => void sharePlan(), { once: true });
-    result.replaceChildren("Anyone with the link can see your proposed coordinates for seven days. ", create);
-    create.focus();
-  });
+  if (!config.ukmesh) {
+    document.getElementById("plan-share")?.addEventListener("click", sharePlan);
+  }
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1912,7 +1894,7 @@
   async function init() {
     const params = new URLSearchParams(location.search);
     const sharedId = params.get("plan");
-    if (sharedId) {
+    if (!config.ukmesh && sharedId) {
       try {
         const resp = await fetch(`${planApi}/${encodeURIComponent(sharedId)}`);
         if (resp.ok) {

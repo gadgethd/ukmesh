@@ -33,7 +33,7 @@ const html = document
   .replace('Packet hash or CoreScope link', 'Public packet hash')
   .replace('CoreScope observed (real repeaters only)', 'UK Mesh observations (public repeaters)')
   .replace('Observed here by CoreScope', 'Observed here by UK Mesh')
-  .replace('🔗 Share link', 'Share link')
+  .replace(/^[^\S\n]*<(?:button|div) id="plan-share(?:-result)?"[^>]*>[^<]*<\/(?:button|div)>\n/gm, '')
   .replace('📍 Add repeater', 'Add repeater')
   .replace('✎ Adjust repeater', 'Adjust repeater')
   .replace('👁 Check line of sight', 'Check line of sight')
