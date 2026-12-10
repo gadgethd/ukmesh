@@ -280,6 +280,7 @@ type nodeCoverageMeta struct {
 }
 
 type meta struct {
+	ProjectionNetwork    string `json:"projection_network,omitempty"`
 	VisibilityGeneration int64  `json:"visibility_generation,omitempty"`
 	GeneratedAt          string `json:"generated_at"`
 	// CompletedAt is set only by the final successful publication. Keep
@@ -319,6 +320,10 @@ type meta struct {
 	// HopReach consumers can ignore it; the native map uses it for partial-tile
 	// availability and failure reporting.
 	Run *coverageRunInfo `json:"run,omitempty"`
+}
+
+func (m meta) matchesProjectionNetwork(network string) bool {
+	return m.ProjectionNetwork == network || (network == "" && m.ProjectionNetwork == "ukmesh")
 }
 
 func runID(previous meta) string {

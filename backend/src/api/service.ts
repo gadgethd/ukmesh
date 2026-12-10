@@ -201,17 +201,21 @@ export async function startApiService(options: {
   // Internal CoreScope-shaped compatibility API for the HopReach calculator.
   // Mounted outside /api so the public Nginx proxy never exposes it. Its one
   // bulk calibration request needs a larger, still-bounded JSON body.
+  const hopReachNetwork = process.env['HOPREACH_PUBLIC_NETWORK'] ?? 'ukmesh';
+  if (hopReachNetwork !== 'ukmesh' && hopReachNetwork !== 'test') {
+    throw new Error('HOPREACH_PUBLIC_NETWORK must be ukmesh or test');
+  }
   app.use(
     '/hopreach',
     express.json({ limit: '512kb' }),
-    createHopReachCompatibilityRoutes(query),
+    createHopReachCompatibilityRoutes(query, hopReachNetwork),
   );
 
-  const hopReachNetwork = process.env['HOPREACH_PUBLIC_NETWORK'] === 'test' ? 'test' : 'ukmesh';
   const publicRfOutput = process.env['RF_PUBLIC_PROJECTION_OUTPUT_DIRECTORY'];
   if (publicRfOutput) {
     app.use('/internal/rf-coverage-public', createPublicRfProjectionRoutes({
       outputDirectory: publicRfOutput,
+      network: hopReachNetwork,
       readVisibility: createRfVisibilityReader(query, hopReachNetwork),
     }));
   }

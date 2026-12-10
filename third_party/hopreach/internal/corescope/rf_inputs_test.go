@@ -56,3 +56,29 @@ func TestRepeaterInputsRequireEveryPageInOneVisibilityGeneration(t *testing.T) {
 		})
 	}
 }
+
+func TestTestNetworkProjectionDoesNotFallBackToUKMesh(t *testing.T) {
+	network := "ukmesh"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("projection") != "public" || q.Get("projection_network") != "test" {
+			t.Error("scoped client attempted an unscoped request")
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(nodesResponse{
+			Nodes: []Node{{PublicKey: strings.Repeat("A", 64)}}, Total: 1,
+			VisibilityGeneration: 29, ProjectionNetwork: network,
+		})
+	}))
+	defer server.Close()
+	client := NewClient(server.URL+"/hopreach", server.Client())
+	client.PublicNetwork = "test"
+	if _, _, err := client.FetchRepeaterInputs(context.Background()); err == nil {
+		t.Fatal("UK Mesh evidence was accepted on the test network")
+	}
+	network = "test"
+	if nodes, generation, err := client.FetchRepeaterInputs(context.Background()); err != nil || generation != 29 || len(nodes) != 1 {
+		t.Fatalf("valid test projection returned %d nodes at generation %d: %v", len(nodes), generation, err)
+	}
+}

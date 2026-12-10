@@ -13,16 +13,19 @@ website flag independently through `DEV_HOPREACH_ENABLED` and
 1. Select the reviewed backend and website images from the same revision.
    Set `HOPREACH_PUBLIC_PLANS_DIRECTORY=/var/lib/meshcore-hopreach` on the
    chosen backend. The Compose volume persists shares across restarts.
-2. Set `HOPREACH_PUBLIC_NETWORK=test` for an isolated test backend. Supply
-   `RF_PUBLIC_PROJECTION_OUTPUT_DIRECTORY` from that site's own RF publication
-   or a synthetic fixture. On the UK Mesh backend the read-only Compose
-   path is `/var/lib/meshcore-hopreach-rf/output`. Metadata and tiles need
-   matching public visibility proofs. Verify the product exists before
-   offering Standard or Precision coverage.
+2. Set `HOPREACH_PUBLIC_NETWORK=test` for both the isolated test backend
+   and its existing calculator. Give that calculator its own RF output
+   volume. Point `RF_PUBLIC_PROJECTION_OUTPUT_DIRECTORY` to the resulting
+   publication or a synthetic fixture marked `"projection_network":"test"`.
+   The read-only Compose path is `/var/lib/meshcore-hopreach-rf/output`.
+   Metadata and tiles need matching public visibility proofs. Verify the
+   product exists before offering Standard or Precision coverage.
 3. Enable the website flag and route through that site's gateway. With a
    custom DEV virtual host, include the packaged `nginx.hopreach.conf` and
-   `nginx.hopreach-headers.conf` within the site configuration. Use the matching
-   site backend for both the public API and the RF projection.
+   `nginx.hopreach-headers.conf` within the site configuration. If the DEV
+   gateway uses a different backend alias, set `$hopreach_backend` after
+   including `nginx.hopreach.conf` in that server block. Both the public API
+   and RF projection then use the matching site backend.
 4. Verify desktop and mobile navigation, visible repeaters, available
    coverage tiers, planner and simulator controls, a share link in a fresh
    browser, and public replay from a synthetic packet. Check unavailable

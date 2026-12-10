@@ -381,8 +381,12 @@ func run(cfg appConfig) (err error) {
 	cleanStaleGridScratch(cfg.demCacheDir)
 
 	previous := readPreviousMeta(cfg.outputDir)
+	if previous.GeneratedAt != "" && !previous.matchesProjectionNetwork(cfg.publicNetwork) {
+		return fmt.Errorf("RF output belongs to another network; select this network's own output volume")
+	}
 	httpClient := &http.Client{Timeout: cfg.timeout}
 	client := corescope.NewClient(cfg.apiURL, httpClient)
+	client.PublicNetwork = cfg.publicNetwork
 	var nodes []corescope.Node
 	var visibilityGeneration int64
 	reuseInputs := false
@@ -432,6 +436,7 @@ func run(cfg appConfig) (err error) {
 	}
 	activeRunID := runID(previous)
 	prog := progress.New(cfg.outputDir)
+	prog.SetProjectionNetwork(cfg.publicNetwork)
 	prog.SetRunID(activeRunID)
 	engine.SetProgress(prog) // read by engine.Margins to report which backend is serving the current pass
 	defer func() {
@@ -583,6 +588,7 @@ func run(cfg appConfig) (err error) {
 	}
 
 	m := meta{
+		ProjectionNetwork:     cfg.publicNetwork,
 		VisibilityGeneration:  visibilityGeneration,
 		GeneratedAt:           time.Now().UTC().Format(time.RFC3339),
 		Source:                cfg.apiURL,

@@ -613,6 +613,7 @@ services:
     memswap_limit: *hopreach-memory
     environment:
       HOPREACH_CONFIG: /config/config.yaml
+      HOPREACH_PUBLIC_NETWORK: ${HOPREACH_PUBLIC_NETWORK:-ukmesh}
       GOMAXPROCS: ${HOPREACH_CPU_WORKERS:-1}
     ports:
       - "127.0.0.1:${HOPREACH_GPU_WORKER_PORT:-19101}:8083"

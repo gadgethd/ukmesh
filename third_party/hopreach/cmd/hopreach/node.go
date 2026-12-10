@@ -273,6 +273,9 @@ func recordNodeUnavailable(cfg appConfig, publicKey string, node *corescope.Node
 
 func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) {
 	result.PublicKey = publicKey
+	if !readPreviousMeta(cfg.outputDir).matchesProjectionNetwork(cfg.publicNetwork) {
+		return result, fmt.Errorf("publish coverage on the selected network before generating a repeater archive")
+	}
 	now := time.Now().UTC()
 	httpClient := &http.Client{Timeout: cfg.timeout}
 	boundaryCacheDir := filepath.Join(cfg.demCacheDir, "boundary")
@@ -280,7 +283,9 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 	if err != nil {
 		return result, err
 	}
-	nodes, visibilityGeneration, err := corescope.NewClient(cfg.apiURL, httpClient).FetchRepeaterInputs(context.Background())
+	client := corescope.NewClient(cfg.apiURL, httpClient)
+	client.PublicNetwork = cfg.publicNetwork
+	nodes, visibilityGeneration, err := client.FetchRepeaterInputs(context.Background())
 	if err != nil {
 		return result, err
 	}

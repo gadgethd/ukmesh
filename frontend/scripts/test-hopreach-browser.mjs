@@ -32,6 +32,7 @@ const data = {
   '/tools/hopreach/data/meta.json': {
     visibility_generation: 1, generated_at: now, coverage: {
       standard: { frequency_mhz: 868, tiles: [{ image: 'tiles/standard/0-0.png', bounds: { South: 52, West: -5, North: 57, East: 0 } }] },
+      precision: { frequency_mhz: 868, tiles: [{ image: 'tiles/precision/0-0.png', bounds: { South: 52, West: -5, North: 57, East: 0 } }] },
     },
   },
 };
@@ -61,7 +62,7 @@ const server = createServer(async (request, response) => {
     if (Object.hasOwn(data, pathname)) return json(data[pathname]);
     if (pathname === '/api/spam/messages/status') return json({ activeIncidents: 0 });
     if (pathname.startsWith('/api/')) return json({}, 404);
-    if (pathname.startsWith('/terrain-tiles') || pathname.endsWith('/tiles/standard/0-0.png')) {
+    if (pathname.startsWith('/terrain-tiles') || /\/tiles\/(?:standard|precision)\/0-0\.png$/.test(pathname)) {
       return response.writeHead(200, { 'Content-Type': 'image/png' }).end(png);
     }
     const relative = pathname === '/hopreach' ? '/index.html' : pathname + (pathname.endsWith('/') ? 'index.html' : '');
@@ -122,6 +123,16 @@ try {
     await expect(frame.locator('#map .leaflet-control-zoom')).toBeVisible();
     await expect(frame.locator('#count-active')).toHaveText('2');
     await expect(frame.locator('.coverage-crisp').first()).toBeVisible();
+    if (width === 1440) {
+      const mode = frame.locator('#position-mode-select');
+      await expect(mode.locator('option')).toHaveText(['Standard', 'Precision']);
+      const detail = frame.getByRole('button', { name: 'Map detail', exact: true });
+      await detail.press('Enter');
+      await expect(mode).toBeHidden();
+      await detail.press('Space');
+      await mode.selectOption('precision');
+      await expect(frame.locator('.coverage-crisp').first()).toHaveAttribute('src', /tiles\/precision\/0-0\.png/);
+    }
     assert.equal(await frame.locator('html').evaluate(html => html.scrollWidth <= innerWidth), true);
     await frame.locator('#plan-toggle').click();
     await expect(frame.locator('#plan-panel')).toBeVisible();
@@ -170,6 +181,12 @@ try {
       const read = fresh.frameLocator('iframe');
       await expect(read.locator('#plan-panel')).toBeVisible();
       await expect(read.locator('#plan-name')).toHaveValue('Shared plan');
+      await fresh.route('**/tools/hopreach/data/meta.json?*', route =>
+        route.fulfill({ json: { ...data['/tools/hopreach/data/meta.json'], visibility_generation: 2 } }));
+      await fresh.reload();
+      await expect(read.locator('#count-active')).toHaveText('2');
+      await expect(read.locator('#last-updated')).toHaveText('Coverage unavailable');
+      await expect(read.locator('.coverage-crisp')).toHaveCount(0);
       await freshContext.close();
     }
     assert.deepEqual(errors, []);
