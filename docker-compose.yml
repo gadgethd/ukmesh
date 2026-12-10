@@ -176,6 +176,9 @@ services:
       OPERATOR_SITE_TOKEN: ${OPERATOR_SITE_TOKEN:?OPERATOR_SITE_TOKEN required}
       TRUSTED_PROXY_PEERS: ${TRUSTED_PROXY_PEERS:-172.30.0.10,172.30.0.11,172.30.0.12}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3003,http://localhost:3004,https://ukmesh.com,https://www.ukmesh.com,https://app.ukmesh.com,https://test.ukmesh.com}
+      HOPREACH_PUBLIC_PLANS_DIRECTORY: ${HOPREACH_PUBLIC_PLANS_DIRECTORY:-}
+      HOPREACH_PUBLIC_NETWORK: ${HOPREACH_PUBLIC_NETWORK:-ukmesh}
+      RF_PUBLIC_PROJECTION_OUTPUT_DIRECTORY: ${RF_PUBLIC_PROJECTION_OUTPUT_DIRECTORY:-}
       API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-120}
       RADIO_BOT_URL: ${RADIO_BOT_URL:-}
       PUBLIC_FEATURE_INFERRED_NODES_ENABLED: ${PUBLIC_FEATURE_INFERRED_NODES_ENABLED:-true}
@@ -247,6 +250,8 @@ services:
       - ${BACKUP_RECEIPT_HOST_DIR:-./backup-receipts}:/backup-receipts:ro
       - ${RESTORE_RECEIPT_TRUST_HOST_DIR:-${BACKUP_RECEIPT_VERIFY_KEY_HOST_DIR:-./restore-receipt-trust}}:/etc/meshcore/restore-receipt:ro
       - ${OWNER_AUTH_INVENTORY_HOST_DIR:-./backup-receipts}:/owner-auth-inventory:ro
+      - hopreach_plans_data:/var/lib/meshcore-hopreach
+      - rf_coverage_data:/var/lib/meshcore-hopreach-rf:ro
     group_add:
       - "1883"
     healthcheck:
@@ -608,6 +613,7 @@ services:
     memswap_limit: *hopreach-memory
     environment:
       HOPREACH_CONFIG: /config/config.yaml
+      HOPREACH_PUBLIC_NETWORK: ${HOPREACH_PUBLIC_NETWORK:-ukmesh}
       GOMAXPROCS: ${HOPREACH_CPU_WORKERS:-1}
     ports:
       - "127.0.0.1:${HOPREACH_GPU_WORKER_PORT:-19101}:8083"
@@ -661,6 +667,7 @@ services:
         VITE_APP_HOSTNAME: app.ukmesh.com
         VITE_BUILD_TARGET: public-website
         VITE_SITE: ukmesh
+        VITE_HOPREACH_ENABLED: ${VITE_HOPREACH_ENABLED:-false}
     restart: always
     logging: *service-journal
     mem_limit: &website-ukmesh-memory "${WEBSITE_MEMORY_LIMIT:-48m}"
@@ -790,6 +797,7 @@ services:
         VITE_DEV_MQTT_URL: ${VITE_DEV_MQTT_URL:-}
         VITE_NETWORK: test
         VITE_SITE: dev
+        VITE_HOPREACH_ENABLED: ${VITE_DEV_HOPREACH_ENABLED:-false}
         VITE_OBSERVER_ID: ${VITE_DEV_OBSERVER_ID:-}
         VITE_SITE_DISPLAY_NAME: ${VITE_DEV_SITE_DISPLAY_NAME:-UK Mesh Test}
         VITE_SITE_FOOTER_NAME: ${VITE_DEV_SITE_FOOTER_NAME:-UK Mesh Test}
@@ -1245,6 +1253,7 @@ networks:
     name: meshcore-beacon-ukmesh_default
 
 volumes:
+  hopreach_plans_data:
   timescaledb_data:
   mosquitto_data:
   mosquitto_log:

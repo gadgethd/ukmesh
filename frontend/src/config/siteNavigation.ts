@@ -1,4 +1,4 @@
-import { getCurrentSite, hasMcrsFlasher } from './site.js';
+import { getCurrentSite, hasMcrsFlasher, hopReachEnabled } from './site.js';
 
 export type SiteIcon =
   | 'home' | 'menu' | 'map' | 'chat' | 'packets' | 'radar' | 'signal'
@@ -54,6 +54,9 @@ export function getSiteNavigation(): SiteNavigationGroup[] {
       { to: '/docs', label: 'Radio guides', description: 'Look up settings, placement and troubleshooting.', icon: 'book' },
     ] },
     { label: 'Analysis', links: [
+      ...(hopReachEnabled ? [
+        { to: '/hopreach', label: 'HopReach', description: 'Plan repeaters and check RF coverage.', aliases: 'simulator replay', icon: 'radar' },
+      ] satisfies SiteDestination[] : []),
       { to: '/stats', label: 'Statistics', description: 'Review traffic, paths and signal strength.', aliases: 'charts telemetry analytics', icon: 'stats' },
       { to: '/tropo', label: 'Tropo forecast', description: 'Check the five-day forecast for tropospheric ducting.', aliases: 'propagation weather', icon: 'weather' },
       { to: '/companion', label: 'Companion activity', description: 'See activity from handheld and room devices.', icon: 'activity' },

@@ -20,6 +20,7 @@ export function createHopReachPublicRoutes(options: {
   const reader = createHopReachWorkspaceReader(options.query, options.network);
   const plans = createHopReachPlanStore(options.planDirectory);
   const replayLimiter = rateLimit({ windowMs: 60_000, limit: 18, standardHeaders: 'draft-7', legacyHeaders: false });
+  const reachLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false });
   const planLimiter = rateLimit({ windowMs: 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 
   const deliver = (res: Response, load: (generation: number) => Promise<unknown>) => publicJson(
@@ -40,8 +41,8 @@ export function createHopReachPublicRoutes(options: {
     const scopes = await reader.scopes(generation);
     return { byRegion: Array.from(new Set(Array.from(scopes.values()).flat())).sort().map(name => ({ name })) };
   }));
-  router.get('/nodes/:key/reach', (req, res) => {
-    const key = req.params.key.toLowerCase();
+  router.get('/nodes/:key/reach', reachLimiter, (req, res) => {
+    const key = String(req.params['key'] ?? '').toLowerCase();
     const days = Number(req.query['days'] ?? 7);
     if (!HOPREACH_REPEATER_KEY.test(key) || !Number.isInteger(days) || days < 1 || days > 30) {
       res.status(400).json({ error: 'Invalid repeater or observation window' });

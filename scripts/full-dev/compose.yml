@@ -61,6 +61,8 @@ services:
       - redis_data:/health-volumes/redis:ro
       - srtm_data:/health-volumes/terrain:ro
       - loki_data:/health-volumes/logs:ro
+      - hopreach_plans_data:/var/lib/meshcore-hopreach
+      - rf_coverage_data:/var/lib/meshcore-hopreach-rf:ro
   mqtt-ingest:
     networks: [default, sample]
     environment:

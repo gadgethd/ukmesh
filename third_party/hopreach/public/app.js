@@ -29,10 +29,10 @@
     collapsibleHtml(title, bodyHtml, storageKey) {
       const collapsed = localStorage.getItem(`hopreach.mapControlCollapsed.${storageKey}`) === "1";
       return `
-        <div class="map-control-header" data-storage-key="${storageKey}">
+        <button type="button" class="map-control-header" aria-expanded="${!collapsed}" data-storage-key="${storageKey}">
           <span>${title}</span>
-          <span class="map-control-chevron">${collapsed ? "▸" : "▾"}</span>
-        </div>
+          <span class="map-control-chevron" aria-hidden="true">${collapsed ? "▸" : "▾"}</span>
+        </button>
         <div class="map-control-body${collapsed ? " hidden" : ""}">${bodyHtml}</div>
       `;
     },
@@ -41,15 +41,9 @@
     wireCollapsible(div) {
       const header = div.querySelector(".map-control-header");
       if (!header) return;
-      header.addEventListener("click", () => {
-        const key = header.dataset.storageKey;
-        const body = div.querySelector(".map-control-body");
-        const chevron = header.querySelector(".map-control-chevron");
-        const nowCollapsed = !body.classList.contains("hidden");
-        body.classList.toggle("hidden", nowCollapsed);
-        chevron.textContent = nowCollapsed ? "▸" : "▾";
-        localStorage.setItem(`hopreach.mapControlCollapsed.${key}`, nowCollapsed ? "1" : "0");
-      });
+      header.addEventListener("click", () => setMapControlHeaderCollapsed(
+        header, !div.querySelector(".map-control-body").classList.contains("hidden"),
+      ));
     },
   };
 
@@ -70,6 +64,7 @@
     if (!body) return;
     const chevron = header.querySelector(".map-control-chevron");
     body.classList.toggle("hidden", collapsed);
+    header.setAttribute("aria-expanded", String(!collapsed));
     if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
     const key = header.dataset.storageKey;
     if (key) localStorage.setItem(`hopreach.mapControlCollapsed.${key}`, collapsed ? "1" : "0");
@@ -99,21 +94,23 @@
   }
   document.getElementById("map-declutter-toggle").addEventListener("click", toggleMapDeclutter);
 
-  const baseLayers = {
+  const osmUrl = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const osmAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  const osmOptions = { attribution: osmAttribution, maxZoom: 19, referrerPolicy: "origin" };
+  const baseLayers = cfg.ukmesh ? {
+    "Dark": L.tileLayer(osmUrl, { ...osmOptions, className: "ukmesh-dark-tiles" }),
+    "Streets": L.tileLayer(osmUrl, osmOptions),
+  } : {
     // _nolabels (not _all): place names/roads are drawn separately, in the
     // "labels" pane below, which sits *above* the coverage overlay — see
     // that pane's setup further down. Using _all here as well as the
     // separate labels layer would just double the text up.
-    "Dark": cfg.ukmesh ? L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-      className: "ukmesh-dark-tiles",
-    }) : L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png", {
+    "Dark": L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
       maxZoom: 19,
     }),
     "Streets": L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: osmAttribution,
       maxZoom: 19,
     }),
     "Satellite": L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
@@ -127,7 +124,29 @@
   };
   const BASEMAP_STORAGE_KEY = "hopreach.basemap";
   const savedBasemap = localStorage.getItem(BASEMAP_STORAGE_KEY);
-  const initialBasemap = baseLayers[savedBasemap] ? savedBasemap : "Dark";
+  const initialBasemap = Object.hasOwn(baseLayers, savedBasemap) ? savedBasemap : "Dark";
+  if (cfg.ukmesh) {
+    let outlineRequested = false;
+    async function showBasemapOutline() {
+      if (outlineRequested) return;
+      outlineRequested = true;
+      try {
+        const response = await fetch("/basemap/uk-land.geojson");
+        if (!response.ok) throw new Error("UK outline unavailable");
+        const land = await response.json();
+        const pane = map.createPane("ukmesh-outline");
+        pane.style.zIndex = "190";
+        pane.style.pointerEvents = "none";
+        L.geoJSON(land, {
+          pane: "ukmesh-outline", interactive: false, attribution: "Natural Earth",
+          style: { color: "#2f4a63", weight: 1.4, fillColor: "#121a23", fillOpacity: 1 },
+        }).addTo(map);
+      } catch {
+        // Keep the workspace usable even when both basemap resources are unavailable.
+      }
+    }
+    for (const layer of Object.values(baseLayers)) layer.on("tileerror", showBasemapOutline);
+  }
   baseLayers[initialBasemap].addTo(map);
 
   const layersControl = L.control.layers(baseLayers, {}, { collapsed: true, position: "topright" }).addTo(map);
@@ -828,10 +847,10 @@
           <label for="coverage-opacity">Opacity</label>
           <input type="range" id="coverage-opacity" min="0" max="100" value="100">
         </div>
-        <div class="map-control-header" data-storage-key="legend-note">
+        <button type="button" class="map-control-header" aria-expanded="${!noteCollapsed}" data-storage-key="legend-note">
           <span>Details</span>
-          <span class="map-control-chevron">${noteCollapsed ? "▸" : "▾"}</span>
-        </div>
+          <span class="map-control-chevron" aria-hidden="true">${noteCollapsed ? "▸" : "▾"}</span>
+        </button>
         <div class="map-control-body${noteCollapsed ? " hidden" : ""}">
           <div class="legend-note">Terrain-aware estimate (free-space path loss + knife-edge diffraction over real elevation data). Best server per point — not foliage/building-aware.</div>
         </div>
@@ -911,7 +930,7 @@
             document.getElementById(`count-${status}`).textContent = count;
           }
           showError("");
-          applyCoverageLayer();
+          refreshPublicCoverage();
         }
       })
       .catch((err) => {
@@ -920,8 +939,7 @@
           currentGeojson = { type: "FeatureCollection", features: [] };
           currentMeta = null;
           renderFilteredRepeaters(false);
-          applyCoverageLayer();
-          ensurePositionModeControl(null);
+          refreshPublicCoverage();
         }
         showError("Repeater data is temporarily unavailable.");
       });
@@ -935,6 +953,26 @@
     if (!currentMeta || !currentMeta.coverage) return null;
     if (cfg.ukmesh && (!currentGeojson || currentMeta.visibility_generation !== currentGeojson.visibility_generation)) return null;
     return currentMeta.coverage[positionMode] || currentMeta.coverage.standard;
+  }
+
+  const coverageTimestamp = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short",
+  });
+  let displayedCoverage = null;
+  function refreshPublicCoverage() {
+    const generation = currentGeojson?.visibility_generation;
+    const coverage = Number.isSafeInteger(generation) && generation > 0 && currentMeta?.visibility_generation === generation
+      ? currentMeta?.coverage ?? null : null;
+    if (displayedCoverage !== coverage) {
+      displayedCoverage = coverage;
+      ensurePositionModeControl(coverage);
+      applyCoverageLayer();
+    }
+    const updated = Date.parse(currentMeta?.generated_at);
+    document.getElementById("last-updated").textContent =
+      coverage && Object.keys(coverage).length && Number.isFinite(updated)
+        ? `Coverage updated ${coverageTimestamp.format(updated)}`
+        : "Coverage unavailable";
   }
 
   // Coverage rasters are served pre-split into a grid of tiles (see
@@ -1042,11 +1080,13 @@
       .then((meta) => {
         currentMeta = meta;
         lastGeneratedAt = meta.generated_at;
-        if (!cfg.ukmesh) {
-          document.getElementById("count-active").textContent = meta.counts?.active ?? "–";
-          document.getElementById("count-degraded").textContent = meta.counts?.degraded ?? "–";
-          document.getElementById("count-silent").textContent = meta.counts?.silent ?? "–";
+        if (cfg.ukmesh) {
+          refreshPublicCoverage();
+          return;
         }
+        document.getElementById("count-active").textContent = meta.counts?.active ?? "–";
+        document.getElementById("count-degraded").textContent = meta.counts?.degraded ?? "–";
+        document.getElementById("count-silent").textContent = meta.counts?.silent ?? "–";
         document.getElementById("last-updated").textContent =
           `Coverage updated ${new Date(meta.generated_at).toLocaleString()}`;
         const versionTag = document.getElementById("version-tag");
@@ -1067,9 +1107,7 @@
       .catch((err) => {
         if (cfg.ukmesh) {
           currentMeta = null;
-          ensurePositionModeControl(null);
-          applyCoverageLayer();
-          document.getElementById("last-updated").textContent = "Coverage unavailable";
+          refreshPublicCoverage();
         }
         console.error("meta.json load failed", err);
       });

@@ -39,6 +39,7 @@ type nodesResponse struct {
 	Nodes                []Node `json:"nodes"`
 	Total                int    `json:"total"`
 	VisibilityGeneration int64  `json:"visibility_generation"`
+	ProjectionNetwork    string `json:"projection_network"`
 }
 
 // ReachLink mirrors one entry of CoreScope's GET /api/nodes/:pubkey/reach
@@ -75,6 +76,8 @@ const maxBulkReachResponseBytes = 64 * 1024 * 1024
 type Client struct {
 	BaseURL string
 	HTTP    *http.Client
+	// PublicNetwork, when set, requires the private adapter to prove this scope.
+	PublicNetwork string
 }
 
 // NewClient returns a Client for baseURL. A nil httpClient uses
@@ -98,12 +101,18 @@ func (c *Client) FetchRepeaters(ctx context.Context) ([]Node, error) {
 func (c *Client) FetchRepeaterInputs(ctx context.Context) ([]Node, int64, error) {
 	endpoint, err := url.Parse(c.BaseURL)
 	if err != nil || strings.TrimSuffix(endpoint.Path, "/") != "/hopreach" {
+		if c.PublicNetwork != "" {
+			return nil, 0, fmt.Errorf("scoped RF inputs require the private HopReach adapter")
+		}
 		nodes, err := c.FetchRepeaters(ctx)
 		return nodes, 0, err
 	}
 	nodes, generation, err := c.fetchRepeaters(ctx, true)
 	if err == nil {
 		return nodes, generation, nil
+	}
+	if c.PublicNetwork != "" {
+		return nil, 0, err
 	}
 	nodes, err = c.FetchRepeaters(ctx)
 	return nodes, 0, err
@@ -119,6 +128,9 @@ func (c *Client) fetchRepeaters(ctx context.Context, projected bool) ([]Node, in
 		url := fmt.Sprintf("%s/api/nodes?role=repeater&limit=%d&offset=%d", c.BaseURL, pageLimit, offset)
 		if projected {
 			url += "&projection=public"
+			if c.PublicNetwork != "" {
+				url += "&projection_network=" + c.PublicNetwork
+			}
 			if generation > 0 {
 				url += fmt.Sprintf("&generation=%d", generation)
 			}
@@ -142,7 +154,8 @@ func (c *Client) fetchRepeaters(ctx context.Context, projected bool) ([]Node, in
 			return nil, 0, fmt.Errorf("corescope: decoding response from %s: %w", url, err)
 		}
 		if projected {
-			if page.VisibilityGeneration < 1 || page.VisibilityGeneration > 9007199254740991 ||
+			if (c.PublicNetwork != "" && page.ProjectionNetwork != c.PublicNetwork) ||
+				page.VisibilityGeneration < 1 || page.VisibilityGeneration > 9007199254740991 ||
 				(generation != 0 && generation != page.VisibilityGeneration) ||
 				(total >= 0 && total != page.Total) || page.Total < 0 ||
 				offset+len(page.Nodes) > page.Total || (len(page.Nodes) == 0 && offset != page.Total) {

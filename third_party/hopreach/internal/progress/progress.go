@@ -12,6 +12,7 @@ import (
 )
 
 type state struct {
+	ProjectionNetwork    string   `json:"projection_network,omitempty"`
 	VisibilityGeneration int64    `json:"visibility_generation,omitempty"`
 	RunID                string   `json:"run_id,omitempty"`
 	Stage                string   `json:"stage"` // fetching_repeaters | loading_terrain | computing_coverage | fetching_reach_data | computing_coverage_calibrated | loading_precision_terrain | computing_coverage_precision | computing_coverage_calibrated_precision | done | error
@@ -45,6 +46,7 @@ type Writer struct {
 	currentBackend       string
 	runID                string
 	visibilityGeneration int64
+	projectionNetwork    string
 	lastSampleTime       time.Time
 	lastSampleDone       int
 	smoothedRate         float64 // units/sec, recency-weighted; 0 = not established yet
@@ -62,6 +64,12 @@ func (w *Writer) SetRunID(runID string) {
 func (w *Writer) SetVisibilityGeneration(generation int64) {
 	w.mu.Lock()
 	w.visibilityGeneration = generation
+	w.mu.Unlock()
+}
+
+func (w *Writer) SetProjectionNetwork(network string) {
+	w.mu.Lock()
+	w.projectionNetwork = network
 	w.mu.Unlock()
 }
 
@@ -135,6 +143,7 @@ func (w *Writer) Update(stage string, done, total int, message string) {
 	rate := w.smoothedRate
 	backend := w.currentBackend
 	runID, generation := w.runID, w.visibilityGeneration
+	network := w.projectionNetwork
 	w.mu.Unlock()
 
 	// Skip the file write entirely between samples (except stage transitions
@@ -155,6 +164,7 @@ func (w *Writer) Update(stage string, done, total int, message string) {
 	}
 
 	s := state{
+		ProjectionNetwork:    network,
 		RunID:                runID,
 		VisibilityGeneration: generation,
 		Stage:                stage,

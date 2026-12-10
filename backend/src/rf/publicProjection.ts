@@ -257,11 +257,14 @@ function respond(res: Response, status: number, body: Buffer | object) {
 
 export function createPublicRfProjectionRoutes(options: {
   outputDirectory: string;
+  network?: 'ukmesh' | 'test';
   readVisibility: (keys: readonly string[]) => Promise<RfVisibility>;
 }): Router {
   const router = Router();
   const readVisibility = options.readVisibility;
   const output = resolve(options.outputDirectory);
+  const network = options.network ?? 'ukmesh';
+  const matchesNetwork = (artifact: Document) => (artifact['projection_network'] ?? 'ukmesh') === network;
   let activeRequests = 0;
   const serve = (handler: (root: string, initial: RfVisibility) => Promise<Buffer | object | null>) =>
     async (_req: unknown, res: Response) => {
@@ -299,17 +302,20 @@ export function createPublicRfProjectionRoutes(options: {
   }
   router.get('/meta.json', serve(async (root, initial) => {
     const meta = await readDocument(root, 'meta.json', manifestLimit);
+    if (!matchesNetwork(meta)) return null;
     const archives = archiveEntries(meta, initial.generation);
     return projectManifest(meta, await current(initial, archives.map((entry) => entry.key)), archives);
   }));
   router.get('/progress.json', serve(async (root, initial) => {
     const raw = await readDocument(root, 'progress.json', progressLimit);
+    if (!matchesNetwork(raw)) return null;
     return projectProgress(raw, (await current(initial)).generation);
   }));
 
   function sendTile(image: string, tier: Tier | null, archiveId: string | null) {
     return serve(async (root, initial) => {
       const meta = await readDocument(root, 'meta.json', manifestLimit);
+      if (!matchesNetwork(meta)) return null;
       let archive: Archive | undefined;
       let tile: Tile | undefined;
       if (tier !== null) {

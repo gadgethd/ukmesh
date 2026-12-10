@@ -12,6 +12,7 @@ import (
 )
 
 type appConfig struct {
+	publicNetwork string
 	apiURL        string
 	activeHours   float64
 	degradedHours float64

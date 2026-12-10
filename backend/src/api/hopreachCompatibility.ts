@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { Router, type Request, type Response } from 'express';
 import type { QueryResultRow } from 'pg';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import { PUBLIC_RF_REPEATER_WHERE, RF_REPEATER_WHERE, publicRfGeneration } from '../rf/visibility.js';
+import { RF_REPEATER_WHERE, publicRfGeneration, publicRfRepeaterWhere } from '../rf/visibility.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 
 type QueryFn = <T extends QueryResultRow = QueryResultRow>(
@@ -205,7 +205,7 @@ async function fetchLinks(query: QueryFn, publicKeys: string[], days: number) {
  * It intentionally exposes observed core.node_links, never node_coverage or any
  * predicted viewshed geometry.
  */
-export function createHopReachCompatibilityRoutes(query: QueryFn): Router {
+export function createHopReachCompatibilityRoutes(query: QueryFn, network: 'ukmesh' | 'test' = 'ukmesh'): Router {
   const router = Router();
   const nodeCountCache = new BoundedTtlMap<string, number>(API_CACHE_POLICIES.nodeCountCache);
   const nodePageCache = new BoundedTtlMap<string, HopReachNodeRow[]>(API_CACHE_POLICIES.nodePageCache);
@@ -226,6 +226,10 @@ export function createHopReachCompatibilityRoutes(query: QueryFn): Router {
     }
     if (req.query['projection'] === 'public') {
       res.setHeader('Cache-Control', 'no-store');
+      if ((req.query['projection_network'] ?? 'ukmesh') !== network) {
+        res.status(404).json({ error: 'RF projection network unavailable' });
+        return;
+      }
       const expected = publicRfGeneration(req.query['generation']);
       if (expected === null && (offset > 0 || req.query['generation'] !== undefined)) {
         res.status(400).json({ error: 'invalid RF projection generation' });
@@ -240,7 +244,7 @@ export function createHopReachCompatibilityRoutes(query: QueryFn): Router {
              SELECT n.node_id AS public_key, n.name, n.lat, n.lon,
                     n.last_seen AS last_heard, n.created_at AS first_seen, n.advert_count
                FROM core.node_identity_nodes n
-              WHERE ${PUBLIC_RF_REPEATER_WHERE}
+              WHERE ${publicRfRepeaterWhere(network)}
            ), page AS (
              SELECT * FROM eligible ORDER BY public_key LIMIT $1 OFFSET $2
            )
@@ -253,7 +257,8 @@ export function createHopReachCompatibilityRoutes(query: QueryFn): Router {
         if (await readPublicResponseGeneration(authority) !== generation) throw new Error('RF_VISIBILITY_CHANGED');
         const [page] = result.rows;
         if (!page) throw new Error('RF_PAGE_MISSING');
-        res.json({ nodes: page.nodes.map(nodeDto), total: Number(page.total), visibility_generation: generation });
+        res.json({ nodes: page.nodes.map(nodeDto), total: Number(page.total),
+          visibility_generation: generation, ...(network === 'test' && { projection_network: network }) });
       } catch {
         res.status(503).json({ error: 'public RF acquisition unavailable' });
       }

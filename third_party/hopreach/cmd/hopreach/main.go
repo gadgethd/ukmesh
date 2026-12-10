@@ -83,6 +83,14 @@ func main() {
 		log.Fatalf("hopreach: %v", err)
 	}
 
+	publicNetwork := os.Getenv("HOPREACH_PUBLIC_NETWORK")
+	switch publicNetwork {
+	case "test":
+	case "", "ukmesh":
+		publicNetwork = ""
+	default:
+		log.Fatal("hopreach: HOPREACH_PUBLIC_NETWORK must be ukmesh or test")
+	}
 	if opts.prepare {
 		if err := runPrepare(yc, path); err != nil {
 			log.Fatalf("hopreach: -prepare: %v", err)
@@ -114,6 +122,7 @@ func main() {
 	defer lock.Close()
 
 	cfg := toAppConfig(yc)
+	cfg.publicNetwork = publicNetwork
 	cfg.forceRecompute = opts.force || opts.forceAllTiers
 	cfg.forceAllTiers = opts.forceAllTiers
 	cfg.scheduled = opts.scheduled

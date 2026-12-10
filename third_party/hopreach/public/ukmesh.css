@@ -13,13 +13,14 @@
 }
 
 body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font); }
+#app .hidden { display: none; }
 #app > header { background: var(--ukmesh-panel); }
 .ukmesh-embed #app > header > :first-child { display: none; }
 .ukmesh-embed #app > header { justify-content: flex-start; min-height: 34px; padding-block: 5px; }
 #stats { gap: 6px 14px; }
 #stats .stat { color: var(--ukmesh-muted); }
 #map { background: var(--ukmesh-bg); }
-.ukmesh-dark-tiles { filter: grayscale(.88) brightness(.53) contrast(1.16) hue-rotate(170deg); }
+.ukmesh-dark-tiles { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(1.05); }
 #map-tools { font-weight: 650; }
 #map-tools button {
   background: var(--ukmesh-panel);
@@ -31,12 +32,28 @@ body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font
   border-color: var(--ukmesh-accent);
   color: var(--ukmesh-accent);
 }
-#map-tools .tool-icon { display: none; }
+#map-tools .tool-icon, #map-tools .alpha-badge { display: none; }
 #plan-panel, #sim-panel, .mobile-sheet, .leaflet-popup-content-wrapper, .leaflet-popup-tip {
   background: var(--ukmesh-panel);
   color: var(--ukmesh-text);
 }
 .leaflet-popup-content a, #plan-share-result a { color: var(--ukmesh-accent); }
+#plan-delete-dialog {
+  background: var(--ukmesh-panel);
+  color: var(--ukmesh-text);
+  border: 1px solid var(--ukmesh-border);
+  border-radius: .6rem;
+  padding: 1.25rem;
+  max-inline-size: min(24rem, calc(100% - 2rem));
+}
+#plan-delete-dialog::backdrop { background: #080d14b3; }
+.ukmesh-source {
+  color: var(--ukmesh-muted);
+  font-size: .65rem;
+}
+#plan-panel select, #plan-panel input, #sim-panel select, #sim-panel input {
+  color-scheme: dark;
+}
 #app :focus-visible { outline: 2px solid var(--ukmesh-focus); outline-offset: 2px; }
 @media (max-width: 700px) {
   #map-tools button { font-size: .75rem; }

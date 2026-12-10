@@ -151,5 +151,8 @@ func renderCronFile(yc yconfig.Config, configPath string) string {
 	if yc.GPU.Mode == "remote" {
 		content += "*/5 * * * * root /app/hopreach -resume-remote >> /var/log/fetch.log 2>&1\n"
 	}
+	if os.Getenv("HOPREACH_PUBLIC_NETWORK") == "test" {
+		content = "HOPREACH_PUBLIC_NETWORK=test\n" + content
+	}
 	return content
 }

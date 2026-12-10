@@ -23,4 +23,8 @@ func TestPrepareCronUsesScheduledMode(t *testing.T) {
 	if got := renderCronFile(yc, "/config/config.yaml"); got != want {
 		t.Fatalf("remote cron file = %q, want %q", got, want)
 	}
+	t.Setenv("HOPREACH_PUBLIC_NETWORK", "test")
+	if got := renderCronFile(yc, "/config/config.yaml"); got != "HOPREACH_PUBLIC_NETWORK=test\n"+want {
+		t.Fatalf("isolated cron file = %q", got)
+	}
 }

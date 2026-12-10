@@ -56,7 +56,8 @@ export function publicRfGeneration(value: unknown): number | null {
     ? generation : null;
 }
 
-export function createRfVisibilityReader(query: RfQuery) {
+export function createRfVisibilityReader(query: RfQuery, network: 'ukmesh' | 'test' = 'ukmesh') {
+  const eligible = publicRfRepeaterWhere(network);
   return async (keys: readonly string[]): Promise<RfVisibility> => {
     const signal = AbortSignal.timeout(2000);
     const { rows } = await query<{
@@ -70,7 +71,7 @@ export function createRfVisibilityReader(query: RfQuery) {
       LEFT JOIN LATERAL (
         SELECT n.node_id, n.lat, n.lon
         FROM core.node_identity_nodes n
-        WHERE n.node_id = ANY($1::text[]) AND ${PUBLIC_RF_REPEATER_WHERE}
+        WHERE n.node_id = ANY($1::text[]) AND ${eligible}
       ) AS repeater ON true
       GROUP BY policy.generation`, [keys.map((key) => key.toUpperCase())], signal);
     const state = rows[0];

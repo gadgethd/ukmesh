@@ -1,6 +1,6 @@
 # HopReach corresponding source
 
-The complete corresponding source for the remote GPU coordinator is in
+The complete corresponding source for the browser workspace and remote GPU coordinator is in
 `third_party/hopreach` in the [UKMesh repository](https://github.com/gadgethd/ukmesh).
 Select the commit recorded by the image's OCI revision label. The vendored
 base is [UKMesh HopReach v0.1.32-ukmesh.4](https://github.com/gadgethd/hopreach/tree/v0.1.32-ukmesh.4)

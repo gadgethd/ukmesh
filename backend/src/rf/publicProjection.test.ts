@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -38,7 +38,7 @@ function node(key: string, image: string, proof = true) {
       ? { key, dataset_id: id, lat: 50, lon: -2, visibility_generation: 7 } : undefined } };
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, network: 'ukmesh' | 'test' = 'ukmesh') {
   const root = await mkdtemp(join(tmpdir(), 'public-rf-projection-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const raw = {
@@ -76,6 +76,7 @@ async function fixture(t: TestContext) {
   const app = express();
   app.use('/internal/rf', createPublicRfProjectionRoutes({
     outputDirectory: root,
+    network,
     readVisibility: async (keys): Promise<RfVisibility> => {
       state.beforeRead?.(++state.calls);
       return { generation: state.generation, positions: new Map(keys.flatMap((key) => {
@@ -94,6 +95,21 @@ async function fixture(t: TestContext) {
   const get = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${address.port}/internal/rf/${path}`, init);
   return { root, state, get };
 }
+
+test('isolated DEV rejects production RF bytes even at the same visibility generation', async t => {
+  const { root, get } = await fixture(t, 'test');
+  for (const path of ['meta.json', 'progress.json', STANDARD, PRECISION, NODE_TILE]) {
+    assert.equal((await get(path)).status, 404, path);
+  }
+  for (const path of ['meta.json', 'progress.json']) {
+    const file = join(root, path);
+    const artifact = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(file, JSON.stringify({ ...artifact, projection_network: 'test' }));
+  }
+  for (const path of ['meta.json', 'progress.json', STANDARD, PRECISION, NODE_TILE]) {
+    assert.equal((await get(path)).status, 200, path);
+  }
+});
 
 test('the RF projection publishes current network tiles and only exactly authorised solo archives', async (t) => {
   const { state, get } = await fixture(t);
