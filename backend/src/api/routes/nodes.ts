@@ -94,9 +94,10 @@ type NodesRouteDeps = {
   nodesLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
 };
 
-// Map pages fetch and encode a full page for each dispatched read.
-const MAP_READ_ADMISSION_MS = 8;
-const MAP_FIRST_PAGE_BATCH_SIZE = 8;
+// Give concurrent first-page and history requests a short window to share the
+// full result transfer and encoding. Dispatch immediately once eight join.
+const LARGE_READ_ADMISSION_MS = 8;
+const LARGE_READ_BATCH_SIZE = 8;
 
 export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => void {
   let closed = false;
@@ -104,8 +105,8 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
   const topAdvertsInflight = new Map<string, Promise<unknown[]>>();
   const mapReads = createReadBatcher<Readonly<{
     payload: ReturnType<typeof PreparedJson>; snapshot: string; complete: boolean;
-  }>>(value => value, MAP_READ_ADMISSION_MS);
-  const historyReads = createReadBatcher<ReturnType<typeof PreparedJson>>(value => value);
+  }>>(value => value, LARGE_READ_ADMISSION_MS);
+  const historyReads = createReadBatcher<ReturnType<typeof PreparedJson>>(value => value, LARGE_READ_ADMISSION_MS);
   const {
     getNodes,
     getNodeHistory,
@@ -223,7 +224,7 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
             `{"nodes":${fitted.jsonRows},"page":${JSON.stringify(page)}}`, value => structuredClone(value));
           finishEncoding();
           return Object.freeze({ payload, snapshot, complete });
-        }, cursor === null ? MAP_FIRST_PAGE_BATCH_SIZE : undefined);
+        }, cursor === null ? LARGE_READ_BATCH_SIZE : undefined);
         res.setHeader('X-Map-Snapshot', result.snapshot);
         res.setHeader('X-Map-Complete', result.complete ? 'true' : 'false');
         return result.payload;
@@ -568,6 +569,7 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
           const value = await getNodeHistory(id, hours, network);
           return PreparedJson(value, JSON.stringify(value), item => structuredClone(item));
         },
+        LARGE_READ_BATCH_SIZE,
       ));
     } catch (err) {
       console.error('[api] GET /nodes/:id/history', (err as Error).message);
