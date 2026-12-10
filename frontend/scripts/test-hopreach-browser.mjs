@@ -101,10 +101,7 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const basemap = page.waitForRequest(request => new URL(request.url()).hostname === 'tile.openstreetmap.org');
-    await page.goto(origin + '/hopreach');
-    assert.equal((await (await basemap).allHeaders()).referer, origin + '/');
-    await expect(page.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
+    await page.goto(origin + '/');
     const explore = page.getByRole('button', { name: 'Explore', exact: true });
     const compactNavigation = width < 1120;
     if (compactNavigation) {
@@ -117,8 +114,12 @@ try {
       .filter({ visible: true }).locator('..');
     const destination = section.getByRole('link', { name: 'HopReach', exact: true });
     await expect(destination).toHaveAttribute('href', '/hopreach');
-    await expect.poll(() => destination.locator('use').evaluate(icon => icon.getBBox().width)).toBeGreaterThan(0);
-    if (compactNavigation) await page.keyboard.press('Escape');
+    await expect.poll(() => destination.locator('svg path').evaluate(icon => icon.getBBox().width)).toBeGreaterThan(0);
+    const basemap = page.waitForRequest(request => new URL(request.url()).hostname === 'tile.openstreetmap.org');
+    await destination.click();
+    await expect(page).toHaveURL(origin + '/hopreach');
+    assert.equal((await (await basemap).allHeaders()).referer, origin + '/');
+    await expect(page.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
     const finder = page.getByRole('button', { name: 'Find a page' });
     await finder.click();
     await page.getByRole('searchbox', { name: 'Search pages' }).fill('HopReach');

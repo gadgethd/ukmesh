@@ -2,7 +2,6 @@ import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { PUBLIC_ROUTES, type PublicRouteComponent } from '../../config/publicRoutes.js';
 import { getCurrentSite, hasMcrsFlasher, hopReachEnabled } from '../../config/site.js';
-import HopReachPage from '../../pages/ukmesh/HopReachPage.js';
 import { ToolFrame } from '../../pages/ukmesh/ToolFrame.js';
 
 const OpenSourcePage = lazy(() => import('../../pages/OpenSourcePage.js').then(({ OpenSourcePage: Component }) => ({ default: Component })));
@@ -14,6 +13,7 @@ const UKHomePage = lazy(() => import('../../pages/ukmesh/UKHomePage.js').then(({
 const UKInstallPage = lazy(() => import('../../pages/ukmesh/UKInstallPage.js').then(({ UKInstallPage: Component }) => ({ default: Component })));
 const UKFeedPage = lazy(() => import('../../pages/ukmesh/UKFeedPage.js').then(({ UKFeedPage: Component }) => ({ default: Component })));
 const HealthCheckPage = lazy(() => import('../../pages/ukmesh/HealthCheckPage.js'));
+const HopReachPage = hopReachEnabled ? lazy(() => import('../../pages/ukmesh/HopReachPage.js')) : null;
 const LiveMapPage = lazy(() => import('../../pages/ukmesh/LiveMapPage.js'));
 const UKRepeaterSearchPage = lazy(() => import('../../pages/ukmesh/UKRepeaterSearchPage.js').then(({ UKRepeaterSearchPage: Component }) => ({ default: Component })));
 const UKCompanionPage = lazy(() => import('../../pages/ukmesh/UKCompanionPage.js').then(({ UKCompanionPage: Component }) => ({ default: Component })));
@@ -53,7 +53,7 @@ export function PublicWebsite() {
   return <BrowserRouter><Routes>
     <Route element={<UKLayout />}>
       {McrsFlashPage && hasMcrsFlasher() && <Route path="flash" element={<McrsFlashPage />} />}
-      {hopReachEnabled && <Route path="hopreach" element={<HopReachPage />} />}
+      {HopReachPage && <Route path="hopreach" element={<HopReachPage />} />}
       {PUBLIC_ROUTES.map((route) => {
         let element = route.redirectTo
           ? <Navigate to={route.redirectTo} replace />
