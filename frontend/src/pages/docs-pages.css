@@ -1,5 +1,7 @@
 /* ── Prose content ─────────────────────────────────────────────────────── */
 .site-prose { padding-block: clamp(20px, 3vw, 32px) 48px; overflow-wrap: anywhere; }
+/* Keep the notice below the viewport while the static article is loading. */
+.site-static-document[data-loading] { min-block-size: calc(100svh - var(--site-topbar)); }
 .site-static-document .site-prose {
   columns: 32rem 3;
   column-gap: clamp(24px, 3vw, 48px);
