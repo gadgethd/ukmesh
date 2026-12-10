@@ -95,6 +95,12 @@ test('merged migration tree preserves shipped names and rejects new prefix colli
   ]), /duplicate migration prefix 062/);
 });
 
+test('the forwarder indexes retain the production migration checksum', () => {
+  const migration = loadMigrationFiles().find(({ name }) => name === '168_forwarder_active_status_indexes.sql');
+  assert.ok(migration);
+  assert.equal(migration.checksumSha256, '5760e1679ece0b6ff553d172fbe440a309c7590aaab100a476acf364d0b37947');
+});
+
 const FENCE_SPEC: PostMoveSupersession = {
   name: '074_prefix_visibility_row_fence.sql',
   replacement: '134_reassert_prefix_visibility_fence.sql',
