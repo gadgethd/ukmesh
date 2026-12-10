@@ -259,6 +259,12 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
+  function tooltipText(text) {
+    const content = document.createElement("span");
+    content.textContent = text;
+    return content;
+  }
+
   // A node's behavioural type, which is not the same thing as where it
   // came from (n.source, shown as the provenance badge). The type can be
   // changed per node in the Repeaters & settings table — flipping a real
@@ -1037,7 +1043,7 @@
         pane: "simNodesPane",
       })
         .addTo(simNodesLayer)
-        .bindTooltip(`${n.label} (${n.source})${typeSuffix}${n.address ? ` · ${n.address}` : ""}`)
+        .bindTooltip(tooltipText(`${n.label} (${n.source})${typeSuffix}${n.address ? ` · ${n.address}` : ""}`))
         // Once a simulation has run, clicking a repeater is much more
         // often "what happened here" than "let me tweak its settings" —
         // show the packet inspector instead. Settings are still reachable
@@ -1116,7 +1122,7 @@
       const tr = document.createElement("tr");
       tr.dataset.nodeId = n.id;
       tr.innerHTML = `
-        <td class="sim-col-sticky"><span class="sim-node-badge ${SOURCE_BADGE[n.source]}">${n.source}</span> <span title="${n.address ? `Address: ${n.address}` : "No address"}">${escapeHtml(n.label)}</span></td>
+        <td class="sim-col-sticky"><span class="sim-node-badge ${escapeHtml(SOURCE_BADGE[n.source] ?? "")}">${escapeHtml(n.source)}</span> <span title="${escapeHtml(n.address ? `Address: ${n.address}` : "No address")}">${escapeHtml(n.label)}</span></td>
         <td>${
           nodeType === "listener"
             ? '<span class="sim-node-badge sim-badge-background" title="CoreScope labelled this a listener — receive-only, never relays. Not changeable here.">listener</span>'
@@ -2565,7 +2571,7 @@
       const row = document.createElement("div");
       row.className = `plan-list-item sim-checklist-row ${statusCls}`;
       row.innerHTML = `
-        <span class="sim-node-badge ${SOURCE_BADGE[n.source]}">${n.source}</span>
+        <span class="sim-node-badge ${escapeHtml(SOURCE_BADGE[n.source] ?? "")}">${escapeHtml(n.source)}</span>
         <span class="plan-item-label">${escapeHtml(n.label)}</span>
         <span class="sim-checklist-status" title="${escapeHtml(statusDetail)}">${statusLabel}</span>
       `;
@@ -5803,7 +5809,7 @@
           fill: false,
           interactive: true,
         })
-          .bindTooltip(`${n.label}: simulated delivery contradicted — healthy observers on this path heard nothing`, { direction: "top" })
+          .bindTooltip(tooltipText(`${n.label}: simulated delivery contradicted — healthy observers on this path heard nothing`), { direction: "top" })
           .addTo(episodeEvidenceLayer);
       }
     }
