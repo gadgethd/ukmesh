@@ -55,8 +55,8 @@ fi
 [[ $1 == compose && $2 == -f ]] || exit 90
 case $4 in
   config)
-    [[ $# == 6 && $5 == --images && $6 == mqtt ]] || exit 91
-    printf 'ukmesh-test-broker:local\n' ;;
+    [[ $# == 7 && $5 == --format && $6 == json && $7 == mqtt ]] || exit 91
+    printf '%s\n' '{"services":{"mqtt-log-init":{"image":"mosquitto:fixture"},"mqtt":{"image":"ukmesh-test-broker:local"}}}' ;;
   build)
     [[ $# == 6 && $5 == --provenance=false && $6 == mqtt ]] || { echo 'Unexpected broker build command' >&2; exit 91; }
     printf 'BROKER_IMAGE\n' >> "$root/calls"

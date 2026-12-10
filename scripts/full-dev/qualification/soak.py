@@ -24,7 +24,7 @@ from context import phase_context
 from probes import inventory
 from loopback_http import http_get
 from resources import host_pressure, sample
-from traffic import hex_list, verify_companion_acks, verify_typed
+from traffic import hex_list, traffic, verify_companion_acks, verify_typed
 from health import create_session, verify_session
 from read_transport import recover_reader, start_reader
 from runtime_logs import collect_logs
@@ -181,6 +181,24 @@ def verify_prepared_fixture(database: str, source: Path) -> None:
         raise RuntimeError("owned soak fixture requires successful full preparation before reuse")
 
 
+def prepare_soak_observer(run: Path, store: dict) -> bool:
+    """Seed one untimed public transmission when the retained window has aged out."""
+    eligible = """SELECT EXISTS (SELECT 1 FROM mesh.packets
+      WHERE src_node_id IS NOT NULL AND rx_node_id IS NOT NULL
+        AND network = 'ukmesh' AND visibility_ok IS TRUE AND is_private IS NOT TRUE
+        AND COALESCE(NULLIF(topic_prefix, ''), split_part(topic, '/', 1)) <> 'meshcore-test'
+        AND time > NOW() - INTERVAL '7 days')"""
+    endpoint = (store['container'], store['database'], store['user'])
+    if sql(*endpoint, eligible) == 't':
+        return False
+
+    warmup = run / 'observer-warmup'
+    warmup.mkdir(mode=0o700)
+    if not traffic(warmup, cycles=1)['passed'] or sql(*endpoint, eligible) != 't':
+        raise RuntimeError('untimed traffic did not verify a public observer for the mixed workload')
+    return True
+
+
 from target_safety import managed_publisher
 
 @managed_publisher
@@ -202,7 +220,8 @@ def _soak(run, count, health_code, reuse_prepared, acceptance_profile, build):
     if not inventory(run)["passed"]:
         raise RuntimeError("complete service inventory must pass before the soak")
     context = phase_context(run)
-    database = next(item["database"] for item in fixture["databases"] if item["label"] == "ukmesh")
+    store = next(item for item in fixture["databases"] if item["label"] == "ukmesh")
+    database = store['database']
     source = run / "soak-source"
     sequence = reserve_ack_sequence(count)
     generate = ["--data-dir", str(source), "--count", str(count), "--sequence-start", str(sequence)]
@@ -219,7 +238,8 @@ def _soak(run, count, health_code, reuse_prepared, acceptance_profile, build):
         for tool, args, setup_timeout in preparation:
             if node_tool(tool, args, database, run / (tool + ".log"), timeout=setup_timeout):
                 raise RuntimeError(tool + " fixture preparation failed")
-    preparation_result = {"fixture": fixture["token"], "reuse_prepared": reuse_prepared}
+    preparation_result = {"fixture": fixture["token"], "reuse_prepared": reuse_prepared,
+                          "observer_warmup": prepare_soak_observer(run, store)}
     if acceptance_profile == 'production' and seal_path(run).is_file():
         fd = os.open(run / 'soak-chart-preparation.private', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as log:

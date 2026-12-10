@@ -36,8 +36,9 @@ def image_id(image: str) -> str | None:
 
 def ensure_broker(compose: list[str], receipt: Path) -> None:
     source = source_digest(REPO)
-    image = subprocess.check_output([*compose, 'config', '--images', 'mqtt'], text=True).strip()
-    if not re.fullmatch(r'[a-z0-9._/-]+:[A-Za-z0-9._-]+', image):
+    config = json.loads(subprocess.check_output([*compose, 'config', '--format', 'json', 'mqtt'], text=True))
+    image = config['services'].get('mqtt', {}).get('image')
+    if not isinstance(image, str) or not re.fullmatch(r'[a-z0-9._/-]+:[A-Za-z0-9._-]+', image):
         raise ValueError('sample broker needs one local image tag')
     try:
         previous = json.loads(receipt.read_text())

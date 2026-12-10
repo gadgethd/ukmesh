@@ -66,8 +66,11 @@ CHILD
         companions=self.root/'scripts/companion-dev/control.sh'
         companions.parent.mkdir(parents=True)
         marker=self.root/'verified'
+        limits=self.root/'limits-applied'
+        (self.tools/'resident_memory.py').write_text(f"from pathlib import Path\nPath({str(limits)!r}).touch()\n")
         with (self.tools/'target_safety.py').open('a') as stream:
-            stream.write(f"def mark_complete(values):\n from pathlib import Path\n Path({str(marker)!r}).touch()\n")
+            stream.write(f"def mark_complete(values):\n from pathlib import Path\n"
+                         f" assert Path({str(limits)!r}).is_file()\n Path({str(marker)!r}).touch()\n")
         replay=self.root/'scripts/full-dev/replay/control.py'
         replay.parent.mkdir(parents=True)
         replay.write_text(f"import sys\nfrom pathlib import Path\n"
@@ -76,6 +79,7 @@ CHILD
         result=subprocess.run(['bash',str(self.script),'start'],capture_output=True,timeout=5)
         self.assertEqual(result.returncode,4)
         self.assertFalse(marker.exists())
+        self.assertFalse(limits.exists())
         companions.write_text('exit 0\n')
         result=subprocess.run(['bash',str(self.script),'start'],capture_output=True,timeout=5)
         self.assertEqual(result.returncode,0,result.stderr.decode())
