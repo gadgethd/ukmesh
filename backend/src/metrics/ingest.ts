@@ -167,7 +167,7 @@ export const mqttWireAckDuration = new Histogram({
 
 export const postPersistInFlightGauge = new Gauge({
   name: 'meshcore_mqtt_post_persist_inflight',
-  help: 'Best-effort post-persist follow-ups currently in flight (bounded).',
+  help: 'Relay prefix entries retained across active and queued post-persist batches.',
   registers: [metricsRegistry],
 });
 
@@ -191,7 +191,7 @@ export const mqttPreResolveInflight = new Gauge({
 
 export const postPersistDroppedTotal = new Counter({
   name: 'meshcore_mqtt_post_persist_dropped_total',
-  help: 'Best-effort post-persist follow-ups dropped because the in-flight bound was reached.',
+  help: 'Committed observations with relay prefixes refused because the retained prefix bound was reached.',
   registers: [metricsRegistry],
 });
 

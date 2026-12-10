@@ -47,6 +47,11 @@ export async function reactivateHistoricPathNodes(
   });
 }
 
+export function normalizeHistoricPathPrefix(rawHash: string, sizeBytes: 2 | 3): string | undefined {
+  const hash = String(rawHash).trim().toUpperCase();
+  return hash.length === sizeBytes * 2 && /^[0-9A-F]+$/.test(hash) ? hash : undefined;
+}
+
 /** Apply the latest observation for each relay prefix from a committed batch. */
 export async function reactivateHistoricPathNodeBatch(
   query: QueryFn,
@@ -55,8 +60,8 @@ export async function reactivateHistoricPathNodeBatch(
   const prefixLength = sizeBytes * 2;
   const latest = new Map<string, number>();
   for (const [rawHash, seenAt] of hints) {
-    const hash = String(rawHash).trim().toUpperCase();
-    if (hash.length !== prefixLength || !/^[0-9A-F]+$/.test(hash)) continue;
+    const hash = normalizeHistoricPathPrefix(rawHash, sizeBytes);
+    if (!hash) continue;
     latest.set(hash, Math.max(latest.get(hash) ?? seenAt, seenAt));
   }
   if (latest.size === 0) return [];

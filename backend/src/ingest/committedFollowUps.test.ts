@@ -8,7 +8,7 @@ const input: PostPersistFollowUpArgs = { finalHash: 'owned-followup', decodedPat
   path: ['AABB', 'BBCC', 'CCDD', 'DDEE', 'EEFF', 'FFAA'], decodedRouteType: 0,
   network: 'ukmesh', resolvedPacketType: 4 };
 
-test('durable and RAM commit callers share the same bounded followup capacity and drain', async t => {
+test('repeated observations share relay prefix capacity and preserve every cache notice', async t => {
   t.mock.method(Date, 'now', () => 1_800_000_000_000);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -21,10 +21,11 @@ test('durable and RAM commit callers share the same bounded followup capacity an
   });
   t.after(async () => { release(); await service.close(); });
   const before = (await postPersistDroppedTotal.get()).values[0]!.value;
-  for (let index = 0; index < 65; index++) service.schedule({ ...input, finalHash: 'owned-' + index });
+  for (let index = 0; index < 1_200; index++) service.schedule({ ...input, finalHash: 'owned-' + index });
   assert.equal(queries, 0);
-  assert.equal(notices.length, 65, 'cache invalidation is independent of the lookup bound');
-  assert.equal((await postPersistDroppedTotal.get()).values[0]!.value - before, 1);
+  assert.equal(notices.length, 1_200, 'cache invalidation is independent of the lookup bound');
+  assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, input.path!.length);
+  assert.equal((await postPersistDroppedTotal.get()).values[0]!.value - before, 0);
   let drained = false;
   const closing = service.close().then(() => { drained = true; });
   await setImmediate(); assert.equal(drained, false);
@@ -32,6 +33,33 @@ test('durable and RAM commit callers share the same bounded followup capacity an
   release(); await closing;
   service.schedule(input);
   assert.equal(queries, 1);
+  assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, 0);
+});
+
+test('only new prefixes are refused at capacity and accepted observations stay fresh', async t => {
+  const epoch = 1_800_000_000_000;
+  let now = epoch;
+  t.mock.method(Date, 'now', () => now);
+  const reads: unknown[][] = [];
+  const followUps = createCommittedFollowUps({
+    query: async (_sql, params) => { reads.push(params!); return { rows: [] }; },
+    emitNodeUpsert: () => undefined,
+  });
+  const before = (await postPersistDroppedTotal.get()).values[0]!.value;
+  const prefixes = Array.from({ length: 1_024 }, (_, index) => index.toString(16).padStart(4, '0').toUpperCase());
+  for (let offset = 0; offset < prefixes.length; offset += 16) {
+    followUps.schedule({ ...input, path: prefixes.slice(offset, offset + 16) });
+  }
+  now++;
+  followUps.schedule({ ...input, path: [' 000a ', 'FFEE', 'invalid'] });
+  assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, prefixes.length);
+  assert.equal((await postPersistDroppedTotal.get()).values[0]!.value - before, 1);
+  await followUps.close();
+  assert.equal(reads.length, 1);
+  assert.deepEqual(reads[0]![0], prefixes);
+  const timestamps = reads[0]![1] as string[];
+  assert.equal(timestamps[prefixes.indexOf('000A')], new Date(now).toISOString());
+  assert.equal(timestamps[prefixes.indexOf('000B')], new Date(epoch).toISOString());
   assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, 0);
 });
 
@@ -92,9 +120,12 @@ test('queued relay updates use one pool slot and drain arrivals during an active
   await setTimeout(130);
   assert.deepEqual(calls, [['AAAA']]);
   now++;
-  followUps.schedule({ ...input, path: ['BBBB'] });
+  const droppedBefore = (await postPersistDroppedTotal.get()).values[0]!.value;
+  for (let index = 0; index < 200; index++) followUps.schedule({ ...input, path: ['BBBB'] });
   await setImmediate();
   followUps.schedule({ ...input, path: ['CCCC'] });
+  assert.equal((await postPersistInFlightGauge.get()).values[0]!.value, 3);
+  assert.equal((await postPersistDroppedTotal.get()).values[0]!.value, droppedBefore);
   const closing = followUps.close();
   await setImmediate();
   assert.deepEqual(calls, [['AAAA']]);
