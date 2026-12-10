@@ -10,6 +10,10 @@
 // enough to suggest real device settings from, not a hand-rolled
 // approximation.
 (function () {
+  const workspace = window.HOPREACH_CONFIG;
+  const observationApi = workspace.observationApi || "/corescope-api/api";
+  const observationSource = workspace.ukmesh ? "UK Mesh public observations" : "CoreScope";
+
   const cfg = window.HOPREACH_CONFIG;
   const { map } = window.MCCoverageMap;
 
@@ -338,7 +342,7 @@
     const loadFilter = document.getElementById("sim-scope-filter");
     const messageRegion = document.getElementById("sim-message-region");
     try {
-      const resp = await fetch("/corescope-api/api/scope-stats?window=7d");
+      const resp = await fetch(observationApi + "/scope-stats?window=7d");
       if (!resp.ok) return;
       const data = await resp.json();
       const names = (data.byRegion || []).map((r) => r.name).filter(Boolean);
@@ -1575,7 +1579,7 @@
   async function fetchCorescopeLinksFor(nodeIndex, nodes) {
     const n = nodes[nodeIndex];
     if (n.source !== "real") return [];
-    const resp = await fetch(`/corescope-api/api/nodes/${encodeURIComponent(n.refId)}/reach?days=${CORESCOPE_REACH_DAYS}`);
+    const resp = await fetch(`${observationApi}/nodes/${encodeURIComponent(n.refId)}/reach?days=${CORESCOPE_REACH_DAYS}`);
     if (!resp.ok) return [];
     const data = await resp.json();
     const links = [];
@@ -1597,6 +1601,22 @@
   }
 
   async function buildLinksFromCorescope(nodes) {
+    if (workspace.ukmesh) {
+      const response = await fetch(observationApi + "/links");
+      if (!response.ok) throw new Error("Observed links are temporarily unavailable.");
+      const { links, truncated } = await response.json();
+      if (truncated) throw new Error("The public link set is incomplete. Choose the terrain model for this simulation.");
+      const indices = new Map(nodes.flatMap((node, index) =>
+        node.source === "real" && node.refId ? [[String(node.refId).toLowerCase(), index]] : []));
+      return links.flatMap(link => {
+        const a = indices.get(link.a), b = indices.get(link.b);
+        if (a == null || b == null || a === b) return [];
+        const directed = [];
+        if (link.a_to_b > 0) directed.push({ from: a, to: b, snrDb: snrFromObservationCount(link.a_to_b, receiverSf(nodes[b])) });
+        if (link.b_to_a > 0) directed.push({ from: b, to: a, snrDb: snrFromObservationCount(link.b_to_a, receiverSf(nodes[a])) });
+        return directed;
+      });
+    }
     const realIndices = nodes.map((n, i) => i).filter((i) => nodes[i].source === "real");
     const perNode = await Promise.all(realIndices.map((i) => fetchCorescopeLinksFor(i, nodes)));
     // Every real node's own reach query independently reports both
@@ -4918,8 +4938,8 @@
   let nodeDirectoryCache = null; // lowercase pubkey -> {name, lat, lon, role}
 
   async function ensureNodeDirectory() {
-    if (nodeDirectoryCache) return nodeDirectoryCache;
-    const resp = await fetch("/corescope-api/api/nodes?limit=5000");
+    if (!workspace.ukmesh && nodeDirectoryCache) return nodeDirectoryCache;
+    const resp = await fetch(observationApi + "/nodes?limit=5000");
     if (!resp.ok) throw new Error(`CoreScope node directory fetch failed: HTTP ${resp.status}`);
     const data = await resp.json();
     nodeDirectoryCache = new Map();
@@ -4968,6 +4988,18 @@
     return { routeType, hasTransport, hashCount, hashSize, pathBytes, payloadLen: Math.max(1, payloadLen) };
   }
 
+  function frameOf(packet) {
+    return packet?.frame ?? parseMeshFrame(packet?.raw_hex);
+  }
+
+  function frameBytesOf(packet, fallback) {
+    return packet?.frame_bytes ?? (packet?.raw_hex ? Math.floor(packet.raw_hex.length / 2) : fallback);
+  }
+
+  async function regionOf(packet) {
+    return workspace.ukmesh ? (packet?.region || "") : decodeRegionOfPacket(packet?.raw_hex);
+  }
+
   function addProvenEdge(edges, from, to, tMs) {
     if (from === to) return;
     const key = `${from}:${to}`;
@@ -4999,8 +5031,8 @@
   // See public/evidence.js and docs/REPLAY_NEGATIVE_EVIDENCE_PLAN.md.
   function buildObserverEvidence({ detail, targetMs, hash, liveness }) {
     const radioDefaults = self.HopReachMeshModel.defaultPrefs().radio;
-    const airOf = (rawHex, fallbackBytes) =>
-      HopReachEvidence.loraAirtimeMs(rawHex ? Math.floor(rawHex.length / 2) : fallbackBytes || 24, radioDefaults.sf, radioDefaults.bwKhz, radioDefaults.cr);
+    const airOf = (packet, fallbackBytes = 24) =>
+      HopReachEvidence.loraAirtimeMs(frameBytesOf(packet, fallbackBytes), radioDefaults.sf, radioDefaults.bwKhz, radioDefaults.cr);
     const observerNames = new Map();
     for (const lp of liveness) {
       const oid = (lp.observer_id || "").toLowerCase();
@@ -5014,7 +5046,7 @@
     for (const lp of liveness) {
       const tMs = Date.parse(lp.timestamp);
       if (Number.isNaN(tMs)) continue;
-      const air = airOf(lp.raw_hex);
+      const air = airOf(lp);
       const oid = (lp.observer_id || "").toLowerCase();
       if (oid) evidenceEvents.push({ observerId: oid, tMs, airtimeMs: air, hash: lp.hash, kind: "rx" });
       for (const relay of lp.resolved_path || []) {
@@ -5025,7 +5057,7 @@
     const heardIds = new Set((detail.observations || []).map((o) => (o.observer_id || "").toLowerCase()).filter(Boolean));
     const evidenceMap = HopReachEvidence.classifyObservers({
       targetMs,
-      targetAirtimeMs: airOf(detail.packet && detail.packet.raw_hex, 105),
+      targetAirtimeMs: airOf(detail.packet, 105),
       targetHash: hash,
       heardObserverIds: heardIds,
       events: evidenceEvents,
@@ -5044,7 +5076,13 @@
   // span the observer-evidence classification needs (who was provably alive
   // around the target), without making the reconstruction window itself any
   // bigger.
-  async function fetchPacketsAroundTime(targetMs, windowMs, livenessMs) {
+  async function fetchPacketsAroundTime(targetMs, windowMs, livenessMs, hash) {
+    if (workspace.ukmesh) {
+      const seconds = Math.min(120, Math.max(1, Math.round(windowMs / 1000)));
+      const response = await fetch(`${observationApi}/replay/${encodeURIComponent(hash)}?seconds=${seconds}`);
+      if (!response.ok) throw new Error(`Public replay is unavailable (HTTP ${response.status}).`);
+      return response.json();
+    }
     const liveHalf = Math.max(windowMs, livenessMs || 0);
     const pageOne = async (offset, limit) => {
       const resp = await fetch(`/corescope-api/api/packets?limit=${limit}&offset=${offset}&sort=timestamp&order=desc`);
@@ -5129,6 +5167,7 @@
   // origin is one hop upstream of the first observed relay and not in the
   // data, so callers fall back to the first observed relay.
   function originPubkeyOfPacket(p) {
+    if (workspace.ukmesh) return p.src_node_id || null;
     try {
       const dec = JSON.parse(p.decoded_json || "{}");
       if (dec.pubKey) return String(dec.pubKey).toLowerCase();
@@ -5231,7 +5270,7 @@
     if (regionKeyCache) return regionKeyCache;
     const keys = new Map();
     try {
-      const resp = await fetch("/corescope-api/api/scope-stats?window=7d");
+      const resp = await fetch(observationApi + "/scope-stats?window=7d");
       if (resp.ok) {
         const data = await resp.json();
         for (const r of data.byRegion || []) {
@@ -5322,7 +5361,7 @@
       if (!originKey) continue;
       const origin = pubkeyToIndex.get(originKey);
       if (origin == null) continue;
-      const frame = parseMeshFrame(p.raw_hex);
+      const frame = frameOf(p);
       msgs.push({
         origin,
         sendAtMs: Math.max(0, tMs - windowStartMs),
@@ -5333,7 +5372,7 @@
         // unscoped traffic refuse the lot — a whole window of "Region
         // mismatch — not relayed" that says nothing about the real network,
         // only about our having thrown the region away.
-        region: await decodeRegionOfPacket(p.raw_hex),
+        region: await regionOf(p),
         sourceHash: p.hash,
       });
     }
@@ -5360,7 +5399,7 @@
     try {
       setStatus("sim-replay-hash-status", "Reconstructing — fetching the target packet…");
       // The window is centred on the target packet's own time.
-      const detailResp = await fetch(`/corescope-api/api/packets/${encodeURIComponent(hash)}`);
+      const detailResp = await fetch(`${observationApi}/packets/${encodeURIComponent(hash)}`);
       if (!detailResp.ok) throw new Error(`packet ${hash} not found (HTTP ${detailResp.status})`);
       const detail = await detailResp.json();
       const targetMs = Date.parse((detail.packet && detail.packet.timestamp) || (detail.observations && detail.observations[0] && detail.observations[0].timestamp));
@@ -5371,7 +5410,7 @@
       const windowStartMs = targetMs - windowMs;
       setStatus("sim-replay-hash-status", `Fetching real activity within ±${windowSecs}s (and ±5min for observer liveness)…`);
       const LIVENESS_MS = 5 * 60 * 1000;
-      const { packets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, windowMs, LIVENESS_MS);
+      const { packets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, windowMs, LIVENESS_MS, hash);
       if (packets.length === 0) throw new Error("no real activity found in that window");
 
       const dir = await ensureNodeDirectory();
@@ -5494,7 +5533,7 @@
           continue;
         }
         const atMs = Math.max(0, tMs - windowStartMs);
-        const frame = parseMeshFrame(p.raw_hex);
+        const frame = frameOf(p);
         const path = (p.resolved_path || []).map((x) => (x || "").toLowerCase());
         const isFlood = p.route_type === 0 || p.route_type === 1;
         if (isFlood) {
@@ -5535,7 +5574,7 @@
             background: true,
             nodeIndex: bi,
             atMs,
-            frameBytes: p.raw_hex ? Math.floor(p.raw_hex.length / 2) : 24,
+            frameBytes: frameBytesOf(p, 24),
             payloadLen: frame ? frame.payloadLen : 20,
             hashSize: frame ? frame.hashSize : DEFAULT_MESSAGE_HASH_SIZE,
             region: frame && frame.hasTransport ? "scoped" : "",
@@ -6534,10 +6573,10 @@
       return;
     }
     document.getElementById("sim-replay-hash-go").disabled = true;
-    setStatus("sim-replay-hash-status", "Fetching packet + node data from CoreScope…");
+    setStatus("sim-replay-hash-status", `Fetching packet and node data from ${observationSource}…`);
     try {
       const [packetData, nodeDir] = await Promise.all([
-        fetch(`/corescope-api/api/packets/${encodeURIComponent(hash)}`).then((r) => {
+        fetch(`${observationApi}/packets/${encodeURIComponent(hash)}`).then((r) => {
           if (!r.ok) throw new Error(`packet fetch failed: HTTP ${r.status}`);
           return r.json();
         }),
@@ -6594,7 +6633,7 @@
       lastRealTimelineWindowSecs = windowSecs;
       const REAL_TIMELINE_WINDOW_MS = windowSecs * 1000;
       setStatus("sim-replay-hash-status", `Fetching surrounding real activity (±${windowSecs}s, ±5min for observer liveness)…`);
-      const { packets: windowPackets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, REAL_TIMELINE_WINDOW_MS, 5 * 60 * 1000);
+      const { packets: windowPackets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, REAL_TIMELINE_WINDOW_MS, 5 * 60 * 1000, hash);
       for (const p of windowPackets) {
         for (const k of p.resolved_path || []) if (k) allPubkeys.add(k.toLowerCase());
         if (p.observer_id) allPubkeys.add(p.observer_id.toLowerCase());
@@ -6719,7 +6758,7 @@
       // framing/path bytes. Use the packet's own hash size too, recovered
       // from the path_len byte, so the replay reproduces the real packet's
       // airtime rather than an approximation.
-      const frame = parseMeshFrame(packetData.packet ? packetData.packet.raw_hex : null);
+      const frame = frameOf(packetData.packet);
       const payloadLen = frame ? frame.payloadLen : 20;
       const originIndex = pubkeyToIndex.get(originPubkey);
       const seed = parseInt(document.getElementById("sim-seed").value, 10) || 0;
@@ -6741,7 +6780,7 @@
           sendAtMs: Math.max(0, targetMs - replayWindowStartMs),
           payloadLen,
           hashSize: frame ? frame.hashSize : DEFAULT_MESSAGE_HASH_SIZE,
-          region: await decodeRegionOfPacket(packetData.packet ? packetData.packet.raw_hex : null),
+          region: await regionOf(packetData.packet),
           sourceHash: hash,
         });
         predictedMessages.sort((a, b) => a.sendAtMs - b.sendAtMs);
@@ -6872,7 +6911,7 @@
       // presenting a wall of "Region mismatch" as if it were a finding.
       const scopedCount = predictedMessages.filter((m) => m.region).length;
       const transportCount = predictedMessages.filter((m) => {
-        const f = parseMeshFrame(windowPackets.find((p) => p.hash === m.sourceHash)?.raw_hex);
+        const f = frameOf(windowPackets.find((p) => p.hash === m.sourceHash));
         return f && f.hasTransport;
       }).length;
       const regionNote =

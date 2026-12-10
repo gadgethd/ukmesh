@@ -804,7 +804,7 @@
   function showError(msg) {
     const banner = document.getElementById("error-banner");
     banner.textContent = msg;
-    banner.style.display = "block";
+    banner.style.display = msg ? "block" : "none";
   }
 
   function addCoverageLegend(freqMHz) {
@@ -895,13 +895,35 @@
         return r.json();
       })
       .then((geojson) => {
-        const isFirstLoad = !lastGeneratedAt;
+        const isFirstLoad = !currentGeojson;
+        if (cfg.ukmesh && currentGeojson?.visibility_generation && currentGeojson.visibility_generation !== geojson.visibility_generation) {
+          location.reload();
+          return;
+        }
         currentGeojson = geojson;
         renderFilteredRepeaters(isFirstLoad);
+        if (cfg.ukmesh) {
+          const counts = { active: 0, degraded: 0, silent: 0 };
+          for (const feature of geojson.features) {
+            if (Object.hasOwn(counts, feature.properties.status)) counts[feature.properties.status]++;
+          }
+          for (const [status, count] of Object.entries(counts)) {
+            document.getElementById(`count-${status}`).textContent = count;
+          }
+          showError("");
+          applyCoverageLayer();
+        }
       })
       .catch((err) => {
         console.error(err);
-        showError(`Could not load repeater data: ${err.message}`);
+        if (cfg.ukmesh) {
+          currentGeojson = { type: "FeatureCollection", features: [] };
+          currentMeta = null;
+          renderFilteredRepeaters(false);
+          applyCoverageLayer();
+          ensurePositionModeControl(null);
+        }
+        showError("Repeater data is temporarily unavailable.");
       });
   }
 
@@ -911,6 +933,7 @@
   // server-side, or an older meta.json predates it).
   function currentCoverageMeta() {
     if (!currentMeta || !currentMeta.coverage) return null;
+    if (cfg.ukmesh && (!currentGeojson || currentMeta.visibility_generation !== currentGeojson.visibility_generation)) return null;
     return currentMeta.coverage[positionMode] || currentMeta.coverage.standard;
   }
 
@@ -924,7 +947,6 @@
   // where one huge one isn't.
   function applyCoverageLayer() {
     const cm = currentCoverageMeta();
-    if (!cm || !cm.tiles || cm.tiles.length === 0) return;
     // Rebuilding must not resurrect a layer that's currently meant to be
     // hidden (Simulate mode's declutter, an active scope filter, or a plain
     // manual untick) — a background meta refresh lands whenever a run
@@ -938,7 +960,9 @@
       coverageWasVisible = map.hasLayer(coverageLayer);
       layersControl.removeLayer(coverageLayer);
       map.removeLayer(coverageLayer);
+      coverageLayer = null;
     }
+    if (!cm?.tiles?.length) return;
 
     // Always crisp (nearest-neighbour), regardless of tier. This used to be
     // smooth (bilinear) for Standard/Calibrated and crisp only for
@@ -1018,11 +1042,13 @@
       .then((meta) => {
         currentMeta = meta;
         lastGeneratedAt = meta.generated_at;
-        document.getElementById("count-active").textContent = meta.counts?.active ?? "–";
-        document.getElementById("count-degraded").textContent = meta.counts?.degraded ?? "–";
-        document.getElementById("count-silent").textContent = meta.counts?.silent ?? "–";
+        if (!cfg.ukmesh) {
+          document.getElementById("count-active").textContent = meta.counts?.active ?? "–";
+          document.getElementById("count-degraded").textContent = meta.counts?.degraded ?? "–";
+          document.getElementById("count-silent").textContent = meta.counts?.silent ?? "–";
+        }
         document.getElementById("last-updated").textContent =
-          `Last updated: ${new Date(meta.generated_at).toLocaleString()}`;
+          `Coverage updated ${new Date(meta.generated_at).toLocaleString()}`;
         const versionTag = document.getElementById("version-tag");
         if (versionTag && meta.version) versionTag.textContent = `(${meta.version})`;
 
@@ -1038,7 +1064,15 @@
           if (scopeFilterState[name] && name !== "unscoped") renderScopeOverlay(name);
         }
       })
-      .catch((err) => console.error("meta.json load failed", err));
+      .catch((err) => {
+        if (cfg.ukmesh) {
+          currentMeta = null;
+          ensurePositionModeControl(null);
+          applyCoverageLayer();
+          document.getElementById("last-updated").textContent = "Coverage unavailable";
+        }
+        console.error("meta.json load failed", err);
+      });
   }
 
   function loadData() {

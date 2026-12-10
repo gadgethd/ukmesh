@@ -1,4 +1,7 @@
 (function () {
+  const config = window.HOPREACH_CONFIG;
+  const observationApi = config.observationApi || "/corescope-api/api";
+  const planApi = config.planApi || "/api/plans";
   const cfg = window.HOPREACH_CONFIG;
   const { map, layersControl } = window.MCCoverageMap;
 
@@ -571,8 +574,8 @@
 
   async function fetchRealNeighbors(pubkey) {
     const cacheKey = `${pubkey}:${reachWindowDays}`;
-    if (realNeighborCache.has(cacheKey)) return realNeighborCache.get(cacheKey);
-    const promise = fetch(`/corescope-api/api/nodes/${encodeURIComponent(pubkey)}/reach?days=${reachWindowDays}`)
+    if (!config.ukmesh && realNeighborCache.has(cacheKey)) return realNeighborCache.get(cacheKey);
+    const promise = fetch(`${observationApi}/nodes/${encodeURIComponent(pubkey)}/reach?days=${reachWindowDays}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data) =>
         (data.links || []).map((l) => ({
@@ -589,7 +592,7 @@
         realNeighborCache.delete(cacheKey); // allow retry on a later hover
         throw err;
       });
-    realNeighborCache.set(cacheKey, promise);
+    if (!config.ukmesh) realNeighborCache.set(cacheKey, promise);
     return promise;
   }
 
@@ -1843,7 +1846,7 @@
     e.target.value = "";
   });
 
-  document.getElementById("plan-share").addEventListener("click", async () => {
+  async function sharePlan() {
     plan.name = document.getElementById("plan-name").value || "Untitled plan";
     const resultEl = document.getElementById("plan-share-result");
     resultEl.classList.remove("hidden");
@@ -1851,8 +1854,11 @@
     try {
       // Only structural data — no coverage raster — is ever sent; see
       // cmd/shareapi.
-      const payload = { name: plan.name, repeaters: plan.repeaters, hopChains: plan.hopChains, overrides: plan.overrides, notes: plan.notes };
-      const resp = await fetch("/api/plans", {
+      const position = ({ lat, lon, antennaHeightM }) => ({ lat, lon, antennaHeightM });
+      const payload = config.ukmesh
+        ? { repeaters: plan.repeaters.map(position), overrides: plan.overrides.map(site => ({ ...position(site), pubkey: site.pubkey })) }
+        : { name: plan.name, repeaters: plan.repeaters, hopChains: plan.hopChains, overrides: plan.overrides, notes: plan.notes };
+      const resp = await fetch(planApi, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -1860,11 +1866,34 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const { url } = await resp.json();
       const fullUrl = new URL(url, location.href).toString();
-      resultEl.innerHTML = `Link (expires in 7 days): <a href="${fullUrl}">${fullUrl}</a>`;
+      const link = document.createElement("a");
+      link.href = fullUrl;
+      link.textContent = fullUrl;
+      link.target = "_top";
+      resultEl.replaceChildren("Link expires in 7 days. ", link);
       if (navigator.clipboard) navigator.clipboard.writeText(fullUrl).catch(() => {});
     } catch (err) {
       resultEl.textContent = `Share failed: ${err.message || err}`;
     }
+  }
+
+  document.getElementById("plan-share").addEventListener("click", () => {
+    if (!config.ukmesh) {
+      void sharePlan();
+      return;
+    }
+    const result = document.getElementById("plan-share-result");
+    result.classList.remove("hidden");
+    if (plan.repeaters.length + plan.overrides.length === 0) {
+      result.textContent = "Add or adjust a repeater to share a plan.";
+      return;
+    }
+    const create = document.createElement("button");
+    create.type = "button";
+    create.textContent = "Create link";
+    create.addEventListener("click", () => void sharePlan(), { once: true });
+    result.replaceChildren("Anyone with the link can see your proposed coordinates for seven days. ", create);
+    create.focus();
   });
 
   function escapeHtml(s) {
@@ -1878,7 +1907,7 @@
     const sharedId = params.get("plan");
     if (sharedId) {
       try {
-        const resp = await fetch(`/api/plans/${encodeURIComponent(sharedId)}`);
+        const resp = await fetch(`${planApi}/${encodeURIComponent(sharedId)}`);
         if (resp.ok) {
           const shared = await resp.json();
           shared.id = randomId();
