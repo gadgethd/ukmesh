@@ -7,9 +7,11 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { devOrigin } from './localServers.js';
 
-async function installPublicPolicy(page: Page, regionScoping = false) {
+const isolatedFixtureTest = test.extend({ serviceWorkers: 'block' });
+
+async function installPublicPolicy(page: Page, regionScoping = false, refreshAfterSeconds = 300) {
   await page.route('**/api/runtime-config', route => route.fulfill({ json: {
-    version: 1, packetArcs: false, heatmap: false, regionScoping, privacyGeneration: 1, refreshAfterSeconds: 300,
+    version: 1, packetArcs: false, heatmap: false, regionScoping, privacyGeneration: 1, refreshAfterSeconds,
   } }));
 }
 
@@ -431,7 +433,7 @@ test('every statistics tab is visible on a phone without horizontal scrolling', 
 });
 
 for (const [width, height] of [[320, 700], [768, 1024], [1024, 430], [2560, 1440]]) {
-  test(`inner pages use the available content width at ${width}×${height}`, async ({ page }) => {
+  isolatedFixtureTest(`inner pages use the available content width at ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
     await page.route('**/api/**', route => {
@@ -447,7 +449,7 @@ for (const [width, height] of [[320, 700], [768, 1024], [1024, 430], [2560, 1440
       ['/stats', '.stats-page__summary'],
     ]) {
       await test.step(path, async () => {
-        await page.goto(path);
+        await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(page.locator(selector).first()).toBeVisible();
         const main = page.locator('#site-main');
         const content = main.locator('.site-content').last();
@@ -685,14 +687,15 @@ test('a waiting worker stays quiet across visits while another tab keeps a draft
   await site.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL === location.origin + '/sw.js');
 });
 
-test('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {
+isolatedFixtureTest('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {
   await page.clock.install();
   let counts: unknown = { packetsDay: null };
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     return route.fulfill({ json: url.pathname === '/api/stats' ? counts : publicFixture(url.pathname, url.searchParams) ?? {} });
   });
-  await installPublicPolicy(page);
+  // Keep privacy authority valid while advancing the network counts refresh.
+  await installPublicPolicy(page, false, 600);
   await page.goto('/');
   const stats = page.locator('.site-stats-section');
   await expect(stats).toContainText('Network counts are unavailable.');
