@@ -208,7 +208,8 @@ try {
   const blockedPage = await blockedContext.newPage();
   await blockedPage.goto(origin + '/hopreach');
   const blockedFrame = blockedPage.frameLocator('iframe[title="HopReach coverage and planning"]');
-  await expect(blockedFrame.locator('.leaflet-ukmesh-outline-pane svg path').first()).toBeVisible();
+  // Leaflet clips each land polygon to the viewport, so offshore paths can be empty.
+  await expect(blockedFrame.locator('.leaflet-ukmesh-outline-pane svg path:visible').first()).toBeVisible();
   await expect(blockedFrame.locator('.leaflet-control-attribution')).toContainText('Natural Earth');
   await expect(blockedFrame.locator('.ukmesh-dark-tiles')).toBeAttached();
   await blockedFrame.locator('#plan-toggle').click();
