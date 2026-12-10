@@ -3,6 +3,7 @@ export type PublicRouteComponent =
   | 'feed'
   | 'live-map'
   | 'health-check'
+  | 'hopreach'
   | 'repeater'
   | 'companion'
   | 'install'
@@ -68,6 +69,13 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     component: 'live-map',
     title: 'Live Map — UK Mesh Network',
     description: 'Explore MeshCore nodes and paths on the CoreScope live map.',
+    sitemap: false,
+  },
+  {
+    path: '/hopreach',
+    component: 'hopreach',
+    title: 'HopReach — UK Mesh Network',
+    description: 'View terrain-aware coverage, plan repeater sites and replay observed MeshCore traffic.',
     sitemap: false,
   },
   {

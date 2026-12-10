@@ -1701,8 +1701,14 @@
 
   document.getElementById("plan-new").addEventListener("click", () => setActivePlan(emptyPlan()));
   document.getElementById("plan-save").addEventListener("click", persistCurrentPlan);
+  const deleteDialog = document.getElementById("plan-delete-dialog");
   document.getElementById("plan-delete").addEventListener("click", () => {
-    if (confirm(`Delete "${plan.name}"? This can't be undone.`)) deleteCurrentPlan();
+    document.getElementById("plan-delete-name").textContent = plan.name;
+    deleteDialog.returnValue = "cancel";
+    deleteDialog.showModal();
+  });
+  deleteDialog.addEventListener("close", () => {
+    if (deleteDialog.returnValue === "delete") deleteCurrentPlan();
   });
   document.getElementById("plan-select").addEventListener("change", (e) => {
     const all = loadAllPlans();
@@ -1869,7 +1875,8 @@
       const link = document.createElement("a");
       link.href = fullUrl;
       link.textContent = fullUrl;
-      link.target = "_top";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
       resultEl.replaceChildren("Link expires in 7 days. ", link);
       if (navigator.clipboard) navigator.clipboard.writeText(fullUrl).catch(() => {});
     } catch (err) {

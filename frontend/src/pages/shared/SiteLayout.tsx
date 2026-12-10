@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router';
-import { observerRegistrationLink } from '../../config/site.js';
+import { hopReachEnabled, observerRegistrationLink } from '../../config/site.js';
 import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
 import { fetchJson } from '../../utils/api.js';
 
@@ -14,7 +14,7 @@ type SiteLayoutProps = {
 const pageDirectory = [
   ['Network', [['/repeater', 'Repeaters'], ['/regions', 'Regions'], ['/companion', 'Companion activity']]],
   ['Radio setup', [[observerRegistrationLink(), 'Register an observer'], ['/health-check', 'Health Check'], ['/docs', 'Radio guides']]],
-  ['Analysis', [['/stats', 'Statistics'], ['/topology', 'Topology'], ['/tropo', 'Tropo forecast'], ['/spam', 'Spam Watch']]],
+  ['Analysis', [['/stats', 'Statistics'], ...(hopReachEnabled ? [['/hopreach', 'HopReach'] as const] : []), ['/topology', 'Topology'], ['/tropo', 'Tropo forecast'], ['/spam', 'Spam Watch']]],
   ['UK Mesh', [['/contact', 'Contact'], ['/open-source', 'Open source'], ['/privacy', 'Privacy']]],
 ] as const;
 

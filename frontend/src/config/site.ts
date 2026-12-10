@@ -125,3 +125,5 @@ export function hasMcrsFlasher(): boolean {
 export function observerRegistrationLink(): string {
   return hasMcrsFlasher() ? '/flash' : '/install#mqtt-registration';
 }
+
+export const hopReachEnabled = import.meta.env['VITE_HOPREACH_ENABLED'] === 'true';

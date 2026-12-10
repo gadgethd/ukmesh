@@ -37,6 +37,25 @@ body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font
   color: var(--ukmesh-text);
 }
 .leaflet-popup-content a, #plan-share-result a { color: var(--ukmesh-accent); }
+#plan-delete-dialog {
+  background: var(--ukmesh-panel);
+  color: var(--ukmesh-text);
+  border: 1px solid var(--ukmesh-border);
+  border-radius: .6rem;
+  padding: 1.25rem;
+  max-inline-size: min(24rem, calc(100% - 2rem));
+}
+#plan-delete-dialog::backdrop { background: #080d14b3; }
+.ukmesh-source {
+  position: fixed;
+  inset: auto auto .25rem .5rem;
+  z-index: 450;
+  padding: .15rem .3rem;
+  border-radius: .25rem;
+  background: var(--ukmesh-panel);
+  color: var(--ukmesh-muted);
+  font-size: .65rem;
+}
 #app :focus-visible { outline: 2px solid var(--ukmesh-focus); outline-offset: 2px; }
 @media (max-width: 700px) {
   #map-tools button { font-size: .75rem; }

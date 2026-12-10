@@ -5,10 +5,14 @@ const DIRECTORY_LIMIT = 5_000;
 const PACKET_LIMIT = 4_800;
 const MAX_RECEPTION_ROWS = 256;
 const LIVENESS_MS = 300_000;
+const MAX_RECENT_PATHS = 10_000;
+const MAX_GRAPH_EDGES = 20_000;
 export const HOPREACH_REPEATER_KEY = /^[0-9a-f]{64}$/i;
 export const REPLAY_HASH = /^[0-9a-f]{16}$/i;
 
 type Network = 'ukmesh' | 'test';
+type ResolvedPath = { nodeId?: string | null; ambiguous?: boolean }[];
+type ObservedEdge = { a: string; b: string; a_to_b: number; b_to_a: number };
 export type HopReachRepeater = {
   public_key: string;
   name: string | null;
@@ -30,7 +34,7 @@ type PacketRow = {
   hop_count: number | null;
   rssi: number | null;
   snr: number | null;
-  canonical_path: { nodeId?: string | null; ambiguous?: boolean }[] | null;
+  canonical_path: ResolvedPath | null;
 };
 
 export function replayPacketMetadata(row: PacketRow, directory: ReadonlyMap<string, HopReachRepeater>) {
@@ -67,6 +71,7 @@ export function replayPacketMetadata(row: PacketRow, directory: ReadonlyMap<stri
 export function createHopReachWorkspaceReader(query: RfQuery, network: Network) {
   const eligible = publicRfRepeaterWhere(network);
   let directory: { generation: number; until: number; nodes: Promise<Map<string, HopReachRepeater>> } | undefined;
+  let edgeCache: { generation: number; until: number; windows: Map<number, ReturnType<typeof loadEdges>> } | undefined;
 
   function nodes(generation: number) {
     if (directory?.generation === generation && directory.until > Date.now()) return directory.nodes;
@@ -122,43 +127,90 @@ export function createHopReachWorkspaceReader(query: RfQuery, network: Network) 
     };
   }
 
+  async function loadEdges(generation: number, days: number) {
+    const scope = buildScopePlaceholders(3, network);
+    const [publicNodes, { rows }] = await Promise.all([
+      nodes(generation),
+      query<{ canonical_path: ResolvedPath }>(`WITH recent AS MATERIALIZED (
+          SELECT packet_hash, network, canonical_path FROM analytics.path_slow_resolutions
+          WHERE resolved_at >= NOW() - ($1::integer * INTERVAL '1 day')
+            AND network ${scope.networkIsMulti ? '= ANY($3)' : '= $3'}
+            AND CASE WHEN jsonb_typeof(canonical_path) = 'array'
+              THEN jsonb_array_length(canonical_path) BETWEEN 2 AND 64 ELSE FALSE END
+          ORDER BY resolved_at DESC, packet_hash LIMIT $2
+        ) SELECT r.canonical_path FROM recent r
+        WHERE EXISTS (
+          SELECT 1 FROM mesh.packets p
+          WHERE p.packet_hash = r.packet_hash AND p.network = r.network
+            AND p.time >= NOW() - ($1::integer * INTERVAL '1 day')
+            ${buildPacketScopeClause(scope, 'p', network)} ${buildPublicPacketPrivacyClause('p')}
+        )`, [days, MAX_RECENT_PATHS + 1, ...scope.params], AbortSignal.timeout(5000)),
+    ]);
+    const edges = new Map<string, ObservedEdge>();
+    let truncated = rows.length > MAX_RECENT_PATHS;
+    for (const { canonical_path } of rows.slice(0, MAX_RECENT_PATHS)) {
+      const keys = canonical_path.map(hop => hop?.ambiguous ? undefined : hop?.nodeId?.toLowerCase());
+      if (!keys.every((key): key is string => !!key && publicNodes.has(key))) continue;
+      for (let i = 1; i < keys.length; i++) {
+        const from = keys[i - 1]!;
+        const to = keys[i]!;
+        if (from === to) continue;
+        const [a, b] = from < to ? [from, to] : [to, from];
+        const id = a + b;
+        let edge = edges.get(id);
+        if (!edge) {
+          if (edges.size >= MAX_GRAPH_EDGES) {
+            truncated = true;
+            continue;
+          }
+          edge = { a, b, a_to_b: 0, b_to_a: 0 };
+          edges.set(id, edge);
+        }
+        edge[from === a ? 'a_to_b' : 'b_to_a']++;
+      }
+    }
+    return { links: Array.from(edges.values()), truncated };
+  }
+
+  function observedEdges(generation: number, days: number) {
+    if (!edgeCache || edgeCache.generation !== generation || edgeCache.until < Date.now()) {
+      edgeCache = { generation, until: Date.now() + 30_000, windows: new Map() };
+    }
+    const windows = edgeCache.windows;
+    const cached = windows.get(days);
+    if (cached) return cached;
+    const loading = loadEdges(generation, days).catch((error: unknown) => {
+      windows.delete(days);
+      throw error;
+    });
+    if (windows.size < 4) windows.set(days, loading);
+    return loading;
+  }
+
   async function reach(key: string, days: number, generation: number) {
     const directory = await nodes(generation);
     const repeater = directory.get(key);
     if (!repeater) return null;
-    const { rows } = await query<{ pubkey: string; we_hear: number; they_hear: number; bidir: boolean }>(`
-      SELECT lower(CASE WHEN l.node_a_id = $1 THEN l.node_b_id ELSE l.node_a_id END) AS pubkey,
-             CASE WHEN l.node_a_id = $1 THEN l.count_b_to_a ELSE l.count_a_to_b END::integer AS we_hear,
-             CASE WHEN l.node_a_id = $1 THEN l.count_a_to_b ELSE l.count_b_to_a END::integer AS they_hear,
-             l.count_a_to_b > 0 AND l.count_b_to_a > 0 AS bidir
-      FROM core.node_identity_links l
-      WHERE (l.node_a_id = $1 OR l.node_b_id = $1) AND l.observed_count > 0
-        AND l.last_observed >= NOW() - ($2::integer * INTERVAL '1 day')
-      ORDER BY l.observed_count DESC, l.node_a_id, l.node_b_id LIMIT 250`, [key.toUpperCase(), days], AbortSignal.timeout(3000));
-    return { links: rows.flatMap(row => {
-      const peer = directory.get(row.pubkey);
+    const { links, truncated } = await observedEdges(generation, days);
+    const peers = links.filter(link => link.a === key || link.b === key)
+      .sort((a, b) => (b.a_to_b + b.b_to_a) - (a.a_to_b + a.b_to_a));
+    return { truncated: truncated || peers.length > 250, links: peers.slice(0, 250).flatMap(link => {
+      const pubkey = link.a === key ? link.b : link.a;
+      const peer = directory.get(pubkey);
       if (!peer) return [];
+      const [we_hear, they_hear] = link.a === key ? [link.b_to_a, link.a_to_b] : [link.a_to_b, link.b_to_a];
       const radians = Math.PI / 180;
       const a = Math.sin((peer.lat - repeater.lat) * radians / 2) ** 2
         + Math.cos(repeater.lat * radians) * Math.cos(peer.lat * radians)
         * Math.sin((peer.lon - repeater.lon) * radians / 2) ** 2;
-      return [{ ...row, name: peer.name, lat: peer.lat, lon: peer.lon,
+      return [{ pubkey, we_hear, they_hear, bidir: we_hear > 0 && they_hear > 0,
+        name: peer.name, lat: peer.lat, lon: peer.lon,
         distance_km: 12_742 * Math.asin(Math.sqrt(Math.min(1, a))) }];
     }) };
   }
 
-  async function graph(generation: number) {
-    const publicNodes = await nodes(generation);
-    const keys = Array.from(publicNodes.keys(), key => key.toUpperCase());
-    const limit = 20_000;
-    const { rows } = await query<{ a: string; b: string; a_to_b: number; b_to_a: number }>(`
-      SELECT lower(node_a_id) AS a, lower(node_b_id) AS b,
-             count_a_to_b::integer AS a_to_b, count_b_to_a::integer AS b_to_a
-      FROM core.node_identity_links
-      WHERE node_a_id = ANY($1) AND node_b_id = ANY($1)
-        AND observed_count > 0 AND last_observed >= NOW() - INTERVAL '7 days'
-      ORDER BY observed_count DESC, node_a_id, node_b_id LIMIT $2`, [keys, limit + 1], AbortSignal.timeout(5000));
-    return { links: rows.slice(0, limit), truncated: rows.length > limit };
+  function graph(generation: number) {
+    return observedEdges(generation, 7);
   }
 
   async function replay(hash: string, seconds: number, generation: number, detail = false) {

@@ -207,11 +207,12 @@ export async function startApiService(options: {
     createHopReachCompatibilityRoutes(query),
   );
 
+  const hopReachNetwork = process.env['HOPREACH_PUBLIC_NETWORK'] === 'test' ? 'test' : 'ukmesh';
   const publicRfOutput = process.env['RF_PUBLIC_PROJECTION_OUTPUT_DIRECTORY'];
   if (publicRfOutput) {
     app.use('/internal/rf-coverage-public', createPublicRfProjectionRoutes({
       outputDirectory: publicRfOutput,
-      readVisibility: createRfVisibilityReader(query),
+      readVisibility: createRfVisibilityReader(query, hopReachNetwork),
     }));
   }
 
@@ -247,7 +248,7 @@ export async function startApiService(options: {
   if (planDirectory) {
     const workspace = createHopReachPublicRoutes({
       query, planDirectory, readGeneration: readReadyVisibilityGeneration,
-      network: process.env['HOPREACH_PUBLIC_NETWORK'] === 'test' ? 'test' : 'ukmesh',
+      network: hopReachNetwork,
     });
     app.use('/api/hopreach', workspace.router);
     lifecycle.register({ name: 'hopreach-plan-expiry', stage: 30, close: workspace.close });

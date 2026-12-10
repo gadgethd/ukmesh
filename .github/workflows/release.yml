@@ -193,6 +193,8 @@ jobs:
             SOURCE_REVISION=${{ env.SOURCE_REVISION }}
             UKMESH_VERSION=${{ steps.identity.outputs.version }}
             ${{ matrix.component == 'health-check' && format('MESH_HEALTH_CHECK_REF={0}', steps.health_source.outputs.revision) || '' }}
+            ${{ matrix.component == 'website' && format('VITE_HOPREACH_ENABLED={0}', vars.UKMESH_HOPREACH_ENABLED || 'false') || '' }}
+            ${{ matrix.component == 'website-dev' && format('VITE_HOPREACH_ENABLED={0}', vars.DEV_HOPREACH_ENABLED || 'false') || '' }}
             ${{ matrix.companion_path && format('COMPANION_REVISION={0}', steps.companion.outputs.revision) || '' }}
             ${{ matrix.build_args }}
           provenance: false

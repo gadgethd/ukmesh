@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
+import { chromium, expect } from '@playwright/test';
+
+const [input, screenshots] = process.argv.slice(2);
+assert.ok(input, 'Pass the website directory containing tools/hopreach.');
+const root = resolve(input);
+const key = 'a'.repeat(64), peer = 'b'.repeat(64), hash = 'f'.repeat(16), planId = '1'.repeat(32);
+const now = new Date().toISOString();
+const nodes = [
+  { public_key: key, name: 'Fixture North', lat: 54.54, lon: -3.49 },
+  { public_key: peer, name: 'Fixture South', lat: 54.42, lon: -3.52 },
+].map(node => ({ ...node, role: 'repeater', status: 'active', first_seen: now, last_heard: now }));
+const packet = {
+  hash, timestamp: now, observer_id: peer, src_node_id: key, route_type: 1,
+  resolved_path: [key, peer], frame_bytes: 24, frame: { payloadLen: 18, hashSize: 2, hasTransport: false }, snr: 4,
+};
+const data = {
+  '/api/hopreach/repeaters': {
+    type: 'FeatureCollection', visibility_generation: 1,
+    features: nodes.map(node => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [node.lon, node.lat] }, properties: node })),
+  },
+  '/api/hopreach/nodes': { nodes },
+  '/api/hopreach/scope-stats': { byRegion: [] },
+  '/api/hopreach/links': { links: [{ a: key, b: peer, a_to_b: 5, b_to_a: 5 }] },
+  ['/api/hopreach/packets/' + hash]: { packet, observations: [packet] },
+  ['/api/hopreach/replay/' + hash]: { packet, observations: [packet], packets: [packet], liveness: [packet], hitCap: false },
+  '/tools/hopreach/data/progress.json': { stage: 'done' },
+  '/tools/hopreach/data/meta.json': {
+    visibility_generation: 1, generated_at: now, coverage: {
+      standard: { frequency_mhz: 868, tiles: [{ image: 'tiles/standard/0-0.png', bounds: { South: 52, West: -5, North: 57, East: 0 } }] },
+    },
+  },
+};
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const mime = {
+  '.css': 'text/css', '.js': 'application/javascript', '.mjs': 'application/javascript',
+  '.wasm': 'application/wasm', '.png': 'image/png', '.html': 'text/html',
+  '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2',
+};
+const nginxHeaders = await readFile(new URL('../../nginx.hopreach-headers.conf', import.meta.url), 'utf8');
+const toolHeaders = Object.fromEntries([...nginxHeaders.matchAll(/^add_header ([\w-]+) "([^"]+)" always;$/gm)]
+  .map(([, name, value]) => [name, value]));
+let saved;
+const server = createServer(async (request, response) => {
+  const { pathname } = new URL(request.url, 'http://127.0.0.1');
+  const json = (value, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+  try {
+    if (pathname === '/api/hopreach/plans' && request.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      saved = JSON.parse(Buffer.concat(chunks));
+      return json({ id: planId, url: '/hopreach?plan=' + planId }, 201);
+    }
+    if (pathname === '/api/hopreach/plans/' + planId && saved) {
+      return json({ name: 'Shared plan', repeaters: saved.repeaters.map(site => ({ ...site, id: '1', label: 'Planned #1' })), overrides: [], notes: '', hopChains: [] });
+    }
+    if (Object.hasOwn(data, pathname)) return json(data[pathname]);
+    if (pathname === '/api/spam/messages/status') return json({ activeIncidents: 0 });
+    if (pathname.startsWith('/api/')) return json({}, 404);
+    if (pathname.startsWith('/terrain-tiles') || pathname.endsWith('/tiles/standard/0-0.png')) {
+      return response.writeHead(200, { 'Content-Type': 'image/png' }).end(png);
+    }
+    const relative = pathname === '/hopreach' ? '/index.html' : pathname + (pathname.endsWith('/') ? 'index.html' : '');
+    const file = resolve(root, '.' + relative);
+    if (!file.startsWith(root + sep)) return response.writeHead(404).end();
+    const bytes = await readFile(file);
+    response.writeHead(200, {
+      ...(pathname.startsWith('/tools/hopreach/') ? toolHeaders : {}),
+      'Content-Type': mime[extname(file)] ?? 'application/octet-stream',
+    }).end(bytes);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const origin = 'http://127.0.0.1:' + server.address().port;
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH });
+async function newContext(width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+  await context.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  await context.route('**/*', route => {
+    if (route.request().url().startsWith(origin)) return route.continue();
+    return route.fulfill({ contentType: 'image/png', body: png });
+  });
+  return context;
+}
+
+try {
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  for (const width of [320, 390, 768, 1440, 1920]) {
+    const context = await newContext(width);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(origin + '/hopreach');
+    await expect(page.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
+    const legacyDirectory = page.getByRole('button', { name: 'All pages', exact: true });
+    if (await legacyDirectory.isVisible()) await legacyDirectory.click();
+    const explore = page.getByRole('button', { name: 'Explore', exact: true });
+    if (await explore.isVisible()) await explore.click();
+    const section = page.getByRole('heading', { name: 'Analysis', exact: true }).filter({ visible: true }).locator('..');
+    await expect(section.getByRole('link', { name: 'HopReach', exact: true })).toHaveAttribute('href', '/hopreach');
+    if (await legacyDirectory.isVisible() && (await legacyDirectory.getAttribute('aria-expanded')) === 'true') {
+      await legacyDirectory.click();
+    } else if (await explore.isVisible()) {
+      await page.keyboard.press('Escape');
+    }
+    const finder = page.getByRole('button', { name: 'Find a page' });
+    if (await finder.isVisible()) {
+      await finder.click();
+      await page.getByRole('searchbox', { name: 'Search pages' }).fill('HopReach');
+      await expect(page.getByRole('dialog', { name: 'Find a page' }).getByRole('link', { name: 'HopReach' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+    const frame = page.frameLocator('iframe[title="HopReach coverage and planning"]');
+    await expect(frame.locator('#map .leaflet-control-zoom')).toBeVisible();
+    await expect(frame.locator('#count-active')).toHaveText('2');
+    await expect(frame.locator('.coverage-crisp').first()).toBeVisible();
+    assert.equal(await frame.locator('html').evaluate(html => html.scrollWidth <= innerWidth), true);
+    await frame.locator('#plan-toggle').click();
+    await expect(frame.locator('#plan-panel')).toBeVisible();
+    if (screenshots && [390, 1440].includes(width)) await page.screenshot({ path: resolve(screenshots, 'hopreach-' + width + '.png') });
+    if (width === 1440) {
+      await frame.locator('[data-mode="add-repeater"]').click();
+      await frame.locator('#map').click({ position: { x: 420, y: 235 } });
+      await frame.locator('#plan-share').click();
+      await frame.getByRole('button', { name: 'Create link', exact: true }).click();
+      const shared = frame.locator('#plan-share-result a');
+      await expect(shared).toHaveAttribute('href', origin + '/hopreach?plan=' + planId);
+      assert.equal(saved.repeaters.length, 1);
+      assert.deepEqual(Object.keys(saved.repeaters[0]).sort(), ['antennaHeightM', 'lat', 'lon']);
+      await frame.locator('#plan-name').fill('Fixture private draft');
+      await frame.locator('#plan-save').click();
+      await frame.locator('#plan-delete').click();
+      const dialog = frame.getByRole('dialog', { name: 'Delete this local plan?' });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(frame.locator('#plan-name')).toHaveValue('Fixture private draft');
+      await frame.locator('#plan-delete').click();
+      await dialog.getByRole('button', { name: 'Delete plan' }).click();
+      await expect(frame.locator('#plan-name')).not.toHaveValue('Fixture private draft');
+      await frame.locator('#plan-panel-close').click();
+      await frame.locator('#sim-toggle').click();
+      await expect(frame.locator('#sim-panel')).toBeVisible();
+      await frame.locator('#sim-connectivity-source').selectOption('corescope');
+      await frame.locator('#sim-replay-hash-input').fill(hash);
+      const replay = page.waitForResponse(resp => new URL(resp.url()).pathname === '/api/hopreach/replay/' + hash);
+      await frame.locator('#sim-replay-hash-go').click();
+      assert.equal((await replay).status(), 200);
+      await expect(frame.locator('#sim-replay-hash-status')).toContainText('Loaded 1 real observation');
+      const freshContext = await newContext(width);
+      const fresh = await freshContext.newPage();
+      await fresh.goto(origin + '/hopreach?plan=' + planId);
+      const read = fresh.frameLocator('iframe');
+      await expect(read.locator('#plan-panel')).toBeVisible();
+      await expect(read.locator('#plan-name')).toHaveValue('Shared plan');
+      await freshContext.close();
+    }
+    assert.deepEqual(errors, []);
+    await context.close();
+    console.log(`HopReach workspace passed at ${width}px`);
+  }
+} finally {
+  await browser.close();
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+}

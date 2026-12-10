@@ -64,7 +64,7 @@ function isAppNavigation(request, origin) {
   if (request.mode !== 'navigate') return false;
   const { origin: requestOrigin, pathname } = new URL(request.url, origin);
   return requestOrigin === origin
-    && !/^\/(?:api|beacon|corescope\/api|corescope\/ws|corescope\/config\.js|internal|rf-coverage|terrain-tiles|ws)(?:\/|$)/.test(pathname);
+    && !/^\/(?:api|beacon|hopreach|tools\/hopreach|corescope\/api|corescope\/ws|corescope\/config\.js|internal|rf-coverage|terrain-tiles|ws)(?:\/|$)/.test(pathname);
 }
 
 function estimatedResponseBytes(response) {
