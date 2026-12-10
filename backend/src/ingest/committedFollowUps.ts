@@ -1,11 +1,11 @@
-import { reactivateHistoricPathNodeBatch } from '../repositories/pathEvidence.js';
+import { normalizeHistoricPathPrefix, reactivateHistoricPathNodeBatch } from '../repositories/pathEvidence.js';
 import { postPersistDroppedTotal, postPersistInFlightGauge } from '../metrics/ingest.js';
 import { makePathObservation, type PathObservation } from '../path-beta/observation.js';
 import type { DatabaseQueryFn } from '../db/contracts.js';
 import type { IngestEvents } from './events.js';
 
 const RELAY_HINT_BATCH_MS = 100;
-const MAX_IN_FLIGHT = 64;
+const MAX_RETAINED_PREFIXES = 1_024;
 
 export type PostPersistFollowUpArgs = {
   finalHash: string;
@@ -22,10 +22,10 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
   emitNodeUpsert: IngestEvents['emitNodeUpsert'];
 }) {
   let active: Promise<void> | undefined;
-  type Hint = { hashes: Map<string, number>; sizeBytes: 2 | 3; network: string; count: number };
+  type Hint = { hashes: Map<string, number>; sizeBytes: 2 | 3; network: string };
   const pending = new Map<string, Hint>();
   let timer: NodeJS.Timeout | undefined;
-  let inFlight = 0;
+  let retainedPrefixes = 0;
   let closed = false;
 
   // Historic hints share the ingest connection pool with packet writes.
@@ -41,8 +41,8 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
       } catch (error) {
         console.error('[mqtt] path evidence error:', (error as Error).message);
       } finally {
-        inFlight -= hint.count;
-        postPersistInFlightGauge.set(inFlight);
+        retainedPrefixes -= hint.hashes.size;
+        postPersistInFlightGauge.set(retainedPrefixes);
       }
     }
   }
@@ -69,23 +69,29 @@ export function createCommittedFollowUps({ query, observePath, emitNodeUpsert }:
     const { decodedPathHashSizeBytes, decodedRouteType, network, path } = args;
     if ((decodedPathHashSizeBytes !== 2 && decodedPathHashSizeBytes !== 3)
       || (decodedRouteType !== 0 && decodedRouteType !== 1) || !path?.length) return;
-    if (inFlight >= MAX_IN_FLIGHT) {
-      postPersistDroppedTotal.inc();
-      return;
-    }
-
     // Keep networks and prefix widths independent. Several arrivals can update
-    // the same relay, but each prefix must keep its own latest observation time.
+    // the same queued prefix even when capacity for additional prefixes is full.
     const seenAt = Date.now();
     const key = JSON.stringify([network, decodedPathHashSizeBytes]);
-    let hint = pending.get(key);
-    if (!hint) {
-      hint = { hashes: new Map(), network, sizeBytes: decodedPathHashSizeBytes, count: 0 };
-      pending.set(key, hint);
+    const hint = pending.get(key) ?? { hashes: new Map<string, number>(), network, sizeBytes: decodedPathHashSizeBytes };
+    let refused = false;
+    for (const rawHash of path) {
+      const hash = normalizeHistoricPathPrefix(rawHash, decodedPathHashSizeBytes);
+      if (!hash) continue;
+      const previous = hint.hashes.get(hash);
+      if (previous === undefined) {
+        if (retainedPrefixes >= MAX_RETAINED_PREFIXES) {
+          refused = true;
+          continue;
+        }
+        retainedPrefixes++;
+      }
+      hint.hashes.set(hash, Math.max(previous ?? seenAt, seenAt));
     }
-    for (const hash of path) hint.hashes.set(hash, Math.max(hint.hashes.get(hash) ?? seenAt, seenAt));
-    hint.count++;
-    postPersistInFlightGauge.set(++inFlight);
+    if (refused) postPersistDroppedTotal.inc();
+    if (!hint.hashes.size) return;
+    pending.set(key, hint);
+    postPersistInFlightGauge.set(retainedPrefixes);
     if (!active) timer ??= setTimeout(dispatch, RELAY_HINT_BATCH_MS).unref();
   }
 

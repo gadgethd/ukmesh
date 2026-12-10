@@ -16,6 +16,18 @@ async function isolateEnrollmentPage(page: Page) {
   });
 }
 
+async function openEnrollment(page: Page, initialStatus: number) {
+  const [response] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/mqtt-enrollment/status')
+      && response.request().method() === 'POST', { timeout: 15_000 }),
+    page.goto(origin + '/install#mqtt-registration'),
+  ]);
+  assert.equal(response.status(), initialStatus);
+  return page.locator('form.observer-registration').filter({
+    has: page.getByRole('list', { name: 'Enrollment progress' }),
+  });
+}
+
 browserTest('install page guides self-service enrollment and displays a credential once', async () => {
   const browser = await chromium.launch(browserLaunchOptions());
   try {
@@ -44,8 +56,7 @@ browserTest('install page guides self-service enrollment and displays a credenti
       }
       return route.fulfill({json:{state:claimed ? 'receiving' : 'available',username:'test-observer'}});
     });
-    await page.goto(origin + '/install#mqtt-registration');
-    const form = page.locator('form.observer-registration');
+    const form = await openEnrollment(page, 410);
     const username = form.getByLabel('Choose your MQTT username');
     const publicKey = form.getByLabel('Device public key');
     const challenge = form.getByRole('button', { name: 'Get verification challenge' });
@@ -58,19 +69,19 @@ browserTest('install page guides self-service enrollment and displays a credenti
       page.waitForResponse(response => new URL(response.url()).pathname === '/api/mqtt-enrollment/start'
         && response.request().method() === 'POST' && response.request().postDataJSON()?.handle === 'taken',
       { timeout: 15_000 }),
-      challenge.click(),
+      challenge.press('Enter'),
     ]);
     assert.equal(rejection.status(), 422);
     await expect(form.getByRole('alert')).toHaveText('Invalid username.');
     await username.fill('test-observer');
-    await challenge.click();
+    await challenge.press('Enter');
     await expect(form.locator('[aria-current=step]')).toHaveText('Verify');
     await form.getByLabel('Device signature').fill('b'.repeat(128));
-    await form.getByRole('button', {name:'Verify ownership'}).click();
+    await form.getByRole('button', {name:'Verify ownership'}).press('Enter');
     const settings = form.getByRole('button', {name:'Show MQTT settings'});
     await expect(settings).toBeVisible({ timeout: 15000 });
     await expect(form.locator('[aria-current=step]')).toHaveText('MQTT settings');
-    await settings.click();
+    await settings.press('Enter');
     await expect(form.locator('[aria-current=step]')).toHaveText('First packet');
     await expect(form.getByText('synthetic-display-only',{exact:true})).toBeVisible();
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/mqtt-enrollment/status') && response.status() === 200),
@@ -107,12 +118,20 @@ browserTest('enrollment polls again when the broker is still configuring at clai
       return route.fulfill({ json: claims >= 2 ? { state: 'waiting', username } : { state: 'available' } });
     });
 
-    await page.goto(origin + '/install#mqtt-registration');
-    const form = page.locator('form.observer-registration');
+    const form = await openEnrollment(page, 200);
     const showSettings = form.getByRole('button', { name: 'Show MQTT settings' });
     const passwordNotice = form.getByText('Save your MQTT password now.', { exact: false });
+    const submitClaim = async () => {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith('/api/mqtt-enrollment/status')
+          && response.request().postDataJSON()?.claim === true, { timeout: 15_000 }),
+        showSettings.press('Enter'),
+      ]);
+      assert.equal(response.status(), 200);
+      return response.json();
+    };
     try {
-      await showSettings.click();
+      assert.deepEqual(await submitClaim(), { state: 'configuring' });
       await expect(form.getByRole('status')).toHaveText('Configuring broker access…');
       await expect(passwordNotice).toHaveCount(0);
       await expect(form.locator('code')).toHaveCount(0);
@@ -123,7 +142,7 @@ browserTest('enrollment polls again when the broker is still configuring at clai
     assert.ok(pollsAfterFirstClaim > 0);
     assert.equal(claims, 1);
 
-    await showSettings.click();
+    assert.deepEqual(await submitClaim(), { state: 'ready', username, password });
     await expect(passwordNotice).toBeVisible();
     await expect(form.getByText(username, { exact: true })).toHaveCount(1);
     await expect(form.getByText(password, { exact: true })).toBeVisible();
