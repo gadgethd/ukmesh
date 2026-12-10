@@ -39,7 +39,10 @@ export async function refreshSampleRecent(databaseUrl: string): Promise<void> {
       WHERE NOT EXISTS (SELECT 1 FROM mesh.packets p WHERE p.observation_id = v.observation_id)`, [values, topic, nodeId]);
     if ((inserted.rowCount ?? 0) > 0) {
       await client.query('DELETE FROM analytics.stats_chart_snapshots');
-      await client.query('DELETE FROM analytics.stats_chart_snapshot_versions');
+      const { rows } = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('analytics.stats_chart_snapshot_versions') IS NOT NULL AS present",
+      );
+      if (rows[0]?.present) await client.query('DELETE FROM analytics.stats_chart_snapshot_versions');
     }
     await client.query(`INSERT INTO mesh.ingest_observation_ledger (observation_id, observed_at, packet_hash, network)
       SELECT observation_id, time, packet_hash, network FROM mesh.packets

@@ -328,7 +328,13 @@ test('synthetic loader and derived-state preparation work on the complete migrat
   assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM mesh.ingest_observation_ledger')).rows[0].n, 25);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM core.private_node_prefixes')).rows[0].n, 0);
   assert.equal((await pool.query(`SELECT COUNT(*)::int AS n FROM mesh.packets p WHERE ${publicPacketPrivacySql('p')}`)).rows[0].n, 25);
-  await refreshSampleRecent(url.href);
+  // Retained fixtures can predate the versioned snapshot table.
+  await pool.query('ALTER TABLE analytics.stats_chart_snapshot_versions RENAME TO saved_chart_snapshot_versions');
+  try {
+    await refreshSampleRecent(url.href);
+  } finally {
+    await pool.query('ALTER TABLE analytics.saved_chart_snapshot_versions RENAME TO stats_chart_snapshot_versions');
+  }
   await refreshSampleRecent(url.href);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM mesh.packets')).rows[0].n, 75,
     'the recent overlay must refresh a fixed set, not accumulate new packets');
