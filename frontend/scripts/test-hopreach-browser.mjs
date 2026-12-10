@@ -194,6 +194,20 @@ try {
         await marker.dispatchEvent('mouseout');
       }
       await expect(tooltip).toContainText(northName);
+      const importedName = 'Survey "North" & Ridge';
+      await frame.locator('#sim-setup-import-file').setInputFiles({
+        name: 'weekend-survey.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({
+          name: 'Weekend survey',
+          nodes: [{ id: 'survey-north', source: 'planned', label: importedName, lat: 54.54, lon: -3.49 }],
+          nodePrefsOverrides: { 'survey-north': { radio: { freqMhz: 869.618, bwKhz: 62.5, sf: 8, cr: 8 } } },
+        })),
+      });
+      await expect(frame.locator('#sim-node-count-badge')).toHaveText('1');
+      await frame.locator('#sim-open-nodes-modal').click();
+      const settings = frame.getByRole('dialog', { name: 'Repeaters & settings' });
+      await expect(settings.getByText(importedName, { exact: true })).toBeVisible();
+      await expect(settings.locator('[data-field="radioFreqMhz"]')).toHaveValue('869.618');
       const freshContext = await newContext(width);
       const fresh = await freshContext.newPage();
       await fresh.goto(origin + '/hopreach?plan=' + planId);
