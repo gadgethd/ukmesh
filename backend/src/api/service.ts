@@ -35,6 +35,8 @@ import { closeOperatorOperations } from '../operations/operatorOperations.js';
 import { createGlobalApiLimiter } from './bootstrap/limiters.js';
 import { createApiHttpServer } from './bootstrap/httpServer.js';
 import { createHopReachCompatibilityRoutes } from './hopreachCompatibility.js';
+import { createHopReachPublicRoutes } from './hopreachPublic.js';
+import { readReadyVisibilityGeneration } from '../privacy/authority.js';
 import { createPublicRfProjectionRoutes } from '../rf/publicProjection.js';
 import { createRfVisibilityReader } from '../rf/visibility.js';
 import { readAclFile } from '../mqtt/aclManager.js';
@@ -240,6 +242,16 @@ export async function startApiService(options: {
   // raise the bounded configuration without changing production policy.
   // Telemetry uses its route budget; dashboard stats have a reserved budget.
   app.use('/api', createGlobalApiLimiter());
+
+  const planDirectory = process.env['HOPREACH_PUBLIC_PLANS_DIRECTORY'];
+  if (planDirectory) {
+    const workspace = createHopReachPublicRoutes({
+      query, planDirectory, readGeneration: readReadyVisibilityGeneration,
+      network: process.env['HOPREACH_PUBLIC_NETWORK'] === 'test' ? 'test' : 'ukmesh',
+    });
+    app.use('/api/hopreach', workspace.router);
+    lifecycle.register({ name: 'hopreach-plan-expiry', stage: 30, close: workspace.close });
+  }
 
   app.use('/api/owner', (req, res, next) => {
     if (ownerAuthorizationAvailable() || req.path === '/csrf' || req.path === '/logout') {
