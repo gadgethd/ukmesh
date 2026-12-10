@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, Navigate, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
 import { boards, loadFirmware, loadFirmwareCatalog } from './firmware.js';
 import { checkDevFirmware, checkDevice, readPublicKey, readWifiStatus, signChallenge, withMcrsConsole } from './serial.js';
 import { writeMqttSettings, writeRepeaterSettings, type RepeaterSettings } from './settings.js';
-import { LinkExistingRepeater } from './LinkExistingRepeater.js';
 import './mcrs-flash.css';
 
 const stages = ['Firmware', 'Repeater setup', 'Wi-Fi check', 'Registration'];
@@ -16,7 +15,7 @@ const emptySettings: RepeaterSettings = {
 export function McrsFlashPage() {
   const { search } = useLocation();
   const mode = new URLSearchParams(search).get('mode');
-  if (mode === 'link') return <LinkExistingRepeater />;
+  if (mode === 'link') return <Navigate to="/login?view=link-repeater" replace />;
   return <Flasher key={search} manual={mode === 'manual'} />;
 }
 
@@ -130,9 +129,9 @@ function Flasher({ manual }: { manual: boolean }) {
     setSettings(current => ({ ...current, [key]: key === 'iata' ? value.toUpperCase() : value }));
 
   return <div className="site-content mcrs-page">
-    <header className="mcrs-header">
+    <header className="mcrs-header site-data-heading">
       <Link to="/install">Installation guides</Link>
-      <h1>{manual ? 'Register an existing observer' : 'MCRS repeater flasher'}</h1>
+      <h1>{manual ? 'Register observer' : 'MCRS repeater flasher'}</h1>
       <p>{manual ? 'Use the manual enrollment form for a configured repeater or Linux bridge.'
         : 'Flash your repeater over USB, connect it to Wi‑Fi and register it as an observer on the UK Mesh test network.'}</p>
       {manual ? <Link to="/flash">Open the USB flasher</Link> : <Link to="/flash?mode=manual">Manual enrollment for existing observers</Link>}
@@ -185,7 +184,7 @@ function Flasher({ manual }: { manual: boolean }) {
           {!publicKey ? <>
             <p role="status">Firmware written and verified. If the repeater stays in bootloader mode, tap RST before connecting its console.</p>
             <button className="site-btn site-btn--primary" disabled={busy} onClick={connect}>Connect repeater console</button>
-          </> : <form className="mcrs-fields" onSubmit={submitSettings} autoComplete="off">
+          </> : <form className="mcrs-fields mcrs-fields--settings" onSubmit={submitSettings} autoComplete="off">
             <p>These settings go directly to the repeater over USB. UK Mesh receives your public key, username and signature during enrollment.</p>
             <fieldset disabled={busy}>
               <legend>Wi-Fi</legend>

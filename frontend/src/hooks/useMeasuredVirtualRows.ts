@@ -14,6 +14,9 @@ function readViewport(container: HTMLDivElement) {
   const rect = container.getBoundingClientRect();
   return {
     internal,
+    atBottom: internal
+      ? container.scrollTop + container.clientHeight >= container.scrollHeight - 1
+      : rect.bottom <= window.innerHeight + 1,
     scrollTop: internal ? container.scrollTop : Math.max(0, -rect.top),
     height: internal
       ? container.clientHeight
@@ -43,6 +46,7 @@ export function useMeasuredVirtualRows(
   const observer = useRef<ResizeObserver | null>(null);
   const width = useRef(0);
   const scroll = useRef(0);
+  const atBottom = useRef(false);
   const mode = useRef<boolean | undefined>(undefined);
   const [revision, setRevision] = useState(0);
   const [viewport, setViewport] = useState({ scrollTop: 0, height: 0 });
@@ -52,7 +56,8 @@ export function useMeasuredVirtualRows(
   const updateViewport = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
-    const { internal, scrollTop, height } = readViewport(container);
+    let currentViewport = readViewport(container);
+    const { internal, scrollTop } = currentViewport;
     const switched = mode.current !== undefined && mode.current !== internal;
     mode.current = internal;
     // A scroll-mode flip (internal container <-> document scrolling) resets the
@@ -62,13 +67,13 @@ export function useMeasuredVirtualRows(
     // so the same packet stays visible across the flip.
     if (switched && scroll.current > 1 && scrollTop < 1) {
       writeScroll(container, scroll.current);
-      scroll.current = readViewport(container).scrollTop;
-    } else {
-      scroll.current = scrollTop;
+      currentViewport = readViewport(container);
     }
-    setViewport((current) => current.scrollTop === scroll.current && current.height === height
+    scroll.current = currentViewport.scrollTop;
+    atBottom.current = currentViewport.atBottom;
+    setViewport((current) => current.scrollTop === currentViewport.scrollTop && current.height === currentViewport.height
       ? current
-      : { scrollTop: scroll.current, height });
+      : { scrollTop: currentViewport.scrollTop, height: currentViewport.height });
   }, [containerRef]);
 
   const measure = useCallback(() => {
@@ -136,13 +141,13 @@ export function useMeasuredVirtualRows(
       const anchor = old.keys[oldIndex];
       const newIndex = anchor === undefined ? -1 : keys.indexOf(anchor);
       if (scroll.current > 1) {
-        const oldTotal = old.offsets[old.offsets.length - 1]!;
-        const newTotal = offsets[offsets.length - 1]!;
-        const atBottom = scroll.current + viewport.height >= oldTotal - 1;
+        // DOM measurements can grow the list after the browser clamps a
+        // scroll to the end. Retain that edge across the measurement update.
+        const { internal } = readViewport(container);
         const position = newIndex < 0
           ? 0
-          : atBottom
-            ? newTotal - viewport.height
+          : atBottom.current
+            ? container.scrollHeight - (internal ? container.clientHeight : window.innerHeight)
             : restoredRowPosition(offsets[newIndex]!, offsets[newIndex + 1]!, scroll.current - old.offsets[oldIndex]!);
         writeScroll(container, Math.max(0, position));
       }

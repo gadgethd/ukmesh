@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { Link } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { getCurrentSite } from '../config/site.js';
@@ -24,7 +25,13 @@ export function StatsPage() {
   const scope = { network, observer, privacyGeneration };
   return (
     <div className="stats-page site-content">
-      <h1>Network statistics</h1>
+      <header className="site-workspace-title">
+        <div><h1>Network statistics</h1><p>Track packet traffic, paths and signal strength.</p></div>
+        <div className="site-workspace-title__actions">
+          <Link className="site-btn site-btn--ghost" to="/feed/packets">View packets</Link>
+          <Link className="site-btn site-btn--ghost" to="/topology">Open topology</Link>
+        </div>
+      </header>
       {scopeIsReady(scope) ? <ScopedStats key={scopeKey(scope)} scope={scope} /> : (
         <div className="stats-page__request-state" role="status">
           <p>Network statistics are unavailable.</p>

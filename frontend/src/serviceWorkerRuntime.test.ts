@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  activateServiceWorkerUpdate,
-  getServiceWorkerUpdateSnapshot,
-  registerServiceWorker,
-  resetServiceWorkerUpdatesForTests,
-  serviceWorkerScriptUrl,
-} from './serviceWorkerUpdates.js';
+import { registerServiceWorker } from './serviceWorkerUpdates.js';
 
 const runtimeModulePath: string = new URL('../public/sw-runtime.js', import.meta.url).href;
 
@@ -184,85 +178,21 @@ test('service worker supports warm/cold offline navigation and retained-cache ro
   assert.ok(!(await fixture.cacheStorage.keys()).includes(previousTilesName));
 });
 
-test('page update coordinator defers active interactions and reloads once only after explicit activation', async () => {
-  resetServiceWorkerUpdatesForTests();
-  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const containerListeners = new Map<string, () => void>();
-  const posted: unknown[] = [];
-  let blocked = true;
-  let reloads = 0;
-  let registeredUrl = '';
-  const registration = {
-    waiting: { postMessage: (value: unknown) => posted.push(value) },
-    installing: null,
-    addEventListener: () => {},
-  };
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: {
-      serviceWorker: {
-        controller: {},
-        register: async (url: string) => { registeredUrl = url; return registration; },
-        addEventListener: (name: string, listener: () => void) => containerListeners.set(name, listener),
-      },
+test('app releases use a stable worker URL and leave waiting workers to the browser', async () => {
+  const registrations: Array<{ url: string; options: RegistrationOptions }> = [];
+  const container = {
+    register: async (url: string, options: RegistrationOptions) => {
+      registrations.push({ url, options });
+      return {
+        waiting: { postMessage: () => assert.fail('registration must never force activation') },
+      };
     },
-  });
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: { querySelector: () => blocked ? {} : null },
-  });
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: { location: { reload: () => { reloads += 1; } } },
-  });
-
-  try {
-    registerServiceWorker();
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.equal(getServiceWorkerUpdateSnapshot().available, true);
-    assert.equal(registeredUrl, '/sw.js?build=unversioned');
-    containerListeners.get('controllerchange')?.();
-    assert.equal(reloads, 0, 'an update event alone never forces a reload');
-    assert.equal(activateServiceWorkerUpdate(), false);
-    assert.equal(getServiceWorkerUpdateSnapshot().blocked, true);
-    assert.deepEqual(posted, []);
-
-    blocked = false;
-    assert.equal(activateServiceWorkerUpdate(), true);
-    assert.deepEqual(posted, [{ type: 'ACTIVATE_UPDATE' }]);
-    containerListeners.get('controllerchange')?.();
-    containerListeners.get('controllerchange')?.();
-    assert.equal(reloads, 1);
-  } finally {
-    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
-    else Reflect.deleteProperty(globalThis, 'navigator');
-    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
-    else Reflect.deleteProperty(globalThis, 'document');
-    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
-    else Reflect.deleteProperty(globalThis, 'window');
-    resetServiceWorkerUpdatesForTests();
-  }
-});
-
-test('service worker URL follows the hashed Vite entry bundle', () => {
-  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: {
-      querySelector: () => ({
-        getAttribute: (name: string) => name === 'src' ? '/assets/index-example123.js' : null,
-      }),
-    },
-  });
-  try {
-    assert.equal(serviceWorkerScriptUrl(), '/sw.js?build=%2Fassets%2Findex-example123.js');
-  } finally {
-    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
-    else Reflect.deleteProperty(globalThis, 'document');
-  }
+  } as unknown as ServiceWorkerContainer;
+  await registerServiceWorker(container);
+  await registerServiceWorker(container);
+  assert.deepEqual(registrations, Array.from({ length: 2 }, () => ({
+    url: '/sw.js', options: { type: 'module', updateViaCache: 'none' },
+  })));
 });
 
 test('basemap metadata is revalidated after its TTL instead of pinned', async () => {
@@ -342,50 +272,6 @@ test('session metadata nonces refresh the network while retaining one offline ca
   assert.deepEqual([...cache.values.keys()], ['https://tiles.openfreemap.org/planet']);
   offline = true;
   assert.equal(await (await fixture.runtime.handleFetch({ url: 'https://tiles.openfreemap.org/planet?v=3' })).text(), 'snapshot-2');
-});
-
-test('a waiting worker activates automatically once the tab is hidden', async () => {
-  resetServiceWorkerUpdatesForTests();
-  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const posted: unknown[] = [];
-  const listeners = new Map<string, () => void>();
-  const registration = {
-    waiting: { postMessage: (value: unknown) => posted.push(value) },
-    installing: null,
-    addEventListener: () => {},
-  };
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: {
-      serviceWorker: {
-        controller: {},
-        register: async () => registration,
-        addEventListener: () => {},
-      },
-    },
-  });
-  Object.defineProperty(globalThis, 'document', {
-    configurable: true,
-    value: {
-      visibilityState: 'hidden',
-      querySelector: () => null,
-      addEventListener: (name: string, listener: () => void) => listeners.set(name, listener),
-    },
-  });
-  try {
-    registerServiceWorker();
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.deepEqual(posted, [{ type: 'ACTIVATE_UPDATE' }], 'hidden tab adopts the new cache policy');
-    assert.equal(typeof listeners.get('visibilitychange'), 'function');
-  } finally {
-    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
-    else Reflect.deleteProperty(globalThis, 'navigator');
-    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
-    else Reflect.deleteProperty(globalThis, 'document');
-    resetServiceWorkerUpdatesForTests();
-  }
 });
 
 test('an activated worker can load retained old hashed assets offline until the rollback window expires', async () => {

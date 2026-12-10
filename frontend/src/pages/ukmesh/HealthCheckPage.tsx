@@ -1,57 +1,19 @@
-import '../site-content.css';
-import { Link, useSearchParams } from 'react-router';
-import { getCurrentSite } from '../../config/site.js';
-import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
-import { useNodeLookup } from '../../hooks/useNodeNameSearch.js';
-import { isPublicRepeater } from '../../utils/exploreLinks.js';
+import { useSearchParams } from 'react-router';
 import { validRegionName } from '../../utils/regionUrlState.js';
 import { ToolFrame } from './ToolFrame.js';
 
+const toolPath = '/tools/health-check';
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+
 export default function HealthCheckPage() {
-  const site = getCurrentSite();
-  const { privacyGeneration } = useRuntimeFeatures();
   const [params] = useSearchParams();
-  const keys = params.getAll('node');
-  const key = keys.length === 1 && /^[a-f0-9]{64}$/i.test(keys[0]) ? keys[0].toLowerCase() : '';
-  const regions = params.getAll('region');
-  const region = regions.length === 1 && validRegionName(regions[0]) ? regions[0] : '';
-  const lookup = useNodeLookup(key, { network: site.networkFilter, observer: site.observerId, privacyGeneration });
-  const repeater = lookup.nodes.find(node => node.node_id.toLowerCase() === key && isPublicRepeater(node));
-
-  const context = <>
-    {repeater && <p>Selected repeater <strong>{repeater.name || 'Unnamed repeater'}</strong></p>}
-    {region && <p>Requested region <strong>{region}</strong></p>}
-    {key && lookup.status === 'loading' && <p role="status">Looking up the selected repeater…</p>}
-    {key && lookup.status !== 'loading' && !repeater && <p role="status">Repeater details are unavailable. You can still run a check.</p>}
-  </>;
-
-  if (site.embeddedTools?.healthCheckUrl) return <>
-    <h1 className="ui-visually-hidden">Health Check</h1>
-    {(key || region) && <div className="site-content site-tool-context">{context}</div>}
-    <ToolFrame title="UKMesh Health Check" src={site.embeddedTools.healthCheckUrl} />
-  </>;
-
-  return (
-    <section className="site-section site-content">
-      <div className="site-home__grid">
-        <div className="site-home__intro">
-          <h1 className="site-home__title">Health Check</h1>
-          <p className="site-home__body">Send a test message from your MeshCore radio to see which observers hear it.</p>
-          <div className="site-home__actions">
-            <a className="site-btn site-btn--primary" href={site.healthCheckUrl} referrerPolicy="no-referrer">Open Health Check</a>
-            <Link className="site-btn site-btn--ghost" to="/repeater">Browse repeaters</Link>
-          </div>
-          {context}
-        </div>
-        <section className="site-home__panel">
-          <h2>How to run a check</h2>
-          <ol className="site-check-steps">
-            <li>Pick the observers you want to test and generate a code.</li>
-            <li>Send the code from your radio on the channel shown.</li>
-            <li>Check which observers heard it.</li>
-          </ol>
-        </section>
-      </div>
-    </section>
-  );
+  const check = params.get('check');
+  const selection = new URLSearchParams();
+  const node = params.get('node');
+  if (node && params.getAll('node').length === 1 && /^[a-f\d]{64}$/i.test(node)) selection.set('node', node);
+  const region = params.get('region');
+  if (region && params.getAll('region').length === 1 && validRegionName(region)) selection.set('region', region);
+  const src = check && uuid.test(check) ? `${toolPath}/share/${check}`
+    : `${toolPath}/app${selection.size ? '?' + selection : ''}`;
+  return <ToolFrame title="UK Mesh Health Check" heading="Health Check" src={src} fullViewUrl={false} />;
 }

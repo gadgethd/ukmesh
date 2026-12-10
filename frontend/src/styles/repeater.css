@@ -1201,7 +1201,7 @@
 }
 .repeater-page .repeater-details-card__empty {
   min-height: 0;
-  padding: 32px 24px;
+  padding: clamp(14px, 2vw, 24px);
 }
 .repeater-page .repeater-details-card__empty-icon {
   width: 36px;
@@ -1219,8 +1219,8 @@
   line-height: 1.45;
 }
 .repeater-page .repeater-details-card__empty .repeater-top-list {
-  max-width: 560px;
-  margin: 20px auto 0;
+  width: 100%;
+  margin-top: 16px;
   text-align: left;
 }
 .repeater-page .repeater-top-list__heading {
@@ -1232,6 +1232,9 @@
   max-width: none;
 }
 .repeater-page .repeater-top-list__items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  align-items: start;
   margin: 0;
   padding: 0;
   list-style: none;

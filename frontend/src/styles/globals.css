@@ -628,53 +628,6 @@ button .loading-indicator--inline,
   }
 }
 
-/* Explicit, deferred service-worker activation prompt. */
-.service-worker-update {
-  position: fixed;
-  z-index: 100000;
-  right: 16px;
-  bottom: 16px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: min(620px, calc(100vw - 32px));
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-panel);
-  color: var(--text-primary);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
-}
-
-.service-worker-update > div {
-  display: grid;
-  gap: 2px;
-  margin-right: 6px;
-}
-
-.service-worker-update span {
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-}
-
-.service-worker-update button {
-  min-width: 44px;
-  min-height: 44px;
-}
-
-@media (max-width: 640px) {
-  .service-worker-update {
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
-    align-items: stretch;
-    flex-wrap: wrap;
-  }
-
-  .service-worker-update > div {
-    flex-basis: 100%;
-  }
-}
 .ui-visually-hidden {
   position: absolute !important;
   width: 1px !important;

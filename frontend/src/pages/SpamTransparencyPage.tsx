@@ -494,7 +494,7 @@ export function SpamPage() {
 
   return (
     <div className="site-content sm-page">
-      <header className="sm-header">
+      <header className="sm-header site-data-heading">
         <h1>Spam Watch</h1>
         <p className="sm-sub">
           Suspected spam incidents on the UK mesh. Incidents group similar messages and rotating sender names.

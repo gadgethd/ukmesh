@@ -138,40 +138,20 @@ for (const [name, url] of routedViews) {
   });
 }
 
-test('page directory dismisses without navigation', async ({ page }) => {
+test('Explore opens sidebar links on mobile', async ({ page }) => {
   await page.setViewportSize(PHONE);
   await installApiFixtures(page);
-  await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
-
-  const openMenu = page.getByRole('button', { name: 'All pages' });
-  await openMenu.click();
-  const menu = page.locator('#site-navigation');
-  await expect(menu).toBeVisible();
-  const box = await menu.boundingBox();
-  expect(box?.height ?? PHONE.height).toBeLessThan(PHONE.height - 100);
-  expect(box?.width ?? PHONE.width).toBeLessThan(PHONE.width);
-
-  await page.keyboard.press('Escape');
-  await expect(menu).toBeHidden();
-  await openMenu.click();
-  await page.locator('.site-main').click({ position: { x: 5, y: 5 } });
-  await expect(menu).toBeHidden();
-});
-
-test('tablet page directory closes from its trigger', async ({ page }) => {
-  await page.setViewportSize({ width: 768, height: 667 });
-  await installApiFixtures(page);
-  await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
-
-  const menu = page.locator('#site-navigation');
-  const openMenu = page.getByRole('button', { name: 'All pages' });
-  await expect(openMenu).toBeVisible();
-  await expect(menu).toBeHidden();
-
-  await openMenu.click();
-  await expect(menu).toBeVisible();
-  await openMenu.click();
-  await expect(menu).toBeHidden();
+  await page.goto(publicOrigin);
+  const explore = page.getByRole('button', { name: 'Explore', exact: true });
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  await explore.click();
+  await expect(page.getByRole('dialog', { name: 'Explore UK Mesh' })).toBeVisible();
+  await expectNoViewportOverflow(page);
+  await nav.getByRole('link', { name: 'Radio guides', exact: true }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(nav).toHaveCount(0);
+  await explore.click();
+  await expect(nav.getByRole('link', { name: 'Radio guides', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('phone home and feed give primary content the full available width', async ({ page }) => {
@@ -179,7 +159,7 @@ test('phone home and feed give primary content the full available width', async 
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
 
-  const introBox = await page.locator('.mesh-home__intro').boundingBox();
+  const introBox = await page.getByRole('region', { name: 'Live network stats' }).boundingBox();
   const panelBox = await page.getByRole('region', { name: 'Recent network activity' }).boundingBox();
   expect(introBox?.width ?? 0).toBeGreaterThan(330);
   expect(panelBox?.width ?? 0).toBeGreaterThan(330);
@@ -206,7 +186,7 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
   expect(await page.locator('.mesh-home__grid').evaluate(
     (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
   )).toBe(1);
-  expect((await page.locator('.mesh-home__intro').boundingBox())?.width ?? 0).toBeGreaterThan(715);
+  expect((await page.getByRole('region', { name: 'Live network stats' }).boundingBox())?.width ?? 0).toBeGreaterThan(715);
 
   await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
   expect((await page.locator('.uk-feed-chat').boundingBox())?.width ?? 0).toBeGreaterThan(740);
@@ -375,6 +355,6 @@ test('narrow 320px pages keep primary content inside the viewport', async ({ pag
   await installApiFixtures(page);
   await page.goto(`${publicOrigin}/`, { waitUntil: 'networkidle' });
   await expectNoViewportOverflow(page);
-  const introBox = await page.locator('.mesh-home__intro').boundingBox();
+  const introBox = await page.getByRole('region', { name: 'Live network stats' }).boundingBox();
   expect(introBox?.width ?? 320).toBeLessThan(320);
 });

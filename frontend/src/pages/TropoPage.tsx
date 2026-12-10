@@ -81,7 +81,7 @@ export const TropoPage: React.FC = () => {
 
   return (
     <div className="tropo-page site-content">
-      <header className="tropo-page__header">
+      <header className="tropo-page__header site-data-heading">
         <div>
           <h1>Tropospheric ducting</h1>
           <p>

@@ -121,7 +121,7 @@ export const UKCompanionPage: React.FC = () => {
 
   return (
     <>
-      <header className="site-section site-content companion-intro">
+      <header className="site-content site-workspace-title companion-intro">
         <h1>Companion activity</h1>
         <p>Companion radios ranked by unique messages heard on public channels in the last 24 hours.</p>
       </header>

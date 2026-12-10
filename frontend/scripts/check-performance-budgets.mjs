@@ -7,7 +7,7 @@ const outputDir = path.resolve('dist/assets');
 const files = await readdir(outputDir);
 const { target = 'combined' } = JSON.parse(await readFile(path.resolve('dist/build-target.json'), 'utf8'));
 const devTarget = target === 'dev-website';
-const flasherScript = (file) => /^(?:McrsFlashPage|espFlasher|esptool)-[^.]+\.js$/.test(file);
+const flasherScript = (file) => /^(?:McrsFlashPage|LinkExistingRepeater|espFlasher|esptool)-[^.]+\.js$/.test(file);
 const flasherStyles = (file) => /^McrsFlashPage-[^.]+\.css$/.test(file);
 const websiteTarget = target === 'public-website' || target === 'dev-website';
 
@@ -60,7 +60,7 @@ const budgets = [
     gzip: (websiteTarget ? 43 : 42) * KIB,
   },
   {
-    name: 'DEV-only MCRS flasher JavaScript',
+    name: 'DEV-only MCRS setup and linking JavaScript',
     measure: await measure(flasherScript),
     raw: 390 * KIB,
     gzip: 160 * KIB,

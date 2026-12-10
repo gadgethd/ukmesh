@@ -39,8 +39,8 @@ async function deviceStatus(publicKey: string | undefined, expectedOwner: string
   return reply;
 }
 
-export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false }: {
-  ownerUsername?: string; device?: ConnectedObserver; linkOnly?: boolean;
+export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, onReturnToOwner }: {
+  ownerUsername?: string; device?: ConnectedObserver; linkOnly?: boolean; onReturnToOwner?: () => void;
 }) {
   const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
   const [handle, setHandle] = useState('');
@@ -100,7 +100,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false }
   if (signInRequired) return <p role="alert">Your owner session changed. <Link to="/login">Open the owner dashboard to sign in.</Link></p>;
   if (linkOnly && linked) return <div className="observer-registration">
     <p role="status">Repeater linked to <strong>{ownerUsername}</strong>.</p>
-    <Link className="site-btn site-btn--primary" to="/login">Open owner dashboard</Link>
+    <Link className="site-btn site-btn--primary" to="/login" onClick={onReturnToOwner}>Open owner dashboard</Link>
   </div>;
   return <form className="observer-registration" onSubmit={async e => {
     e.preventDefault();
