@@ -188,9 +188,12 @@ try {
       ${buildPacketScopeClause(packetScope, 'p', publicNetwork)}
       ${buildPublicPacketPrivacyClause('p')}
     ORDER BY p.time DESC,p.packet_hash LIMIT 1`, packetScope.params)).rows[0];
-  const observer = (await pool.query(`SELECT rx_node_id FROM mesh.packets WHERE src_node_id IS NOT NULL AND rx_node_id IS NOT NULL
-    AND time>NOW()-INTERVAL '7 days'
-    GROUP BY rx_node_id ORDER BY count(*) DESC LIMIT 1`)).rows[0];
+  const observer = (await pool.query(`SELECT p.rx_node_id FROM mesh.packets p
+    WHERE p.src_node_id IS NOT NULL AND p.rx_node_id IS NOT NULL AND p.time > NOW() - INTERVAL '7 days'
+      AND p.network = 'ukmesh'
+      AND COALESCE(NULLIF(p.topic_prefix, ''), split_part(p.topic, '/', 1)) <> 'meshcore-test'
+      ${buildPublicPacketPrivacyClause('p')}
+    GROUP BY p.rx_node_id ORDER BY count(*) DESC, p.rx_node_id LIMIT 1`)).rows[0];
   if (!node || !packet || !observer) throw new Error('retained public lookup fixture required');
   const routes = [
     ['map','/api/nodes/map?network=ukmesh'],

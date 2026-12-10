@@ -1396,6 +1396,29 @@ class FixtureLookupPreparation(unittest.TestCase):
         self.execute.assert_called_once()
 
 
+class SoakObserverPreparation(unittest.TestCase):
+    store = {'container': 'ukmesh-sample-db', 'database': 'lean_10x_fixture', 'user': 'meshcore'}
+
+    def test_existing_public_observer_skips_untimed_traffic(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(soak, 'sql', return_value='t'), \
+                patch.object(soak, 'traffic') as traffic:
+            self.assertFalse(soak.prepare_soak_observer(Path(directory), self.store))
+        traffic.assert_not_called()
+
+    def test_aged_window_is_seeded_and_verified_before_timing(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(soak, 'sql', side_effect=['f', 't']), \
+                patch.object(soak, 'traffic', return_value={'passed': True}) as traffic:
+            run = Path(directory)
+            self.assertTrue(soak.prepare_soak_observer(run, self.store))
+            traffic.assert_called_once_with(run / 'observer-warmup', cycles=1)
+
+    def test_untimed_traffic_does_not_pass_without_a_public_observer(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(soak, 'sql', side_effect=['f', 'f']), \
+                patch.object(soak, 'traffic', return_value={'passed': True}), \
+                self.assertRaisesRegex(RuntimeError, 'did not verify a public observer'):
+            soak.prepare_soak_observer(Path(directory), self.store)
+
+
 class FixtureMaintenance(unittest.TestCase):
     def record(self, token='owned', label='ukmesh'):
         return {'token': token, 'label': label, 'database': 'lean_' + ('1x' if label == 'ukmesh' else 'owner') + '_' + token,

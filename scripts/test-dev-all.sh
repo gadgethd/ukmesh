@@ -29,6 +29,15 @@ def check_start(*args, **kwargs):
 def mark_complete(values):
     pass
 MOCK
+cat > "$qualification/resident_memory.py" <<'MOCK'
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[3]
+with (root / 'calls').open('a') as calls:
+    calls.write('verify memory limits\n')
+if (root / 'memory-failure').exists():
+    raise SystemExit(17)
+MOCK
 printf 'retained\n' > "$checkout/plans/dev-stack/fixture-ready"
 printf 'must not source $(touch dotenv-sourced)\n' > "$checkout/.env"
 for subsystem in full-dev companion-dev; do
@@ -63,9 +72,14 @@ printf 'qualify %s\n' "$*" >> "$repo/calls"
 MOCK
 run() { env DOCKER_HOST=ssh://untrusted.invalid DATABASE_URL=postgres://untrusted.invalid UNTRUSTED_SETTING=discard bash "$checkout/scripts/dev-all.sh" "$@" > "$fixture/output" 2>&1; }
 run start
-[[ $(cat "$checkout/calls") == $'full-dev start\ncompanion-dev start\nreplay resume' ]]
+[[ $(cat "$checkout/calls") == $'full-dev start\ncompanion-dev start\nverify memory limits\nreplay resume' ]]
 [[ $(cat "$checkout/plans/dev-stack/fixture-ready") == retained ]]
 [[ ! -f $checkout/dotenv-sourced ]]
+: > "$checkout/calls"
+touch "$checkout/memory-failure"
+if run start; then echo 'Failed memory verification accepted' >&2; exit 1; fi
+[[ $(cat "$checkout/calls") == $'full-dev start\ncompanion-dev start\nverify memory limits' ]]
+rm "$checkout/memory-failure"
 : > "$checkout/calls"
 run stop
 [[ $(cat "$checkout/calls") == $'replay suspend\ncompanion-dev stop\nfull-dev stop' ]]

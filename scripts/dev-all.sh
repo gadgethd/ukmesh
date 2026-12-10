@@ -73,6 +73,7 @@ case "$action" in
   start)
     bash "$repo/scripts/full-dev/control.sh" start
     bash "$repo/scripts/companion-dev/control.sh" start
+    python3 "$repo/scripts/full-dev/qualification/resident_memory.py"
     python3 "$repo/scripts/full-dev/qualification/target_entry.py" complete-start
     exec python3 "$repo/scripts/full-dev/replay/control.py" resume ;;
   build|status)
