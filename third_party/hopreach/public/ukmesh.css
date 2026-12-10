@@ -13,6 +13,7 @@
 }
 
 body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font); }
+#app .hidden { display: none; }
 #app > header { background: var(--ukmesh-panel); }
 .ukmesh-embed #app > header > :first-child { display: none; }
 .ukmesh-embed #app > header { justify-content: flex-start; min-height: 34px; padding-block: 5px; }
@@ -31,7 +32,7 @@ body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font
   border-color: var(--ukmesh-accent);
   color: var(--ukmesh-accent);
 }
-#map-tools .tool-icon { display: none; }
+#map-tools .tool-icon, #map-tools .alpha-badge { display: none; }
 #plan-panel, #sim-panel, .mobile-sheet, .leaflet-popup-content-wrapper, .leaflet-popup-tip {
   background: var(--ukmesh-panel);
   color: var(--ukmesh-text);
@@ -47,14 +48,11 @@ body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font
 }
 #plan-delete-dialog::backdrop { background: #080d14b3; }
 .ukmesh-source {
-  position: fixed;
-  inset: auto auto .25rem .5rem;
-  z-index: 450;
-  padding: .15rem .3rem;
-  border-radius: .25rem;
-  background: var(--ukmesh-panel);
   color: var(--ukmesh-muted);
   font-size: .65rem;
+}
+#plan-panel select, #plan-panel input, #sim-panel select, #sim-panel input {
+  color-scheme: dark;
 }
 #app :focus-visible { outline: 2px solid var(--ukmesh-focus); outline-offset: 2px; }
 @media (max-width: 700px) {

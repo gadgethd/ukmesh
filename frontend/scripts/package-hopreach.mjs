@@ -33,6 +33,12 @@ const html = document
   .replace('Packet hash or CoreScope link', 'Public packet hash')
   .replace('CoreScope observed (real repeaters only)', 'UK Mesh observations (public repeaters)')
   .replace('Observed here by CoreScope', 'Observed here by UK Mesh')
-  .replace('</body>', '<a class="ukmesh-source" href="https://github.com/gadgethd/ukmesh/blob/ukmesh-dev/rf-coverage/SOURCE-OFFER.md" target="_blank" rel="noopener noreferrer">HopReach source</a>\n</body>')
+  .replace('🔗 Share link', 'Share link')
+  .replace('📍 Add repeater', 'Add repeater')
+  .replace('✎ Adjust repeater', 'Adjust repeater')
+  .replace('👁 Check line of sight', 'Check line of sight')
+  .replace('🔗 Connect repeaters', 'Connect repeaters')
+  .replace('▱ Cover an area', 'Cover an area')
+  .replace('</header>', '<a class="ukmesh-source" href="https://github.com/gadgethd/ukmesh/blob/ukmesh-dev/rf-coverage/SOURCE-OFFER.md" target="_blank" rel="noopener noreferrer">HopReach source</a>\n</header>')
   .replace('</head>', '<link rel="stylesheet" href="/ukmesh-theme/tokens.css">\n<link rel="stylesheet" href="ukmesh.css">\n</head>');
 await writeFile(join(destination, 'index.html'), html);

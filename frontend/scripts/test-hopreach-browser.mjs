@@ -103,7 +103,8 @@ try {
     if (await legacyDirectory.isVisible()) await legacyDirectory.click();
     const explore = page.getByRole('button', { name: 'Explore', exact: true });
     if (await explore.isVisible()) await explore.click();
-    const section = page.getByRole('heading', { name: 'Analysis', exact: true }).filter({ visible: true }).locator('..');
+    const section = page.getByRole('navigation', { name: 'Main navigation' }).getByText('Analysis', { exact: true })
+      .filter({ visible: true }).locator('..');
     await expect(section.getByRole('link', { name: 'HopReach', exact: true })).toHaveAttribute('href', '/hopreach');
     if (await legacyDirectory.isVisible() && (await legacyDirectory.getAttribute('aria-expanded')) === 'true') {
       await legacyDirectory.click();
@@ -124,6 +125,16 @@ try {
     assert.equal(await frame.locator('html').evaluate(html => html.scrollWidth <= innerWidth), true);
     await frame.locator('#plan-toggle').click();
     await expect(frame.locator('#plan-panel')).toBeVisible();
+    await expect(frame.locator('#plan-import-file')).toBeHidden();
+    await expect(frame.locator('#plan-los-section')).toBeHidden();
+    if (width >= 1440) {
+      await expect.poll(async () => {
+        const [legend, panel] = await Promise.all([
+          frame.locator('.legend').boundingBox(), frame.locator('#plan-panel').boundingBox(),
+        ]);
+        return !!legend && !!panel && legend.x + legend.width <= panel.x;
+      }).toBe(true);
+    }
     if (screenshots && [390, 1440].includes(width)) await page.screenshot({ path: resolve(screenshots, 'hopreach-' + width + '.png') });
     if (width === 1440) {
       await frame.locator('[data-mode="add-repeater"]').click();
