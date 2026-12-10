@@ -1,5 +1,7 @@
 (function () {
   const cfg = window.HOPREACH_CONFIG;
+  const coverageImage = (image) => (cfg.tilesBase || "data/") + image;
+  const observationApi = cfg.observationApi || "/corescope-api/api";
 
   document.getElementById("site-title").textContent = cfg.siteName;
   document.getElementById("site-subtitle").textContent = cfg.siteSubtitle;
@@ -102,7 +104,11 @@
     // "labels" pane below, which sits *above* the coverage overlay — see
     // that pane's setup further down. Using _all here as well as the
     // separate labels layer would just double the text up.
-    "Dark": L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png", {
+    "Dark": cfg.ukmesh ? L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19,
+      className: "ukmesh-dark-tiles",
+    }) : L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
       maxZoom: 19,
     }),
@@ -438,6 +444,7 @@
     maxZoom: 19,
   });
   function syncLabelsLayer(basemapName) {
+    if (cfg.ukmesh) return;
     if (basemapName === "Dark") {
       if (!map.hasLayer(darkRoads)) darkRoads.addTo(map);
       if (!map.hasLayer(darkLabels)) darkLabels.addTo(map);
@@ -590,7 +597,7 @@
     if (!cm || !cm.tiles || cm.tiles.length === 0) return;
     const tileLayers = cm.tiles.map((t) => {
       const b = t.bounds;
-      const overlay = L.imageOverlay(`data/${t.image}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
+      const overlay = L.imageOverlay(`${coverageImage(t.image)}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
         interactive: false,
       });
       // Nearest-neighbour, same as the main coverage layer (see
@@ -616,7 +623,7 @@
       // the best chance of finding a region that's gone quiet recently,
       // since this call's only job is discovering which real regions
       // exist at all, not tallying anything within a specific window.
-      const resp = await fetch("/corescope-api/api/scope-stats?window=7d");
+      const resp = await fetch(observationApi + "/scope-stats?window=7d");
       if (resp.ok) {
         const data = await resp.json();
         regionNames = (data.byRegion || []).map((r) => r.name).filter(Boolean);
@@ -947,7 +954,7 @@
     // tiers looking blockier when zoomed in past their native resolution.
     coverageTileOverlays = cm.tiles.map((t) => {
       const b = t.bounds;
-      const overlay = L.imageOverlay(`data/${t.image}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
+      const overlay = L.imageOverlay(`${coverageImage(t.image)}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
         opacity: 1,
         interactive: false,
       });
@@ -1011,9 +1018,9 @@
       .then((meta) => {
         currentMeta = meta;
         lastGeneratedAt = meta.generated_at;
-        document.getElementById("count-active").textContent = meta.counts.active;
-        document.getElementById("count-degraded").textContent = meta.counts.degraded;
-        document.getElementById("count-silent").textContent = meta.counts.silent;
+        document.getElementById("count-active").textContent = meta.counts?.active ?? "–";
+        document.getElementById("count-degraded").textContent = meta.counts?.degraded ?? "–";
+        document.getElementById("count-silent").textContent = meta.counts?.silent ?? "–";
         document.getElementById("last-updated").textContent =
           `Last updated: ${new Date(meta.generated_at).toLocaleString()}`;
         const versionTag = document.getElementById("version-tag");
@@ -1059,7 +1066,7 @@
   const PROGRESS_STALE_MS = 3 * 60 * 1000;
 
   function pollProgress() {
-    fetch(`data/progress.json?t=${Date.now()}`)
+    fetch(`${cfg.progressUrl || "data/progress.json"}?t=${Date.now()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((progress) => {
         const banner = document.getElementById("progress-banner");
@@ -1097,7 +1104,15 @@
 
   loadData();
   pollProgress();
-  setInterval(pollProgress, 2000);
+  setInterval(() => {
+    if (!cfg.ukmesh || !document.hidden) pollProgress();
+  }, cfg.ukmesh ? 10000 : 2000);
+  if (cfg.ukmesh) {
+    setInterval(() => { if (!document.hidden) loadData(); }, 30000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) loadData();
+    });
+  }
 
   // Minimal surface for planner.js to hook into — it's loaded after this
   // script and has no other way to reach the map/layers control.

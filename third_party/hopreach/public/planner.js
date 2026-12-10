@@ -1799,7 +1799,7 @@
       for (const t of meta.tiles) {
         overlays.push({
           name: "Estimated coverage",
-          href: new URL(`data/${t.image}`, location.href).href,
+          href: new URL((window.HOPREACH_CONFIG.tilesBase || "data/") + t.image, location.href).href,
           north: t.bounds.North, south: t.bounds.South, east: t.bounds.East, west: t.bounds.West,
         });
       }

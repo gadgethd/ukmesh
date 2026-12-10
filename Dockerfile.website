@@ -1,3 +1,14 @@
+# Build the browser module with the same pinned Go toolchain as HopReach.
+FROM golang:1.25.7-bookworm@sha256:564e366a28ad1d70f460a2b97d1d299a562f08707eb0ecb24b659e5bd6c108e1 AS hopreach-wasm
+WORKDIR /src
+COPY third_party/hopreach/go.mod third_party/hopreach/go.sum ./
+RUN go mod download
+COPY third_party/hopreach/internal ./internal
+COPY third_party/hopreach/wasm ./wasm
+RUN mkdir /out \
+ && GOOS=js GOARCH=wasm go build -o /out/hopreach.wasm ./wasm \
+ && cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" /out/
+
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-builder
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -27,6 +38,12 @@ ENV VITE_SITE_HOME_URL=$VITE_SITE_HOME_URL
 ENV VITE_DEV_TOOL_EMBEDS=$VITE_DEV_TOOL_EMBEDS
 ENV VITE_DEV_MQTT_URL=$VITE_DEV_MQTT_URL
 RUN npm run build && npm run budget
+
+# These assets are requested only from the HopReach workspace.
+COPY third_party/hopreach/public/ /build/hopreach/
+COPY third_party/hopreach/LICENSE /build/hopreach/LICENSE
+COPY --from=hopreach-wasm /out/ /build/hopreach/
+RUN node scripts/package-hopreach.mjs /build/hopreach dist/tools/hopreach
 
 FROM nginx:alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
 # Keep the newer pinned base and apply the verified Brotli security update.

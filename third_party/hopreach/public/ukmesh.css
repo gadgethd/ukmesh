@@ -1,0 +1,48 @@
+:root {
+  --accent: var(--ukmesh-accent);
+  --nav-bg: var(--ukmesh-panel);
+  --nav-bg-2: var(--ukmesh-panel);
+  --bg: var(--ukmesh-bg);
+  --text: var(--ukmesh-text);
+  --text-muted: var(--ukmesh-muted);
+  --card-bg: var(--ukmesh-panel);
+  --border: var(--ukmesh-border);
+  --status-active: var(--ukmesh-success);
+  --status-degraded: var(--ukmesh-warning);
+  --status-silent: var(--ukmesh-muted);
+}
+
+body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font); }
+#app > header { background: var(--ukmesh-panel); }
+.ukmesh-embed #app > header > :first-child { display: none; }
+.ukmesh-embed #app > header { justify-content: flex-start; min-height: 34px; padding-block: 5px; }
+#stats { gap: 6px 14px; }
+#stats .stat { color: var(--ukmesh-muted); }
+#map { background: var(--ukmesh-bg); }
+.ukmesh-dark-tiles { filter: grayscale(.88) brightness(.53) contrast(1.16) hue-rotate(170deg); }
+#map-tools { font-weight: 650; }
+#map-tools button {
+  background: var(--ukmesh-panel);
+  border-color: var(--ukmesh-border);
+  color: var(--ukmesh-text);
+  min-height: var(--ukmesh-control);
+}
+#map-tools button.active, #map-tools button[aria-expanded="true"] {
+  border-color: var(--ukmesh-accent);
+  color: var(--ukmesh-accent);
+}
+#map-tools .tool-icon { display: none; }
+#plan-panel, #sim-panel, .mobile-sheet, .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+  background: var(--ukmesh-panel);
+  color: var(--ukmesh-text);
+}
+.leaflet-popup-content a, #plan-share-result a { color: var(--ukmesh-accent); }
+#app :focus-visible { outline: 2px solid var(--ukmesh-focus); outline-offset: 2px; }
+@media (max-width: 700px) {
+  #map-tools button { font-size: .75rem; }
+  #stats { justify-content: flex-start; }
+  #plan-panel-close, #sim-panel-close, #map-options-close { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app *, #app *::before, #app *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+}
