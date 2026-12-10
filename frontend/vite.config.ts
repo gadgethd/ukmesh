@@ -33,6 +33,13 @@ export default defineConfig(({ command }) => ({
       return compact === null ? null : { code: compact, map: null };
     } },
   }, react(), viteSeoPlugin(), {
+    name: 'inline-site-navigation-icons',
+    transformIndexHtml(html) {
+      if (command === 'build' && productionTarget === 'app') return html;
+      const icons = fs.readFileSync(new URL('./src/assets/site-navigation.svg', import.meta.url), 'utf8');
+      return html.replace('<body>', `<body>\n${icons}`);
+    },
+  }, {
     name: 'maplibre-shared-module-worker',
     apply: 'build',
     resolveId(id) { if (id === 'virtual:maplibre-worker-url') return '\0maplibre-worker-url'; },

@@ -114,7 +114,9 @@ try {
       .filter({ visible: true }).locator('..');
     const destination = section.getByRole('link', { name: 'HopReach', exact: true });
     await expect(destination).toHaveAttribute('href', '/hopreach');
-    await expect.poll(() => destination.locator('svg path').evaluate(icon => icon.getBBox().width)).toBeGreaterThan(0);
+    const icon = destination.locator('svg use');
+    await expect(icon).toHaveAttribute('href', /^#ukmesh-nav-/);
+    await expect.poll(() => icon.evaluate(element => element.getBBox().width)).toBeGreaterThan(0);
     const basemap = page.waitForRequest(request => new URL(request.url()).hostname === 'tile.openstreetmap.org');
     await destination.click();
     await expect(page).toHaveURL(origin + '/hopreach');
