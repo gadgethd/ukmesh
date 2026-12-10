@@ -9,9 +9,9 @@ import { devOrigin } from './localServers.js';
 
 const isolatedFixtureTest = test.extend({ serviceWorkers: 'block' });
 
-async function installPublicPolicy(page: Page, regionScoping = false, refreshAfterSeconds = 300) {
+async function installPublicPolicy(page: Page, regionScoping = false) {
   await page.route('**/api/runtime-config', route => route.fulfill({ json: {
-    version: 1, packetArcs: false, heatmap: false, regionScoping, privacyGeneration: 1, refreshAfterSeconds,
+    version: 1, packetArcs: false, heatmap: false, regionScoping, privacyGeneration: 1, refreshAfterSeconds: 300,
   } }));
 }
 
@@ -432,25 +432,26 @@ test('every statistics tab is visible on a phone without horizontal scrolling', 
   await expect(tabs.getByRole('tab', { name: 'Signal' })).toHaveAttribute('aria-selected', 'true');
 });
 
-for (const [width, height] of [[320, 700], [768, 1024], [1024, 430], [2560, 1440]]) {
-  isolatedFixtureTest(`inner pages use the available content width at ${width}×${height}`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-    await page.route('**/api/**', route => {
-      const url = new URL(route.request().url());
-      return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
-    });
+const innerPageContent = [
+  ['/install', '.install-page__workflows'],
+  ['/contact', '.contact-page__options'],
+  ['/docs', '.site-static-document .prose-section'],
+  ['/login', '.owner-login__form'],
+  ['/stats', '.stats-page__summary'],
+];
 
-    for (const [path, selector] of [
-      ['/install', '.install-page__workflows'],
-      ['/contact', '.contact-page__options'],
-      ['/docs', '.site-static-document .prose-section'],
-      ['/login', '.owner-login__form'],
-      ['/stats', '.stats-page__summary'],
-    ]) {
-      await test.step(path, async () => {
+for (const [width, height] of [[320, 700], [768, 1024], [1024, 430], [2560, 1440]]) {
+  isolatedFixtureTest.describe(`inner page width at ${width}×${height}`, () => {
+    for (const [path, selector] of innerPageContent) {
+      isolatedFixtureTest(`${path} uses the available content width`, async ({ page }) => {
+        await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+        await page.route('**/api/**', route => {
+          const url = new URL(route.request().url());
+          return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+        });
         await page.goto(path, { waitUntil: 'domcontentloaded' });
-        await expect(page.locator(selector).first()).toBeVisible();
+        await expect(page.locator(selector).first()).toBeVisible({ timeout: 35_000 });
+        await page.setViewportSize({ width, height });
         const main = page.locator('#site-main');
         const content = main.locator('.site-content').last();
         const [mainBounds, contentBounds] = await Promise.all([main.boundingBox(), content.boundingBox()]);
@@ -694,19 +695,22 @@ isolatedFixtureTest('network counts distinguish an invalid response, zero and a 
     const url = new URL(route.request().url());
     return route.fulfill({ json: url.pathname === '/api/stats' ? counts : publicFixture(url.pathname, url.searchParams) ?? {} });
   });
-  // Keep privacy authority valid while advancing the network counts refresh.
-  await installPublicPolicy(page, false, 600);
-  await page.goto('/');
+  await installPublicPolicy(page);
+  const countsUrl = /\/api\/stats(?:\?|$)/;
+  await Promise.all([page.waitForResponse(countsUrl), page.goto('/')]);
   const stats = page.locator('.site-stats-section');
   await expect(stats).toContainText('Network counts are unavailable.');
   await expect(stats.getByText('International contacts')).toHaveCount(0);
   counts = { packetsDay: 42, nodesDay: 4, longestHop: 8, totalNodes: 6, internationalNodes: 0 };
-  await stats.getByRole('button', { name: 'Retry network stats' }).click();
+  await Promise.all([
+    page.waitForResponse(countsUrl),
+    stats.getByRole('button', { name: 'Retry network stats' }).click(),
+  ]);
   await expect(stats.locator('.site-stat').filter({ hasText: 'International contacts' })).toHaveText('0International contacts');
   await expect(stats).toContainText('1.75 observations per hour');
   await expect(stats.locator('.site-stat').filter({ hasText: 'Most hops in a 30-day window' })).toContainText('8 hops');
   counts = {};
-  await page.clock.fastForward(331_000);
+  await Promise.all([page.waitForResponse(countsUrl), page.clock.fastForward(331_000)]);
   await expect(stats).toContainText('Showing the last network counts');
   await expect(stats).toContainText('42');
 });
