@@ -259,6 +259,22 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
+  function tooltipText(text) {
+    const content = document.createElement("span");
+    content.textContent = text;
+    return content;
+  }
+
+  function csvRow(values) {
+    return values.map((value) => {
+      const text = String(value);
+      const looksLikeFormula = typeof value === "string"
+        && (/^[\u0000-\u001f]/u.test(text) || /^[\u0000-\u0020\uFEFF]*[=+\-@]/u.test(text));
+      const cell = looksLikeFormula ? `'${text}` : text;
+      return `"${cell.replace(/"/g, '""')}"`;
+    }).join(",");
+  }
+
   // A node's behavioural type, which is not the same thing as where it
   // came from (n.source, shown as the provenance badge). The type can be
   // changed per node in the Repeaters & settings table — flipping a real
@@ -841,7 +857,7 @@
       // repeater sending it — a relay appends its own hash at the
       // packet's own size, never its own configured one, so a single
       // path can never mix hash sizes hop to hop.
-      const hashSizeBadge = ` <span class="sim-node-badge sim-badge-hashsize" title="Path-hash size this sender stamps onto its own packets — one size applies to the whole path">${g.hashSize || DEFAULT_MESSAGE_HASH_SIZE}B</span>`;
+      const hashSizeBadge = ` <span class="sim-node-badge sim-badge-hashsize" title="Path-hash size this sender stamps onto its own packets — one size applies to the whole path">${escapeHtml(g.hashSize || DEFAULT_MESSAGE_HASH_SIZE)}B</span>`;
       if (g.fixed) {
         // A reconstructed real transmission (see reconstructEpisodeFromWindow)
         // — one packet at an absolute time, not a random generator. Rendered
@@ -851,7 +867,7 @@
           : ` <span class="sim-node-badge sim-badge-real" title="Reconstructed real flood sender">real flood</span>`;
         row.innerHTML = `
           <span class="plan-item-label">${escapeHtml(node ? node.label : "?")}${g.background ? "" : hashSizeBadge}${kindBadge}${g.region ? ` <span class="sim-node-badge sim-badge-region">scoped</span>` : ""}</span>
-          <span class="plan-item-sub">@ ${((g.atMs || 0) / 1000).toFixed(1)}s · ${g.background ? `${g.frameBytes || 0}B on air` : `${g.payloadLen || 0}B payload`}${g.sourceHash ? ` · ${escapeHtml(g.sourceHash.slice(0, 8))}` : ""}</span>
+          <span class="plan-item-sub">@ ${((g.atMs || 0) / 1000).toFixed(1)}s · ${g.background ? `${escapeHtml(g.frameBytes || 0)}B on air` : `${escapeHtml(g.payloadLen || 0)}B payload`}${g.sourceHash ? ` · ${escapeHtml(String(g.sourceHash).slice(0, 8))}` : ""}</span>
           <span class="plan-item-actions">
             <button data-act="remove" title="Remove">✕</button>
           </span>
@@ -865,7 +881,7 @@
       }
       row.innerHTML = `
         <span class="plan-item-label">${escapeHtml(node ? node.label : "?")}${hashSizeBadge}${g.region ? ` <span class="sim-node-badge sim-badge-region">${escapeHtml(g.region)}</span>` : ""}${g.direct ? ` <span class="sim-node-badge sim-badge-direct">direct</span>` : ""}</span>
-        <span class="plan-item-sub">${g.count} message${g.count === 1 ? "" : "s"} · ${g.minPayload}-${g.maxPayload}B · ${g.minGapMs}-${g.maxGapMs}ms apart</span>
+        <span class="plan-item-sub">${escapeHtml(g.count)} message${g.count === 1 ? "" : "s"} · ${escapeHtml(g.minPayload)}-${escapeHtml(g.maxPayload)}B · ${escapeHtml(g.minGapMs)}-${escapeHtml(g.maxGapMs)}ms apart</span>
         <span class="plan-item-actions">
           <button data-act="edit" title="Edit">✎</button>
           <button data-act="remove" title="Remove">✕</button>
@@ -1037,7 +1053,7 @@
         pane: "simNodesPane",
       })
         .addTo(simNodesLayer)
-        .bindTooltip(`${n.label} (${n.source})${typeSuffix}${n.address ? ` · ${n.address}` : ""}`)
+        .bindTooltip(tooltipText(`${n.label} (${n.source})${typeSuffix}${n.address ? ` · ${n.address}` : ""}`))
         // Once a simulation has run, clicking a repeater is much more
         // often "what happened here" than "let me tweak its settings" —
         // show the packet inspector instead. Settings are still reachable
@@ -1116,7 +1132,7 @@
       const tr = document.createElement("tr");
       tr.dataset.nodeId = n.id;
       tr.innerHTML = `
-        <td class="sim-col-sticky"><span class="sim-node-badge ${SOURCE_BADGE[n.source]}">${n.source}</span> <span title="${n.address ? `Address: ${n.address}` : "No address"}">${escapeHtml(n.label)}</span></td>
+        <td class="sim-col-sticky"><span class="sim-node-badge ${escapeHtml(SOURCE_BADGE[n.source] ?? "")}">${escapeHtml(n.source)}</span> <span title="${escapeHtml(n.address ? `Address: ${n.address}` : "No address")}">${escapeHtml(n.label)}</span></td>
         <td>${
           nodeType === "listener"
             ? '<span class="sim-node-badge sim-badge-background" title="CoreScope labelled this a listener — receive-only, never relays. Not changeable here.">listener</span>'
@@ -1127,23 +1143,23 @@
         }</td>
         <td><input type="text" data-field="regions" value="${escapeHtml(regionsToDisplayString(regions))}" placeholder="none" title="Which region (scope) keys this repeater holds — comma-delimited, no # (e.g. sco, ioi), or * for every region. Blank means it holds none, so it relays no scoped traffic at all. Independent of Allow unscoped, exactly as in MeshCore: scoped traffic is gated purely on this list, unscoped traffic purely on that checkbox."></td>
         <td class="sim-checkbox-cell"><input type="checkbox" data-field="allowUnscoped" ${denyUnscoped ? "" : "checked"} title="Whether this node relays ordinary unscoped (regionless) flood traffic. Independent of the Scopes list — this gates only regionless traffic, and turning it off never stops the node relaying a region it holds a key for. For a real repeater, defaults to off unless CoreScope has actually observed it relaying unscoped traffic; absence over the observation window isn't proof of denial, just the best signal available."></td>
-        <td><input type="number" step="1" min="1" data-field="floodMax" value="${floodMax || ""}" placeholder="64" title="flood.max — blank uses the firmware default (64)"></td>
-        <td><input type="number" step="1" min="1" data-field="floodMaxUnscoped" value="${floodMaxUnscoped || ""}" placeholder="64" title="flood.max.unscoped — blank uses the firmware default (64); only gates unscoped traffic, additional to flood.max"></td>
+        <td><input type="number" step="1" min="1" data-field="floodMax" value="${escapeHtml(floodMax || "")}" placeholder="64" title="flood.max — blank uses the firmware default (64)"></td>
+        <td><input type="number" step="1" min="1" data-field="floodMaxUnscoped" value="${escapeHtml(floodMaxUnscoped || "")}" placeholder="64" title="flood.max.unscoped — blank uses the firmware default (64); only gates unscoped traffic, additional to flood.max"></td>
         <td class="sim-radio-cell">
           <select data-field="radioPreset" class="sim-radio-preset-select" title="Radio preset"><option value="">Custom</option>${radioPresetOptions}</select>
           <div class="sim-radio-fields">
-            <input type="number" step="0.001" data-field="radioFreqMhz" value="${prefs.radio.freqMhz}" title="Frequency (MHz)">
-            <input type="number" step="0.1" data-field="radioBwKhz" value="${prefs.radio.bwKhz}" title="Bandwidth (kHz)">
-            <input type="number" step="1" min="5" max="12" data-field="radioSf" value="${prefs.radio.sf}" title="Spreading factor">
-            <input type="number" step="1" min="5" max="8" data-field="radioCr" value="${prefs.radio.cr}" title="Coding rate denominator">
+            <input type="number" step="0.001" data-field="radioFreqMhz" value="${escapeHtml(prefs.radio.freqMhz)}" title="Frequency (MHz)">
+            <input type="number" step="0.1" data-field="radioBwKhz" value="${escapeHtml(prefs.radio.bwKhz)}" title="Bandwidth (kHz)">
+            <input type="number" step="1" min="5" max="12" data-field="radioSf" value="${escapeHtml(prefs.radio.sf)}" title="Spreading factor">
+            <input type="number" step="1" min="5" max="8" data-field="radioCr" value="${escapeHtml(prefs.radio.cr)}" title="Coding rate denominator">
           </div>
         </td>
-        <td><input type="number" step="0.05" min="0" max="2" data-field="txDelayFactor" value="${prefs.txDelayFactor}" title="${escapeHtml(predictedTitle)}"></td>
-        <td><input type="number" step="0.05" min="0" max="2" data-field="directTxDelayFactor" value="${prefs.directTxDelayFactor}"></td>
-        <td><input type="number" step="0.5" min="0" max="20" data-field="rxDelayBase" value="${prefs.rxDelayBase}" title="${escapeHtml(predictedTitle)}"></td>
-        <td><input type="number" step="1" min="1" max="22" data-field="txPowerDbm" value="${prefs.txPowerDbm}"></td>
+        <td><input type="number" step="0.05" min="0" max="2" data-field="txDelayFactor" value="${escapeHtml(prefs.txDelayFactor)}" title="${escapeHtml(predictedTitle)}"></td>
+        <td><input type="number" step="0.05" min="0" max="2" data-field="directTxDelayFactor" value="${escapeHtml(prefs.directTxDelayFactor)}"></td>
+        <td><input type="number" step="0.5" min="0" max="20" data-field="rxDelayBase" value="${escapeHtml(prefs.rxDelayBase)}" title="${escapeHtml(predictedTitle)}"></td>
+        <td><input type="number" step="1" min="1" max="22" data-field="txPowerDbm" value="${escapeHtml(prefs.txPowerDbm)}"></td>
         <td><select data-field="loopDetect" title="Real firmware defaults to off (docs.meshcore.io's loop.detect) — this simulator starts new repeaters at minimal instead; pick off explicitly to match firmware">${loopDetectOptions}</select></td>
-        <td><input type="number" step="1" min="1" max="3" data-field="hashSize" value="${effectiveHashSize(n)}" title="Bytes — this repeater's own path-hash size for packets IT originates (set hash_size). Seeds the Message senders form's default when this repeater is picked as a sender. Does not affect loop.detect on packets it merely relays; that's governed by each sender's own hash size instead."></td>
+        <td><input type="number" step="1" min="1" max="3" data-field="hashSize" value="${escapeHtml(effectiveHashSize(n))}" title="Bytes — this repeater's own path-hash size for packets IT originates (set hash_size). Seeds the Message senders form's default when this repeater is picked as a sender. Does not affect loop.detect on packets it merely relays; that's governed by each sender's own hash size instead."></td>
         ${dutyCell}
         ${receivedCell}
         <td>
@@ -2565,7 +2581,7 @@
       const row = document.createElement("div");
       row.className = `plan-list-item sim-checklist-row ${statusCls}`;
       row.innerHTML = `
-        <span class="sim-node-badge ${SOURCE_BADGE[n.source]}">${n.source}</span>
+        <span class="sim-node-badge ${escapeHtml(SOURCE_BADGE[n.source] ?? "")}">${escapeHtml(n.source)}</span>
         <span class="plan-item-label">${escapeHtml(n.label)}</span>
         <span class="sim-checklist-status" title="${escapeHtml(statusDetail)}">${statusLabel}</span>
       `;
@@ -4448,7 +4464,7 @@
     for (const { label, changed } of lastPolicyActions) {
       for (const c of changed) rows.push([label, c.label, c.cli]);
     }
-    const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = rows.map(csvRow).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -4910,7 +4926,7 @@
         d.warning || "",
       ]);
     }
-    const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = rows.map(csvRow).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -5803,7 +5819,7 @@
           fill: false,
           interactive: true,
         })
-          .bindTooltip(`${n.label}: simulated delivery contradicted — healthy observers on this path heard nothing`, { direction: "top" })
+          .bindTooltip(tooltipText(`${n.label}: simulated delivery contradicted — healthy observers on this path heard nothing`), { direction: "top" })
           .addTo(episodeEvidenceLayer);
       }
     }
