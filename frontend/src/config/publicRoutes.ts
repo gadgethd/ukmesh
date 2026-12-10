@@ -156,6 +156,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     sitemap: true,
   },
   { path: '/about', redirectTo: '/', sitemap: false },
+  { path: '/explore', redirectTo: '/', sitemap: false },
   { path: '/mqtt', redirectTo: '/install', sitemap: false },
 ] as const;
 

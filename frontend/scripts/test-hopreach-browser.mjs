@@ -100,25 +100,24 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/hopreach');
     await expect(page.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
-    const legacyDirectory = page.getByRole('button', { name: 'All pages', exact: true });
-    if (await legacyDirectory.isVisible()) await legacyDirectory.click();
     const explore = page.getByRole('button', { name: 'Explore', exact: true });
-    if (await explore.isVisible()) await explore.click();
+    const compactNavigation = width < 1120;
+    if (compactNavigation) {
+      await expect(explore).toBeVisible();
+      await explore.click();
+    } else {
+      await expect(explore).toBeHidden();
+    }
     const section = page.getByRole('navigation', { name: 'Main navigation' }).getByText('Analysis', { exact: true })
       .filter({ visible: true }).locator('..');
     await expect(section.getByRole('link', { name: 'HopReach', exact: true })).toHaveAttribute('href', '/hopreach');
-    if (await legacyDirectory.isVisible() && (await legacyDirectory.getAttribute('aria-expanded')) === 'true') {
-      await legacyDirectory.click();
-    } else if (await explore.isVisible()) {
-      await page.keyboard.press('Escape');
-    }
+    if (compactNavigation) await page.keyboard.press('Escape');
     const finder = page.getByRole('button', { name: 'Find a page' });
-    if (await finder.isVisible()) {
-      await finder.click();
-      await page.getByRole('searchbox', { name: 'Search pages' }).fill('HopReach');
-      await expect(page.getByRole('dialog', { name: 'Find a page' }).getByRole('link', { name: 'HopReach' })).toBeVisible();
-      await page.keyboard.press('Escape');
-    }
+    await finder.click();
+    await page.getByRole('searchbox', { name: 'Search pages' }).fill('HopReach');
+    await expect(page.getByRole('dialog', { name: 'Find a page' }).getByRole('link', { name: 'HopReach' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', '/tools/hopreach/');
     const frame = page.frameLocator('iframe[title="HopReach coverage and planning"]');
     await expect(frame.locator('#map .leaflet-control-zoom')).toBeVisible();
     await expect(frame.locator('#count-active')).toHaveText('2');
@@ -179,6 +178,7 @@ try {
       const fresh = await freshContext.newPage();
       await fresh.goto(origin + '/hopreach?plan=' + planId);
       const read = fresh.frameLocator('iframe');
+      await expect(fresh.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', '/tools/hopreach/?plan=' + planId);
       await expect(read.locator('#plan-panel')).toBeVisible();
       await expect(read.locator('#plan-name')).toHaveValue('Shared plan');
       await fresh.route('**/tools/hopreach/data/meta.json?*', route =>

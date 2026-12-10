@@ -415,7 +415,13 @@ export const UKRepeaterSearchPage: React.FC = () => {
     <>
       <section className="site-section repeater-page">
         <div className="site-content">
-          <h1>Repeater search</h1>
+          <header className="site-workspace-title">
+            <div><h1>Repeater search</h1><p>Look up a node or find nearby repeaters.</p></div>
+            <div className="site-workspace-title__actions">
+              <Link className="site-btn site-btn--ghost" to="/regions">Browse regions</Link>
+              <Link className="site-btn site-btn--ghost" to="/topology">View repeater links</Link>
+            </div>
+          </header>
           <div className="repeater-search-tools">
           <Combobox
               label="Search repeaters"

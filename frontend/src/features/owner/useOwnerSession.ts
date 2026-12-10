@@ -52,7 +52,7 @@ export function useOwnerSession() {
   // backend resolves the username on every session request, so a newly attached
   // observer appears without making the owner log out and back in.
   const hasDashboard = dashboard !== null;
-  useVisibilityPoll(async (signal) => {
+  const refreshOwnerSession = useVisibilityPoll(async (signal) => {
     const json = await fetchJson<OwnerSessionResponse>(
       '/api/owner/session',
       { cache: 'no-store', signal },
@@ -138,5 +138,5 @@ export function useOwnerSession() {
 
   return { mqttUsername, setMqttUsername, mqttPassword, setMqttPassword, loading,
     submitting, error, dashboard, selectedNodeId, setSelectedNodeId, ownerSessionKey, ownerSessionGeneration,
-    clearOwnerSession, handleLogin, handleLogout };
+    clearOwnerSession, handleLogin, handleLogout, refreshOwnerSession };
 }

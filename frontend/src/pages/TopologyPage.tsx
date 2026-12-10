@@ -124,7 +124,7 @@ export const TopologyPage: React.FC = () => {
 
   return (
     <div className="topology-page site-content">
-      <header className="topology-page__header">
+      <header className="topology-page__header site-data-heading">
         <div>
           <h1>Repeater topology</h1>
           <p>

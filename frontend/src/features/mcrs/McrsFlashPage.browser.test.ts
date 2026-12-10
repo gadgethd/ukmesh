@@ -165,7 +165,7 @@ browserTest('MCRS flasher is readable on a narrow unsupported browser and offers
     const accessibility = await new AxeBuilder({ page }).include('.mcrs-page').analyze();
     assert.deepEqual(accessibility.violations.map(issue => issue.id), []);
     await page.getByRole('link', { name: 'Manual enrollment for existing observers' }).click();
-    await expect(page.getByRole('heading', { name: 'Register an existing observer' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Register observer' })).toBeVisible();
   } finally {
     await browser.close();
   }
@@ -205,9 +205,14 @@ browserTest('a signed-in owner can link an existing MeshCore-MQTT repeater witho
     });
 
     await page.goto(origin + '/login');
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(nav.getByRole('link', { name: 'Link a repeater', exact: true })).toHaveCount(0);
     await page.getByRole('link', { name: 'Link a repeater', exact: true }).click();
-    await page.getByRole('button', { name: 'Connect repeater over USB' }).click();
-    await expect(page.getByText('Owner account', { exact: false })).toBeVisible();
+    await expect(page).toHaveURL(origin + '/login?view=link-repeater');
+    await expect(page.getByRole('heading', { name: 'Repeater owner dashboard' })).toBeVisible();
+    const linking = page.getByRole('region', { name: 'Link a repeater', exact: true });
+    await linking.getByRole('button', { name: 'Connect repeater over USB' }).click();
+    await expect(linking.getByText('Owner account', { exact: false })).toBeVisible();
     await expect(page.getByLabel('Choose your MQTT username')).toHaveCount(0);
     await page.getByRole('button', { name: 'Get verification challenge' }).click();
     await page.getByRole('button', { name: 'Sign and verify over USB' }).click();
@@ -218,6 +223,20 @@ browserTest('a signed-in owner can link an existing MeshCore-MQTT repeater witho
     await page.getByRole('link', { name: 'Open owner dashboard' }).click();
     await expect(page.getByText('Awaiting first report')).toBeVisible();
     await expect(page.getByText('This repeater is linked to your account.', { exact: false })).toBeVisible();
+  } finally {
+    await browser.close();
+  }
+});
+
+browserTest('the old linking URL opens the owner login without exposing the linking form', async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    await fixture(page);
+    await page.goto(origin + '/flash?mode=link');
+    await expect(page).toHaveURL(origin + '/login?view=link-repeater');
+    await expect(page.getByRole('heading', { name: 'Login', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Link a repeater', exact: true })).toHaveCount(0);
   } finally {
     await browser.close();
   }

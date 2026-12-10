@@ -8,6 +8,12 @@
       "cssGzipKiB": 8,
       "forbiddenChunks": []
     },
+    "/health-check": {
+      "module": "src/pages/ukmesh/HealthCheckPage.tsx",
+      "scriptGzipKiB": 108,
+      "cssGzipKiB": 9,
+      "forbiddenChunks": ["recharts-", "maplibre-", "deck-", "McrsFlashPage"]
+    },
     "/docs": {
       "module": "src/pages/ukmesh/UKBestPracticePage.tsx",
       "scriptGzipKiB": 105,

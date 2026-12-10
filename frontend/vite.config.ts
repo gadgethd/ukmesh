@@ -83,6 +83,7 @@ export default defineConfig(({ command }) => ({
   },
   server: {
     proxy: {
+      '/tools/health-check': { target: 'http://localhost:3090', ws: true },
       '/api': localApiTarget,
       '/ws': { target: localApiTarget.replace(/^http/, 'ws'), ws: true },
     },

@@ -1,6 +1,5 @@
 .mcrs-page {
-  max-width: 60rem;
-  padding-block: clamp(2rem, 5vw, 4rem);
+  padding-block: clamp(1.25rem, 3vw, 2.5rem);
   line-height: 1.55;
 }
 .mcrs-header { margin-block-end: 1.75rem; }
@@ -33,17 +32,35 @@
   border: 1px solid var(--border);
   border-radius: var(--ukmesh-radius);
 }
+.mcrs-panel:has(.mcrs-fields--settings) { container-type: inline-size; }
 .mcrs-panel h2 { margin: 0 0 .6rem; line-height: 1.2; scroll-margin-block-start: 5rem; }
 .mcrs-panel p { margin: 0 0 .7rem; }
 .mcrs-panel a.site-btn--primary { color: var(--bg-base); }
 .mcrs-panel .mcrs-actions + p { margin-block-start: .8rem; }
+.mcrs-page > .observer-registration { max-width: none; }
 .mcrs-panel .observer-registration { padding: 0; border: 0; max-width: none; }
 .mcrs-panel .observer-registration p { margin: 0; }
-.mcrs-fields, .mcrs-pair {
+.mcrs-fields {
   display: grid;
   min-inline-size: 0;
   gap: .75rem;
 }
+.mcrs-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem;
+}
+.mcrs-fields--settings {
+  align-items: start;
+  column-gap: 24px;
+}
+@container (min-width: 40rem) {
+  .mcrs-fields--settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 60rem) {
+  .mcrs-fields--settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.mcrs-fields--settings > :not(fieldset) { grid-column: 1 / -1; }
 .mcrs-fields p { margin: 0; }
 .mcrs-fields label { display: grid; gap: .25rem; font-weight: 600; }
 .mcrs-fields fieldset {
@@ -79,6 +96,3 @@
 .mcrs-details[open] summary { margin-block-end: .5rem; }
 .mcrs-panel .mcrs-error { color: var(--ukmesh-danger); margin-block: .9rem 0; }
 .mcrs-progress progress { inline-size: 100%; accent-color: var(--accent); }
-@media (min-width: 600px) {
-  .mcrs-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}

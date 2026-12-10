@@ -2,7 +2,6 @@ import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { LoadingIndicator } from './components/LoadingIndicator.js';
 import { AppErrorBoundary } from './components/app/AppErrorBoundary.js';
-import { ServiceWorkerUpdatePrompt } from './components/ServiceWorkerUpdatePrompt.js';
 import {
   initializeRuntimeFeatures,
   startRuntimeFeaturePolling,
@@ -51,14 +50,13 @@ async function bootstrap(): Promise<void> {
   ReactDOM.createRoot(root).render(
     <React.StrictMode>
       <AppErrorBoundary>
-        <ServiceWorkerUpdatePrompt />
         <Suspense fallback={<LoadingIndicator label="Loading..." variant="overlay" />}>
           {isAppDomain && App ? <App /> : PublicWebsite ? <PublicWebsite /> : null}
         </Suspense>
       </AppErrorBoundary>
     </React.StrictMode>,
   );
-  registerServiceWorker();
+  void registerServiceWorker();
 }
 
 void bootstrap();

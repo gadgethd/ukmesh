@@ -2,7 +2,7 @@ import { hasMcrsFlasher, observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import './owner-portal.css';
 import React from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { OwnerLoginSection, OwnerPacketSharingSection, OwnerPublicFeedSection } from '../components/owner/OwnerPortalSections.js';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
@@ -18,7 +18,14 @@ import { OwnerPanel, OwnerPanelState } from './owner/OwnerPanelState.js';
 import { OwnerHeardNeighbors } from './owner/OwnerHeardNeighbors.js';
 import { OwnerStatusFields } from './owner/OwnerStatusFields.js';
 
+const LinkExistingRepeater = import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
+  ? React.lazy(() => import('../features/mcrs/LinkExistingRepeater.js').then(module => ({ default: module.LinkExistingRepeater })))
+  : null;
+
 export const OwnerPortalPage: React.FC = () => {
+  const [params] = useSearchParams();
+  const canLinkRepeater = LinkExistingRepeater !== null && hasMcrsFlasher();
+  const linkingRepeater = canLinkRepeater && params.get('view') === 'link-repeater';
   const { privacyGeneration } = useRuntimeFeatures();
   const session = useOwnerSession();
   const { mqttUsername, setMqttUsername, mqttPassword, setMqttPassword, loading, submitting, error,
@@ -46,7 +53,6 @@ export const OwnerPortalPage: React.FC = () => {
 
       <div
         className="site-content site-prose site-prose--wide owner-field"
-        data-update-blocking={submitting || Boolean(mqttUsername) || Boolean(mqttPassword) ? 'true' : undefined}
       >
         {loading ? <LoadingIndicator label="Checking login session..." variant="block" /> : null}
         {!loading && !dashboard ? (
@@ -62,12 +68,17 @@ export const OwnerPortalPage: React.FC = () => {
                   <p className="prose-note">Select a repeater to check its last report, radio links and sharing settings.</p>
                 </div>
                 <div className="owner-head__actions">
-                  {hasMcrsFlasher() && <Link className="site-btn site-btn--primary" to="/flash?mode=link">Link a repeater</Link>}
+                  {canLinkRepeater && !linkingRepeater && <Link className="site-btn site-btn--primary" to="?view=link-repeater">Link a repeater</Link>}
                   <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>{hasMcrsFlasher() ? 'Flash MCRS' : 'Add an observer'}</Link>
                   <Link className="site-btn site-btn--ghost" to="/health-check">Open Health Check</Link>
                   <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
                 </div>
               </div>
+              {linkingRepeater && LinkExistingRepeater && (
+                <React.Suspense fallback={<LoadingIndicator label="Loading repeater linking..." variant="block" />}>
+                  <LinkExistingRepeater key={ownerSessionGeneration} onReturnToOwner={session.refreshOwnerSession} />
+                </React.Suspense>
+              )}
               <nav className="owner-field__sections" aria-label="Owner portal sections">
                 <a href="#owner-overview">Overview</a>
                 {!selectedPending && <a href="#owner-links">Telemetry and links</a>}

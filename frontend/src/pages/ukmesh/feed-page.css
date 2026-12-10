@@ -1,9 +1,9 @@
 /* ── Feed: main layout ─────────────────────────────────────────────────── */
 .uk-feed-layout {
   display: grid;
-  grid-template-columns: 180px minmax(0, 840px) minmax(280px, 1fr);
+  grid-template-columns: clamp(9rem, 14%, 14rem) minmax(0, 1.3fr) minmax(15rem, 1fr);
   grid-template-rows: 1fr;
-  height: calc(100vh - 140px);
+  height: max(22rem, calc(100dvh - 140px));
   min-width: 0;
   overflow: hidden;
 }

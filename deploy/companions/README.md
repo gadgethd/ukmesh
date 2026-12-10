@@ -79,3 +79,18 @@ the local DEV sample and Beacon administrative connections on loopback ports
 `node --test scripts/full-dev/test-beacon-{reader,listener-roles}.mjs`.
 Each test creates a disposable database and credentials, exercises the native
 code with the restricted role, and removes its fixture.
+
+### Health Check
+
+The UK Mesh Health Check page embeds the guided fork under
+`/tools/health-check/`. The public site uses its existing Health Check
+service. The isolated DEV gateway uses the service in
+[`health-check.compose.yml`](health-check.compose.yml), which subscribes to
+the DEV broker only and has its own observer and result volume.
+
+Start the DEV service with
+`docker compose -p ukmesh-dev-health --env-file <operator-env> -f deploy/companions/health-check.compose.yml up -d`.
+Supply the reviewed Health Check image, isolated MQTT reader credentials,
+and the configured DEV test channel and key through the operator environment
+file. Include the Health Check routes from
+[`dev-tool-locations.conf`](dev-tool-locations.conf) in the DEV website gateway.

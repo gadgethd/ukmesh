@@ -279,7 +279,7 @@ browserTest('a delayed CSRF lookup cannot submit an unmounted owner action under
     await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible({ timeout: 14_000 });
     await expect(page.getByRole('switch', { name: 'Share packets with RelayLens' })).toHaveCount(0);
     actor = 'second-owner';
-    await page.locator('a[href="/login"]').first().click();
+    await page.getByRole('banner').getByRole('link', { name: 'Owner portal', exact: true }).click();
     await expect(page.locator(`article[data-canonical-id="${first}"]`)).toContainText('New owner repeater');
     const response = page.waitForResponse(value => value.url().endsWith('/api/owner/csrf'));
     await heldCsrf!.fulfill({ json: { csrfToken: 'fixture-csrf' } });

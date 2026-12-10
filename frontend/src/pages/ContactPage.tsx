@@ -11,22 +11,24 @@ export const ContactPage: React.FC = () => (
         Get in touch about the website, the UK mesh network or an observer account.
       </p>
     </section>
-    <section className="prose-section">
-      <h2>Discord and email</h2>
-      <ul>
-        <li>
-          <strong>Discord</strong> <code>sudogadget</code>
-        </li>
-        <li>
-          <strong>Email</strong> <a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a>
-        </li>
-      </ul>
-    </section>
-    <section className="prose-section">
-      <h2>Adding an observer</h2>
-      <p>
-        Use the <Link to={observerRegistrationLink()}>observer registration form</Link> to set up an account or request help with older firmware.
-      </p>
-    </section>
+    <div className="contact-page__options">
+      <section className="prose-section">
+        <h2>Discord and email</h2>
+        <ul>
+          <li>
+            <strong>Discord</strong> <code>sudogadget</code>
+          </li>
+          <li>
+            <strong>Email</strong> <a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a>
+          </li>
+        </ul>
+      </section>
+      <section className="prose-section">
+        <h2>Adding an observer</h2>
+        <p>
+          Use the <Link to={observerRegistrationLink()}>observer registration form</Link> to set up an account or request help with older firmware.
+        </p>
+      </section>
+    </div>
   </div>
 );
