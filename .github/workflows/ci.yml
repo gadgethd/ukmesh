@@ -547,7 +547,7 @@ jobs:
           cat mosquitto/.passwd-publisher >>mosquitto/passwd
           unlink mosquitto/.passwd-backend
           unlink mosquitto/.passwd-publisher
-          printf 'user %s\ntopic read meshcore/#\ntopic read ukmesh/#\ntopic read meshcore-test/#\ntopic write meshcore/_system/ingest/meshcore-analytics-ingest\n' \
+          printf 'user %s\ntopic read meshcore/#\ntopic read ukmesh/#\ntopic read meshcore-test/#\ntopic read $SYS/broker/uptime\ntopic write meshcore/_system/ingest/meshcore-analytics-ingest\n' \
             "$MQTT_USERNAME" >mosquitto/acl
           printf '\nuser %s\ntopic write meshcore-test/CI/%s/packets\ntopic write meshcore-test/CI/%s/status\n' \
             "$publisher_user" "$observer" "$observer" >>mosquitto/acl
@@ -578,6 +578,14 @@ jobs:
           # API's audit scanner needs group read on the owned smoke stack's file.
           docker compose -f docker-compose.yml -f docker-compose.ci.yml \
             --project-name "$project" up -d --no-build --wait --wait-timeout 90 mosquitto
+          # The broker health check probes WebSockets. Verify the exporter path too.
+          broker_container="$(docker compose -f docker-compose.yml -f docker-compose.ci.yml \
+            --project-name "$project" ps -q mosquitto)"
+          docker inspect "$broker_container" \
+            | jq -e '.[0].NetworkSettings.Ports["1883/tcp"] == null' >/dev/null
+          docker run --rm --network "${project}_default" "$MOSQUITTO_IMAGE" \
+            mosquitto_sub -h mosquitto -p 1883 -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" \
+              -t '$SYS/broker/uptime' -C 1 -W 20 >/dev/null
           docker compose -f docker-compose.yml -f docker-compose.ci.yml \
             --project-name "$project" exec -T --user 0:0 mosquitto sh -ec \
             'chown 1883:1883 /mosquitto/log /mosquitto/log/mosquitto.log; chmod 0750 /mosquitto/log; chmod 0640 /mosquitto/log/mosquitto.log'
