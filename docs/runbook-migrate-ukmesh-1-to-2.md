@@ -113,6 +113,9 @@ packet checkpoint, broker drop and queue counters, and current privacy
 generation. Keep the existing broker and its persistent session available.
 Complete the signed-image and restore-receipt preconditions for the release.
 Use the same reviewed Compose settings for the commands and release scripts.
+When CoreScope and Beacon are part of the existing deployment, set
+`BACKUP_REQUIRE_COMPANIONS=true` in the release shell so the replacement
+preflight checks their recovery evidence.
 
 ### Existing split deployment
 
