@@ -19,7 +19,7 @@ class WiringPublication(unittest.TestCase):
             (root / 'logging/prometheus.yml').write_text('targets: [mosquitto:9001, backend:9091]\n')
             (root / 'rf-coverage').mkdir()
             policy = {'precision': {'chunk_mib': 128, 'resolution': 30},
-                      'gpu': {'mode': 'remote', 'remote': {'broker_addr': '127.0.0.1:8081'}},
+                      'gpu': {'mode': 'remote', 'remote': {'broker_addr': 'gpu.example.invalid:19100'}},
                       'remote_worker': {'token': ''}}
             (root / 'rf-coverage/config.ukmesh.yaml').write_text(yaml.safe_dump(policy))
             for name in ('app', 'website'):
@@ -40,7 +40,7 @@ class WiringPublication(unittest.TestCase):
             self.assertIn('ukmesh-sample-mqtt:9001', (state / 'prometheus.yml').read_text())
             rendered = yaml.safe_load((state / 'hopreach.yaml').read_text())
             self.assertEqual(rendered['precision'], policy['precision'])
-            self.assertEqual(rendered['gpu'], policy['gpu'])
+            self.assertEqual(rendered['gpu'], {'mode': 'remote', 'remote': {'broker_addr': '127.0.0.1:8081'}})
             self.assertEqual(rendered['remote_worker']['token'], '')
             self.assertEqual(stat.S_IMODE((state / 'hopreach.yaml').stat().st_mode), 0o600)
             self.assertEqual(yaml.safe_load((root / 'rf-coverage/config.ukmesh.yaml').read_text()), policy)
