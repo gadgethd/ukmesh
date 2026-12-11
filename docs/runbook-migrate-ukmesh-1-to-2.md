@@ -36,11 +36,9 @@ export COMPOSE_PROJECT_NAME
 export COMPOSE_FILE=docker-compose.yml:docker-compose.live.yml
 docker compose config --quiet
 docker compose ps
-bash scripts/check-compose-adoption.sh backend
 ```
 
-[Live Compose layout](operations.md#live-host-compose-overlay) ·
-[Compose adoption](runbook-release-rollback.md#compose-adoption-preflight)
+[Live Compose layout](operations.md#live-host-compose-overlay)
 
 ## 2. Rehearse and approve the release
 
@@ -74,7 +72,9 @@ digest for the API, MQTT ingest and migration job.
 The following example checks the candidate backend with the operator's
 configured keyless trust policy. Run the corresponding verification for the
 other deployed images. Use the key-pair procedure if that is the enrolled
-release policy.
+release policy. During the release window, place the reviewed 2.0 checkout at
+the existing application path and select the reviewed live overlays. Run the
+adoption check from that checkout before replacing a container.
 
 ```bash
 : "${SOURCE_REVISION:?Set the approved full release commit}"
@@ -87,6 +87,8 @@ cosign verify "$CANDIDATE_BACKEND_IMAGE" \
 docker pull "$CANDIDATE_BACKEND_IMAGE"
 test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
   "$CANDIDATE_BACKEND_IMAGE")" = "$SOURCE_REVISION"
+docker compose config --quiet
+bash scripts/check-compose-adoption.sh backend
 ```
 
 | Area | What to carry into 2.0 |
@@ -99,6 +101,7 @@ test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainer
 | Browser and edge | Keep the original public hostname and path mappings and the prior hashed assets. Prepare targeted revalidation for mutable HTML, worker scripts and any APIs the old edge cached. |
 
 [Immutable release preflight](runbook-release-rollback.md#preconditions) ·
+[Compose adoption](runbook-release-rollback.md#compose-adoption-preflight) ·
 [Companion origins](../deploy/companions/README.md) ·
 [HopReach workspace](hopreach-workspace.md) ·
 [RF rollout](rf-coverage-rollout.md)
