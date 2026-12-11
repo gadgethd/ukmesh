@@ -1,11 +1,10 @@
 # Upgrading to UKMesh 2.0
 
-Status: candidate preparation. Publication, production migration, cutover and
-cleanup require a separately authorized release. Local branch qualification
-does not authorize those operations.
-
-For the local stack and the current differences between `main` and
-`ukmesh-dev`, start with the [DEV migration guide](dev-migration-2.0.md).
+This reference covers schema, configuration and rollback compatibility for
+the 2.0 upgrade. Follow the operator sequence in the
+[production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md). For
+isolated setup and rehearsal, use the
+[DEV migration guide](dev-migration-2.0.md).
 
 ## Release identity
 
@@ -172,22 +171,23 @@ window. Rehearse an already-open old tab, waiting/activation and rollback on
 an isolated local origin before any live cache invalidation. Prepare mutable
 HTML/worker/metadata invalidation separately from hashed immutable assets.
 
-The candidate uses service-worker namespace `v10`, retains `v9`, and stores its
-metadata at `/__meshcore_sw_metadata_v10__`. Waiting workers require activation;
-an already-open old client can load cached old hashed chunks through the retained
-namespace when its network request fails. That fallback does not copy old entries
-into the new cache or extend their seven-day retention. Stable worker `.mjs` URLs
-continue to bypass the immutable app-asset cache.
+The candidate uses service-worker namespace `v11`, retains `v10`, and stores its
+metadata at `/__meshcore_sw_metadata_v11__`. In an existing tab, activate a
+waiting update through the browser UI. When network requests fail, an old tab
+can load cached hashed chunks from the retained namespace. The fallback keeps
+their original seven-day expiry. Stable worker `.mjs` URLs bypass the immutable
+app-asset cache.
 
 Run `npm --prefix frontend run test:sw-cutover` for the isolated native Chromium
-protocol check. It uses invented HTML/hashed assets and a temporary browser
-profile; production website journeys remain a separate quality gate. Supply
-`--previous-runtime /absolute/path/to/archived-sw-runtime.js` to rehearse the
-actual recorded prior source, and `--output /absolute/ignored/evidence-directory`
-to retain runtime hashes and checks. Without that input, CI uses a previous-
-namespace fixture. The check covers an old tab, a waiting update, activation,
-offline lazy loading, online/offline rollback and persisted seven-day expiry
-after a worker restart. Its simulated expiry affects only the temporary origin.
+protocol check. It uses invented HTML and hashed assets in a temporary browser
+profile. CI uses a `v10` fixture. Supply
+`--previous-runtime /absolute/path/to/archived-sw-runtime.js` when the archived
+worker uses `v10`. For a deployment already using `v11`, rehearse its actual
+worker and hashed assets in a separate browser journey on an isolated origin.
+Use `--output /absolute/ignored/evidence-directory` to retain fixture runtime
+hashes and checks. The script covers an old tab, a waiting update, activation,
+offline lazy loading, online and offline rollback, and seven-day expiry after
+a worker restart.
 
 For an authorized cutover, invalidate mutable HTML, `/sw.js` and `/sw-runtime.js`
 as required by the deployed edge policy. The metadata key belongs to browser
@@ -202,9 +202,8 @@ node maps, timeline, RF validation, link history and firmware aggregates. Prepar
 targeted invalidation of those mutable API paths for the authorized cutover.
 New origin responses require revalidation or `no-store`; an edge purge cannot
 retroactively clear a response already fresh in an older browser's HTTP cache.
-Include those prior headers, their expiry and old-client behavior in F2's actual
-deployment rehearsal rather than promising immediate revocation from an origin
-header change alone.
+Record those prior headers, their expiry and old-client behavior in the
+deployment rehearsal.
 
 Record actual Timescale jobs and compression/retention settings after the
 schema moves. A migration declaration does not prove a policy is active.

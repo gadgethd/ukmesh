@@ -54,8 +54,12 @@ resource totals. The detailed evidence stays on the runner.
 1. Verify the final revision and runtime identities on the isolated DEV host. Use the existing retained fixtures. Allow room for the physical copy and the disk reserve. The qualification entry point owns the target lease and the original-store recovery.
 2. Run `python3 scripts/full-dev/qualification/fixtures.py prepare-lookup <clone-token>` on each inactive retained copy before switching to it for matched reads. If its seven-day window has aged out, the command adds or refreshes the existing synthetic observer overlay. Collect matched 1× and 10× reads with the production profile. Run the full 2,400-second mixed workload with MQTT publication, a live public socket and independent persistence checks. Record missing, duplicate and unexpected packets, drain time, read latency, resource peaks, service health and original-store restoration.
 3. Use `scripts/qualify-full-stack.sh report --run <owned-run> --acceptance-profile production` against the collected evidence. The report command evaluates existing measurements. Missing evidence, a stopped run, or an unverified source leaves the relevant check open.
-4. Rehearse restore and rollback with the signed production backup and the previous immutable image inventory on the operator workstation. Include previously deployed CoreScope, Beacon Server and Beacon Web. Physical enrollment needs a device test before enabling the production feature flag.
-5. Publish aggregate counts, timings, revisions and CI links. Keep backups, credentials, observer records, raw packet and browser traces, private endpoints and machine-local receipts on the controlled host.
+4. From the release host, verify the production ingress mappings and the configured HopReach GPU broker. Check the mounted companion origins and the existing public app coverage paths. Record the worker connection and publication of the next scheduled refresh. DEV fixtures verify the worker protocol and route wiring.
+5. Rehearse restore and rollback with the signed production backup and the previous immutable image inventory on the operator workstation. Include previously deployed CoreScope, Beacon Server and Beacon Web. Physical enrollment needs a device test before enabling the production feature flag.
+6. Publish aggregate counts, timings, revisions and CI links. Keep backups, credentials, observer records, raw packet and browser traces, private endpoints and machine-local receipts on the controlled host.
+
+Use the [production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md)
+for the operator sequence after rehearsal.
 
 The [lean runtime handoff](lean-runtime-handoff.md) records earlier measurements and the profile used for them. For a release decision use the candidate's own production-profile report, CI conclusions and workstation rehearsal.
 

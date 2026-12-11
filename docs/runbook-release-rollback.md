@@ -4,6 +4,11 @@ Production application containers are released by immutable registry digest.
 Do not deploy a mutable tag and do not substitute `docker compose build` for the
 signed release path.
 
+For a 1.x to 2.0 transition, start with the
+[production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md).
+Keep the live Compose project and overlays active for the commands in this
+runbook. [Live Compose layout](operations.md#live-host-compose-overlay)
+
 ## Preconditions
 
 - The release workflow has built the exact Git revision, scanned it for

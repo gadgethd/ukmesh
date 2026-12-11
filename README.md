@@ -23,14 +23,15 @@ Run the launcher from the repository root. It prepares owned local storage
 and starts UKMesh, CoreScope and Beacon. Open `http://127.0.0.1:5173`. See the
 [lean runtime guide](docs/lean-runtime.md) for service URLs and configuration.
 
-## 2.0 candidate
+## UKMesh 2.0
 
-For DEV setup, branch differences and a retained-data rehearsal, follow the
-[DEV migration guide](docs/dev-migration-2.0.md).
-
-Read the [candidate changelog](CHANGELOG.md) and [upgrade guide](docs/upgrade-2.0.md)
-for schema, owner-session and rollback requirements. Release publication and
-production cutover remain pending candidate qualification and authorization.
+- For an existing production deployment, follow the
+  [production migration walkthrough](docs/runbook-migrate-ukmesh-1-to-2.md).
+- For isolated setup and retained-data rehearsal, follow the
+  [DEV migration guide](docs/dev-migration-2.0.md).
+- For schema, owner sessions and browser compatibility, see the
+  [technical upgrade guide](docs/upgrade-2.0.md). The
+  [changelog](CHANGELOG.md) lists release changes.
 
 ## Features
 

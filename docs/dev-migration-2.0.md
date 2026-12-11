@@ -1,23 +1,21 @@
 # Move from main to UKMesh 2.0 in DEV
 
-Use this guide to start the 2.0 DEV stack or rehearse an upgrade with retained
-`main` data. The clean DEV stack can run today. An upgrade with retained data
-needs branch reconciliation and a restore rehearsal first. F2, the rehearsal
-against the actual deployment, and VPS cutover are still deferred.
+For the live upgrade, use the
+[production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md).
 
-## What changes
+Use this guide to start the 2.0 DEV stack or rehearse an upgrade on isolated
+stores restored from the deployed system. Both current branches use Node 26
+and carry 2.0.0 package metadata. Inventory the running deployment and its
+migration ledger to identify the actual upgrade starting point.
 
-The deployment comparison below describes the original 2.0 transition. The
-reconciliation includes `main` through `e7c0c3c` and DEV through `9dac76f`.
-Verify the actual deployment ledger before rehearsing an upgrade.
+## Differences between the live and DEV layouts
 
-| Area | `main` | `ukmesh-dev` |
+| Area | Live layout | Managed DEV layout |
 | --- | --- | --- |
-| Versions and setup | Packages identify as 1.0.0. Host Node 20. Local Compose uses a configured `.env`. | Packages identify as 2.0.0. Host Node 26. `scripts/dev-all.sh` supplies local configuration and starts the full lean stack with built frontends. |
-| Browser entry points | Local Compose serves the main website on port 3004, the app on 3003, and the test site on 3006. | The DEV launcher uses 5173, 3003, and 3005. The optional DEV gateway's website on 8083 integrates CoreScope Live, Beacon channels, and the guided Health Check. |
-| Companion sources and storage | Health Check uses a separately configured source ref. | UKMesh pins CoreScope, Beacon Server, Beacon Web, and Health Check as Git submodules. Beacon 2 has its own PostgreSQL database. CoreScope owns a separate SQLite store and ingestor. |
-| RF coverage | HopReach computes Standard and Precision on the stack host. | The VM runs the coordinator and publishes tiles. An external worker computes Standard and Precision. DEV can qualify the workflow with a mock worker. |
-| Database | The branch carries `136_node_status_radio.sql` after the shared migration history. | The branch carries `136_public_snapshot_visibility.sql` plus `157_node_status_radio.sql` and `158_owner_role_grants.sql`. Region and spam publication require current privacy-generation evidence. |
+| Frontend entry points | The live Compose overlays and the tunnel or reverse proxy select the public origins. | The launcher supplies loopback entry points. The optional LAN gateway on port 8083 integrates CoreScope, Beacon chats, and Health Check. |
+| Companion storage | Preserve the existing origins, data stores and deployed image digests during the rehearsal. | CoreScope owns a SQLite projection and separate ingestor. Beacon has its own PostgreSQL database. The checkout pins the companion sources as Git submodules. |
+| RF coverage | Use the existing production broker and RF output volume. | The generated config uses the embedded GPU broker. Test the protocol with a mock worker or pair a DEV worker over the private tunnel. |
+| Database and broker | Keep the recorded production roles, owner database, broker and session settings. | The launcher provisions fixture credentials, isolated stores and a separate broker. |
 
 Fetch both remote refs explicitly if the original checkout was cloned with
 `--single-branch`.
@@ -96,21 +94,22 @@ covers themed assets and rollback.
    [backup and restore runbook](runbook-backup-restore.md) for a configured
    `main` stack or `bash scripts/dev-all.sh qualify backup` for the original
    stores of an already managed DEV stack.
-2. Reconcile the current `main` changes on a branch based on `ukmesh-dev`.
-   Review radio telemetry, owner session revocation, identity and stats
-   backfills, alerting, tagging, analytics, and dependency and CI changes.
-   Check the actual code and feature behavior on both sides. Qualify the
-   reconciled revision on a fresh fixture and on a restored copy.
+2. Compare the recorded deployment, current `main` and the chosen candidate.
+   Review any missing main fixes, migrations and changed operator settings
+   before rehearsing. Qualify the final candidate on a fresh fixture and on
+   a restored copy.
 3. Compare both ledgers on an isolated restored database. The reconciled
    directory has one migration with prefix 136 (public snapshot visibility).
    Radio schema support and owner privileges are in migrations 157 and 158.
    An older installation can have recorded the earlier radio migration under
-   prefix 136. Record the full filename and checksum before running the candidate.
+   prefix 136. The candidate carries the same migration 168 for forwarder
+   indexes as current `main`. Record the full filenames and checksums before
+   running the candidate.
 
    ```sql
    SELECT name, checksum_sha256
    FROM public.schema_migrations
-   WHERE left(name, 4) IN ('136_', '157_', '158_')
+   WHERE left(name, 4) IN ('136_', '157_', '158_', '168_')
    ORDER BY name;
    ```
 
