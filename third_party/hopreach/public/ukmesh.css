@@ -37,7 +37,7 @@ body, button, select, input, .leaflet-container { font-family: var(--ukmesh-font
   background: var(--ukmesh-panel);
   color: var(--ukmesh-text);
 }
-.leaflet-popup-content a, #plan-share-result a { color: var(--ukmesh-accent); }
+.leaflet-popup-content a { color: var(--ukmesh-accent); }
 #plan-delete-dialog {
   background: var(--ukmesh-panel);
   color: var(--ukmesh-text);

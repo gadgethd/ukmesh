@@ -46,20 +46,10 @@ const mime = {
 const nginxHeaders = await readFile(new URL('../../nginx.hopreach-headers.conf', import.meta.url), 'utf8');
 const toolHeaders = Object.fromEntries([...nginxHeaders.matchAll(/^add_header ([\w-]+) "([^"]+)" always;$/gm)]
   .map(([, name, value]) => [name, value]));
-let saved;
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://127.0.0.1');
   const json = (value, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   try {
-    if (pathname === '/api/hopreach/plans' && request.method === 'POST') {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      saved = JSON.parse(Buffer.concat(chunks));
-      return json({ id: planId, url: '/hopreach?plan=' + planId }, 201);
-    }
-    if (pathname === '/api/hopreach/plans/' + planId && saved) {
-      return json({ name: 'Shared plan', repeaters: saved.repeaters.map(site => ({ ...site, id: '1', label: 'Planned #1' })), overrides: [], notes: '', hopChains: [] });
-    }
     if (Object.hasOwn(data, pathname)) return json(data[pathname]);
     if (pathname === '/api/spam/messages/status') return json({ activeIncidents: 0 });
     if (pathname.startsWith('/api/')) return json({}, 404);
@@ -146,6 +136,7 @@ try {
     assert.equal(await frame.locator('html').evaluate(html => html.scrollWidth <= innerWidth), true);
     await frame.locator('#plan-toggle').click();
     await expect(frame.locator('#plan-panel')).toBeVisible();
+    await expect(frame.locator('#plan-share, #plan-share-result')).toHaveCount(0);
     await expect(frame.locator('#plan-import-file')).toBeHidden();
     await expect(frame.locator('#plan-los-section')).toBeHidden();
     if (width >= 1440) {
@@ -160,13 +151,19 @@ try {
     if (width === 1440) {
       await frame.locator('[data-mode="add-repeater"]').click();
       await frame.locator('#map').click({ position: { x: 420, y: 235 } });
-      await frame.locator('#plan-share').click();
-      await frame.getByRole('button', { name: 'Create link', exact: true }).click();
-      const shared = frame.locator('#plan-share-result a');
-      await expect(shared).toHaveAttribute('href', origin + '/hopreach?plan=' + planId);
-      assert.equal(saved.repeaters.length, 1);
-      assert.deepEqual(Object.keys(saved.repeaters[0]).sort(), ['antennaHeightM', 'lat', 'lon']);
       await frame.locator('#plan-name').fill('Fixture private draft');
+      const [jsonDownload] = await Promise.all([
+        page.waitForEvent('download'), frame.locator('#plan-export').click(),
+      ]);
+      assert.match(jsonDownload.suggestedFilename(), /\.json$/);
+      const exported = JSON.parse(await readFile(await jsonDownload.path(), 'utf8'));
+      assert.equal(exported.name, 'Fixture private draft');
+      assert.equal(exported.repeaters.length, 1);
+      const [kmlDownload] = await Promise.all([
+        page.waitForEvent('download'), frame.locator('#plan-export-kml').click(),
+      ]);
+      assert.match(kmlDownload.suggestedFilename(), /\.kml$/);
+      assert.match(await readFile(await kmlDownload.path(), 'utf8'), /<Placemark>/);
       await frame.locator('#plan-save').click();
       await frame.locator('#plan-delete').click();
       const dialog = frame.getByRole('dialog', { name: 'Delete this local plan?' });
@@ -210,17 +207,24 @@ try {
       await expect(settings.locator('[data-field="radioFreqMhz"]')).toHaveValue('869.618');
       const freshContext = await newContext(width);
       const fresh = await freshContext.newPage();
+      const shareRequests = [];
+      fresh.on('request', request => {
+        const requestPath = new URL(request.url()).pathname;
+        if (/^\/api\/(?:hopreach\/)?plans(?:\/|$)/.test(requestPath)) shareRequests.push(requestPath);
+      });
       await fresh.goto(origin + '/hopreach?plan=' + planId);
       const read = fresh.frameLocator('iframe');
-      await expect(fresh.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', '/tools/hopreach/?plan=' + planId);
-      await expect(read.locator('#plan-panel')).toBeVisible();
-      await expect(read.locator('#plan-name')).toHaveValue('Shared plan');
+      await expect(fresh.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', '/tools/hopreach/');
+      await expect(fresh.locator('iframe')).toHaveAttribute('src', '/tools/hopreach/?embed=1');
       await fresh.route('**/tools/hopreach/data/meta.json?*', route =>
         route.fulfill({ json: { ...data['/tools/hopreach/data/meta.json'], visibility_generation: 2 } }));
       await fresh.reload();
       await expect(read.locator('#count-active')).toHaveText('2');
       await expect(read.locator('#last-updated')).toHaveText('Coverage unavailable');
       await expect(read.locator('.coverage-crisp')).toHaveCount(0);
+      await fresh.goto(origin + '/tools/hopreach/?plan=' + planId);
+      await expect(fresh.locator('#count-active')).toHaveText('2');
+      assert.deepEqual(shareRequests, []);
       await freshContext.close();
     }
     assert.deepEqual(errors, []);

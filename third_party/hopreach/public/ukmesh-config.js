@@ -14,7 +14,6 @@
     progressUrl: "/tools/hopreach/data/progress.json",
     tilesBase: "/tools/hopreach/data/",
     observationApi: "/api/hopreach",
-    planApi: "/api/hopreach/plans",
     demZoom: 11,
     demTileURLBase: "/terrain-tiles",
     propagation: {

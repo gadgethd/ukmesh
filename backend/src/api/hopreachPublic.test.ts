@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import test from 'node:test';
 import { createHopReachPublicRoutes } from './hopreachPublic.js';
-import { createHopReachPlanStore, parseSharedHopReachPlan } from '../rf/hopreachPlans.js';
+import { pruneExpiredHopReachPlans } from '../rf/hopreachPlans.js';
 import { replayPacketMetadata, type HopReachRepeater } from '../rf/hopreachWorkspace.js';
 import type { RfQuery } from '../rf/visibility.js';
 
@@ -16,30 +16,27 @@ const repeater: HopReachRepeater = {
   public_key: key, name: 'Fixture Relay', lat: 54, lon: -1,
   last_heard: new Date('2026-01-01T00:00:00Z'), first_seen: null, advert_count: 2,
 };
-const geometry = { lat: 54, lon: -1, antennaHeightM: 7 };
 const submitted = {
-  name: 'Discard this text', notes: 'Discard these notes',
-  repeaters: [{ ...geometry, label: 'Discard this label' }],
-  overrides: [{ ...geometry, pubkey: key, origLat: 1, origLon: 2 }],
+  repeaters: [{ lat: 54, lon: -1, antennaHeightM: 7 }], overrides: [],
 };
 
-test('HopReach stores only plan geometry and enforces expiry on reads', async () => {
+test('Previously stored HopReach plans retain their expiry schedule', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'hopreach-plans-'));
-  let clock = Date.now();
+  const now = Date.now();
+  const expiredPlan = '1'.repeat(32) + '.json';
+  const expiredPending = '2'.repeat(32) + '.pending';
+  const currentPlan = '3'.repeat(32) + '.json';
   try {
-    const plan = parseSharedHopReachPlan(submitted);
-    assert.deepEqual(plan, { repeaters: [geometry], overrides: [{ ...geometry, pubkey: key }] });
-    assert.equal(parseSharedHopReachPlan({ repeaters: [{ ...geometry, lat: NaN }], overrides: [] }), null);
-    const store = createHopReachPlanStore(directory, () => clock);
-    const saved = await store.save(plan!);
-    assert.match(saved.id, /^[0-9a-f]{32}$/);
-    assert.deepEqual(await store.read(saved.id), plan);
-    assert.equal(await store.read('../' + saved.id), null);
-    clock += 7 * 86_400_000;
-    assert.equal(await store.read(saved.id), null);
-    clock += 1000;
-    await store.prune();
-    assert.deepEqual(await readdir(directory), []);
+    for (const name of [expiredPlan, expiredPending, currentPlan, 'other.json']) {
+      await writeFile(join(directory, name), '{}');
+    }
+    const oldPlanTime = new Date(now - 8 * 86_400_000);
+    const oldPendingTime = new Date(now - 2 * 60 * 60_000);
+    await utimes(join(directory, expiredPlan), oldPlanTime, oldPlanTime);
+    await utimes(join(directory, expiredPending), oldPendingTime, oldPendingTime);
+    await utimes(join(directory, 'other.json'), oldPlanTime, oldPlanTime);
+    await pruneExpiredHopReachPlans(directory, now);
+    assert.deepEqual((await readdir(directory)).sort(), [currentPlan, 'other.json']);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -59,11 +56,14 @@ test('Replay returns frame lengths and removes a path with a hidden hop', () => 
   assert.doesNotMatch(JSON.stringify(projected), /raw_hex|payload:|bbbbbbbbbbbbbbbbbbbb/);
 });
 
-test('Anonymous shares are read-only, no-store and visibility fenced', async () => {
+test('Retired HopReach sharing rejects writes and reads of stored plans', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'hopreach-public-'));
+  const planId = '1'.repeat(32);
+  const storedName = `${planId}.json`;
+  await writeFile(join(directory, storedName), JSON.stringify({ expires: Date.now() + 60_000, plan: submitted }));
   let generation = 1;
   let visibilityChanges = false;
-  const query = (async () => ({ rows: generation === 1 ? [repeater] : [] })) as RfQuery;
+  const query = (async () => ({ rows: [repeater] })) as RfQuery;
   const routes = createHopReachPublicRoutes({
     query, planDirectory: directory, network: 'test',
     readGeneration: async () => visibilityChanges ? generation++ : generation,
@@ -76,25 +76,18 @@ test('Anonymous shares are read-only, no-store and visibility fenced', async () 
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
     const url = `http://127.0.0.1:${address.port}/api/hopreach`;
-    const create = (value: unknown) => fetch(url + '/plans', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
-      body: JSON.stringify(value),
+    const posted = await fetch(url + '/plans', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(submitted),
     });
-    const posted = await create(submitted);
-    assert.equal(posted.status, 201);
-    const { id, url: share } = await posted.json() as { id: string; url: string };
-    assert.equal(share, '/hopreach?plan=' + id);
-    const page = await fetch(url + '/plans/' + id);
-    assert.equal(page.headers.get('cache-control'), 'no-store');
-    assert.match(page.headers.get('x-robots-tag') ?? '', /noindex/);
-    const result = await page.json();
-    assert.doesNotMatch(JSON.stringify(result), /Discard this/);
-    assert.equal(result.overrides[0].origLat, 54);
-    generation++;
-    const revoked = await (await fetch(url + '/plans/' + id)).json();
-    assert.deepEqual(revoked.overrides, []);
-    const hidden = await create(submitted);
-    assert.equal(hidden.status, 400);
+    const oldLink = await fetch(url + '/plans/' + planId);
+    for (const response of [posted, oldLink]) {
+      assert.equal(response.status, 410);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(await response.text(), 'Gone');
+    }
+    assert.deepEqual(await readdir(directory), [storedName]);
+    assert.equal((await fetch(url + '/repeaters')).status, 200);
     visibilityChanges = true;
     assert.equal((await fetch(url + '/repeaters')).status, 503);
   } finally {
