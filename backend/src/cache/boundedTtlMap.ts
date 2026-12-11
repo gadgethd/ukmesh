@@ -1,5 +1,9 @@
-import { boundedCacheMetricLabel } from '../metrics/labels.js';
-import { cacheBytes, cacheEntries, cacheOperationsTotal } from '../metrics/cache.js';
+import {
+  boundedCacheMetricLabel,
+  cacheBytes,
+  cacheEntries,
+  cacheOperationsTotal,
+} from '../metrics.js';
 
 type BoundedTtlMapOptions<K, V> = {
   name?: string;
@@ -14,8 +18,7 @@ function defaultWeight(value: unknown): number {
   try {
     return Buffer.byteLength(JSON.stringify(value));
   } catch {
-    // An unmeasurable value cannot safely fit a byte-bounded cache.
-    return Number.POSITIVE_INFINITY;
+    return 1;
   }
 }
 
@@ -35,12 +38,8 @@ export class BoundedTtlMap<K, V> extends Map<K, V> {
   private rejections = 0;
   private readonly metricName: string;
 
-  private readonly options: BoundedTtlMapOptions<K, V>;
-
-  constructor(policy: BoundedTtlMapOptions<K, V>, overrides?: Partial<BoundedTtlMapOptions<K, V>>) {
+  constructor(private readonly options: BoundedTtlMapOptions<K, V>) {
     super();
-    const options = { ...policy, ...overrides };
-    this.options = options;
     if (
       !Number.isFinite(options.maxEntries) || options.maxEntries < 1
       || !Number.isFinite(options.maxWeight) || options.maxWeight < 1
@@ -59,18 +58,6 @@ export class BoundedTtlMap<K, V> extends Map<K, V> {
   private syncMetricGauges(): void {
     cacheEntries.set({ cache: this.metricName }, this.size);
     cacheBytes.set({ cache: this.metricName }, this.totalWeight);
-  }
-
-  override has(key: K): boolean {
-    if (!super.has(key)) return false;
-    const now = this.options.now?.() ?? Date.now();
-    if (now - (this.insertedAt.get(key) ?? 0) >= this.options.ttlMs) {
-      this.expiries += 1;
-      this.recordMetric('expired');
-      this.delete(key);
-      return false;
-    }
-    return true;
   }
 
   override get(key: K): V | undefined {
@@ -97,18 +84,12 @@ export class BoundedTtlMap<K, V> extends Map<K, V> {
   }
 
   override set(key: K, value: V): this {
-    let estimatedWeight: number;
-    try {
-      estimatedWeight = this.options.weightOf ? this.options.weightOf(key, value) : defaultWeight(value);
-    } catch {
-      estimatedWeight = Number.POSITIVE_INFINITY;
-    }
-    if (!Number.isFinite(estimatedWeight) || estimatedWeight < 0 || estimatedWeight > this.options.maxWeight) {
+    const weight = Math.max(1, Math.trunc(this.options.weightOf?.(key, value) ?? defaultWeight(value)));
+    if (weight > this.options.maxWeight) {
       this.rejections += 1;
       this.recordMetric('rejected');
       return this;
     }
-    const weight = Math.max(1, Math.trunc(estimatedWeight));
     this.sweep();
     this.delete(key);
     super.set(key, value);

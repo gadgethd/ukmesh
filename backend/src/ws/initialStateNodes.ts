@@ -1,5 +1,5 @@
-import type { getNodes } from '../repositories/nodeReads.js';
-import { isPrivateNode } from '../privacy/privateNode.js';
+import type { getNodes } from '../db/index.js';
+import { isPrivateNode } from '../api/utils/privateNode.js';
 
 /** Load the shared map-visible set plus public endpoints referenced by the
  * actual, bounded initial packet/message payload. Viable link endpoints are

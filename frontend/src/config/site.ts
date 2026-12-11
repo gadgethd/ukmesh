@@ -1,6 +1,5 @@
 export type NetworkId = 'ukmesh' | 'test';
 export type SiteId = 'ukmesh' | 'dev';
-export const HEALTH_CHECK_URL = 'https://healthcheck.ukmesh.com';
 
 export type SiteConfig = {
   id: SiteId;
@@ -12,38 +11,7 @@ export type SiteConfig = {
   appUrl: string;
   appHomeUrl: string;
   mapHomeUrl: string;
-  healthCheckUrl: string;
-  mqttEnrollmentUrl: string;
-  mqttEnrollmentTopic: string;
-  embeddedTools?: { mapUrl: string; healthCheckUrl?: string; feedUrl: string; packetFeedUrl?: string };
 };
-
-function localLinks() {
-  // DEV images retain the loopback app build setting when served through the LAN gateway.
-  if (!String(import.meta.env['VITE_APP_HOSTNAME'] ?? '').startsWith('127.0.0.1:') || typeof window === 'undefined') return;
-  const { hostname, port, protocol } = window.location;
-  const loopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
-  const lan = /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(hostname);
-  const useLan = (lan || loopback) && ['8081', '8083', '8087'].includes(port);
-  if (protocol !== 'http:' || (!useLan && !(loopback && ['3003', '3004', '3005', '5173'].includes(port)))) return;
-  const base = (target: number) => `http://${hostname}:${target}`;
-  const map = base(useLan ? 8081 : 3003);
-  const embeddedTools = useLan && port === '8083' ? {
-    mapUrl: `${base(8082)}/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6`,
-    healthCheckUrl: `${base(8089)}/app`,
-    feedUrl: `${base(8084)}/channels.html`,
-  } : undefined;
-  return { appUrl: map, mapHomeUrl: map, appHomeUrl: base(useLan ? 8083 : 5173), healthCheckUrl: base(useLan ? 8089 : 3090), embeddedTools };
-}
-
-const devLinks = localLinks();
-const devHttpsTools: SiteConfig['embeddedTools'] = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
-  ? {
-      mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
-      feedUrl: '/tools/beacon/channels.html',
-      packetFeedUrl: '/tools/beacon/packets.html',
-    }
-  : undefined;
 
 function envValue(key: keyof ImportMetaEnv, fallback: string): string {
   const value = String(import.meta.env[key] ?? '').trim();
@@ -51,15 +19,6 @@ function envValue(key: keyof ImportMetaEnv, fallback: string): string {
 }
 
 const DEV_OBSERVER_ID = String(import.meta.env['VITE_OBSERVER_ID'] ?? '').trim().toLowerCase() || undefined;
-
-const mqttEnrollmentDefaults = {
-  mqttEnrollmentUrl: 'wss://mqtt.ukmesh.com:443',
-  mqttEnrollmentTopic: 'meshcore/{IATA}/{PUBLIC_KEY}/packets',
-};
-const configuredDevMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
-const devMqttUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
-  ? configuredDevMqttUrl
-  : mqttEnrollmentDefaults.mqttEnrollmentUrl;
 
 const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
   ukmesh: {
@@ -71,9 +30,6 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appUrl: 'https://app.ukmesh.com',
     appHomeUrl: 'https://ukmesh.com',
     mapHomeUrl: 'https://app.ukmesh.com',
-    healthCheckUrl: HEALTH_CHECK_URL,
-    ...mqttEnrollmentDefaults,
-    ...devLinks,
   },
   dev: {
     id: 'dev',
@@ -85,13 +41,6 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     appUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
     appHomeUrl: envValue('VITE_SITE_HOME_URL', 'https://test.ukmesh.com'),
     mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
-    healthCheckUrl: HEALTH_CHECK_URL,
-    mqttEnrollmentUrl: devMqttUrl,
-    mqttEnrollmentTopic: devMqttUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
-      ? mqttEnrollmentDefaults.mqttEnrollmentTopic
-      : 'meshcore-test/{IATA}/{PUBLIC_KEY}/packets',
-    ...devLinks,
-    ...(devHttpsTools && { embeddedTools: devHttpsTools }),
   },
 };
 

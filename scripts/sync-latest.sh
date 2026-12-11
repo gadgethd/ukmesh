@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-source_dir="${BACKUP_SOURCE_DIR:-${BACKUP_OUTPUT_DIR:-${HOME}/ukmesh/backups}}"
+source_dir="${BACKUP_SOURCE_DIR:-/home/ben/ukmesh/backups}"
 target_dir="${BACKUP_SYNC_TARGET_DIR:?BACKUP_SYNC_TARGET_DIR must name the mounted off-host publication target}"
 verify_key="${BACKUP_RECEIPT_VERIFY_KEY:?BACKUP_RECEIPT_VERIFY_KEY is required}"
 allow_local="${BACKUP_SYNC_ALLOW_LOCAL_TEST:-false}"

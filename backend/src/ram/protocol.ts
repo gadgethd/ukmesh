@@ -1,4 +1,3 @@
-import { boundedEnvInteger } from '../platform/config/boundedNumber.js';
 /**
  * RAM-first MQTT ingestion — protocol + configuration.
  *
@@ -15,6 +14,12 @@ import { boundedEnvInteger } from '../platform/config/boundedNumber.js';
 import type { PacketBatchInput } from '../db/packetBatch.js';
 
 export type RamIngestMode = 'durable' | 'ram';
+
+function boundedEnvInteger(name: string, fallback: number, min: number, max: number): number {
+  const parsed = Number(process.env[name]);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
 
 export function getRamIngestMode(): RamIngestMode {
   const value = String(process.env['MQTT_INGEST_MODE'] ?? 'durable').trim().toLowerCase();
@@ -112,7 +117,11 @@ export type RamStreamValue =
   | { kind: 'commit'; marker: RamCommitMarker }
   | null;
 
-export const RAM_ENTRY_FIELD = 'e';
+const ENTRY_FIELD = 'e';
+
+export function entryFieldName(): string {
+  return ENTRY_FIELD;
+}
 
 export function encodePendingEntry(entry: RamPendingEntry): string {
   return JSON.stringify({

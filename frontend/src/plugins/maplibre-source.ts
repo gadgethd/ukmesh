@@ -32,15 +32,13 @@ export function prepareMapLibreSource(): string {
   const packageDir = path.dirname(require.resolve('maplibre-gl/package.json'));
   const metadata = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
   if (metadata.version !== MAPLIBRE_VERSION) throw new Error('Qualify MapLibre source/worker inventory before changing version');
-  const cacheDirectory = path.resolve(`node_modules/.cache/ukmesh-maplibre-source/${MAPLIBRE_VERSION}`);
-  fs.mkdirSync(cacheDirectory, { recursive: true });
-  // Vite resolves module IDs through symlinks before applying the TypeScript transform.
-  const target = fs.realpathSync(cacheDirectory);
+  const target = path.resolve(`node_modules/.cache/ukmesh-maplibre-source/${MAPLIBRE_VERSION}`);
   const stamp = path.join(target, '.complete-v1');
   if (fs.existsSync(stamp)) {
     assertSourceInventory(target);
     return target;
   }
+  fs.mkdirSync(target, { recursive: true });
   fs.copyFileSync(path.join(packageDir, 'package.json'), path.join(target, 'package.json'));
   const written = new Set<string>();
   const recover = (name: string): void => {

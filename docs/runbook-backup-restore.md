@@ -1,8 +1,7 @@
 # Backup and restore runbook
 
 The backup set contains the analytics and owner-auth databases, Redis durable
-state, Mosquitto persistence and credentials, Health Check observer profiles
-and retained session results, and the configuration needed to
+state, Mosquitto persistence and credentials, and the configuration needed to
 reconstruct the release. The configuration payload includes the protected
 `.env` recovery secrets, Compose/Docker build definitions, edge policies,
 monitoring rules, database schema/migrations, and the recovery/deployment tools
@@ -38,15 +37,6 @@ openssl pkey -in /secure/meshcore-backup-keys/receipt-signing.pem \
 chmod 0600 /secure/meshcore-backup-keys/*
 ```
 
-When enrolling the signing key, record its public-key fingerprint in the
-protected release settings used by the workstation and the deployment host.
-Provision those settings separately from the key and receipts. Retain the
-recorded value for future drills and releases, and update it when rotating the key.
-
-```bash
-openssl pkey -pubin -in /secure/meshcore-backup-keys/receipt-verify.pem -outform DER | sha256sum
-```
-
 Mount an off-host backup target and attest it once:
 
 ```bash
@@ -64,7 +54,7 @@ The script rejects a target on the application filesystem unless
 export BACKUP_OUTPUT_DIR=/mnt/offsite/meshcore
 export BACKUP_ENCRYPTION_CERT=/secure/meshcore-backup-keys/encrypt.pem
 export BACKUP_RECEIPT_SIGNING_KEY=/secure/meshcore-backup-keys/receipt-signing.pem
-# The default infrastructure checkout is meshcore-infra alongside this repository.
+export MESHCORE_INFRA_DIR=/home/ben/ukmesh/meshcore-infra
 export MESHCORE_INFRA_PROJECT_NAME=meshcore-infra
 scripts/backup.sh
 ```
@@ -91,12 +81,12 @@ Copy the receipt, signature, and public verification key alongside the
 encrypted archive. Alert if any required dataset lacks a verified receipt or
 the newest receipt is older than 24 hours.
 
-If backup creation stages under the operator’s home directory, publish the newest
+If backup creation stages under `/home/ben/ukmesh/backups`, publish the newest
 complete set to a separately mounted and attested filesystem with atomic names
 and an independently checked checksum manifest:
 
 ```bash
-export BACKUP_SOURCE_DIR="${HOME}/ukmesh/backups"
+export BACKUP_SOURCE_DIR=/home/ben/ukmesh/backups
 export BACKUP_SYNC_TARGET_DIR=/mnt/offsite/meshcore
 export BACKUP_RECEIPT_VERIFY_KEY=/secure/meshcore-backup-keys/receipt-verify.pem
 scripts/sync-latest.sh
@@ -112,19 +102,18 @@ Before the backup, export every active grant (including database-only and
 legacy/null-method rows) without changing operator configuration:
 
 ```bash
-export OWNER_AUTH_INVENTORY_HOST_DIR="${HOME}/ukmesh/backups"
-install -d -m 0700 "$OWNER_AUTH_INVENTORY_HOST_DIR"
+install -d -m 0700 /home/ben/ukmesh/backups
 cd backend && npm run build
 node --env-file=../.env dist/tools/inventoryOwnerAuthorization.js \
-  --export="$OWNER_AUTH_INVENTORY_HOST_DIR/owner-grants-YYYY-MM-DDTHHMMSSZ.json"
+  --export=/home/ben/ukmesh/backups/owner-grants-YYYY-MM-DDTHHMMSSZ.json
 ```
 
 The export is secret, mode 0600, checksum-bearing, and must never be committed.
-The legacy disposition is explicit preservation pending the operator's promote/revoke
+The legacy disposition is explicit preservation pending Ben's promote/revoke
 decision. Restore `owner-auth.dump`, mount the export read-only, and set:
 
 ```dotenv
-OWNER_AUTH_INVENTORY_HOST_DIR=${HOME}/ukmesh/backups
+OWNER_AUTH_INVENTORY_HOST_DIR=/home/ben/ukmesh/backups
 OWNER_AUTH_INVENTORY_BASELINE_PATH=/owner-auth-inventory/owner-grants-YYYY-MM-DDTHHMMSSZ.json
 ```
 
@@ -134,75 +123,13 @@ per-method counts, configured/desired/rendered/applied generations, last error,
 and ACL readback exactly match the pre-reset baseline. Do not rewrite
 `OWNER_MQTT_USERNAME_MAP` as part of this preservation step.
 
-## Companion stores
-
-When the projection services exist, the same encrypted archive includes the
-CoreScope projection, native Beacon database and Beacon projection database.
-The backup identifies the CoreScope configuration and data mounts from the
-ingestor container. It copies the committed source cursors before taking the
-online SQLite snapshot, so a resumed cursor can repeat a committed batch.
-The snapshot must contain the dedicated public projection metadata.
-
-Set `BACKUP_REQUIRE_COMPANIONS=true` for companion release, backup and restore
-commands. Set `BACKUP_BEACON_POSTGRES_CONTAINER`, `BACKUP_BEACON_POSTGRES_USER`
-and `BACKUP_BEACON_DATABASE` from the deployed native Beacon inventory.
-The projection database name comes from the listener. If it uses a separate
-PostgreSQL service or backup role, also set `BACKUP_BEACON_PROJECTION_CONTAINER`
-and `BACKUP_BEACON_PROJECTION_USER`. Match these containers to the deployed
-endpoints before running a drill. Co-located native and projection schemas
-share a single database snapshot. Independent databases have separate
-snapshots and capture times.
-
-The drill reconstructs CoreScope into a new private directory and verifies
-SQLite integrity. It restores each Beacon archive to an isolated database and
-compares counts and ordered sample hashes to the dump snapshot. The scratch
-data check restores without ACLs. Prove the deployed read-only and projection
-roles on the candidate separately before cutting over. Private configs, cursor
-files and rows stay in the encrypted archive and temporary drill directory.
-The signed receipts list the three dataset names.
-
 ## Isolated restore drill
 
-The drill requires a clean candidate checkout and creates an internal Docker network and disposable PostgreSQL, Redis,
+The drill creates a private Docker network and disposable PostgreSQL, Redis,
 and Mosquitto volumes. It restores every dataset, migrates the restored schema,
 boots the current backend read-only, checks readiness and stats, samples data
 integrity and owner lookups, signs a restore receipt, then removes the isolated
 containers and volumes.
-
-The backup records whether the rendered backend configuration keeps owner accounts in
-the analytics database or in a separate database. Both database URLs must
-identify the backed-up server. For a legacy archive, set
-`RESTORE_OWNER_DATABASE=meshcore` for consolidated accounts or
-`RESTORE_OWNER_DATABASE=meshcore_owner_auth` for a separate owner store.
-The restore cluster bootstraps backend and reader roles before migrations.
-It verifies a generated owner relationship, creates and revokes a session
-through the candidate owner module, and connects as the owner portal role.
-
-The Health Check drill reconstructs both state files in a private temporary
-directory. It accepts the legacy results array and the current sessions object.
-Only the dataset name and pass status enter the receipt. A release requires
-a fresh archive containing both files from the running Health Check volume.
-
-Each dump's inventory determines whether Timescale restore hooks are needed,
-including the owner database when it contains the extension. The drill creates
-the extension, enters `timescaledb_pre_restore`, restores serially, records
-the restored job scheduling inventory, disables jobs in the disposable copy,
-and calls `timescaledb_post_restore`. It verifies that restore mode is off and
-the restored jobs remain unscheduled. Production lifecycle activation follows
-its separate receipt/allowlist procedure.
-
-The signed receipt records the backup's `source_revision` separately from the
-current `application_source_revision` and local immutable `application_image_id`.
-The drill verifies archive and payload checksums and compares restored packet
-and node counts and ordered sample hashes with the analytics dump's exported
-PostgreSQL snapshot. Expected-empty datasets pass when both sides agree.
-Create a new backup to qualify an older archive that lacks this baseline.
-Deployment requires a receipt from a drill run against the release revision.
-Current dumps retain database ACLs. The drill restores these after bootstrapping
-the shipped roles and verifies the owner session privileges against existing
-objects. An archive that references additional deployment-specific roles needs
-equivalent role provisioning. Previous-image compatibility requires the separate
-[upgrade rehearsal](upgrade-2.0.md#rehearsal-order).
 
 ```bash
 export BACKUP_RECEIPT_VERIFY_KEY=/secure/meshcore-backup-keys/receipt-verify.pem
@@ -212,7 +139,7 @@ export RESTORE_RECEIPT_SIGNING_KEY=/secure/meshcore-backup-keys/receipt-signing.
 export RESTORE_RECEIPT_VERIFY_KEY=/secure/meshcore-backup-keys/receipt-verify.pem
 # Out-of-band pin of the verify key. Required: the drill refuses to verify a
 # receipt when the key is absent, unpinned, or co-located with the receipt.
-export RESTORE_RECEIPT_VERIFY_KEY_SHA256="${RESTORE_RECEIPT_VERIFY_KEY_SHA256:?load the enrolled fingerprint from protected operator settings}"
+export RESTORE_RECEIPT_VERIFY_KEY_SHA256="$(openssl pkey -pubin -in "$RESTORE_RECEIPT_VERIFY_KEY" -outform DER | sha256sum | awk '{print $1}')"
 export RESTORE_RECEIPT_DIR=/secure/meshcore-restore-receipts
 
 scripts/restore-drill.sh "$ARCHIVE" "$RECEIPT"

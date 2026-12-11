@@ -425,23 +425,13 @@ func clampTileProduct(rowTiles, colTiles, maxProduct int) (int, int) {
 // entirely (left as no-coverage), which for a repeater network sparse
 // relative to a whole-region pass often skips most of the region's area.
 func sitesNear(sites []propagation.Site, bounds propagation.Bounds, rangeKm float64) []propagation.Site {
-	var out []propagation.Site
+	out := make([]propagation.Site, 0, len(sites))
 	for _, s := range sites {
 		if siteMayReachBounds(s, bounds, rangeKm) {
 			out = append(out, s)
 		}
 	}
 	return out
-}
-
-func countSitesNear(sites []propagation.Site, bounds propagation.Bounds, rangeKm float64) int {
-	count := 0
-	for _, site := range sites {
-		if siteMayReachBounds(site, bounds, rangeKm) {
-			count++
-		}
-	}
-	return count
 }
 
 // siteMayReachBounds is a conservative spherical-cap/rectangle test. It can
@@ -509,8 +499,12 @@ func clampF(v, lo, hi float64) float64 {
 	return v
 }
 
+// weightedTile pairs a tile with the sites relevant to it and an estimated
+// compute-cost weight — see the "Progress is weighted..." comment in
+// MarginsChunked for why this exists.
 type weightedTile struct {
 	tl     tile
+	sites  []propagation.Site
 	weight int
 }
 
@@ -520,7 +514,8 @@ type weightedTile struct {
 // entirely). This mirrors the real cost driver: both the GPU shader and
 // propagation.ComputeMarginsCPU loop over every site for every pixel, so
 // wall-clock cost scales with both dimensions, not pixel count alone.
-func tileWeight(tl tile, sitesForWeight int) int {
+func tileWeight(tl tile, tileSites []propagation.Site) int {
+	sitesForWeight := len(tileSites)
 	if sitesForWeight < 1 {
 		sitesForWeight = 1
 	}
@@ -584,13 +579,25 @@ func DownsampleMargins(src []float32, srcWidth, srcHeight, factor int) (dst []fl
 // (used for re-split sub-tiles, where losing intra-tile granularity is an
 // acceptable simplification — see computeTileLocal).
 func (e *Engine) computeTile(tl tile, tileSites []propagation.Site, zoom int, cacheDir, tileURLBase string, client *http.Client, rangeKm float64, p propagation.Params, supersample int, localBudgetBytes float64, progressFn func(done, total int)) ([]float32, int, int, error) {
-	if e.remoteOnly || (e.localBE == nil && e.remoteConfigured()) {
-		margins, err := e.dispatchRemote(stubGrid(zoom), tileSites, tl.outputBounds, tl.colCount, tl.rowCount, rangeKm, p, progressFn)
+	if e.localBE == nil && e.remoteConfigured() {
+		// This path dispatches to the remote worker directly rather than
+		// through Margins, so it has to report the backend itself —
+		// Margins' own reportBackend calls never run for a chunked tier.
+		// Without this the Precision and Calibrated Precision tiers (the
+		// two longest, and the ones a remote worker exists to serve) left
+		// progress.json with no backend at all: the UI showed no GPU label
+		// for most of a run that was in fact entirely remote-GPU, and
+		// recordTier logged an empty backend into the analytics history.
+		e.reportBackend("remote_gpu")
+		margins, err := e.remoteMarginsWithPolicy(stubGrid(zoom), tileSites, tl.outputBounds, tl.colCount, tl.rowCount, rangeKm, p, progressFn)
 		if err == nil {
 			out, w, h := DownsampleMargins(margins, tl.colCount, tl.rowCount, supersample)
 			return out, w, h, nil
 		}
-		if e.remoteOnly {
+		if e.requireGPU {
+			// gpu.remote.require_gpu: never spend CPU on a pass the
+			// deployment has said must run on the GPU — park the run
+			// (checkpoints intact) and let the next slot resume it.
 			return nil, 0, 0, err
 		}
 		e.remoteLogOnce.Do(func() {
@@ -616,6 +623,12 @@ func (e *Engine) computeTile(tl tile, tileSites []propagation.Site, zoom int, ca
 // again, so it can even still try remote — it may have reconnected by
 // then) rather than a fixed one-shot split.
 func (e *Engine) computeTileLocal(tl tile, tileSites []propagation.Site, zoom int, cacheDir, tileURLBase string, client *http.Client, rangeKm float64, p propagation.Params, supersample int, localBudgetBytes float64, progressFn func(done, total int)) ([]float32, int, int, error) {
+	if e.requireGPU && e.localBE == nil {
+		// Nothing may quietly reach the CPU when the deployment requires
+		// the remote GPU; reaching here means a caller bypassed
+		// computeTile's policy, so fail closed rather than burn cores.
+		return nil, 0, 0, fmt.Errorf("%w: local CPU fallback disabled by gpu.remote.require_gpu", ErrRemoteParked)
+	}
 	if tileFootprint(tl.loadBounds, zoom) <= localBudgetBytes/demTileBytes {
 		loadBounds := demgrid.Bounds{South: tl.loadBounds.South, North: tl.loadBounds.North, West: tl.loadBounds.West, East: tl.loadBounds.East}
 		grid, err := demgrid.Load(loadBounds, zoom, cacheDir, tileURLBase, client, nil)
@@ -623,10 +636,7 @@ func (e *Engine) computeTileLocal(tl tile, tileSites []propagation.Site, zoom in
 			return nil, 0, 0, fmt.Errorf("local terrain: %w", err)
 		}
 		defer grid.Close()
-		margins, err := e.Margins(grid, tileSites, tl.outputBounds, tl.colCount, tl.rowCount, rangeKm, p, progressFn)
-		if err != nil {
-			return nil, 0, 0, err
-		}
+		margins := e.Margins(grid, tileSites, tl.outputBounds, tl.colCount, tl.rowCount, rangeKm, p, progressFn)
 		out, w, h := DownsampleMargins(margins, tl.colCount, tl.rowCount, supersample)
 		return out, w, h, nil
 	}
@@ -756,20 +766,32 @@ func (e *Engine) MarginsChunked(bounds propagation.Bounds, zoom int, cacheDir, t
 		out[i] = float32(math.NaN())
 	}
 
-	// Density-weighted progress avoids ETA swings between sparse and dense
-	// terrain. Retain counts here; only the current chunk owns a site slice.
+	// Progress is weighted by estimated compute cost (pixels x
+	// sites-in-range), not raw pixel count: a skipped tile (no sites)
+	// completes near-instantly regardless of its pixel count, while a
+	// dense tile (many nearby sites — a real repeater cluster) can take
+	// well over a minute for the same pixel count, since both the GPU
+	// shader and the CPU fallback loop over every site for every pixel.
+	// Reporting raw pixels made the ETA (internal/progress's exponential
+	// rate estimate) swing wildly depending on the local mix of skipped
+	// vs. dense tiles in the most recent sampling window — confirmed in
+	// production: the same run's reported ETA bounced between under a
+	// minute and over half an hour, tile to tile, despite steady real
+	// progress underneath. Sites are looked up once here (not repeated
+	// per-tile below) since this pre-pass already needs them to compute
+	// each tile's weight.
 	weighted := make([]weightedTile, len(tiles))
 	totalWork := 0
 	for i, tl := range tiles {
-		count := countSitesNear(sites, tl.outputBounds, rangeKm)
-		weighted[i] = weightedTile{tl: tl, weight: tileWeight(tl, count)}
+		tileSites := sitesNear(sites, tl.outputBounds, rangeKm)
+		weighted[i] = weightedTile{tl: tl, sites: tileSites, weight: tileWeight(tl, tileSites)}
 		totalWork += weighted[i].weight
 	}
 
 	doneWork := 0
 	for i, wt := range weighted {
 		tl := wt.tl
-		tileSites := sitesNear(sites, tl.outputBounds, rangeKm)
+		tileSites := wt.sites
 		if len(tileSites) == 0 {
 			doneWork += wt.weight
 			if progress != nil {

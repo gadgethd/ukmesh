@@ -6,7 +6,7 @@ import {
   privacyGenerationProblem,
   summarizeAuthoritativeHealth,
   toPublicHealthOverview,
-} from './projections.js';
+} from './status.js';
 import { evaluatePrivacyGenerations } from '../privacy/generationHealth.js';
 
 test('anonymous frontend diagnostics cannot forge health severity', () => {

@@ -1,6 +1,5 @@
 import type { Router } from 'express';
 import { listRegisteredRoutes } from './routeRegistry.js';
-import { WEB_VITAL_SCHEMA } from '../telemetry/webVitals.js';
 
 export type ContractAccess = 'public' | 'test' | 'owner' | 'operator';
 export type HttpMethod = 'GET' | 'POST' | 'DELETE';
@@ -331,7 +330,6 @@ const PUBLIC_GET = [
   '/coverage/:nodeId',
   '/coverage/planned/:planId',
   '/feed/messages',
-  '/feed/regions',
   '/health',
   '/inferred-nodes',
   '/links/:id/history',
@@ -393,14 +391,10 @@ const OWNER_GET = [
 ] as const;
 
 export const API_CONTRACTS: readonly ApiContract[] = [
-  ...contracts('GET', ['/mqtt-enrollment/options'], 'public'),
-  ...contracts('POST', ['/mqtt-enrollment/start', '/mqtt-enrollment/prove', '/mqtt-enrollment/status'], 'public'),
   ...contracts('GET', PUBLIC_GET, 'public'),
   ...contracts('GET', ['/local/test-diagnostics'], 'test'),
   ...contracts('GET', OWNER_GET, 'owner'),
   ...contracts('POST', ['/coverage/planned', '/observers/register', '/telemetry/frontend-error'], 'public'),
-  { method: 'POST', path: '/telemetry/web-vitals', access: 'public', summary: 'Record one anonymous document Web Vital',
-    requestSchema: WEB_VITAL_SCHEMA, responseSchema: { type: 'object', required: ['ok'], properties: { ok: { const: true } }, additionalProperties: false } } satisfies ApiContract,
   ...contracts('POST', [
     '/owner/alert-rules',
     '/owner/alert-rules/:id/test',
@@ -413,46 +407,6 @@ export const API_CONTRACTS: readonly ApiContract[] = [
   ...contracts('DELETE', ['/coverage/planned/:planId'], 'public'),
   ...contracts('DELETE', ['/owner/alert-rules/:id'], 'owner'),
 ].map((contract): ApiContract => {
-  if (contract.path === '/stats/charts') {
-    return {
-      ...contract,
-      summary: 'Read the complete chart snapshot or selected statistics sections',
-      queryParameters: [
-        { name: 'network', in: 'query', required: false, schema: { type: 'string' } },
-        { name: 'observer', in: 'query', required: false, schema: { type: 'string', pattern: '^[A-Fa-f0-9]{64}$' } },
-        { name: 'sections', in: 'query', required: false,
-          description: 'One to five distinct comma-separated section names. Omit for the backward-compatible full snapshot. Selection order is canonicalized; summary and snapshot metadata are always included. The full origin snapshot remains cached by network and privacy generation; observer snapshots are never persisted. Responses require HTTP revalidation.',
-          schema: { type: 'string', maxLength: 80, pattern: '^(overview|traffic|observers|paths|signal)(,(overview|traffic|observers|paths|signal)){0,4}$' } },
-      ],
-      responseSchema: {
-        type: 'object', required: ['snapshot', 'summary'], additionalProperties: true,
-        properties: {
-          snapshot: { type: 'object', required: ['status', 'generatedAt', 'scope', 'visibilityGeneration'], properties: {
-            status: { const: 'complete', type: 'string' }, generatedAt: { type: 'string', format: 'date-time' },
-            scope: { type: 'string' }, visibilityGeneration: { type: 'integer', minimum: 1 },
-          } },
-          summary: { type: 'object', required: ['totalPackets24h', 'totalPackets7d', 'uniqueRadios24h', 'peakHour', 'peakHourCount'],
-            properties: { totalPackets24h: { type: 'number', minimum: 0 }, totalPackets7d: { type: 'number', minimum: 0 },
-              uniqueRadios24h: { type: 'number', minimum: 0 }, peakHour: { type: ['string', 'null'] }, peakHourCount: { type: 'number', minimum: 0 } } },
-          representation: { type: 'object', required: ['sections', 'scope', 'visibilityGeneration'], additionalProperties: false,
-            properties: { sections: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true,
-              items: { type: 'string', enum: ['overview', 'traffic', 'observers', 'paths', 'signal'] } },
-            scope: { type: 'object', required: ['network', 'observer'], additionalProperties: false,
-              properties: { network: { type: 'string' }, observer: { type: ['string', 'null'] } } },
-            visibilityGeneration: { type: 'integer', minimum: 1 } } },
-          packetsPerHour: { type: 'array', items: { type: 'object' } }, packetsPerDay: { type: 'array', items: { type: 'object' } },
-          radiosPerHour: { type: 'array', items: { type: 'object' } }, radiosPerDay: { type: 'array', items: { type: 'object' } },
-          packetTypes: { type: 'array', items: { type: 'object' } }, channelTraffic: { type: 'array', items: { type: 'object' } },
-          routeTypes: { type: 'array', items: { type: 'object' } }, transportCodes: { type: 'array', items: { type: 'object' } },
-          observerRegions: { type: 'array', items: { type: 'object' } }, observerDiversity: { type: 'object' },
-          pathHashes: { type: 'object' }, hopDistribution: { type: 'array', items: { type: 'object' } },
-          prefixCollisions: { type: 'array', items: { type: 'object' } }, pathDecodeTrend: { type: 'array', items: { type: 'object' } },
-          signalSummary: { type: 'object' },
-        },
-      },
-      additionalResponses: { '400': { description: 'Invalid, empty, duplicate or oversized sections selection', responseSchema: ERROR_SCHEMA } },
-    };
-  }
   if (contract.path === '/nodes/map') {
     return {
       ...contract,
@@ -469,17 +423,6 @@ export const API_CONTRACTS: readonly ApiContract[] = [
           schema: { type: 'string', maxLength: 160 },
         },
       ],
-    };
-  }
-  if (contract.path === '/activity/timeline') {
-    return {
-      ...contract,
-      summary: 'Read historical activity for the network or a named region',
-      queryParameters: [{
-        name: 'region', in: 'query', required: false,
-        description: 'Case-sensitive public region name. Requires PUBLIC_FEATURE_REGION_SCOPING_ENABLED. A scoped response echoes the bare region name, counts attributed packets, and highlights current canonical region members.',
-        schema: { type: 'string', pattern: '^#?[A-Za-z0-9][A-Za-z0-9_-]{0,63}$', maxLength: 65 },
-      }],
     };
   }
   if (['/nodes', '/nodes/:id/links', '/packets/recent', '/path-beta/multibyte-paths'].includes(contract.path)) {
@@ -552,27 +495,6 @@ export const API_CONTRACTS: readonly ApiContract[] = [
   }
   if (contract.path === '/planned-nodes') {
     return { ...contract, summary: 'List explicitly published planned nodes', responseSchema: PLANNED_NODE_PAGE_SCHEMA };
-  }
-  if (contract.path === '/feed/regions') {
-    return {
-      ...contract,
-      summary: 'List public observer region codes seen in the past seven days',
-      queryParameters: [
-        { name: 'network', in: 'query', required: false, schema: { type: 'string', enum: ['ukmesh', 'test'], default: 'ukmesh' } },
-        { name: 'observer', in: 'query', required: false, schema: { type: 'string', pattern: '^[0-9A-Fa-f]{64}$' } },
-      ],
-      responseSchema: {
-        type: 'object',
-        required: ['network', 'observer', 'visibilityGeneration', 'regions'],
-        properties: {
-          network: { type: 'string', enum: ['ukmesh', 'test'] },
-          observer: { type: ['string', 'null'], pattern: '^[0-9A-F]{64}$' },
-          visibilityGeneration: { type: 'integer', minimum: 1 },
-          regions: { type: 'array', uniqueItems: true, items: { type: 'string', pattern: '^[A-Z0-9]{2,8}$' } },
-        },
-        additionalProperties: false,
-      },
-    };
   }
   if (contract.path === '/feed/messages') {
     return {

@@ -7,13 +7,6 @@ type Done = (error?: Error) => void;
 type Send = (packet: WirePacket, callback?: Done, ...args: unknown[]) => unknown;
 type Job = { packet: Packet; stream: object; bytes: number; admittedAt: bigint; ack?: WirePacket; failed?: boolean };
 
-export type OrderedPacketWrite = {
-  previous?: Promise<void>;
-  submitted: () => void;
-};
-
-type TopicTail = { stream: object; completed: Promise<void>; submitted: boolean };
-
 /**
  * MQTT.js 5.15/5.16 serializes its parser on handleMessage's callback, including
  * PINGRESP. Release that callback immediately, but hold the actual QoS 1 PUBACK
@@ -23,21 +16,19 @@ type TopicTail = { stream: object; completed: Promise<void>; submitted: boolean 
  */
 export function installDurableMqttIntake(
   client: MqttClient,
-  persist: (packet: Packet, order: OrderedPacketWrite) => Promise<void>,
+  persist: (packet: Packet) => Promise<void>,
   onFailure: (error: Error) => void,
   options: {
     maxItems?: number; maxBytes?: number; concurrency?: number; depth?: (count: number) => void;
     observeQueueWait?: (seconds: number) => void;
-    observeAdmission?: (qos: 0 | 1) => void;
-    observeWireAck?: (seconds: number, packet: Packet) => void;
+    observeWireAck?: (seconds: number) => void;
   } = {},
 ) {
   const wire = client as unknown as { _sendPacket: Send };
   const originalSend = wire._sendPacket.bind(client);
   const sessions = new WeakMap<object, Map<number, Job>>();
   const pending: Job[] = [];
-  const failedWrites = new WeakSet<object>();
-  const topics = new Map<string, TopicTail>();
+  const topics = new Set<string>();
   let active = 0;
   let count = 0;
   let bytes = 0;
@@ -62,51 +53,26 @@ export function installDurableMqttIntake(
   };
   const pump = () => {
     while (active < (options.concurrency ?? 8)) {
-      const index = pending.findIndex(job => {
-        const tail = topics.get(job.packet.topic);
-        return !tail || (tail.submitted && tail.stream === job.stream);
-      });
+      const index = pending.findIndex((job) => !topics.has(job.packet.topic));
       if (index < 0) break;
       const job = pending.splice(index, 1)[0]!;
       options.observeQueueWait?.(Number(process.hrtime.bigint() - job.admittedAt) / 1e9);
       active += 1;
-      const topic = job.packet.topic;
-      const previous = topics.get(topic)?.completed;
-      let finish!: () => void;
-      const tail = { stream: job.stream, submitted: false, completed: new Promise<void>(resolve => { finish = resolve; }) };
-      topics.set(topic, tail);
-      // The processor signals only after an independent packet has entered the
-      // writer. The next delivery may prepare while this transaction commits.
-      const order = { previous, submitted() { tail.submitted = true; pump(); } };
-      void Promise.resolve().then(() => {
-        // Unacknowledged QoS 1 work from a failed stream is redelivered by
-        // the broker. Starting its queued writes here could let them commit
-        // before an earlier observation that is still waiting for redelivery.
-        if (job.packet.qos === 1 && failedWrites.has(job.stream)) return;
-        return persist(job.packet, order);
-      }).finally(async () => {
-        // Includes early rejection, duplicate detection, and failed writes.
-        if (previous) await previous;
-      }).then(() => {
-        if (job.packet.qos === 1 && !job.failed && !failedWrites.has(job.stream) && client.connected && client.stream === job.stream) {
+      topics.add(job.packet.topic);
+      void Promise.resolve().then(() => persist(job.packet)).then(() => {
+        if (job.packet.qos === 1 && !job.failed && client.connected && client.stream === job.stream) {
           if (!job.ack) throw new Error('MQTT_DURABLE_ACK_MISSING');
           originalSend(job.ack, (error) => {
             if (error) fail(job, error);
-            else if (client.stream === job.stream) {
-              options.observeWireAck?.(Number(process.hrtime.bigint() - job.admittedAt) / 1e9, job.packet);
-            }
+            else options.observeWireAck?.(Number(process.hrtime.bigint() - job.admittedAt) / 1e9);
           });
         }
-      }).catch((cause: unknown) => {
-        failedWrites.add(job.stream);
-        fail(job, cause);
-      }).finally(() => {
+      }).catch((cause: unknown) => fail(job, cause)).finally(() => {
         if (job.packet.qos === 1) sessions.get(job.stream)?.delete(job.packet.messageId!);
         active -= 1;
         count -= 1;
         bytes -= job.bytes;
-        if (topics.get(topic) === tail) topics.delete(topic);
-        finish();
+        topics.delete(job.packet.topic);
         update();
         pump();
         if (count === 0) for (const resolve of waiters.splice(0)) resolve();
@@ -142,7 +108,6 @@ export function installDurableMqttIntake(
     pending.push(job);
     count += 1;
     bytes += size;
-    options.observeAdmission?.(incoming.qos);
     update();
     callback();
     pump();

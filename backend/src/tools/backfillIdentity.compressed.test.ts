@@ -4,7 +4,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import pg from 'pg';
-import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 import { backfillPackets, type BackfillEvent } from './backfillPacketIdentity.js';
 
 /**
@@ -12,9 +11,10 @@ import { backfillPackets, type BackfillEvent } from './backfillPacketIdentity.js
  * `is_compressed = FALSE` chunks, processed 1,860,579 of 3,796,145 eligible
  * rows, and still wrote `packets_complete`.
  *
- * These run against a genuine TimescaleDB hypertable with one compressed and
- * one uncompressed chunk. `TEST_BACKFILL_DATABASE_URL` identifies a local
- * Timescale server on which the fixture can create disposable databases.
+ * These run against a real TimescaleDB (CI uses
+ * `timescale/timescaledb:latest-pg16`): a genuine hypertable with one
+ * compressed and one uncompressed chunk. `TEST_BACKFILL_DATABASE_URL` must
+ * point at a throwaway loopback database.
  *
  * Revert lines each test is built to catch:
  *  - packetChunks() back to `AND is_compressed = FALSE`          → (a), (b), (d)
@@ -26,12 +26,12 @@ import { backfillPackets, type BackfillEvent } from './backfillPacketIdentity.js
 const databaseUrl = process.env['TEST_BACKFILL_DATABASE_URL'];
 const skip = databaseUrl
   ? false
-  : 'real TimescaleDB required: set TEST_BACKFILL_DATABASE_URL to a loopback Timescale server';
+  : 'real TimescaleDB required: set TEST_BACKFILL_DATABASE_URL to a throwaway loopback database';
 
 const backendRoot = fileURLToPath(new URL('../..', import.meta.url));
 const toolPath = fileURLToPath(new URL('./backfillPacketIdentity.ts', import.meta.url));
 
-type Fixture = pg.Pool & { fixtureUrl: string };
+type Fixture = pg.Pool;
 
 function wireFixture(fill: number): { hash: string; rawHex: string } {
   const body = Buffer.alloc(8, fill);
@@ -87,13 +87,32 @@ INSERT INTO ops.packet_identity_backfill_state (singleton) VALUES (TRUE);
 
 async function prepare(t: TestContext): Promise<Fixture> {
   assert.ok(databaseUrl, 'TEST_BACKFILL_DATABASE_URL is required');
-  const fixture = await createDisposableDatabase(t, databaseUrl, 'identity_compressed');
-  const pool = Object.assign(new pg.Pool({ connectionString: fixture.url, max: 2 }), {
-    fixtureUrl: fixture.url,
-  });
-  fixture.addCleanup(() => pool.end());
+  const endpoint = new URL(databaseUrl);
+  assert.ok(
+    ['localhost', '127.0.0.1', '::1', '[::1]'].includes(endpoint.hostname),
+    'only an isolated loopback test database is permitted',
+  );
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
+  t.after(async () => { await pool.end(); });
 
-  await pool.query('CREATE EXTENSION IF NOT EXISTS timescaledb');
+  const version = await pool.query<{ extversion: string }>(
+    `SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'`,
+  );
+  assert.ok(version.rows[0], 'TEST_BACKFILL_DATABASE_URL must point at a TimescaleDB database');
+
+  const strays = await pool.query<{ table_schema: string }>(
+    `SELECT table_schema FROM information_schema.tables
+      WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'mesh', 'ops')
+        AND table_schema NOT LIKE 'pg\\_%'
+        AND table_schema NOT LIKE '\\_timescaledb%'
+        AND table_schema NOT LIKE 'timescaledb\\_%'`,
+  );
+  assert.equal(strays.rowCount, 0, 'refusing to run: the target database already holds other tables');
+
+  await pool.query(`
+    DROP SCHEMA IF EXISTS mesh CASCADE;
+    DROP SCHEMA IF EXISTS ops CASCADE;
+  `);
   await pool.query(FIXTURE_SQL);
   await pool.query(`SELECT create_hypertable('mesh.packets', 'time', chunk_time_interval => INTERVAL '1 day')`);
   // Production settings from migration 051.
@@ -144,10 +163,11 @@ type BackfillRun = {
   summary: BackfillSummary | undefined;
 };
 
-function spawnBackfill(pool: Fixture, args: string[]): { child: ReturnType<typeof spawn>; done: Promise<BackfillRun> } {
+function spawnBackfill(args: string[]): { child: ReturnType<typeof spawn>; done: Promise<BackfillRun> } {
+  assert.ok(databaseUrl);
   const child = spawn(process.execPath, ['--import', 'tsx', toolPath, ...args], {
     cwd: backendRoot,
-    env: { ...process.env, BACKFILL_DATABASE_URL: pool.fixtureUrl },
+    env: { ...process.env, BACKFILL_DATABASE_URL: databaseUrl },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -173,8 +193,8 @@ function spawnBackfill(pool: Fixture, args: string[]): { child: ReturnType<typeo
   return { child, done };
 }
 
-function runBackfill(pool: Fixture, args: string[]): Promise<BackfillRun> {
-  return spawnBackfill(pool, args).done;
+function runBackfill(args: string[]): Promise<BackfillRun> {
+  return spawnBackfill(args).done;
 }
 
 async function insertPacket(
@@ -255,7 +275,7 @@ test(
     const before = await chunkStates(pool);
     assert.deepEqual(before.map((chunk) => chunk.compressed), [true, false], 'fixture: one compressed, one not');
 
-    const run = await runBackfill(pool, ['--batch-size', '2']);
+    const run = await runBackfill(['--batch-size', '2']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 6);
@@ -318,7 +338,7 @@ test(
 
     // batch-size 1 forces one batch per row: the pre-fix tool stopped after the
     // first batch of each chunk and reported 2.
-    const run = await runBackfill(pool, ['--dry-run', '--batch-size', '1']);
+    const run = await runBackfill(['--dry-run', '--batch-size', '1']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 6, 'a dry run must visit every batch of every chunk');
@@ -360,7 +380,7 @@ test(
     await insertPacket(pool, { time: '2026-03-03 00:00:01+00', hash: truncated.hash, rawHex: '0100' });
     await compressChunkStartingAt(pool, '2026-03-01 00:00:00+00');
 
-    const run = await runBackfill(pool, ['--batch-size', '10']);
+    const run = await runBackfill(['--batch-size', '10']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 3);
@@ -397,7 +417,7 @@ test(
     await insertPacket(pool, { time: '2026-04-03 00:00:01+00', hash: later.hash, rawHex: later.rawHex });
     await compressChunkStartingAt(pool, '2026-04-03 00:00:00+00');
 
-    const limited = await runBackfill(pool, ['--batch-size', '10', '--limit', '1']);
+    const limited = await runBackfill(['--batch-size', '10', '--limit', '1']);
     assert.equal(limited.code, 0, limited.stderr);
     assert.ok(limited.summary, limited.stdout);
     assert.equal(limited.summary.selected, 1, '--limit 1 stops after the first row');
@@ -417,7 +437,7 @@ test(
     assert.deepEqual(compressedAfterLimit.map((chunk) => chunk.compressed), [false, true],
       'a chunk the limit never reached must not be left decompressed');
 
-    const resumed = await runBackfill(pool, ['--batch-size', '10']);
+    const resumed = await runBackfill(['--batch-size', '10']);
     assert.equal(resumed.code, 0, resumed.stderr);
     assert.ok(resumed.summary, resumed.stdout);
     assert.equal(resumed.summary.selected, 1, 'the resumed run picks up the remaining row');
@@ -449,7 +469,7 @@ test(
     }
     await compressChunkStartingAt(pool, '2026-05-01 00:00:00+00');
 
-    const run = await runBackfill(pool, ['--batch-size', '1', '--limit', '1']);
+    const run = await runBackfill(['--batch-size', '1', '--limit', '1']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 1);
@@ -500,7 +520,7 @@ test(
              resolved = 1, batch_count = 1
     `, [recent.hash]);
 
-    const run = await runBackfill(pool, ['--batch-size', '10']);
+    const run = await runBackfill(['--batch-size', '10']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 2, 'the compressed chunk must be re-read despite the cursor');
@@ -545,7 +565,7 @@ test(
       [key],
     );
 
-    const run = await runBackfill(pool, ['--batch-size', '10']);
+    const run = await runBackfill(['--batch-size', '10']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.resolved, 2);
@@ -604,7 +624,7 @@ test(
              last_time = NULL, last_observation_id = NULL
     `);
 
-    const run = await runBackfill(pool, ['--batch-size', '10']);
+    const run = await runBackfill(['--batch-size', '10']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 2, 'the row above the stale high_water must be selected');
@@ -662,7 +682,7 @@ test(
     // Arrives after the checkpoint and above the old high_water.
     await insertPacket(pool, { time: '2026-10-04 00:00:01+00', hash: late.hash, rawHex: late.rawHex });
 
-    const run = await runBackfill(pool, ['--batch-size', '10']);
+    const run = await runBackfill(['--batch-size', '10']);
     assert.equal(run.code, 0, run.stderr);
     assert.ok(run.summary, run.stdout);
     assert.equal(run.summary.selected, 2, 'both the unseen row and the late row must be selected');
@@ -825,16 +845,22 @@ test(
 
 const RUN_LOCK_KEY = 'meshcore.packet_identity_backfill';
 
-/** Observe the one-bigint lock without racing the backfill's nonblocking acquisition. */
+/** True when another session holds the run lock; the probe always releases its own. */
 async function advisoryLockIsHeld(pool: Fixture): Promise<boolean> {
-  const result = await pool.query<{ held: boolean }>(`
-    SELECT EXISTS (
-      SELECT 1 FROM pg_locks
-       WHERE locktype = 'advisory' AND granted AND objsubid = 1
-         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-         AND ((classid::bigint << 32) | objid::bigint) = hashtext($1)::bigint
-    ) AS held`, [RUN_LOCK_KEY]);
-  return result.rows[0]!.held;
+  const client = await pool.connect();
+  try {
+    const result = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock(hashtext($1)) AS locked',
+      [RUN_LOCK_KEY],
+    );
+    if (result.rows[0]!.locked) {
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [RUN_LOCK_KEY]);
+      return false;
+    }
+    return true;
+  } finally {
+    client.release();
+  }
 }
 
 async function waitForLock(pool: Fixture, held: boolean, timeoutMs: number): Promise<void> {
@@ -896,7 +922,7 @@ test(
     const eligible = await countEligible(pool);
     assert.equal(eligible, 5);
 
-    const dry = await runBackfill(pool, ['--dry-run', '--batch-size', '2']);
+    const dry = await runBackfill(['--dry-run', '--batch-size', '2']);
     assert.equal(dry.code, 0, dry.stderr);
     assert.ok(dry.summary, dry.stdout);
     assert.equal(dry.summary.selected, eligible);
@@ -916,7 +942,7 @@ test(
       status: 'idle', batch_count: '0', resolved: '0', high_water: null,
     }, 'a dry run must not advance the checkpoint');
 
-    const real = await runBackfill(pool, ['--batch-size', '2']);
+    const real = await runBackfill(['--batch-size', '2']);
     assert.equal(real.code, 0, real.stderr);
     assert.ok(real.summary, real.stdout);
     assert.equal(real.summary.selected, dry.summary.selected);
@@ -947,10 +973,10 @@ test(
     await insertPacket(pool, { time: '2028-02-01 00:00:02+00', hash: b.hash, rawHex: b.rawHex });
     await installPauseTrigger(pool);
 
-    const first = spawnBackfill(pool, ['--batch-size', '10']);
+    const first = spawnBackfill(['--batch-size', '10']);
     await waitForLock(pool, true, 30_000);
 
-    const second = await runBackfill(pool, ['--batch-size', '10']);
+    const second = await runBackfill(['--batch-size', '10']);
     assert.equal(second.code, 1, 'a second process must exit non-zero');
     assert.match(second.stderr, /packet identity backfill is already running/);
     assert.equal(second.summary, undefined, 'a rejected run must not report a summary');
@@ -963,7 +989,7 @@ test(
     assert.equal(firstRun.code, 0, firstRun.stderr);
     assert.equal(firstRun.summary?.status, 'packets_complete');
 
-    const afterNormalExit = await runBackfill(pool, ['--batch-size', '10']);
+    const afterNormalExit = await runBackfill(['--batch-size', '10']);
     assert.equal(afterNormalExit.code, 0, 'a normal exit must release the lock');
     assert.equal(afterNormalExit.summary?.selected, 0);
 
@@ -979,13 +1005,13 @@ test(
     `);
     await pool.query('UPDATE ops.backfill_pause_once SET done = FALSE');
 
-    const doomed = spawnBackfill(pool, ['--batch-size', '10']);
+    const doomed = spawnBackfill(['--batch-size', '10']);
     await waitForLock(pool, true, 30_000);
     doomed.child.kill('SIGKILL');
     await doomed.done;
     await waitForLock(pool, false, 90_000);
 
-    const afterKill = await runBackfill(pool, ['--batch-size', '10']);
+    const afterKill = await runBackfill(['--batch-size', '10']);
     assert.equal(afterKill.code, 0, 'PostgreSQL must release a SIGKILLed session lock');
     assert.equal(afterKill.summary?.resolved, 2);
   },

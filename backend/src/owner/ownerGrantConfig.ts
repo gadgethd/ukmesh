@@ -36,24 +36,3 @@ export function parseOwnerGrantConfig(raw: string): ConfiguredOwnerGrant[] {
 export function ownerGrantConfigGeneration(grants: ConfiguredOwnerGrant[]): string {
   return createHash('sha256').update(JSON.stringify(grants)).digest('hex');
 }
-
-export function unmanagedAclUsers(): string[] {
-  return String(process.env['OWNER_ACL_UNMANAGED_USERS'] ?? 'backend,test,test2')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
-export function allowedEmptyAclUsers(): string[] {
-  return String(process.env['OWNER_ACL_ALLOW_EMPTY_USERS'] ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
-export function configuredPublicFeedReaders(): string[] {
-  return String(process.env['OWNER_ACL_PUBLIC_FEED_READ_USERS'] ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-}

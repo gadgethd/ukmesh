@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"hopreach/internal/calibration"
-	"hopreach/internal/compute"
 	yconfig "hopreach/internal/config"
 	"hopreach/internal/propagation"
 )
@@ -73,7 +72,15 @@ type appConfig struct {
 	// default): no attempt is ever made to reach a broker that was never
 	// configured.
 	gpuBrokerAddr string
-	gpuJobTimeout time.Duration
+
+	// gpuRequireGPU makes the remote-GPU path mandatory: broker "not now"
+	// responses are waited out and retried, and the run parks with its
+	// checkpoints instead of ever computing coverage on the CPU — see
+	// compute.Engine.SetRemotePolicy.
+	gpuRequireGPU bool
+	// gpuMaxWait bounds how long a pass waits for GPU eligibility before
+	// parking. Zero means the engine default (six hours).
+	gpuMaxWait time.Duration
 
 	// Per-tier GPU gating: when true, that tier is skipped entirely
 	// (omitted from meta.json, same as an always-optional tier like
@@ -112,7 +119,6 @@ type appConfig struct {
 	// Scheduled runs use the daily cron slot instead of the startup guard
 	// and per-tier calendar-day freshness. Complex cron keeps the old rules.
 	scheduled    bool
-	resumeRemote bool
 	scheduleCron string
 }
 
@@ -167,7 +173,8 @@ func toAppConfig(yc yconfig.Config) appConfig {
 
 		gpuMode:       yc.GPU.Mode,
 		gpuBrokerAddr: yc.GPU.Remote.BrokerAddr,
-		gpuJobTimeout: time.Duration(yc.RemoteWorker.JobTimeoutSeconds * float64(time.Second)),
+		gpuRequireGPU: yc.GPU.Remote.RequireGPU,
+		gpuMaxWait:    time.Duration(yc.GPU.Remote.MaxWaitSeconds) * time.Second,
 
 		standardRequiresGPU:            yc.Coverage.StandardRequiresGPU,
 		calibratedRequiresGPU:          yc.Coverage.CalibratedRequiresGPU,
@@ -186,15 +193,6 @@ func toAppConfig(yc yconfig.Config) appConfig {
 		minRecomputeIntervalHours: yc.Coverage.MinRecomputeIntervalHours,
 		scheduleCron:              yc.Schedule.Cron,
 	}
-}
-
-func (cfg appConfig) coverageEngine() *compute.Engine {
-	engine := compute.New()
-	engine.Setup(cfg.gpuMode)
-	engine.SetRemote(cfg.gpuBrokerAddr, cfg.demTileURLBase)
-	engine.SetRemoteJobTimeout(cfg.gpuJobTimeout)
-	engine.SetChunkBudgetBytes(float64(cfg.coveragePrecisionChunkBudgetMB) * 1_000_000)
-	return engine
 }
 
 // regionBoundaryLabel describes which boundary a run used, for meta.json's

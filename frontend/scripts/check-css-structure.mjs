@@ -4,7 +4,7 @@ import postcss from 'postcss';
 
 const sourceRoot = path.resolve('src');
 const globalsPath = path.join(sourceRoot, 'styles', 'globals.css');
-const featureSelector = /^\.(?:owner-|uk-feed|feed-|spam-|topology-|map-|node-dock|node-popup|mobile-controls|filter-panel|packet-feed)/;
+const featureSelector = /^\.(?:owner-|stats-page|uk-feed|feed-|spam-|topology-|map-|node-dock|node-popup|mobile-controls|filter-panel|packet-feed)/;
 
 async function cssFiles(directory) {
   const entries = await fs.readdir(directory, { withFileTypes: true });
@@ -109,8 +109,7 @@ async function sourceFiles(directory) {
 
 const customPropertyDefinitions = new Set();
 const customPropertyUsages = new Map();
-const variablesSources = [...await sourceFiles(sourceRoot), path.resolve('public/ukmesh-theme/tokens.css')];
-for (const file of variablesSources) {
+for (const file of await sourceFiles(sourceRoot)) {
   const source = await fs.readFile(file, 'utf8');
   for (const match of source.matchAll(/(^|[;{\s])(--[a-zA-Z0-9_-]+)\s*:/gm)) {
     customPropertyDefinitions.add(match[2]);

@@ -1,6 +1,4 @@
-import { UKMESH_NETWORKS } from '../networks.js';
-
-const UK_PUBLIC_NETWORKS = new Set<string>(UKMESH_NETWORKS);
+const UK_PUBLIC_NETWORKS = new Set(['ukmesh', 'northeast', 'teesside']);
 
 export type PrivatePrefixRow = {
   node_id: string;

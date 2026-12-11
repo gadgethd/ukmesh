@@ -1,7 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { createPublicPolicyReader } from '../privacy/policyReader.js';
-import { query } from '../db/runtime.js';
+import { loadCurrentPublicPrivacyPolicy } from '../db/packetBatch.js';
 import { readPendingEntries, type PendingStreamEntry } from './liveStore.js';
 import { encodePendingEntry, getRamIngestMode } from './protocol.js';
 import type { PrivatePrefixCache } from '../privacy/privatePrefixCache.js';
@@ -20,7 +19,7 @@ export function createPublicRamSource(deps: {
   const router = Router();
   const token = deps.token ?? (() => process.env['MQTT_RAM_PUBLIC_READ_TOKEN']);
   const read = deps.read ?? (() => readPendingEntries(10_000, true));
-  const loadPolicy = deps.loadPolicy ?? createPublicPolicyReader(query);
+  const loadPolicy = deps.loadPolicy ?? loadCurrentPublicPrivacyPolicy;
   router.use((req, res, next) => {
     const expected = token();
     if (!expected || expected.length < 32) { res.sendStatus(404); return; }
@@ -45,8 +44,7 @@ export function createPublicRamSource(deps: {
     }
     if (getRamIngestMode() !== 'ram') { res.sendStatus(503); return; }
     try {
-      const candidates = (await read()).filter(({ id }) => compareIds(id, after) > 0);
-      const batch = candidates.slice(0, limit);
+      const batch = (await read()).filter(({ id }) => compareIds(id, after) > 0).slice(0, limit);
       const policy = await loadPolicy();
       if (!policy) { res.sendStatus(503); return; }
       const entries = batch.filter(({ entry }) => policy.classify({
@@ -54,8 +52,7 @@ export function createPublicRamSource(deps: {
         pathHashes: entry.input.pathHashes, pathHashSizeBytes: entry.input.pathHashSizeBytes,
       }).visibilityOk).map(({ id, entry }) => ({ id,
         value: encodePendingEntry({ ...entry, visibilityOk: true, isPrivate: false }) }));
-      res.json({ generation: policy.currentGeneration, entries,
-        nextCursor: batch.at(-1)?.id ?? after, hasMore: candidates.length > limit });
+      res.json({ generation: policy.currentGeneration, entries, nextCursor: batch.at(-1)?.id ?? after });
     } catch { res.sendStatus(503); }
   });
   return router;

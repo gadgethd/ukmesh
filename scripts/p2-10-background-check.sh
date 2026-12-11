@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-umask 077
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="${HOME}/ukmesh/backups/p2-10-check-$(date -u +%Y%m%dT%H%M%SZ)"
+ROOT=/home/ben/ukmesh/meshcore-analytics
+OUT=/home/ben/ukmesh/backups/p2-10-check-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$OUT"
 cd "$ROOT/backend"
 

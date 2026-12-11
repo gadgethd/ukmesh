@@ -3,15 +3,7 @@
 ## Current structure
 
 - `MapLibreMap.tsx`
-  - imperative MapLibre lifecycle, event wiring, and controller coordination
-- `liveMapSources.ts`
-  - live-store subscriptions, source invalidation, coalescing and presence expiry
-- `NodeDock.tsx` and `useNodeLos.ts`
-  - node detail presentation and cancellable selected-node LOS work
-- `features/map/`
-  - pure map/LOS models and scoped node-link loading
-- `useLegacyPlanner.tsx`
-  - isolated inactive planning compatibility retained for rollback
+  - imperative MapLibre lifecycle, event wiring, and source refresh scheduling
 - `mapSourceLayers.ts`
   - source/layer creation and exact layer identifiers
 - `geojsonBuilders.ts`
@@ -33,9 +25,9 @@
 
 ## State ownership
 
-- live nodes/packets: `features/realtime/nodeStore.ts`, adapted by `useNodes.ts`
+- live nodes/packets: `useNodes.ts`
 - HopReach metadata/progress and last-known-good state: `useRfCoverage.ts`
-- links: `features/realtime/linkStore.ts`, consumed by map controllers
+- links: `useLinkState.ts`
 - overlay/path state: `overlayStore.ts`
 
 ## Contributor rules
@@ -48,20 +40,11 @@
 
 ## Documented lifecycle exception
 
-`MapLibreMap.tsx` owns the dashboard's MapLibre instance.
+`MapLibreMap.tsx` is intentionally the single owner of one MapLibre instance.
 Splitting its lifecycle across React components would duplicate listeners,
 sources, or map construction during mount and Strict Mode. The component may
 coordinate lifecycle and call extracted helpers, but it must not absorb new
 pure computation, fetch policy, presentation markup, or persistent state.
-
-Public `RegionsMap` and `TopologyMap` use `EmbeddedMap.tsx` for their basemap
-lifecycle and retain their native overlay sources, controls, selection and
-style-reload handling. This base has no dashboard store subscriptions, deck.gl
-layers or recurring source refresh. Resize work is coalesced in an animation
-frame; load/recovery deadlines are bounded and removed with the map. Scope and
-privacy changes replace the instance. Each instance has one lifecycle owner.
-The stats decoded-path map is loaded only after selection; the feed path and
-owner maps retain their separate standalone lifecycles.
 
 The allowed responsibilities are:
 
@@ -71,29 +54,6 @@ The allowed responsibilities are:
 - bridge the external live stores into bounded frame snapshots
 - coordinate popups and imperative camera transitions
 
-The live-source controller owns its subscriptions and timers. Its lifecycle is
-started once per mounted coordinator, cancelled on cleanup and reset after a
-style replacement. Controllers receive the existing map; they never construct a
-second map. Node-link requests, LOS calculations and dock UI have separate
-owners, while inactive planning remains behind its retained compatibility hook.
-
-Deck overlays allocate a GPU device when they first receive drawable content.
-They retain that device for later updates, clear its layers when content becomes
-empty, and release it when the map changes or unmounts. Empty overlays therefore
-avoid GPU capability probes during basemap startup and fallback.
-Context loss also releases the device; logical clearing continues while the
-style is unavailable, and restoration uses the current overlay content.
-Ordinary style changes clear displayed layers until the style is ready, while
-keeping the initialized device.
-Source and layer installation is idempotent for restored styles; owned GeoJSON
-starts empty before the live controller republishes current data.
-
-Scope identity includes the resolved network, observer, region and privacy
-generation. Scoped resource owners reject obsolete completions and abort work
-on session invalidation. An individual component detaches from shared work;
-physical requests continue to count against admission limits until they settle.
-Former-name search receives the same selected region as the map.
-
 New code belongs in `mapSourceLayers.ts`, `geojsonBuilders.ts`, overlay
 controllers, hooks, or focused UI components as appropriate. A change that
 adds more than one coherent lifecycle responsibility must extract an existing
@@ -102,10 +62,9 @@ guard the boundary; map initialization must remain one instance per mount.
 
 ## Basemap reliability
 
-Map constructors must import the configured `maplibre.ts` module. Production
-resolves a virtual module-worker entry into the shared Vite graph;
-development uses the upstream `?worker&url` entry. Both give the worker a
-content-hashed URL. Do not copy MapLibre's fixed `.mjs` filenames
+Map constructors must import the configured `maplibre.ts` module. Its
+`?worker&url` import makes Vite bundle the worker and shared code into one
+content-hashed JavaScript asset. Do not copy MapLibre's fixed `.mjs` filenames
 into `/assets`: browser caches and older service workers can otherwise pair a
 new renderer with an incompatible worker after an upgrade.
 
@@ -167,69 +126,15 @@ access so Vite can eliminate the other host's route tree at build time.
 `build-target.json` binds budget checks to the artifact. A website must contain
 no dashboard App chunk. Both targets enforce JS/CSS ceilings in CI and in their Dockerfiles.
 
-The November candidate uses MapLibre 6.19.0 and deck.gl 9.4 while meeting
-2,900 KiB raw / 850 KiB gzip for all JavaScript, including worker/shared chunks.
-The temporary 3,200/900 allowance has been removed. Renderer (820/225), charts
-(400/110) and CSS (230/42) ceilings remain unchanged. Terser and compact code
-generation preserve legal notices. See [the current budgets and measurements](performance-budgets.md)
-and requalify both targets and production browser journeys after build changes.
-
-## Polling ownership
-
-Cadences and request deadlines are centralized in
-`frontend/src/config/polling.ts`. `utils/visibilityPoller.ts` owns the timer,
-visibility, cancellation and backoff state machine; `useVisibilityPoll` adapts
-it to React. Runtime privacy authority uses that same scheduler without jitter
-and with its server-provided bounded interval.
-
-`useRfCoverage` polls when coverage is shown or a selected node request needs
-progress. It pauses when hidden, refreshes on return and slows completed work
-to the idle interval. An initial discovery request preserves automatic network
-coverage availability when the user has not set a layer preference. Explicitly
-hiding coverage prevents unused repeated discovery.
-
-## Presence source invalidation
-
-Node-store snapshots remain immutable. Each change carries its touched keys and
-the preceding snapshot identity; an unmatched identity or authoritative snapshot
-forces full invalidation. Ordinary newer timestamps on already-online, fresh
-public nodes update the store and popup without replacing native sources.
-Changed geometry/metadata, private-mask movement and revived stale/hidden nodes
-still rebuild all dependent sources. A single deadline timer handles the next
-14-day stale or 28-day hidden boundary and is cleared on map cleanup. Native
-features omit reception timestamps; UI details read exact values from the store.
-
-Connection-status timestamp publications are coalesced to at most once a second,
-with a trailing exact last-reception value. Socket messages and store updates
-are delivered immediately through the existing coordinator. This status timer
-is cancelled on connection/scope cleanup.
-
-### React profiling
-
-The November comparison used isolated production profiling builds with React's
-[Profiler](https://react.dev/reference/react/Profiler), Chromium 153 and the same
-invented grid. Only the four map/store/socket implementation files were reverted
-for the baseline. Each case used three fresh browser contexts, three seconds
-of warm-up, six seconds of roughly 500 updates/s and 1.5 seconds to drain.
-Mobile used four-times CPU throttling. Every sent update was received and each
-touched node retained its latest timestamp.
-
-Median React render work associated with committed updates, normalized per
-1,000 received updates, was:
-
-| Nodes | Desktop before → after | Mobile before → after |
-| ---: | ---: | ---: |
-| 1,000 | 115 → 53 ms | 373 → 235 ms |
-| 3,000 | 233 → 128 ms | 807 → 497 ms |
-| 6,000 | 399 → 231 ms | 1,124 → 1,083 ms |
-
-The mobile 6,000-node render change is small; it does not establish a material
-React speedup there. Native frame p95 at 6,000 nodes fell from 66.6 to 16.8 ms
-desktop and 150 to 66.7 ms mobile. Profiling adds overhead, so these figures
-are separate from uninstrumented frame/CPU measurements. `actualDuration`
-measures render work, not DOM mutation or effect duration. Profiling globals
-and the special renderer exist only in the ignored measurement copies.
-
-Immutable store snapshots remain in place. A broader per-key subscription or
-structural-sharing rewrite was not selected by this change; the mobile residual
-cost remains a measured limit rather than a reason to mutate React snapshots.
+The November reconciliation preserves main's MapLibre 6.11.2 and deck.gl 9.4
+upgrades. These differ from the deployed audit release (MapLibre 6.4.1). Its
+2,900/850-KiB total-JavaScript ceiling therefore does not describe this merged
+source tree. The reconciled ceiling is 3,200 KiB raw / 905 KiB gzip, including
+all worker/shared chunks; renderer (820/225), charts (400/110) and CSS (230/42)
+ceilings remain unchanged. The gzip ceiling moved from 900 to 905 KiB with the
+MapLibre 6.19 upgrade: 6.19 costs ~17 KiB gzip over 6.11.2, the old ceiling had
+48 bytes of headroom, and the deployed website image measures 901.2 KiB. Every
+production chunk receives Terser compression.
+This is a documented dependency-baseline adjustment, not evidence that the
+old total ceiling passes on the newer dependencies. Requalify both targets
+and production browser journeys when changing this baseline.

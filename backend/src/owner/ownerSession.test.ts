@@ -1,7 +1,7 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { decryptOwnerSession, encryptOwnerSession, isSecureRequest } from './ownerSession.js';
+import { decryptOwnerSession, encryptOwnerSession } from './ownerSession.js';
 
 const SESSION_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -77,15 +77,5 @@ test('owner session rejects malformed session ids', () => {
   } finally {
     if (previous === undefined) delete process.env['OWNER_COOKIE_SECRET'];
     else process.env['OWNER_COOKIE_SECRET'] = previous;
-  }
-});
-
-test('owner cookies and enrollment use the transport decision of the configured HTTP server', () => {
-  for (const secure of [false, true]) {
-    const request = {
-      secure,
-      get headers(): never { throw new Error('transport trust must be evaluated by Express'); },
-    };
-    assert.equal(isSecureRequest(request), secure);
   }
 });

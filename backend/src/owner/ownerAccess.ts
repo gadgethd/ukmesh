@@ -1,10 +1,9 @@
-import { OWNER_CACHE_POLICIES } from './cachePolicies.js';
 import mqtt from 'mqtt';
 import { randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import { getOwnerNodeIdsForUsername, revokeOwnerSessionsForUsername } from './ownerAuth.js';
-import { query } from '../db/runtime.js';
+import { getOwnerNodeIdsForUsername, revokeOwnerSessionsForUsername } from '../db/ownerAuth.js';
+import { query } from '../db/index.js';
 import { getRedisConnectionOptions, getRedisUrl } from '../platform/config/redis.js';
 import { reconcileOwnerAuthorization } from './ownerAclReconciler.js';
 import { groupOwnerNodes, type OwnerDashboardRow } from './ownerDashboard.js';
@@ -19,7 +18,12 @@ function normalizeNodeIds(nodeIds: string[]): string[] {
 }
 
 const OWNER_ACCESS_CACHE_TTL_MS = Number(process.env['OWNER_ACCESS_CACHE_TTL_MS'] ?? 30_000);
-const ownerNodeIdCache = new BoundedTtlMap<string, { ts: number; nodeIds: string[] }>(OWNER_CACHE_POLICIES.ownerNodeIdCache, { ttlMs: OWNER_ACCESS_CACHE_TTL_MS });
+const ownerNodeIdCache = new BoundedTtlMap<string, { ts: number; nodeIds: string[] }>({
+  name: 'owner_nodes',
+  maxEntries: 2048,
+  maxWeight: 4 * 1024 * 1024,
+  ttlMs: OWNER_ACCESS_CACHE_TTL_MS,
+});
 const ownerNodeIdInflight = new Map<string, Promise<string[]>>();
 const OWNER_NODE_ID_INFLIGHT_MAX = 128;
 

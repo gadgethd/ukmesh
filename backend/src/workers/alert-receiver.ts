@@ -5,7 +5,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   AlertQueueFullError,
-  AlertRedriveError,
   DurableAlertQueue,
   type AlertDeliveryQueueMetrics,
   type AlertReceipt,
@@ -13,7 +12,7 @@ import {
 
 export type { AlertReceipt } from './alertDeliveryQueue.js';
 
-const PORT = boundedInteger(process.env['ALERT_RECEIVER_PORT'], 8080, 0, 65_535);
+const PORT = boundedInteger(process.env['ALERT_RECEIVER_PORT'], 8080, 1, 65_535);
 const MAX_BODY_BYTES = boundedInteger(process.env['ALERT_RECEIVER_MAX_BODY_BYTES'], 262_144, 1_024, 1_048_576);
 const MAX_LOG_BYTES = boundedInteger(process.env['ALERT_RECEIVER_MAX_LOG_BYTES'], 1_048_576, 65_536, 100 * 1_048_576);
 const RECEIPT_PATH = process.env['ALERT_RECEIVER_PATH'] ?? '/var/lib/meshcore-alerts/alerts.jsonl';
@@ -210,11 +209,11 @@ async function forward(receipt: AlertReceipt): Promise<void> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
   try {
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (FORWARD_AUTH_ENABLED) headers[FORWARD_AUTH_HEADER] = FORWARD_AUTH_TOKEN;
     const response = await fetch(FORWARD_URL, {
       method: 'POST',
-      headers,
+      headers: FORWARD_AUTH_ENABLED
+        ? { 'content-type': 'application/json', [FORWARD_AUTH_HEADER]: FORWARD_AUTH_TOKEN }
+        : { 'content-type': 'application/json' },
       body: JSON.stringify(buildAlertForwardPayload(receipt)),
       signal: controller.signal,
     });
@@ -235,8 +234,6 @@ const emptyQueueMetrics: AlertDeliveryQueueMetrics = {
   pendingCount: 0,
   oldestQueueAgeSeconds: 0,
   deadLetterCount: 0,
-  unresolvedDeadLetterCount: 0,
-  resolvedDeadLetterCount: 0,
   lastSuccessAt: null,
   lastError: null,
   enqueuedTotal: 0,
@@ -254,8 +251,11 @@ export function deriveDeliveryHealth(
     return { degraded: true, detail: 'archive-only mode: ALERT_FORWARD_URL is not configured' };
   }
   if (!queueReady) return { degraded: true, detail: 'durable forwarding queue is not ready' };
-  if (metrics.unresolvedDeadLetterCount > 0) {
-    return { degraded: true, detail: `${metrics.unresolvedDeadLetterCount} alert(s) are dead-lettered` };
+  // Readiness means "able to accept". A fresh volume has never forwarded an
+  // alert (lastSuccessAt is null) and must still be ready, otherwise Compose
+  // never starts Alertmanager and no alert can ever reach this process.
+  if (metrics.deadLetterCount > 0) {
+    return { degraded: true, detail: `${metrics.deadLetterCount} alert(s) are dead-lettered` };
   }
   if (metrics.lastError) {
     return { degraded: true, detail: 'a forwarding attempt failed; retry is pending' };
@@ -263,7 +263,6 @@ export function deriveDeliveryHealth(
   if (metrics.oldestQueueAgeSeconds > 5 * 60) {
     return { degraded: true, detail: `oldest alert has waited ${metrics.oldestQueueAgeSeconds}s for delivery` };
   }
-  if (!metrics.lastSuccessAt) return { degraded: true, detail: 'no successful forward recorded' };
   return {
     degraded: false,
     detail: metrics.pendingCount > 0
@@ -272,34 +271,89 @@ export function deriveDeliveryHealth(
   };
 }
 
-function renderAlertReceiverMetrics(metrics: AlertDeliveryQueueMetrics): string {
-  const lastSuccess = Date.parse(metrics.lastSuccessAt ?? '');
-  const values: ReadonlyArray<readonly [string, 'gauge' | 'counter', number, string]> = [
-    ['forward_configured', 'gauge', Number(Boolean(FORWARD_URL)), 'Whether alert forwarding is configured.'],
-    ['queue_ready', 'gauge', Number(deliveryQueueReady), 'Whether the durable forwarding queue has initialized.'],
-    ['pending_count', 'gauge', metrics.pendingCount, 'Alerts waiting in the durable forwarding queue.'],
-    ['dead_letter_count', 'gauge', metrics.deadLetterCount, 'Dead letters retained on the alert volume.'],
-    ['unresolved_dead_letter_count', 'gauge', metrics.unresolvedDeadLetterCount, 'Dead letters awaiting successful redrive.'],
-    ['resolved_dead_letter_count', 'gauge', metrics.resolvedDeadLetterCount, 'Dead letters resolved by redrive.'],
-    ['queue_oldest_age_seconds', 'gauge', metrics.oldestQueueAgeSeconds, 'Age of the oldest queued alert in seconds.'],
-    ['last_success_timestamp_seconds', 'gauge', Number.isFinite(lastSuccess) ? lastSuccess / 1_000 : 0, 'Unix time of the last successful forward or 0.'],
-    ['enqueued_total', 'counter', metrics.enqueuedTotal, 'Alerts and redrives durably enqueued since process start.'],
-    ['forwarded_total', 'counter', metrics.forwardedTotal, 'Successful forwarding attempts since process start.'],
-    ['failed_total', 'counter', metrics.failedTotal, 'Failed forwarding attempts since process start.'],
-    ['dead_lettered_total', 'counter', metrics.deadLetteredTotal, 'New dead letters since process start.'],
-  ];
-  return values.map(([suffix, type, value, help]) => {
-    const name = `meshcore_alert_receiver_${suffix}`;
-    return `# HELP ${name} ${help}\n# TYPE ${name} ${type}\n${name} ${value}\n`;
-  }).join('');
+function metric(name: string, help: string, type: 'gauge' | 'counter', value: number): string {
+  return `# HELP ${name} ${help}\n# TYPE ${name} ${type}\n${name} ${value}\n`;
 }
+
+/** Prometheus text exposition (version 0.0.4) for the alert receiver. */
+export function renderAlertReceiverMetrics(
+  metrics: AlertDeliveryQueueMetrics,
+  forwardConfigured: boolean,
+  queueReady: boolean,
+): string {
+  const parsedLastSuccess = metrics.lastSuccessAt === null ? Number.NaN : Date.parse(metrics.lastSuccessAt);
+  const lastSuccessSeconds = Number.isFinite(parsedLastSuccess)
+    ? Math.max(0, parsedLastSuccess / 1_000)
+    : 0;
+  return [
+    metric(
+      'meshcore_alert_receiver_forward_configured',
+      'Whether ALERT_FORWARD_URL is configured (0 means archive-only mode).',
+      'gauge',
+      forwardConfigured ? 1 : 0,
+    ),
+    metric(
+      'meshcore_alert_receiver_queue_ready',
+      'Whether the durable forwarding queue finished initializing.',
+      'gauge',
+      queueReady ? 1 : 0,
+    ),
+    metric(
+      'meshcore_alert_receiver_pending_count',
+      'Alerts waiting in the durable forwarding queue.',
+      'gauge',
+      metrics.pendingCount,
+    ),
+    metric(
+      'meshcore_alert_receiver_dead_letter_count',
+      'Dead-lettered alerts retained on the alert volume.',
+      'gauge',
+      metrics.deadLetterCount,
+    ),
+    metric(
+      'meshcore_alert_receiver_queue_oldest_age_seconds',
+      'Age of the oldest alert waiting for forwarding; 0 when the queue is empty.',
+      'gauge',
+      metrics.oldestQueueAgeSeconds,
+    ),
+    metric(
+      'meshcore_alert_receiver_last_success_timestamp_seconds',
+      'Unix time of the last successful forward; 0 when this volume has never delivered.',
+      'gauge',
+      lastSuccessSeconds,
+    ),
+    metric(
+      'meshcore_alert_receiver_enqueued_total',
+      'Alerts durably enqueued for forwarding since this process started.',
+      'counter',
+      metrics.enqueuedTotal,
+    ),
+    metric(
+      'meshcore_alert_receiver_forwarded_total',
+      'Alerts successfully forwarded since this process started.',
+      'counter',
+      metrics.forwardedTotal,
+    ),
+    metric(
+      'meshcore_alert_receiver_failed_total',
+      'Failed forwarding attempts since this process started.',
+      'counter',
+      metrics.failedTotal,
+    ),
+    metric(
+      'meshcore_alert_receiver_dead_lettered_total',
+      'Alerts moved to the dead-letter state since this process started.',
+      'counter',
+      metrics.deadLetteredTotal,
+    ),
+  ].join('');
+}
+
 
 function deliveryHealth() {
   const metrics = deliveryQueue?.metrics() ?? emptyQueueMetrics;
   return {
-    ...(FORWARD_URL && !RECEIVER_TOKEN
-      ? { degraded: true, detail: 'alert receiver token is not configured' }
-      : deriveDeliveryHealth(Boolean(FORWARD_URL), deliveryQueueReady, metrics)),
+    ...deriveDeliveryHealth(Boolean(FORWARD_URL), deliveryQueueReady, metrics),
     metrics,
   };
 }
@@ -334,24 +388,22 @@ const server = http.createServer(async (req, res) => {
       pending_count: health.metrics.pendingCount,
       queue_oldest_age_seconds: health.metrics.oldestQueueAgeSeconds,
       dead_letter_count: health.metrics.deadLetterCount,
-      unresolved_dead_letter_count: health.metrics.unresolvedDeadLetterCount,
-      resolved_dead_letter_count: health.metrics.resolvedDeadLetterCount,
       last_success_at: health.metrics.lastSuccessAt,
       last_error: health.metrics.lastError,
     });
     return;
   }
   if (req.method === 'GET' && req.url === '/metrics') {
+    const metrics = deliveryQueue?.metrics() ?? emptyQueueMetrics;
     res.writeHead(200, {
       'content-type': 'text/plain; version=0.0.4; charset=utf-8',
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
     });
-    res.end(renderAlertReceiverMetrics(deliveryQueue?.metrics() ?? emptyQueueMetrics));
+    res.end(renderAlertReceiverMetrics(metrics, Boolean(FORWARD_URL), deliveryQueueReady));
     return;
   }
-  const redriveRoute = req.url?.match(/^\/alerts\/dead-letters\/(.+)\/redrive$/);
-  if (req.method !== 'POST' || (req.url !== '/alerts' && !redriveRoute)) {
+  if (req.method !== 'POST' || req.url !== '/alerts') {
     json(res, 404, { error: 'not found' });
     return;
   }
@@ -373,28 +425,6 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     const tooLarge = (error as Error).message === 'request body too large';
     json(res, tooLarge ? 413 : 400, { error: tooLarge ? 'request too large' : 'invalid alert payload' });
-    return;
-  }
-
-  if (redriveRoute) {
-    if (!deliveryQueueReady || !deliveryQueue) {
-      json(res, 503, { error: 'durable alert forwarding queue is not ready' });
-      return;
-    }
-    const request = object(payload);
-    if (typeof request?.['requestId'] !== 'string' || typeof request['reason'] !== 'string') {
-      json(res, 400, { error: 'provide a redrive requestId and reason' });
-      return;
-    }
-    try {
-      const result = await deliveryQueue.redrive(redriveRoute[1]!, request['requestId'], request['reason']);
-      json(res, result.state === 'resolved' ? 200 : 202, { accepted: true, ...result });
-    } catch (error) {
-      const status = error instanceof AlertRedriveError ? error.statusCode : 503;
-      if (status === 503) res.setHeader('retry-after', '5');
-      json(res, status, { error: error instanceof AlertRedriveError || error instanceof AlertQueueFullError
-        ? error.message : 'could not persist dead-letter redrive' });
-    }
     return;
   }
 
@@ -434,7 +464,9 @@ const server = http.createServer(async (req, res) => {
       json(res, 503, { error: 'could not persist alert receipt' });
       return;
     }
-    // Archive receipts for diagnosis while asking the producer to retry delivery.
+    // D1: archive-only mode cannot deliver to an operator. Returning 202 would
+    // tell Alertmanager the alert was handled, so keep the receipt but ask the
+    // producer to retry once forwarding is configured.
     res.setHeader('retry-after', '5');
     json(res, 503, {
       error: 'archive-only mode: ALERT_FORWARD_URL is not configured',
@@ -477,9 +509,7 @@ if (isMain) {
       deliveryQueue.start();
     }
     server.listen(PORT, '0.0.0.0', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address !== null ? address.port : PORT;
-      console.log(`[alert-receiver] listening on internal port ${port}; forwardConfigured=${Boolean(FORWARD_URL)}; forwardAuth=${FORWARD_AUTH_ENABLED ? `header:${FORWARD_AUTH_HEADER}` : 'none'}`);
+      console.log(`[alert-receiver] listening on internal port ${PORT}; forwardConfigured=${Boolean(FORWARD_URL)}; forwardAuth=${FORWARD_AUTH_ENABLED ? `header:${FORWARD_AUTH_HEADER}` : 'none'}`);
     });
   };
   void start().catch((error: unknown) => {

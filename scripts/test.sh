@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # The subset of this repository's tests that runs with no infrastructure.
 #
-# The Workers and Compose job runs the link-worker and PostgreSQL suites
-# with GDAL, PostgreSQL and Redis fixtures.
+# The viewshed-worker suite needs a GDAL base image, Postgres and Redis; the
+# scripts/ suite includes a Postgres shared-memory test. Those cannot run on a
+# bare checkout, so they are excluded here explicitly rather than silently
+# skipped. Run them in the compose environment:
+#
+#   docker compose -f docker-compose.ci.yml run --rm viewshed-worker pytest
 #
 # What remains is stdlib-only and exercises real code paths: the Mosquitto
 # reloader and the CI retry/exit-propagation helper.

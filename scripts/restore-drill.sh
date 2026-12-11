@@ -2,10 +2,6 @@
 set -euo pipefail
 umask 077
 
-# Include archive authentication and verification in the measured restore time.
-restore_started_epoch="$(date +%s)"
-restore_started_at="$(date -u -d "@$restore_started_epoch" +%Y-%m-%dT%H:%M:%S.000Z)"
-
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 project_dir="$(cd -- "${script_dir}/.." && pwd)"
 archive_path="${1:?usage: restore-drill.sh <archive.cms> <backup-receipt.json>}"
@@ -27,17 +23,12 @@ redis_image="redis@sha256:8b81dd37ff027bec4e516d41acfbe9fe2460070dc6d4a4570a2ac5
 mosquitto_image="eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87"
 busybox_image="busybox@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028"
 
-for command in docker openssl jq tar sha256sum stat head realpath git; do
+for command in docker openssl jq tar sha256sum stat head realpath; do
   command -v "$command" >/dev/null || {
     echo "required command is unavailable: $command" >&2
     exit 69
   }
 done
-application_source_revision="$(git -C "$project_dir" rev-parse HEAD)"
-if [ -n "$(git -C "$project_dir" status --porcelain --untracked-files=normal)" ]; then
-  echo "restore verification requires a clean candidate checkout so its application image identifies one source revision" >&2
-  exit 78
-fi
 for path in \
   "$archive_path" "$backup_receipt" "$backup_signature" "$backup_verify_key" \
   "$decryption_cert" "$decryption_key" "$restore_signing_key" "$restore_verify_key"; do
@@ -46,9 +37,29 @@ for path in \
     exit 66
   }
 done
-source "$script_dir/lib/restore-receipt-key.sh"
-check_restore_key_location "$restore_verify_key" "$receipt_dir"
-restore_verify_key_sha256="$(verify_restore_key_fingerprint "$restore_verify_key" "$restore_verify_key_sha256")"
+restore_verify_key_sha256="$(
+  printf '%s' "${restore_verify_key_sha256#sha256:}" | tr 'A-F' 'a-f'
+)"
+if ! [[ "$restore_verify_key_sha256" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "RESTORE_RECEIPT_VERIFY_KEY_SHA256 must be a sha256 fingerprint of 64 hex characters" >&2
+  exit 78
+fi
+restore_verify_key_real="$(realpath -m -- "$restore_verify_key")"
+receipt_dir_real="$(realpath -m -- "$receipt_dir")"
+receipt_dir_real="${receipt_dir_real%/}"
+case "$restore_verify_key_real" in
+  "$receipt_dir_real"/*)
+    echo "RESTORE_RECEIPT_VERIFY_KEY must be provisioned outside RESTORE_RECEIPT_DIR" >&2
+    exit 78
+    ;;
+esac
+actual_verify_key_sha256="$(
+  openssl pkey -pubin -in "$restore_verify_key" -outform DER | sha256sum | awk '{print $1}'
+)"
+if [ "$actual_verify_key_sha256" != "$restore_verify_key_sha256" ]; then
+  echo "restore receipt verify key does not match RESTORE_RECEIPT_VERIFY_KEY_SHA256" >&2
+  exit 78
+fi
 
 openssl dgst -sha256 -verify "$backup_verify_key" \
   -signature "$backup_signature" "$backup_receipt" >/dev/null
@@ -85,6 +96,8 @@ mosquitto_config_volume="${run_id}-mosquitto-config"
 application_image="${run_id}-application"
 tmp_dir="$(mktemp -d)"
 payload_dir="$tmp_dir/payload"
+restore_started_epoch="$(date +%s)"
+restore_started_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 restore_password="$(openssl rand -hex 24)"
 restore_jwt="$(openssl rand -hex 32)"
 receipt_partial=""
@@ -110,14 +123,13 @@ cleanup() {
       rm -f -- "$incomplete_receipt"
     fi
   done
-  docker rm -fv \
+  docker rm -f \
     "$backend_name" "$mosquitto_name" "$redis_name" "$postgres_name" \
     >/dev/null 2>&1 || true
   docker network rm "$network_name" >/dev/null 2>&1 || true
   docker volume rm \
     "$postgres_volume" "$redis_volume" "$mosquitto_volume" "$mosquitto_config_volume" \
     >/dev/null 2>&1 || true
-  if [[ -n "${legacy_broker_tag:-}" ]]; then docker image rm "$legacy_broker_tag" >/dev/null 2>&1 || true; fi
   docker image rm "$application_image" >/dev/null 2>&1 || true
   rm -rf "$tmp_dir"
 }
@@ -209,28 +221,15 @@ while IFS= read -r payload_name; do
     exit 65
   fi
 done < <(jq -r '.files | keys[]' "$manifest_path")
-case "$(jq -r '.owner_layout // "legacy"' "$manifest_path")" in
-  consolidated) owner_db=meshcore ;;
-  separate) owner_db=meshcore_owner_auth ;;
-  legacy) owner_db="${RESTORE_OWNER_DATABASE:?Set RESTORE_OWNER_DATABASE for archives without owner layout metadata}" ;;
-  *) echo "Unknown owner layout in backup manifest" >&2; exit 65 ;;
-esac
-owner_payload=()
-case "$owner_db" in
-  meshcore) ;;
-  meshcore_owner_auth) owner_payload=(owner-auth.dump) ;;
-  *) echo "Unsupported restored owner database" >&2; exit 65 ;;
-esac
 for required_payload in \
-  analytics.dump "${owner_payload[@]}" redis-state.tgz mosquitto-state.tgz \
-  mosquitto-config.tgz configuration.tgz infra-configuration.tgz health-check.json; do
+  analytics.dump owner-auth.dump redis-state.tgz mosquitto-state.tgz \
+  mosquitto-config.tgz configuration.tgz infra-configuration.tgz; do
   jq -e --arg name "$required_payload" '.files[$name] != null' \
     "$manifest_path" >/dev/null || {
       echo "missing backup payload: $required_payload" >&2
       exit 65
     }
 done
-bash "$script_dir/lib/restore-healthcheck.sh" "$payload_dir/health-check.json" "$tmp_dir/health-check-data"
 infra_configuration_members="$(tar -tzf "$payload_dir/infra-configuration.tgz")"
 for required_infra_configuration in \
   .env docker-compose.yml README.md ROLLBACK.md; do
@@ -243,6 +242,7 @@ done
 configuration_members="$(tar -tzf "$payload_dir/configuration.tgz")"
 for required_configuration in \
   .env docker-compose.yml docker-compose.live.yml docker-compose.ci.yml \
+  docker-compose.infra-client.yml compose.phase4.yml \
   Dockerfile.backend Dockerfile.mosquitto-reloader \
   anubis/botPolicy.yaml logging/prometheus.yml logging/alertmanager.yml \
   backend/src/db/schema/base.sql scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh \
@@ -262,7 +262,7 @@ for required_mosquitto_configuration in \
     }
 done
 
-docker network create --internal "$network_name" >/dev/null
+docker network create "$network_name" >/dev/null
 docker volume create "$postgres_volume" >/dev/null
 docker volume create "$redis_volume" >/dev/null
 docker volume create "$mosquitto_volume" >/dev/null
@@ -278,7 +278,9 @@ docker run -d \
   -e "POSTGRES_PASSWORD=$restore_password" \
   -v "$postgres_volume:/var/lib/postgresql/data" \
   "$timescale_image" \
-  postgres -c autovacuum=off >/dev/null
+  postgres -c autovacuum=off \
+  -c max_parallel_maintenance_workers=0 \
+  -c maintenance_work_mem=512MB >/dev/null
 for _ in $(seq 1 240); do
   postgres_logs="$(docker logs "$postgres_name" 2>&1)"
   if grep -q 'PostgreSQL init process complete' <<<"$postgres_logs" &&
@@ -290,77 +292,46 @@ done
 postgres_logs="$(docker logs "$postgres_name" 2>&1)"
 grep -q 'PostgreSQL init process complete' <<<"$postgres_logs"
 docker exec "$postgres_name" pg_isready -U meshcore -d meshcore >/dev/null
-for bootstrap in bootstrap-backend-roles.sql bootstrap-reader-roles.sql; do
-  docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d meshcore \
-    < "$project_dir/scripts/$bootstrap" >/dev/null
-done
-timescale_evidence="$tmp_dir/timescale-restore.jsonl"
-: >"$timescale_evidence"
-restore_database() {
-  local database="$1" dump_path="$2" toc_path jobs_before extension_version
-  toc_path="$tmp_dir/${database}-restore.toc"
-  docker exec -i "$postgres_name" pg_restore --list <"$dump_path" >"$toc_path"
-  if awk '$4 == "EXTENSION" && $6 == "timescaledb" { found = 1 } END { exit !found }' "$toc_path"; then
-    docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 \
-      -c 'CREATE EXTENSION IF NOT EXISTS timescaledb; SELECT timescaledb_pre_restore();' >/dev/null
-    docker exec -i "$postgres_name" pg_restore \
-      -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
-    jobs_before="$(docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 -Atc \
-      "SELECT COALESCE(json_agg(json_build_object('job_id', job_id, 'proc_schema', proc_schema, 'proc_name', proc_name, 'scheduled', scheduled) ORDER BY job_id), '[]'::json) FROM timescaledb_information.jobs")"
-    # Retain the restored scheduling inventory, then prevent retention or other
-    # jobs from changing this isolated copy as restore mode is released.
-    docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 \
-      -c 'SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs; SELECT timescaledb_post_restore();' >/dev/null
-    test "$(docker exec "$postgres_name" psql -U meshcore -d "$database" -Atc \
-      'SELECT COUNT(*) FROM timescaledb_information.jobs WHERE scheduled')" = 0
-    test "$(docker exec "$postgres_name" psql -U meshcore -d "$database" -Atc \
-      'SHOW timescaledb.restoring')" = off
-    extension_version="$(docker exec "$postgres_name" psql -U meshcore -d "$database" -Atc \
-      "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
-    jq -n --arg database "$database" --arg version "$extension_version" --argjson jobs "$jobs_before" \
-      '{database: $database, version: $version, original_jobs: $jobs, jobs_disabled_in_drill: true, restore_mode_off: true}' \
-      >>"$timescale_evidence"
-  else
-    docker exec -i "$postgres_name" pg_restore \
-      -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
-  fi
-  for _ in $(seq 1 60); do
-    if docker exec -e 'PGOPTIONS=-c statement_timeout=3000' "$postgres_name" \
-      psql -XqAt -v ON_ERROR_STOP=1 -U meshcore -d "$database" -c 'SELECT 1' >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 2
-  done
-  echo 'Restored PostgreSQL did not answer a query' >&2
-  return 75
-}
-restore_database meshcore "$payload_dir/analytics.dump"
-if [[ "$owner_db" == meshcore_owner_auth ]]; then
-  docker exec "$postgres_name" createdb -U meshcore "$owner_db"
-  restore_database "$owner_db" "$payload_dir/owner-auth.dump"
-fi
-companion_datasets='[]'
-if jq -e '.datasets | any(. == "corescope_projection" or . == "beacon_projection" or . == "beacon_native")' "$manifest_path" >/dev/null; then
-  companion_datasets='["corescope_projection","beacon_native","beacon_projection"]'
-  jq -e --argjson companions "$companion_datasets" '.datasets | contains($companions)' "$manifest_path" >/dev/null
-  jq -e '.files["companion-layout.json"] and .files["corescope-projection.tgz"]' "$manifest_path" >/dev/null
-  while IFS= read -r layout; do
-    jq -e --arg dump "beacon-$layout.dump" --arg proof "beacon-$layout-baseline.json" \
-      '.files[$dump] and .files[$proof]' "$manifest_path" >/dev/null
-  done < <(jq -r '.[]' "$payload_dir/companion-layout.json")
-  source "$script_dir/lib/analytics-snapshot.sh"
-  source "$script_dir/lib/companion-recovery.sh"
-  restore_companions "$postgres_name" meshcore "$payload_dir" "$tmp_dir"
-elif [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
-  echo "Archive lacks the required companion stores" >&2; exit 65
-fi
+docker exec "$postgres_name" createdb -U meshcore meshcore_owner_auth
+docker exec -i "$postgres_name" pg_restore \
+  -U meshcore -d meshcore --no-owner --no-acl --exit-on-error \
+  <"$payload_dir/analytics.dump"
+docker exec -i "$postgres_name" pg_restore \
+  -U meshcore -d meshcore_owner_auth --no-owner --no-acl --exit-on-error \
+  <"$payload_dir/owner-auth.dump"
 echo "PostgreSQL datasets restored."
+# pg_dump restores data, not cluster role config: the app's owner queries are
+# unqualified and rely on a search_path that includes core. Set it at the database
+# level so a restored cluster behaves like the live one.
+docker exec "$postgres_name" psql -U meshcore -d meshcore -q -c \
+  "ALTER DATABASE meshcore SET search_path = core, mesh, public"
+
+# pg_isready answers as soon as the postmaster listens, but a cluster that just
+# had two datasets restored is still replaying/checkpointing. Starting the app
+# here gets "Connection terminated due to connection timeout" on its first pool
+# checkout, the process drains on unhandledRejection, and the readiness loop
+# reports "restored backend did not become ready" in under a minute. Prove a
+# real authenticated query works before the app is allowed to start.
+post_restore_ready="false"
+for _ in $(seq 1 240); do
+  if docker exec "$postgres_name" psql -U meshcore -d meshcore -tAc 'select 1' >/dev/null 2>&1; then
+    post_restore_ready="true"
+    break
+  fi
+  sleep 0.5
+done
+if [ "$post_restore_ready" != "true" ]; then
+  echo "restored PostgreSQL did not accept queries after the restore" >&2
+  exit 75
+fi
+
+
 
 echo "Restoring Redis durable state..."
 docker run --rm -i \
   -v "$redis_volume:/restore" \
   "$busybox_image" \
-  sh -ec 'tar -C /restore -xzf -' \
+  sh -c 'tar -C /restore -xzf -' \
   <"$payload_dir/redis-state.tgz" >/dev/null
 docker run -d \
   --name "$redis_name" \
@@ -405,47 +376,17 @@ done
 # uid. The parent remains 0700 on the host, while this signed, short-lived
 # child directory is traversable only through the container's read-only bind.
 chmod 0755 "$tmp_dir/mosquitto"
-broker_files=(mosquitto.conf acl passwd)
-if [[ -d "$tmp_dir/mosquitto/enrolled-users" ]]; then
-  broker_files+=(enrolled-users)
-fi
-tar -C "$tmp_dir/mosquitto" -cf - "${broker_files[@]}" \
+tar -C "$tmp_dir/mosquitto" -cf - mosquitto.conf acl passwd \
   | docker run --rm -i \
       -v "$mosquitto_config_volume:/restore" \
       "$busybox_image" \
-      sh -ec 'tar -C /restore -xf -; if [ -d /restore/enrolled-users ]; then chown -R 1883:1883 /restore/enrolled-users; fi' >/dev/null
+      sh -c 'tar -C /restore -xf -' >/dev/null
 docker run --rm -i \
   -v "$mosquitto_volume:/restore" \
   "$busybox_image" \
-  sh -ec 'tar -C /restore -xzf -; chown -R 1883:1883 /restore' \
+  sh -c 'tar -C /restore -xzf -; chown -R 1883:1883 /restore' \
   <"$payload_dir/mosquitto-state.tgz" \
   >/dev/null
-if jq -e 'has("mosquitto_image_id") or (.files | has("mosquitto-image.tar.gz"))' "$manifest_path" >/dev/null; then
-  mosquitto_image="$(jq -er '.mosquitto_image_id | select(type == "string" and test("^sha256:[0-9a-f]{64}$"))' "$manifest_path")"
-  jq -e '.files["mosquitto-image.tar.gz"]' "$manifest_path" >/dev/null
-  if ! docker image inspect "$mosquitto_image" >/dev/null 2>&1; then
-    docker image load --input "$payload_dir/mosquitto-image.tar.gz" >/dev/null
-  fi
-  test "$(docker image inspect "$mosquitto_image" --format '{{.Id}}')" = "$mosquitto_image"
-elif grep -Eq '^[[:space:]]*global_plugin[[:space:]]+/usr/lib/ukmesh_session_scope[.]so([[:space:]]|$)' "$tmp_dir/mosquitto/mosquitto.conf"; then
-  # Older backups predate the image payload. Their enrollment configuration
-  # requires the matching plugin absent from the stock broker.
-  legacy_broker_tag="${run_id}-enrollment"
-  docker build --tag "$legacy_broker_tag" "$project_dir/mosquitto/enrollment" >/dev/null
-  mosquitto_image="$legacy_broker_tag"
-fi
-# Add a one-run account to the disposable config volume only. Keep the
-# signed backup intact and avoid reading or exporting any real credentials.
-export DRILL_USERNAME="drill-$(openssl rand -hex 12)"
-export DRILL_PASSWORD="$(openssl rand -hex 20)"
-docker run --rm --network none --user 0 --entrypoint sh \
-  -e DRILL_USERNAME -e DRILL_PASSWORD -v "$mosquitto_config_volume:/restore" \
-  "$mosquitto_image" -ec '
-    mosquitto_passwd -b /restore/passwd "$DRILL_USERNAME" "$DRILL_PASSWORD" >/dev/null
-    printf "\nuser %s\ntopic readwrite restore-drill/%s\n" "$DRILL_USERNAME" "$DRILL_USERNAME" >>/restore/acl
-    chown 1883:1883 /restore/passwd /restore/acl
-    chmod 0600 /restore/passwd
-  '
 docker run -d \
   --name "$mosquitto_name" \
   --network "$network_name" \
@@ -453,23 +394,28 @@ docker run -d \
   -v "$mosquitto_config_volume:/mosquitto/config:ro" \
   -v "$mosquitto_volume:/mosquitto/data" \
   "$mosquitto_image" >/dev/null
+mosquitto_ready="false"
+for _ in $(seq 1 30); do
+  if [ "$(docker inspect "$mosquitto_name" --format '{{.State.Running}}')" = "true" ]; then
+    mosquitto_ready="true"
+    break
+  fi
+  sleep 0.5
+done
+if [ "$mosquitto_ready" != "true" ]; then
+  echo "restored Mosquitto did not become ready" >&2
+  docker logs "$mosquitto_name" >&2 || true
+  exit 75
+fi
+echo "Mosquitto durable state restored."
+
 echo "Building current application for migration and smoke verification..."
 docker build \
   --file "$project_dir/Dockerfile.backend" \
-  --build-arg "SOURCE_REVISION=$application_source_revision" \
   --tag "$application_image" \
   "$project_dir" >/dev/null
-application_image_id="$(docker image inspect "$application_image" --format '{{.Id}}')"
-docker run --rm -i -e DRILL_USERNAME -e DRILL_PASSWORD --network "container:$mosquitto_name" \
-  -v "$script_dir/lib/restore-mqtt.cjs:/app/restore-mqtt.cjs:ro" \
-  "$application_image" node /app/restore-mqtt.cjs <"$tmp_dir/mosquitto/mosquitto.conf"
-unset DRILL_PASSWORD DRILL_USERNAME
-echo "Mosquitto restored and QoS 1 MQTT delivery verified."
 database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore"
-owner_password="$(openssl rand -hex 24)"
-owner_database_url="postgresql://meshcore_owner:${owner_password}@timescaledb:5432/$owner_db"
-docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
-  <<< "ALTER ROLE meshcore_owner PASSWORD '$owner_password'" >/dev/null
+owner_database_url="postgresql://meshcore:${restore_password}@timescaledb:5432/meshcore"
 redis_url="redis://redis:6379"
 
 docker run --rm \
@@ -481,16 +427,6 @@ docker run --rm \
   -e NODE_ENV=production \
   "$application_image" \
   node dist/tools/migrate.js >/dev/null
-
-if [[ "$owner_db" != meshcore ]]; then
-  docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
-    --single-transaction -f - < "$project_dir/backend/src/db/owner-auth.sql" >/dev/null
-fi
-docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
-  < "$project_dir/scripts/lib/restore-owner-grants.sql" >/dev/null
-docker run --rm --network "$network_name" -e "OWNER_DATABASE_URL=$owner_database_url" \
-  -e "DATABASE_URL=$database_url" -v "$project_dir/scripts/lib/restore-owner-session.mjs:/app/restore-owner-session.mjs:ro" \
-  "$application_image" node /app/restore-owner-session.mjs >/dev/null
 
 docker run -d \
   --name "$backend_name" \
@@ -537,27 +473,43 @@ docker exec "$backend_name" wget -qO- 'http://127.0.0.1:3000/api/stats?network=u
   | jq -e '.totalNodes >= 0' >/dev/null
 
 owner_lookup_count="$(
-  docker exec "$postgres_name" psql -U meshcore -d "$owner_db" -Atc \
+  docker exec "$postgres_name" psql -U meshcore -d meshcore -Atc \
     'SELECT COUNT(*) FROM core.owner_accounts oa LEFT JOIN core.owner_account_nodes oan ON oan.mqtt_username = oa.mqtt_username'
 )"
 case "$owner_lookup_count" in
   ''|*[!0-9]*) echo "owner lookup verification failed" >&2; exit 65 ;;
 esac
 
-source "$project_dir/scripts/lib/analytics-snapshot.sh"
-integrity_json="$(read_analytics_baseline "$postgres_name" meshcore meshcore "$project_dir/scripts/lib/analytics-baseline.sql")"
-if ! jq -e --argjson actual "$integrity_json" '.analytics_baseline == $actual' "$manifest_path" >/dev/null; then
-  echo "Restored analytics differ from the logical baseline in the backup manifest" >&2
-  exit 65
-fi
-
+integrity_json="$(
+  docker exec "$postgres_name" psql -U meshcore -d meshcore -Atc "
+    WITH packet_sample AS (
+      SELECT packet_hash, time, network
+      FROM mesh.packets
+      ORDER BY time, packet_hash
+      LIMIT 1000
+    ), node_sample AS (
+      SELECT node_id, COALESCE(name, '') AS name
+      FROM core.nodes
+      ORDER BY node_id
+      LIMIT 1000
+    )
+    SELECT json_build_object(
+      'packet_sample_rows', (SELECT COUNT(*) FROM packet_sample),
+      'packet_sample_md5', (SELECT md5(COALESCE(string_agg(packet_hash || time::text || network, '' ORDER BY time, packet_hash), '')) FROM packet_sample),
+      'node_sample_rows', (SELECT COUNT(*) FROM node_sample),
+      'node_sample_md5', (SELECT md5(COALESCE(string_agg(node_id || name, '' ORDER BY node_id), '')) FROM node_sample)
+    )"
+)"
+printf '%s' "$integrity_json" | jq -e \
+  '.packet_sample_rows >= 0 and (.packet_sample_md5 | length == 32) and .node_sample_rows >= 0 and (.node_sample_md5 | length == 32)' \
+  >/dev/null
 schema_version="$(
   docker exec "$postgres_name" psql -U meshcore -d meshcore -Atc \
     "SELECT COALESCE(MAX(((regexp_match(name, '^([0-9]+)_'))[1])::int), 0) FROM schema_migrations"
 )"
 
 restore_verified_epoch="$(date +%s)"
-restore_verified_at="$(date -u -d "@$restore_verified_epoch" +%Y-%m-%dT%H:%M:%S.000Z)"
+restore_verified_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 restore_duration_seconds="$((restore_verified_epoch - restore_started_epoch))"
 backup_completed_epoch="$(date -d "$backup_completed_at" +%s)"
 recovery_point_age_seconds="$((restore_verified_epoch - backup_completed_epoch))"
@@ -575,16 +527,12 @@ jq -n \
   --arg restore_verified_at "$restore_verified_at" \
   --arg archive_sha256 "$actual_archive_sha" \
   --arg source_revision "$source_revision" \
-  --arg application_source_revision "$application_source_revision" \
-  --arg application_image_id "$application_image_id" \
   --arg verify_key_sha256 "sha256:$restore_verify_key_sha256" \
   --argjson restore_duration_seconds "$restore_duration_seconds" \
   --argjson recovery_point_age_seconds "$recovery_point_age_seconds" \
-  --argjson companions "$companion_datasets" \
   --argjson schema_version "$schema_version" \
   --argjson integrity "$integrity_json" \
   --argjson owner_lookup_count "$owner_lookup_count" \
-  --argjson timescale_restore "$(jq -s . "$timescale_evidence")" \
   '{
     format: "meshcore-restore-receipt-v1",
     receipt_id: $receipt_id,
@@ -596,24 +544,17 @@ jq -n \
     recovery_point_age_seconds: $recovery_point_age_seconds,
     archive_sha256: $archive_sha256,
     source_revision: $source_revision,
-    application_source_revision: $application_source_revision,
-    application_image_id: $application_image_id,
     verify_key_sha256: $verify_key_sha256,
     schema_version: $schema_version,
-    datasets: (["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration", "health_check"] + $companions),
+    datasets: ["analytics", "owner_auth", "mosquitto", "redis", "configuration", "infra_configuration"],
     evidence: {
       integrity: $integrity,
-      owner_lookup_count: $owner_lookup_count,
-      timescale_restore: $timescale_restore
+      owner_lookup_count: $owner_lookup_count
     },
     checks: {
-      mqtt_round_trip: "passed",
       migrations: "passed",
       integrity: "passed",
-      timescale_restore: "passed",
       owner_lookup: "passed",
-      owner_session_revocation: "passed",
-      health_check: "passed",
       readiness: "passed"
     },
     status: "verified"

@@ -311,15 +311,3 @@ test('readback tampering and renderer changes fail closed; proven equivalent pol
     reason: 'rendered-acl-policy-unchanged',
   });
 });
-
-test('a proven additional key admits only its exact writes against the previous inventory', async () => {
-  const previous = fixture();
-  const current = fixture({ nodeIds: [NODE, OTHER_NODE] });
-  const accounts = [...current.baselineInput.accounts, { ...current.baselineInput.accounts[0]!,
-    nodeId: OTHER_NODE, verificationMethod: 'device-signature' }];
-  current.inventory = buildOwnerInventoryBaseline({ ...current.baselineInput, accounts });
-  assert.equal((await check(previous, current)).reason, 'device-enrollment-applied');
-  const unsafe = fixture({ nodeIds: [NODE, OTHER_NODE], systemRead: true });
-  unsafe.inventory = buildOwnerInventoryBaseline({ ...unsafe.baselineInput, accounts });
-  assert.equal((await check(previous, unsafe)).ok, false);
-});

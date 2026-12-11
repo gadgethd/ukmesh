@@ -1,7 +1,7 @@
 import 'node:process';
-import { initDb } from '../db/runtime.js';
+import { initDb } from '../db/index.js';
 import { rebuildPathLearningModels } from '../path-learning/rebuild.js';
-import { observeWorkerOutcome } from '../metrics/workers.js';
+import { observeWorkerOutcome } from '../metrics.js';
 import { startWorkerMetrics } from './workerMetrics.js';
 
 const REBUILD_INTERVAL_MS = Math.max(

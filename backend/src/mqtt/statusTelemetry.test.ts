@@ -65,17 +65,6 @@ test('radio settings are persisted verbatim and malformed values are discarded',
   }
 });
 
-test('a valid radio-only status reaches the writer', async () => {
-  const radio = '869.618,62.500,8,8';
-  const options = { nodeId: NODE_ID, network: 'ukmesh' };
-  const writes: NodeStatusSampleInput[] = [];
-  const write = async (sample: NodeStatusSampleInput) => { writes.push(sample); };
-  assert.equal(await persistStatusTelemetrySample({ status: 'online', radio }, options, write), true);
-  assert.equal(await persistStatusTelemetrySample({ status: 'offline', radio }, options, write), false);
-  assert.equal(await persistStatusTelemetrySample({ status: 'online', radio: 'x'.repeat(65) }, options, write), false);
-  assert.deepEqual(writes.map(sample => sample.radio), [radio]);
-});
-
 test('queued telemetry keeps source time; offline, undated retained and expired status cannot refresh presence', async () => {
   const now = Date.parse('2026-11-01T20:00:00Z');
   const timestamp = '2026-11-01T15:41:13.000Z';

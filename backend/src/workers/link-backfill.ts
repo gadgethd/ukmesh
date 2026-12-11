@@ -1,15 +1,12 @@
 import 'node:process';
-import { once } from 'node:events';
-import { initDb, closeDb, query } from '../db/runtime.js';
-import { backfillHistoricalLinks } from '../ingest/backfillLinks.js';
+import { initDb, pool, query } from '../db/index.js';
+import { backfillHistoricalLinks } from '../mqtt/client.js';
 import { queueLinkJob, closeQueuePublisher } from '../queue/publisher.js';
-import { observeWorkerOutcome } from '../metrics/workers.js';
+import { observeWorkerOutcome } from '../metrics.js';
 import { startWorkerMetrics } from './workerMetrics.js';
-import { closeMetricsServer } from '../metricsServer.js';
 
 async function main() {
-  const metrics = startWorkerMetrics();
-  if (!metrics.listening) await once(metrics, 'listening');
+  startWorkerMetrics();
   await initDb();
 
   const { rows } = await query<{ count: string }>('SELECT COUNT(*) AS count FROM core.node_links');
@@ -33,8 +30,10 @@ main()
   .catch((err) => {
     observeWorkerOutcome('link_backfill', 'backfill', 'failure');
     console.error('[backfill] fatal error:', err);
-    process.exitCode = 1;
+    process.exit(1);
   })
   .finally(async () => {
-    await Promise.all([closeQueuePublisher(), closeDb(), closeMetricsServer()]);
+    await closeQueuePublisher();
+    await pool.end();
+    process.exit(0);
   });

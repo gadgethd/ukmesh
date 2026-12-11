@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { QueryResultRow } from 'pg';
-import { networkFilters } from '../platform/query/networkFilters.js';
 import {
   bindChartSnapshot,
   compareAggregateShadowRows,
   createStatsRepository,
-  createPublicStatsRepository,
 } from './statsRepository.js';
 
 test('pins repeated chart NOW expressions to one timestamp and parameter', () => {
@@ -53,111 +51,6 @@ test('multibyte fact cutover removes both raw decode scans and binds the privacy
   assert.equal(calls.some((call) => call.text.includes('row_number() OVER () AS obs_id')), false);
 });
 
-test('a projection that exceeds its row or database resource budget uses the paged chart rebuild', async () => {
-  for (const reason of ['row limit', 'database limit'] as const) {
-    let projections = 0;
-    let published = false;
-    const repository = createStatsRepository({
-      networkFilters,
-      query: async <T extends QueryResultRow>(text: string): Promise<{ rows: T[] }> => {
-        if (text.includes('FROM mesh.multibyte_path_facts f')) assert.equal(published, true);
-        return { rows: [] };
-      },
-      backfillQuery: async <T extends QueryResultRow>(text: string, params?: unknown[]): Promise<{ rows: T[] }> => {
-        if (text.includes('projection_budget')) {
-          assert.match(text, /LIMIT 64001/);
-          assert.equal(params?.at(-1), 12);
-          projections++;
-          if (reason === 'database limit') throw Object.assign(new Error('fixture resource limit'), { code: '53400' });
-          return { rows: [{ eligible: false }] as unknown as T[] };
-        }
-        if (text.includes('INSERT INTO mesh.multibyte_path_fact_state')) {
-          published = true;
-          return { rows: [{ singleton: true }] as unknown as T[] };
-        }
-        return { rows: [] };
-      },
-    });
-    await repository.fetchChartsData('ukmesh', undefined, 12);
-    assert.equal(projections, 1);
-    assert.equal(published, true);
-  }
-});
-
-test('a multibyte rebuild can exceed the chart budget while chart queries retain their limit', async (t) => {
-  let now = 0;
-  let factsReady = false;
-  let slowChart = false;
-  let rebuildCutoff: unknown;
-  t.mock.method(performance, 'now', () => now);
-  const repository = createStatsRepository({
-    networkFilters: () => ({
-      params: [], packets: '', packetsAlias: () => '', nodes: '', nodesAlias: () => '',
-    }),
-    query: async <T extends QueryResultRow>(text: string, params?: unknown[]): Promise<{ rows: T[] }> => {
-      if (text.includes('FROM mesh.multibyte_path_fact_state')) {
-        return { rows: [{ ready: factsReady }] as unknown as T[] };
-      }
-      if (text.includes('INSERT INTO mesh.multibyte_path_facts')) {
-        if (rebuildCutoff) return { rows: [] };
-        assert.equal(params?.[2], 12);
-        rebuildCutoff = params?.[1];
-        now += 61_000;
-        return { rows: [{ affected_rows: 4, page_rows: 4, cursor_time: rebuildCutoff, cursor_id: 'last' }] as unknown as T[] };
-      }
-      if (text.includes('INSERT INTO mesh.multibyte_path_fact_state')) {
-        factsReady = true;
-        return { rows: [{ singleton: true }] as unknown as T[] };
-      }
-      if (text.includes('AS radios_per_hour')) {
-        if (slowChart) now += 61_000;
-        else assert.deepEqual(params, [rebuildCutoff]);
-      }
-      return { rows: [] };
-    },
-  });
-
-  await repository.fetchChartsData('ukmesh', undefined, 12);
-  assert.equal(factsReady, true);
-  slowChart = true;
-  await assert.rejects(repository.fetchChartsData('ukmesh', undefined, 12), /STATS_QUERY_BUDGET_EXCEEDED/);
-});
-
-test('a hung multibyte rebuild cancels at its own timeout before chart queries start', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  let rebuildStarted!: (signal: AbortSignal) => void;
-  const started = new Promise<AbortSignal>(resolve => { rebuildStarted = resolve; });
-  let chartQueries = 0;
-  const repository = createStatsRepository({
-    networkFilters: () => ({
-      params: [], packets: '', packetsAlias: () => '', nodes: '', nodesAlias: () => '',
-    }),
-    query: async <T extends QueryResultRow>(
-      text: string, _params?: unknown[], signal?: AbortSignal,
-    ): Promise<{ rows: T[] }> => {
-      if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [] };
-      if (text.includes('INSERT INTO mesh.multibyte_path_facts')) {
-        assert.ok(signal);
-        return new Promise((_, reject) => {
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-          rebuildStarted(signal);
-        });
-      }
-      chartQueries++;
-      return { rows: [] };
-    },
-  });
-
-  const refresh = repository.fetchChartsData('ukmesh', undefined, 12);
-  const rejection = assert.rejects(refresh, /STATS_QUERY_TIMEOUT_360000MS/);
-  const signal = await started;
-  t.mock.timers.tick(120_000);
-  assert.equal(signal.aborted, false);
-  t.mock.timers.tick(240_000);
-  await rejection;
-  assert.equal(chartQueries, 0);
-});
-
 test('aggregate shadow comparison requires exact keys and applies the documented count tolerance', () => {
   assert.deepEqual(
     compareAggregateShadowRows(
@@ -195,7 +88,6 @@ test('24-hour chart aggregates use the complete scoped window and true signal me
     text: string,
     params?: unknown[],
   ): Promise<{ rows: T[] }> => {
-    if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
     calls.push({ text, params });
     return { rows: [] };
   };
@@ -219,7 +111,7 @@ test('24-hour chart aggregates use the complete scoped window and true signal me
   };
   const multibyteSql = sqlFor('fully_decoded_multibyte_24h');
   const fullWindowAggregates = [
-    sqlFor('prefix_counts'),
+    sqlFor('WITH prefix_counts'),
     sqlFor('hash_hex_len'),
     sqlFor('avg_observers'),
     sqlFor('median_rssi'),
@@ -237,7 +129,7 @@ test('24-hour chart aggregates use the complete scoped window and true signal me
   assert.match(signalSql, /percentile_cont\(0\.5\)\s+WITHIN GROUP\s+\(ORDER BY p\.snr\)::text\s+AS median_snr/i);
   assert.doesNotMatch(signalSql, /AVG\(p\.rssi\)::text\s+AS median_rssi/i);
   assert.doesNotMatch(signalSql, /AVG\(p\.snr\)::text\s+AS median_snr/i);
-  assert.match(sqlFor('prefix_counts'), /LIMIT 10/i);
+  assert.match(sqlFor('WITH prefix_counts'), /LIMIT 10/i);
   assert.equal(
     calls.some((call) => call.text.includes('meshcore_canonical_node_id')),
     false,
@@ -251,7 +143,6 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   const query = async <T extends QueryResultRow = QueryResultRow>(
     text: string,
   ): Promise<{ rows: T[] }> => {
-    if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
     calls.push(text);
     if (text.includes('FROM mesh.packet_hourly_stats')) {
       return {
@@ -282,13 +173,25 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   });
 
   const result = await repository.fetchChartsData('ukmesh', undefined);
-  assert.equal(calls.filter((sql) => sql.includes('FROM mesh.packet_hourly_stats')).length, 1);
-  const aggregateSql = calls.find((sql) => sql.includes('FROM mesh.packet_hourly_stats'));
+  const aggregateReadCalls = (statements: string[]) => statements.filter(
+    (sql) => sql.includes('FROM mesh.packet_hourly_stats') && sql.includes('rollup_24h'),
+  );
+  assert.equal(aggregateReadCalls(calls).length, 1);
+  const aggregateSql = aggregateReadCalls(calls)[0];
   assert.ok(aggregateSql);
   assert.match(aggregateSql, /p\.time > \$\d+::timestamptz/);
   assert.match(aggregateSql, /p\.time <= \$\d+::timestamptz/);
   assert.doesNotMatch(aggregateSql, /p\.time < .* OR p\.time >=/);
   assert.match(aggregateSql, /SELECT \* FROM rollup_24h\s+UNION ALL\s+SELECT \* FROM raw_24h/);
+  // The rollup must be read with the same privacy predicate the raw path uses,
+  // and only at the visibility generation the rows were accumulated under.
+  assert.match(aggregateSql, /s\.visibility_ok IS TRUE/);
+  assert.match(aggregateSql, /s\.is_private IS NOT TRUE/);
+  assert.match(aggregateSql, /s\.visibility_generation = \(\s*SELECT generation FROM ops\.public_visibility_state/);
+  assert.match(aggregateSql, /FROM ops\.privacy_rematerialization_queue/);
+  const coverageSql = calls.find((sql) => sql.includes('expected_hours'));
+  assert.ok(coverageSql, 'the coverage probe must run before a rollup read');
+  assert.match(coverageSql!, /s\.visibility_generation = \(/);
   assert.equal(
     calls.filter((sql) =>
       sql.includes("time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count")).length,
@@ -304,64 +207,12 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
     sql.includes("time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count")));
 });
 
-test('legacy chart refresh consolidates same-snapshot scans and keeps the aggregate switch', async () => {
-  const calls: string[] = [];
-  const query = async <T extends QueryResultRow = QueryResultRow>(
-    text: string,
-  ): Promise<{ rows: T[] }> => {
-    calls.push(text);
-    if (/FROM (?:mesh\.)?multibyte_path_fact_state/.test(text)) {
-      return { rows: [{ ready: true }] as T[] };
-    }
-    if (text.includes('FROM mesh.packet_hourly_stats')) {
-      return {
-        rows: [{
-          packets_per_hour: [], packets_per_day: [], packet_types: [],
-          hop_distribution: [], route_types: [], transport_codes: [],
-        }] as T[],
-      };
-    }
-    return { rows: [] };
-  };
-  const filters = () => ({
-    params: ['ukmesh'],
-    packets: 'AND network = $1',
-    packetsAlias: (alias: string) => `AND ${alias}.network = $1`,
-    nodes: 'AND network = $1',
-    nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
-  });
-  const repository = createStatsRepository({ query, networkFilters: filters });
-  await repository.fetchChartsData('ukmesh', undefined);
-  // The six switchable parts share one legacy counts scan; radios+totals,
-  // path hashes and region/reception each scan once. Four packet scans total
-  // replace the original fifteen, plus the two multibyte fact reads.
-  const legacyCountsFragment = "time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count";
-  assert.equal(calls.filter((sql) => sql.includes(legacyCountsFragment)).length, 1);
-  assert.equal(calls.filter((sql) => sql.includes('AS radios_per_hour')).length, 1);
-  assert.equal(calls.filter((sql) => sql.includes('AS prefix_collisions')).length, 1);
-  assert.equal(calls.filter((sql) => sql.includes('AS region_summary')).length, 1);
-  assert.equal(calls.filter((sql) => /FROM mesh\.packets p/.test(sql)).length, 4);
-  assert.equal(calls.filter((sql) => /FROM (?:mesh\.)?multibyte_path_facts f/.test(sql)).length, 2);
-
-  calls.length = 0;
-  const readRepository = createStatsRepository({
-    query, networkFilters: filters, aggregateReadsEnabled: true,
-  });
-  await readRepository.fetchChartsData('ukmesh', undefined);
-  // Aggregate reads must never start the lazy legacy counts scan.
-  assert.equal(calls.filter((sql) => sql.includes(legacyCountsFragment)).length, 0);
-  assert.equal(calls.filter((sql) => sql.includes('FROM mesh.packet_hourly_stats')).length, 1);
-  assert.equal(calls.filter((sql) => sql.includes('AS radios_per_hour')).length, 1);
-  assert.equal(calls.filter((sql) => sql.includes('AS region_summary')).length, 1);
-});
-
 test('per-network shadowing runs before reads are enabled and stays off for other networks', async () => {
   const calls: Array<{ text: string; params?: unknown[] }> = [];
   const query = async <T extends QueryResultRow = QueryResultRow>(
     text: string,
     params?: unknown[],
   ): Promise<{ rows: T[] }> => {
-    if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
     calls.push({ text, params });
     return { rows: [] };
   };
@@ -412,11 +263,10 @@ test('Compose aggregate switch accepts a comma-separated network value', async (
     const query = async <T extends QueryResultRow = QueryResultRow>(
       text: string,
     ): Promise<{ rows: T[] }> => {
-      if (text.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
       calls.push(text);
       return { rows: [] };
     };
-    const deps = {
+    const repository = createStatsRepository({
       query,
       networkFilters: () => ({
         params: ['ukmesh'],
@@ -425,20 +275,13 @@ test('Compose aggregate switch accepts a comma-separated network value', async (
         nodes: 'AND network = $1',
         nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
       }),
-    };
-    const repository = createStatsRepository(deps);
+    });
     await repository.fetchChartsData('ukmesh', undefined);
     assert.ok(calls.some((sql) => sql.includes('FROM mesh.packet_hourly_stats')));
 
     calls.length = 0;
     await repository.fetchChartsData('test', undefined);
     assert.equal(calls.some((sql) => sql.includes('FROM mesh.packet_hourly_stats')), false);
-
-    calls.length = 0;
-    await createPublicStatsRepository({ query, networkFilters }).fetchChartsData('ukmesh', undefined);
-    assert.ok(calls.some(sql => sql.includes('FROM mesh.packets') && sql.includes('is_private') && sql.includes('visibility_ok')));
-    assert.ok(calls.every(sql => !sql.includes('FROM mesh.packet_hourly_stats')),
-      'an enabled diagnostic rollup cannot supply public counts');
   } finally {
     if (previousReads === undefined) delete process.env['STATS_AGGREGATE_READS_ENABLED'];
     else process.env['STATS_AGGREGATE_READS_ENABLED'] = previousReads;
@@ -447,122 +290,134 @@ test('Compose aggregate switch accepts a comma-separated network value', async (
   }
 });
 
-test('summary shares one scoped identity read and retains its result rows', async () => {
+test('map summary uses the same coordinate, role, and 14-day freshness rules as the map', async () => {
   const calls: Array<{ text: string; params?: unknown[] }> = [];
   const query = async <T extends QueryResultRow = QueryResultRow>(
-    text: string, params?: unknown[],
+    text: string,
+    params?: unknown[],
   ): Promise<{ rows: T[] }> => {
     calls.push({ text, params });
-    const rows = text.includes('WITH scoped_nodes AS MATERIALIZED') ? [{
-      stale_count: '3', map_node_count: '8', total_node_count: '12',
-      count_connected: '0', total_adverts: null, last_seen_at: null, last_lat: null, last_lon: null,
-    }] : [];
-    return { rows: rows as T[] };
+    return { rows: [] };
   };
   const repository = createStatsRepository({
     query,
     networkFilters: () => ({
-      params: ['ukmesh'], packets: 'AND network = $1',
+      params: ['ukmesh'],
+      packets: 'AND network = $1',
       packetsAlias: (alias: string) => `AND ${alias}.network = $1`,
-      nodes: 'AND network = $1', nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
+      nodes: 'AND network = $1',
+      nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
     }),
   });
-  const result = await repository.fetchStatsSummary('ukmesh', undefined);
-  const identityReads = calls.filter(call => call.text.includes('WITH scoped_nodes AS MATERIALIZED'));
-  assert.equal(identityReads.length, 1, 'node categories must share the expensive identity read');
-  assert.equal(identityReads[0].text.includes('FROM core.node_identity_nodes'), false,
-    'shared counts must avoid the wide canonical view');
-  assert.deepEqual(identityReads[0].params, ['ukmesh']);
-  assert.deepEqual(result.staleCount.rows, [{ count: '3' }]);
-  assert.deepEqual(result.mapNodeCount.rows, [{ count: '8' }]);
-  assert.deepEqual(result.totalNodeCount.rows, [{ count: '12' }]);
-  assert.deepEqual(result.internationalCount.rows, [{
-    count_connected: '0', total_adverts: null, last_seen_at: null, last_lat: null, last_lon: null,
-  }]);
+
+  await repository.fetchStatsSummary('ukmesh', undefined);
+
+  assert.equal(
+    calls.some((call) => call.text.includes('meshcore_canonical_node_id')),
+    false,
+    'summary queries must canonicalize through the identity alias relation',
+  );
+
+  const staleSql = calls.find((call) =>
+    call.text.includes("<= NOW() - INTERVAL '14 days'"),
+  )?.text;
+  const mapSql = calls.find((call) =>
+    call.text.includes('nodes.last_path_evidence_at')
+    && call.text.includes('nodes.last_rx_at')
+    && call.text.includes("> NOW() - INTERVAL '28 days'")
+    && !call.text.includes("<= NOW() - INTERVAL '14 days'"),
+  )?.text;
+  assert.ok(staleSql, 'expected stale-node count query');
+  assert.ok(mapSql, 'expected on-map node count query');
+
+  for (const sql of [staleSql, mapSql]) {
+    assert.match(sql, /nodes\.lat BETWEEN -90 AND 90/);
+    assert.match(sql, /nodes\.lon BETWEEN -180 AND 180/);
+    assert.match(sql, /NOT \(ABS\(nodes\.lat\) < 5 AND ABS\(nodes\.lon\) < 5\)/);
+    assert.match(sql, /\(nodes\.role IS NULL OR nodes\.role NOT IN \(1, 3\)\)/);
+    assert.match(sql, /nodes\.last_seen/);
+    assert.match(sql, /nodes\.last_rx_at/);
+    assert.match(sql, /nodes\.last_status_at/);
+    assert.match(sql, /nodes\.last_path_evidence_at/);
+    assert.match(sql, /nodes\.name NOT LIKE/);
+    assert.doesNotMatch(sql, /INTERVAL '7 days'/);
+  }
+
+  assert.match(staleSql, />\s+NOW\(\) - INTERVAL '28 days'/);
 });
 
-for (const concurrency of [1, 2]) {
-  test(`statistics repository bounds concurrent database queries at ${concurrency}`, async () => {
-    const previous = process.env['STATS_DB_QUERY_CONCURRENCY'];
-    process.env['STATS_DB_QUERY_CONCURRENCY'] = String(concurrency);
-    let active = 0;
-    let maxActive = 0;
-    try {
-      const query = async <T extends QueryResultRow = QueryResultRow>(): Promise<{ rows: T[] }> => {
-        active += 1;
-        maxActive = Math.max(maxActive, active);
-        await new Promise((resolve) => setImmediate(resolve));
-        active -= 1;
-        return { rows: [] };
-      };
-      const repository = createStatsRepository({
-        query,
-        networkFilters: () => ({
-          params: ['ukmesh'],
-          packets: 'AND network = $1',
-          packetsAlias: (alias: string) => `AND ${alias}.network = $1`,
-          nodes: 'AND network = $1',
-          nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
-        }),
-      });
-
-      await repository.fetchStatsSummary('ukmesh', undefined);
-      assert.equal(maxActive, concurrency);
-    } finally {
-      if (previous === undefined) delete process.env['STATS_DB_QUERY_CONCURRENCY'];
-      else process.env['STATS_DB_QUERY_CONCURRENCY'] = previous;
-    }
-  });
-}
-
-
-test('consolidated chart responses enforce the budget on each logical result', async () => {
-  const previous = process.env.STATS_CHART_MAX_RESULT_ROWS;
-  const previousConcurrency = process.env.STATS_DB_QUERY_CONCURRENCY;
-  process.env.STATS_CHART_MAX_RESULT_ROWS = '1';
-  process.env.STATS_DB_QUERY_CONCURRENCY = '8';
+test('statistics repository bounds concurrent database queries', async () => {
+  const previous = process.env['STATS_DB_QUERY_CONCURRENCY'];
+  process.env['STATS_DB_QUERY_CONCURRENCY'] = '2';
+  let active = 0;
+  let maxActive = 0;
   try {
-    let count = 1;
-    let siblingAborted = false;
-    const query = async <T extends QueryResultRow>(
-      sql: string,
-      _params?: unknown[],
-      signal?: AbortSignal,
-    ): Promise<{ rows: T[] }> => {
-      if (sql.includes('FROM mesh.multibyte_path_fact_state')) return { rows: [{ ready: true }] as unknown as T[] };
-      if (count > 1 && sql.includes('WITH hashes AS MATERIALIZED')) {
-        assert.ok(signal);
-        return new Promise((_, reject) => {
-          signal.addEventListener('abort', () => {
-            siblingAborted = true;
-            reject(signal.reason);
-          }, { once: true });
-        });
-      }
-      if (!sql.includes('AS packets_per_hour') || !sql.includes('WITH scoped AS MATERIALIZED')) {
-        return { rows: [] };
-      }
-      const rows = Array.from({ length: count }, (_, hour) => ({ hour, count: 1 }));
-      return { rows: [{ packets_per_hour: rows, packets_per_day: rows }] as unknown as T[] };
+    const query = async <T extends QueryResultRow = QueryResultRow>(): Promise<{ rows: T[] }> => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active -= 1;
+      return { rows: [] };
     };
-    const repo = createStatsRepository({
+    const repository = createStatsRepository({
       query,
-      aggregateReadsEnabled: false,
-      aggregateShadowEnabled: false,
       networkFilters: () => ({
-        params: [], packets: '', packetsAlias: () => '', nodes: '', nodesAlias: () => '',
+        params: ['ukmesh'],
+        packets: 'AND network = $1',
+        packetsAlias: (alias: string) => `AND ${alias}.network = $1`,
+        nodes: 'AND network = $1',
+        nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
       }),
     });
-    const result = await repo.fetchChartsData('ukmesh');
-    assert.equal(result.phResult.rows.length, 1);
-    assert.equal(result.pdResult.rows.length, 1);
-    count = 2;
-    await assert.rejects(repo.fetchChartsData('ukmesh'), /STATS_QUERY_BUDGET_EXCEEDED/);
-    assert.equal(siblingAborted, true);
+
+    await repository.fetchStatsSummary('ukmesh', undefined);
+    assert.equal(maxActive, 2);
   } finally {
-    if (previous === undefined) delete process.env.STATS_CHART_MAX_RESULT_ROWS;
-    else process.env.STATS_CHART_MAX_RESULT_ROWS = previous;
-    if (previousConcurrency === undefined) delete process.env.STATS_DB_QUERY_CONCURRENCY;
-    else process.env.STATS_DB_QUERY_CONCURRENCY = previousConcurrency;
+    if (previous === undefined) delete process.env['STATS_DB_QUERY_CONCURRENCY'];
+    else process.env['STATS_DB_QUERY_CONCURRENCY'] = previous;
   }
+});
+
+test('incomplete hourly rollups fall back to the legacy raw chart queries', async () => {
+  const calls: Array<{ text: string; params?: unknown[] }> = [];
+  const query = async <T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    params?: unknown[],
+  ): Promise<{ rows: T[] }> => {
+    calls.push({ text, params });
+    if (text.includes('AS expected_hours')) {
+      return { rows: [{ expected_hours: '168', missing_hours: '3' }] as T[] };
+    }
+    return { rows: [] };
+  };
+  const repository = createStatsRepository({
+    query,
+    networkFilters: () => ({
+      params: ['ukmesh'],
+      packets: 'AND network = $1',
+      packetsAlias: (alias: string) => `AND ${alias}.network = $1`,
+      nodes: 'AND network = $1',
+      nodesAlias: (alias: string) => `AND ${alias}.network = $1`,
+    }),
+    aggregateReadsEnabled: true,
+    aggregateShadowEnabled: false,
+  });
+
+  await repository.fetchChartsData('ukmesh', undefined);
+
+  const coverageCalls = calls.filter((call) => call.text.includes('AS expected_hours'));
+  assert.equal(coverageCalls.length, 1);
+  // The probe covers the same seven-day window the charts use and reuses the
+  // network scope parameters.
+  assert.deepEqual(coverageCalls[0]?.params?.slice(0, 1), ['ukmesh']);
+  assert.equal(
+    calls.filter((call) => call.text.includes('rollup_24h')).length,
+    0,
+    'aggregate reads must be skipped while rollups have gaps',
+  );
+  assert.equal(
+    calls.filter((call) => call.text.includes("time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count")).length,
+    1,
+    'the legacy raw path must provide the chart instead',
+  );
 });

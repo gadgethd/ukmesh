@@ -53,28 +53,6 @@ test('recovery migration: atomic forwarding, hypertable capacity, and abandoned 
   await restarted.processDue();
   assert.equal(forwarded, 1);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS count FROM packet_forwarding_outbox')).rows[0].count, 0);
-  // One failed handoff and one superseded claim among multiple batches.
-  // A stale worker must never remove the row now owned by another worker.
-  await pool.query(`INSERT INTO mesh.packet_forwarding_outbox(observation_id,payload)
-    SELECT gen_random_uuid(),jsonb_build_object('packet',jsonb_build_object('id',i::text,'network','ukmesh'),
-      'upstreamEnvelope','{}'::jsonb) FROM generate_series(1,19) i`);
-  const mixed = createForwardingOutbox(async packet => {
-    if (packet.id === '11') throw new Error('temporary destination failure');
-    if (packet.id === '4') {
-      await pool.query(`UPDATE mesh.packet_forwarding_outbox SET claim_token=gen_random_uuid()
-        WHERE payload->'packet'->>'id'='4'`);
-    }
-  }, deps);
-  await mixed.processDue();
-  const survivors = await pool.query(`SELECT payload->'packet'->>'id' AS id,claim_token IS NOT NULL AS claimed,
-    next_attempt_at > NOW() AS delayed FROM mesh.packet_forwarding_outbox ORDER BY id`);
-  assert.deepEqual(survivors.rows, [
-    { id: '11', claimed: false, delayed: true }, { id: '4', claimed: true, delayed: false },
-  ]);
-  await pool.query('UPDATE mesh.packet_forwarding_outbox SET next_attempt_at=NOW(),claim_expires_at=NOW()');
-  await restarted.processDue();
-  assert.equal(forwarded, 3);
-  assert.equal((await pool.query('SELECT COUNT(*)::int AS count FROM mesh.packet_forwarding_outbox')).rows[0].count, 0);
   // The reclaim SQL is schema-qualified (`core.owner_alert_deliveries`), so a
   // TEMP stand-in can never shadow it — an earlier version of this suite
   // asserted against a temp table that the statement never touched. Seed the

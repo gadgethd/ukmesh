@@ -1,12 +1,9 @@
-import { createPublicPolicyReader } from '../privacy/policyReader.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import pg from 'pg';
-import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
 import { Redis } from 'ioredis';
-import { getRecentMessages, getRecentPackets } from '../repositories/packetReads.js';
-import { closeDb } from './runtime.js';
+import { closeDb, getRecentMessages, getRecentPackets } from './index.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from './fixtures/baseSchema.js';
 import { configurePacketBatch, persistEntriesCore, type QueryFn } from './packetBatch.js';
 import { admitPacketToRam, configureRamStore, readPendingEntries } from '../ram/liveStore.js';
@@ -23,28 +20,31 @@ const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 test('F01/F05/F12/F13 real SQL and RAM contracts agree across scoped paging, stable IDs and privacy generations', {
   skip: local(url) && local(redisURL) ? false : 'loopback PostgreSQL and Redis fixtures required',
 }, async (t) => {
-  const fixture = await createDisposableDatabase(t, url!, 'meshcore_read');
-  const pool = new pg.Pool({ connectionString: fixture.url, max: 3, options: POST_MOVE_SEARCH_PATH });
-  fixture.addCleanup(() => pool.end());
-  fixture.addCleanup(() => closeDb());
+  const admin = new pg.Pool({ connectionString: url, max: 1 });
+  const name = `meshcore_read_${process.pid}_${Date.now()}`;
+  await admin.query(`CREATE DATABASE "${name}"`);
+  const ownedURL = new URL(url!);
+  ownedURL.pathname = `/${name}`;
+  const pool = new pg.Pool({ connectionString: ownedURL.toString(), max: 3, options: POST_MOVE_SEARCH_PATH });
   const redis = new Redis(redisURL!, { lazyConnect: true, enableOfflineQueue: false });
   const oldMode = process.env['MQTT_INGEST_MODE'];
   const oldKey = process.env['MQTT_RAM_STREAM_KEY'];
   process.env['MQTT_INGEST_MODE'] = 'ram';
   process.env['MQTT_RAM_STREAM_KEY'] = `meshcore:read:${process.pid}:${Date.now()}`;
   const key = getRamStreamKey();
-  fixture.addCleanup(async () => {
-    try {
-      const keys = await redis.keys(`${key}*`);
-      if (keys.length) await redis.del(...keys);
-    } finally { redis.disconnect(); }
-  });
-  fixture.addCleanup(() => {
+  t.after(async () => {
+    configureRamStore(null);
+    configurePacketBatch(null);
+    const keys = await redis.keys(`${key}*`);
+    if (keys.length) await redis.del(...keys);
+    await redis.quit();
+    await closeDb();
+    await pool.end();
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
     if (oldMode === undefined) delete process.env['MQTT_INGEST_MODE']; else process.env['MQTT_INGEST_MODE'] = oldMode;
     if (oldKey === undefined) delete process.env['MQTT_RAM_STREAM_KEY']; else process.env['MQTT_RAM_STREAM_KEY'] = oldKey;
   });
-  fixture.addCleanup(() => { configurePacketBatch(null); });
-  fixture.addCleanup(() => { configureRamStore(null); });
   await redis.connect();
   await bootstrapBaseSchemaFixture(pool);
   const query: QueryFn = (sql, params) => pool.query(sql, params);
@@ -72,7 +72,6 @@ test('F01/F05/F12/F13 real SQL and RAM contracts agree across scoped paging, sta
   await pool.query(`INSERT INTO core.node_identity_aliases
     (source_node_id, canonical_node_id, confidence, reason) VALUES ($1, $2, 'high', 'fixture')`, [alias, canonical]);
   while (await processNextPrivacyRematerialization(pool, { chunkPauseMs: 0 })) { /* finish fixture policy */ }
-  const loadPolicy = createPublicPolicyReader(query);
   const aliases = async () => new Map([[alias, canonical]]);
   const summaries = (entries: PendingSummary[]) => resolvePendingSummaries(entries,query);
   const observed = Date.now();
@@ -103,7 +102,7 @@ test('F01/F05/F12/F13 real SQL and RAM contracts agree across scoped paging, sta
     for (const observer of [undefined, alias, canonical, other]) {
       for (const fields of ['full', 'slim'] as const) {
         for (const limit of [1, 5]) {
-          const opts = { limit, network: scope, observer, fields, loadPolicy, resolveAliases: aliases, resolveSummaries:summaries, nowMs: observed };
+          const opts = { limit, network: scope, observer, fields, resolveAliases: aliases, resolveSummaries:summaries, nowMs: observed };
           merged.set(JSON.stringify(opts), json(await readRecentWithPending(
             (hashes) => getRecentPackets(limit, scope, observer, fields, undefined, query, hashes), opts)));
         }
@@ -111,28 +110,18 @@ test('F01/F05/F12/F13 real SQL and RAM contracts agree across scoped paging, sta
     }
   }
   const messages = json(await readRecentWithPending((hashes) => getRecentMessages(5, 'ukmesh', undefined, undefined, query, hashes),
-    { limit: 5, network: 'ukmesh', rowKind: 'messages', packetTypes: [5], loadPolicy, resolveAliases: aliases, resolveSummaries:summaries, nowMs: observed }));
+    { limit: 5, network: 'ukmesh', rowKind: 'messages', packetTypes: [5], resolveAliases: aliases, resolveSummaries:summaries, nowMs: observed }));
   await persistEntriesCore(pending, query, true, transaction);
   await redis.del(key); // compare against the complete SQL projection, without overlap
   for (const [serialized, expected] of merged) {
     const opts = JSON.parse(serialized);
     const actual = await readRecentWithPending(
       () => getRecentPackets(opts.limit, opts.network, opts.observer, opts.fields, undefined, query),
-      { ...opts, loadPolicy, resolveAliases: aliases, nowMs: observed });
+      { ...opts, resolveAliases: aliases, nowMs: observed });
     assert.deepEqual(json(actual), expected, serialized);
   }
   assert.deepEqual(json(await readRecentWithPending(() => getRecentMessages(5, 'ukmesh', undefined, undefined, query),
-    { limit: 5, network: 'ukmesh', rowKind: 'messages', packetTypes: [5], loadPolicy, resolveAliases: aliases, nowMs: observed })), messages);
-  await t.test('bounded page and RAM overlap keep complete observation metadata', async () => {
-    const complete = await getRecentPackets(50, 'ukmesh', undefined, 'full', undefined, query);
-    assert.ok(complete.length > 2, 'fixture spans more than one page');
-    assert.deepEqual(json(await getRecentPackets(2, 'ukmesh', undefined, 'full', undefined, query)), json(complete.slice(0, 2)));
-    const oldest = complete.at(-1)!;
-    const overlap = await getRecentPackets(1, 'ukmesh', undefined, 'full', undefined, query, [oldest.packet_hash]);
-    assert.deepEqual(json(overlap), json([complete[0], oldest]));
-    assert.equal(complete.find(row => row.packet_hash === '80'.repeat(32))?.rx_count, 3,
-      'choosing a page must not truncate older observations of its identities');
-  });
+    { limit: 5, network: 'ukmesh', rowKind: 'messages', packetTypes: [5], resolveAliases: aliases, nowMs: observed })), messages);
   const snapshot = await pool.connect();
   try {
     await snapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
@@ -142,7 +131,7 @@ test('F01/F05/F12/F13 real SQL and RAM contracts agree across scoped paging, sta
     await pool.query('UPDATE ops.public_visibility_state SET generation = generation + 1 WHERE singleton');
     await pool.query(`UPDATE ops.packet_visibility_materialization_state SET visibility_generation =
       (SELECT generation FROM ops.public_visibility_state WHERE singleton) WHERE singleton`);
-    assert.deepEqual(await mergePendingPacketsIntoRecentRows(before, { limit: 5, network: 'ukmesh', loadPolicy }), [],
+    assert.deepEqual(await mergePendingPacketsIntoRecentRows(before, { limit: 5, network: 'ukmesh' }), [],
       'fresh authority rejects a genuine older SQL aggregate snapshot');
     await snapshot.query('COMMIT');
   } finally { await snapshot.query('ROLLBACK'); snapshot.release(); }

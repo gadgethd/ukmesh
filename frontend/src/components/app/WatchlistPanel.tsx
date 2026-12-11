@@ -10,17 +10,19 @@ export function watchEntryHref(entry: WatchEntry): string {
   if (entry.category === 'node') target.searchParams.set('node', entry.id);
   if (entry.category === 'search') target.searchParams.set('search', entry.id);
   if (entry.category === 'region' || entry.category === 'observer') {
-    target.pathname = '/feed/packets';
+    target.pathname = '/stats';
+    target.searchParams.set('tab', 'observers');
     target.searchParams.set('region', entry.id);
   }
   if (entry.category === 'packet_type') {
-    target.pathname = '/feed/packets';
+    target.pathname = '/feed';
     target.searchParams.set('type', entry.id);
   }
   if (entry.category === 'spam_incident') {
     target.pathname = '/spam';
     target.searchParams.set('incident', entry.id);
   }
+  target.searchParams.set('network', entry.scope);
   return target.toString();
 }
 

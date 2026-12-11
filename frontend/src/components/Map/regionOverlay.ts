@@ -6,7 +6,7 @@ import {
   type RegionRepeater,
   type RegionSummary,
   type UnattributedCluster,
-} from '../../features/regions/model.js';
+} from '../../pages/regionsModel.js';
 
 type RegionFeatureProperties = {
   [key: string]: string | number | boolean | null;

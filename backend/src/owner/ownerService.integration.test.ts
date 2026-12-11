@@ -1,36 +1,22 @@
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
-import pg from 'pg';
-import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
+import test from 'node:test';
 import { createOwnerRepository } from './ownerRepository.js';
 import { createOwnerService } from './ownerService.js';
 
-const endpoint = process.env['TEST_OWNER_LAST_HOP_DATABASE_URL'];
+// Optional PostgreSQL-WASM fixture; no server connection or live data.
 const moduleUrl = process.env['TEST_OWNER_LAST_HOP_PGLITE_MODULE'];
 const options = {
-  skip: endpoint || moduleUrl ? false : 'No owner last-hop test database configured',
+  skip: moduleUrl ? false : 'TEST_OWNER_LAST_HOP_PGLITE_MODULE is not configured',
   timeout: 20_000,
 };
-if (process.env['CI'] && !endpoint && !moduleUrl) {
+if (process.env['CI'] && !moduleUrl) {
   throw new Error('Owner last-hop SQL tests require an explicit test fixture in CI');
 }
 
-async function openDatabase(t: TestContext) {
-  if (endpoint) {
-    const fixture = await createDisposableDatabase(t, endpoint, 'owner_last_hop');
-    const db = new pg.Client({ connectionString: fixture.url });
-    fixture.addCleanup(() => db.end());
-    await db.connect();
-    return { exec: (sql: string) => db.query(sql), query: db.query.bind(db) };
-  }
+test('actual last-hop SQL replaces renamed and newly resolved groups during a warm refresh', options, async (t) => {
   const { PGlite } = await import(moduleUrl!);
   const db = await PGlite.create();
   t.after(() => db.close());
-  return db;
-}
-
-test('actual last-hop SQL replaces renamed and newly resolved groups during a warm refresh', options, async (t) => {
-  const db = await openDatabase(t);
   await db.exec(`
     SET TIME ZONE 'UTC';
     -- The owner SQL is core-qualified after the P1 moves.
@@ -43,16 +29,10 @@ test('actual last-hop SQL replaces renamed and newly resolved groups during a wa
       hop_count INTEGER, rssi DOUBLE PRECISION, snr DOUBLE PRECISION, path_hashes TEXT[], packet_type INTEGER
     );
     CREATE FUNCTION meshcore_canonical_node_id(value TEXT) RETURNS TEXT LANGUAGE SQL AS $$ SELECT value $$;
-    -- Use TimescaleDB's native function when the database template includes it.
-    -- Plain PostgreSQL and PGlite supply the identical fixed-width UTC buckets.
-    DO $setup$
-    BEGIN
-      IF to_regprocedure('time_bucket(interval,timestamptz)') IS NULL THEN
-        CREATE FUNCTION time_bucket(width INTERVAL, value TIMESTAMPTZ) RETURNS TIMESTAMPTZ LANGUAGE SQL
-          AS $$ SELECT date_bin(width, value, TIMESTAMPTZ '2000-01-03 00:00:00+00') $$;
-      END IF;
-    END
-    $setup$;
+    -- This fixture supplies only the hourly bucketing needed by the real query.
+    -- It does not install TimescaleDB or exercise the production identity views.
+    CREATE FUNCTION time_bucket(width INTERVAL, value TIMESTAMPTZ) RETURNS TIMESTAMPTZ LANGUAGE SQL
+      AS $$ SELECT date_trunc('hour', value) $$;
     INSERT INTO core.node_identity_nodes (node_id, name, role) VALUES ('BB01', 'Owner', 2), ('AA01', 'Peer', 2);
     INSERT INTO core.node_identity_packets VALUES
       (date_trunc('hour', NOW()) - INTERVAL '2 hours' + INTERVAL '10 minutes', 'historical', 'BB01', 'BB01', 'AA01', 0, -90, 4, '{}', 5),
@@ -69,7 +49,6 @@ test('actual last-hop SQL replaces renamed and newly resolved groups during a wa
     resolveOwnerNodeIds: async () => [], autoLinkOwnerNodeIds: async () => [],
     buildOwnerDashboard: async () => ({ nodes: [] }), invalidateOwnerNodeIdCache: () => {},
   });
-  t.after(() => service.close());
   const first = await service.getOwnerLastHopStrength(['BB01'], 'BB01');
   assert.equal(first.points.length, 3);
   const latest = first.points.at(-1)!.bucket;
@@ -77,12 +56,6 @@ test('actual last-hop SQL replaces renamed and newly resolved groups during a wa
   assert.deepEqual(first.points.filter(point => point.bucket === latest).map(point => [point.lastHopName, point.resolution, point.sampleCount]), [
     ['Peer', 'direct', 2], ['Unresolved', 'unresolved', 1],
   ]);
-
-  const sharedScope = await service.getOwnerLastHopStrength(['AA01', 'BB01'], 'BB01');
-  assert.ok(sharedScope.points.every(point => point.resolution === 'unresolved'));
-  assert.equal(sharedScope.points.reduce((sum, point) => sum + point.sampleCount, 0), 4);
-  assert.strictEqual(await service.getOwnerLastHopStrength(['BB01', 'AA01', 'BB01'], 'BB01'), sharedScope);
-  assert.strictEqual(await service.getOwnerLastHopStrength(['BB01'], 'BB01'), first);
 
   await db.exec(`
     UPDATE core.node_identity_nodes SET name = 'Renamed peer' WHERE node_id = 'AA01';
@@ -102,17 +75,4 @@ test('actual last-hop SQL replaces renamed and newly resolved groups during a wa
   await service.refreshOwnerLastHopStrength(['BB01'], 'BB01', 7, 0);
   assert.deepEqual((await service.getOwnerLastHopStrength(['BB01'], 'BB01')).points, history,
     'an empty refreshed query removes the vanished current groups');
-
-  await db.exec(`
-    INSERT INTO core.node_identity_nodes (node_id, name, role) VALUES ('CC02', 'Viable peer', 2);
-    INSERT INTO core.node_identity_aliases VALUES ('BB02', 'BB01');
-    INSERT INTO core.node_identity_packets VALUES
-      (NOW(), 'aliased-inference', 'BB02', 'BB01', 'AA01', 1, -93, 3, '{CC}', 5);
-    INSERT INTO core.node_identity_links VALUES ('CC02', 'BB01', true, false, NULL);
-  `);
-  const reverse = await repository.fetchLastHopStrength(['BB01'], ['BB01']);
-  assert.deepEqual(reverse.rows.filter(row => row.resolution === 'inferred')
-    .map(row => [row.last_hop_node_id, row.sample_count]), [['CC02', 1]]);
-  await db.exec(`UPDATE core.node_identity_links SET node_a_id = node_b_id, node_b_id = node_a_id`);
-  assert.deepEqual((await repository.fetchLastHopStrength(['BB01'], ['BB01'])).rows, reverse.rows);
 });

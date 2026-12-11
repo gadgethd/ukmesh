@@ -20,7 +20,6 @@
  * (own '0' reads + XAUTOCLAIM).
  */
 import { createHash } from 'node:crypto';
-import { isPermanentPersistenceError } from '../platform/persistenceErrors.js';
 import {
   isRetryableDatabaseError,
   retryDelay,
@@ -37,7 +36,17 @@ import {
   RAM_QUARANTINE_ENTRY_MAX_BYTES,
   type RamPendingEntry,
 } from './protocol.js';
-import { ramCommitBatchSize, ramCommitDuration, ramCommitTotal, ramBatchDedupeTotal, ramQuarantinedTotal, ramReclaimedTotal, ramRetryTotal, ramSweepDeletedTotal, ramVisibilityLatency } from '../metrics/ram.js';
+import {
+  ramCommitBatchSize,
+  ramCommitDuration,
+  ramCommitTotal,
+  ramBatchDedupeTotal,
+  ramQuarantinedTotal,
+  ramReclaimedTotal,
+  ramRetryTotal,
+  ramSweepDeletedTotal,
+  ramVisibilityLatency,
+} from '../metrics.js';
 
 type StreamEntry = { id: string; entry: RamPendingEntry; bytes: number; raw: string };
 
@@ -132,7 +141,10 @@ const RECLAIM_INTERVAL_MS = 5_000;
 const RECLAIM_PAGE_SIZE = 500;
 const RECLAIM_PAGES_PER_PASS = 4;
 
-
+function isPermanentPacketError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && new Set(['22001', '22003', '22P02', '23502', '23514']).has(code);
+}
 
 // Deletion and accounting form one Redis command. A retry cannot release the
 // same bytes twice: only a successful XDEL decrements the budget. The commit
@@ -225,6 +237,10 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
   let consecutiveFlushFailures = 0;
   let retryAfterMs = 0;
 
+  function entryBytes(value: string): number {
+    return accountedRamEntryBytes(value);
+  }
+
   /**
    * Undecodable entries are acknowledged so they can never block the stream,
    * but not discarded silently: a bounded quarantine stream keeps the raw
@@ -266,7 +282,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
         4,
         deps.streamKey(), getRamQueueBytesKey(), getRamCommittedKey(),
         deliveryKey ? getRamAdmissionKey(deliveryKey) : `${deps.streamKey()}:unused`,
-        deps.group(), id, accountedRamEntryBytes(value), deliveryKey ? 1 : 0,
+        deps.group(), id, entryBytes(value), deliveryKey ? 1 : 0,
       ) === 1;
     } catch (error) {
       deps.log('[ram] quarantine cleanup failed; source retained', error);
@@ -314,7 +330,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
           continue;
         }
         appendEntries([
-          { id, entry: decoded.entry, bytes: accountedRamEntryBytes(fields[1]), raw: fields[1] },
+          { id, entry: decoded.entry, bytes: entryBytes(fields[1]), raw: fields[1] },
         ]);
       }
     }
@@ -337,7 +353,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
       for (const [id, fields] of items) {
         const decoded = decodeRamStreamValue(fields[1]);
         if (decoded && decoded.kind === 'entry') {
-          appendEntries([{ id, entry: decoded.entry, bytes: accountedRamEntryBytes(fields[1]), raw: fields[1] }]);
+          appendEntries([{ id, entry: decoded.entry, bytes: entryBytes(fields[1]), raw: fields[1] }]);
         } else if (!decoded) {
           await quarantineMalformed(id, fields[1] ?? '').catch((error: unknown) => {
             deps.log('[ram] malformed own-PEL cleanup failed', error);
@@ -369,7 +385,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
         for (const [id, fields] of claimed) {
           const decoded = decodeRamStreamValue(fields[1]);
           if (decoded && decoded.kind === 'entry') {
-            appendEntries([{ id, entry: decoded.entry, bytes: accountedRamEntryBytes(fields[1] ?? ''), raw: fields[1] ?? '' }]);
+            appendEntries([{ id, entry: decoded.entry, bytes: entryBytes(fields[1] ?? ''), raw: fields[1] ?? '' }]);
           } else if (!decoded) {
             await quarantineMalformed(id, fields[1] ?? '').catch((error: unknown) => {
               deps.log('[ram] malformed reclaimed cleanup failed', error);
@@ -417,7 +433,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
     try {
       insertedCount = await persistWithRetry(persistBatch);
     } catch (error) {
-      if (isPermanentPersistenceError(error)) {
+      if (isPermanentPacketError(error)) {
         // A batch-level constraint error may identify one poison row. Retry
         // each distinct observation independently so valid work behind it
         // can commit. Quarantine is durable before any poison row is acked.
@@ -438,7 +454,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
               deps.log('[ram] post-commit hook failed', hookError);
             }
           } catch (rowError) {
-            if (!isPermanentPersistenceError(rowError)) {
+            if (!isPermanentPacketError(rowError)) {
               unresolved = true;
               deps.log('[ram] isolated row failed transiently; left in PEL', rowError);
               continue;
@@ -568,7 +584,7 @@ export function createRamWriter(deps: RamWriterDeps): RamWriter {
           getRamCommittedKey(),
           deliveryKey ? getRamAdmissionKey(deliveryKey) : `${streamKey}:unused`,
           id,
-          accountedRamEntryBytes(fields[1] ?? ''),
+          entryBytes(fields[1] ?? ''),
           cutoffMs,
           deliveryKey ? 1 : 0,
         );

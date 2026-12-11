@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
 """Single-purpose authenticated Mosquitto SIGHUP helper."""
 
-import fcntl
-import hashlib
 import hmac
-import json
-import re
-import tempfile
-from pathlib import Path
 import os
 import signal
-import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,27 +15,7 @@ PASSWD_PATH = os.environ.get("MOSQUITTO_PASSWD_PATH", "/mosquitto/config/passwd"
 RELOAD_ACK_TIMEOUT_SECONDS = float(os.environ.get("MOSQUITTO_RELOAD_ACK_TIMEOUT_SECONDS", "3"))
 RELOAD_MARKER = b"Reloading config."
 RELOAD_LOCK = threading.Lock()
-RELOAD_FIFO = os.environ.get("MOSQUITTO_RELOAD_FIFO", "")
-
-
-def open_reload_fifo(path: str) -> int:
-    """Open only the broker UID's private FIFO, without waiting for a reader."""
-    if not os.path.isabs(path) or os.path.realpath(path) != path:
-        raise RuntimeError("Mosquitto control FIFO must have a canonical path without symlinks")
-    directory = os.stat(os.path.dirname(path), follow_symlinks=False)
-    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() \
-            or directory.st_gid != os.getgid() or stat.S_IMODE(directory.st_mode) != 0o700:
-        raise RuntimeError("Mosquitto control directory is not privately owned by the broker UID")
-    metadata = os.stat(path, follow_symlinks=False)
-    if not stat.S_ISFIFO(metadata.st_mode) or metadata.st_uid != os.getuid() \
-            or metadata.st_gid != os.getgid() or stat.S_IMODE(metadata.st_mode) != 0o600:
-        raise RuntimeError("Mosquitto control endpoint is not the broker UID's private FIFO")
-    descriptor = os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    opened = os.fstat(descriptor)
-    if (opened.st_dev, opened.st_ino) != (metadata.st_dev, metadata.st_ino):
-        os.close(descriptor)
-        raise RuntimeError("Mosquitto control FIFO changed while opening it")
-    return descriptor
+PROC_NAME = os.environ.get("MOSQUITTO_PROC_NAME", "mosquitto")
 
 
 def ensure_config_ownership() -> None:
@@ -59,40 +32,27 @@ def ensure_config_ownership() -> None:
             continue
         if metadata.st_uid == os.getuid():
             continue
-        # newuser and enrollment replace passwd under this directory lock.
-        # Taking a snapshot before acquiring it can resurrect the old file.
-        directory = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
+        temporary = f"{path}.{os.getpid()}.owner"
         try:
-            fcntl.flock(directory, fcntl.LOCK_EX)
-            metadata = os.stat(path, follow_symlinks=False)
-            if metadata.st_uid != os.getuid():
-                rewrite_as_runtime_user(path, metadata)
+            with open(path, "rb") as source:
+                content = source.read()
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+            with os.fdopen(descriptor, "wb") as destination:
+                destination.write(content)
+                destination.flush()
+                os.fsync(destination.fileno())
+            os.chmod(temporary, 0o640)
+            os.replace(temporary, path)
+            print(
+                f"[mosquitto-reloader] normalised {path} ownership "
+                f"{metadata.st_uid}:{metadata.st_gid} -> {os.getuid()}:{os.getgid()}",
+                flush=True,
+            )
         finally:
-            os.close(directory)
-
-
-def rewrite_as_runtime_user(path: str, metadata: os.stat_result) -> None:
-    temporary = f"{path}.{os.getpid()}.owner"
-    try:
-        with open(path, "rb") as source:
-            content = source.read()
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
-        with os.fdopen(descriptor, "wb") as destination:
-            destination.write(content)
-            destination.flush()
-            os.fsync(destination.fileno())
-        os.chmod(temporary, 0o640)
-        os.replace(temporary, path)
-        print(
-            f"[mosquitto-reloader] normalised {path} ownership "
-            f"{metadata.st_uid}:{metadata.st_gid} -> {os.getuid()}:{os.getgid()}",
-            flush=True,
-        )
-    finally:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
 
 
 
@@ -100,8 +60,7 @@ def ensure_log_permissions() -> None:
     metadata = os.stat(LOG_PATH, follow_symlinks=False)
     if metadata.st_uid != os.getuid():
         raise RuntimeError("Mosquitto log is not owned by the broker runtime UID")
-    if stat.S_IMODE(metadata.st_mode) != 0o640:
-        os.chmod(LOG_PATH, 0o640, follow_symlinks=False)
+    os.chmod(LOG_PATH, 0o640, follow_symlinks=False)
 
 
 def capture_log_cursor(log_path: str = LOG_PATH) -> tuple[int, int, int]:
@@ -144,18 +103,31 @@ def wait_for_reload_ack(
         time.sleep(min(0.05, remaining))
 
 
-def resolve_broker_pid(proc_root: Path = Path('/proc')) -> int:
+def resolve_broker_pid(proc_root: str = "/proc", process_name: str = PROC_NAME) -> int:
+    """Locate the broker in the shared PID namespace.
+
+    Signalling PID 1 only works while mosquitto owns PID 1. Docker's
+    ``init: true`` puts docker-init there instead, and an unprivileged reloader
+    then receives EPERM. Resolve the broker by name so an init shim cannot break
+    ACL reloads.
+    """
+    expected = process_name.encode()
     matches = []
-    for entry in proc_root.iterdir():
-        if not entry.name.isdecimal() or int(entry.name) == os.getpid():
+    for entry in os.listdir(proc_root):
+        if not entry.isdigit() or int(entry) == os.getpid():
             continue
         try:
-            if (entry / 'comm').read_bytes().strip() == b'mosquitto':
-                matches.append(int(entry.name))
+            with open(os.path.join(proc_root, entry, "comm"), "rb") as comm:
+                name = comm.read().strip()
         except OSError:
-            continue  # A process may exit during enumeration.
-    if len(matches) != 1:
-        raise RuntimeError('Expected one Mosquitto process in the shared PID namespace')
+            continue
+        if name == expected:
+            matches.append(int(entry))
+
+    if not matches:
+        raise RuntimeError(f"no {process_name} process found under {proc_root}")
+    if len(matches) > 1:
+        raise RuntimeError(f"expected one {process_name} process, found {sorted(matches)}")
     return matches[0]
 
 
@@ -163,110 +135,10 @@ def signal_and_wait_for_reload(
     log_path: str = LOG_PATH,
     timeout_seconds: float = RELOAD_ACK_TIMEOUT_SECONDS,
 ) -> bool:
+    broker_pid = resolve_broker_pid()
     cursor = capture_log_cursor(log_path)
-    if RELOAD_FIFO:
-        descriptor = open_reload_fifo(RELOAD_FIFO)
-        try:
-            if os.write(descriptor, b"reload\n") != 7:
-                raise RuntimeError("Mosquitto reload command was not written completely")
-        finally:
-            os.close(descriptor)
-    else:
-        os.kill(resolve_broker_pid(), signal.SIGHUP)
+    os.kill(broker_pid, signal.SIGHUP)
     return wait_for_reload_ack(cursor, timeout_seconds, log_path)
-
-
-def require_scoped_broker() -> None:
-    marker = Path(LOG_PATH).with_name(".ukmesh-session-scope-v3")
-    descriptor = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
-            raise RuntimeError("invalid broker session marker")
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        raise RuntimeError("broker session isolation is inactive")
-    finally:
-        os.close(descriptor)
-
-
-PLAIN_USERNAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
-LEGACY_USERNAME = re.compile(r"(?:obs-[0-9a-f]{24}|obs\.[a-z][a-z0-9-]{0,23})")
-
-
-def username_available(username: str) -> bool:
-    if not PLAIN_USERNAME.fullmatch(username):
-        return False
-    path = Path(PASSWD_PATH)
-    marker = path.parent / "enrolled-users" / username
-    names = {username.encode(), ("obs." + username).encode()}
-    return not marker.exists() and all(line.partition(b":")[0] not in names
-                                       for line in path.read_bytes().splitlines())
-
-
-def install_credential(username: str, hashed: str) -> None:
-    if not (PLAIN_USERNAME.fullmatch(username) or LEGACY_USERNAME.fullmatch(username)) or not re.fullmatch(
-            r"\$7\$101\$[A-Za-z0-9+/]{16}\$[A-Za-z0-9+/]{86}==", hashed):
-        raise ValueError("invalid credential")
-    path = Path(PASSWD_PATH)
-    descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        # newuser takes the same directory inode lock for password mutations.
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        before = path.read_bytes()
-        entry = (username + ":" + hashed).encode("ascii")
-        matches = [line for line in before.splitlines() if line.partition(b":")[0] == username.encode()]
-        alias = username[4:] if username.startswith("obs.") else "obs." + username
-        if not matches and any(line.partition(b":")[0] == alias.encode() for line in before.splitlines()):
-            raise ValueError("username already used")
-        if matches and matches != [entry]:
-            raise ValueError("reserved username already in use")
-        if PLAIN_USERNAME.fullmatch(username):
-            # Persist account provenance before making the password usable. A retry
-            # of this job can finish after a crash without exposing an unscoped login.
-            markers = path.parent / "enrolled-users"
-            markers.mkdir(mode=0o750, exist_ok=True)
-            marker = markers / username
-            # The marker binds the pending installation to this exact hash even
-            # if an interrupted write did not reach the password file.
-            fingerprint = hashlib.sha256(entry).hexdigest().encode("ascii")
-            if marker.exists():
-                if marker.read_bytes() != fingerprint:
-                    raise ValueError("username already used")
-            else:
-                with tempfile.NamedTemporaryFile(dir=markers, delete=False) as temp:
-                    try:
-                        temp.write(fingerprint)
-                        temp.flush()
-                        os.fsync(temp.fileno())
-                        os.replace(temp.name, marker)
-                    finally:
-                        Path(temp.name).unlink(missing_ok=True)
-            directory = os.open(markers, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-            os.fsync(descriptor)
-        if matches:
-            return
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
-            try:
-                out.write(before)
-                if before and not before.endswith(b"\n"):
-                    out.write(b"\n")
-                out.write(entry + b"\n")
-                out.flush()
-                os.fchmod(out.fileno(), 0o640)
-                os.fsync(out.fileno())
-                os.replace(out.name, path)
-                os.fsync(descriptor)
-            finally:
-                Path(out.name).unlink(missing_ok=True)
-    finally:
-        os.close(descriptor)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -284,8 +156,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/healthz":
             try:
                 ensure_log_permissions()
-                if RELOAD_FIFO:
-                    os.close(open_reload_fifo(RELOAD_FIFO))
             except (OSError, RuntimeError):
                 self._send(503, b'{"status":"unhealthy"}')
                 return
@@ -296,31 +166,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         supplied = self.headers.get("Authorization", "")
         expected = f"Bearer {TOKEN}"
-        enroll = self.path in ("/enroll", "/username-available") and os.environ.get("MQTT_SELF_ENROLLMENT") == "true"
-        if self.path != "/reload" and not enroll:
+        if self.path != "/reload":
             self._send(404, b'{"error":"not found"}')
             return
         if not hmac.compare_digest(supplied, expected):
             self._send(403, b'{"error":"forbidden"}')
             return
         length = int(self.headers.get("Content-Length", "0") or "0")
-        if length < 0 or length > (512 if enroll else 16):
+        if length > 16:
             self._send(413, b'{"error":"payload too large"}')
             return
-        payload = self.rfile.read(length)
+        if length:
+            self.rfile.read(length)
         try:
             with RELOAD_LOCK:
-                if enroll:
-                    try:
-                        require_scoped_broker()
-                        record = json.loads(payload)
-                        if self.path == "/username-available":
-                            self._send(204 if username_available(record["username"]) else 409)
-                            return
-                        install_credential(record["username"], record["hash"])
-                    except (TypeError, KeyError, ValueError):
-                        self._send(409, b'{"error":"credential rejected"}')
-                        return
                 ensure_config_ownership()
                 ensure_log_permissions()
                 acknowledged = signal_and_wait_for_reload()

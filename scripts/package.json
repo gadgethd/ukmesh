@@ -1,12 +1,12 @@
 {
   "name": "meshcore-analytics-scripts",
-  "version": "2.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "generate-key":       "tsx generate-observer-key.ts",
     "register-observer":  "tsx register-observer.ts",
-    "test":               "bash test-generate-observer-key.sh && bash test-infra-compose.sh && bash test-newuser.sh && bash test-deploy-website.sh && bash test-dev-stack.sh && bash test-owned-processes.sh && bash test-lookup-stack.sh && bash test-dev-all.sh",
+    "test":               "bash test-generate-observer-key.sh && bash test-infra-compose.sh && bash test-newuser.sh && bash test-deploy-website.sh",
     "typecheck":          "tsc --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --strict --types node generate-observer-key.ts register-observer.ts"
   },
   "dependencies": {

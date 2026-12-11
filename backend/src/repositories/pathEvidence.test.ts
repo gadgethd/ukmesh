@@ -42,15 +42,14 @@ test('historic path activation resolves only unique coordinate-bearing relays', 
   });
 
   assert.deepEqual(rows, [expected]);
-  assert.deepEqual(capturedParams, [['ABCDEF'], [SEEN_AT.toISOString()]]);
+  assert.deepEqual(capturedParams, [['ABCDEF'], SEEN_AT.toISOString()]);
   assert.match(capturedSql, /UPPER\(LEFT\(n\.node_id, 6\)\) = i\.hash/);
   assert.match(capturedSql, /n\.network IS DISTINCT FROM 'test'/);
   assert.match(capturedSql, /n\.lat BETWEEN -90 AND 90/);
   assert.match(capturedSql, /n\.lon BETWEEN -180 AND 180/);
   assert.match(capturedSql, /NOT \(ABS\(n\.lat\) < 1e-9 AND ABS\(n\.lon\) < 1e-9\)/);
   assert.match(capturedSql, /HAVING COUNT\(\*\) = 1/);
-  assert.match(capturedSql, /unnest\(\$1::text\[\], \$2::timestamptz\[\]\)/);
-  assert.match(capturedSql, /SET last_path_evidence_at = locked\.seen_at/);
+  assert.match(capturedSql, /SET last_path_evidence_at = \$2::timestamptz/);
   assert.match(capturedSql, /ORDER BY n\.node_id\s+FOR UPDATE OF n/);
   assert.match(capturedSql, /SELECT \* FROM updated ORDER BY node_id/);
   assert.match(capturedSql, /n\.lat,[\s\S]*n\.lon/);

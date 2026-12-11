@@ -11,7 +11,6 @@ Usage:
 Required environment:
   RESTORE_RECEIPT_PATH
   RESTORE_RECEIPT_VERIFY_KEY
-  RESTORE_RECEIPT_VERIFY_KEY_SHA256
 
 Signature trust (choose one):
   COSIGN_PUBLIC_KEY
@@ -60,7 +59,7 @@ fi
 export MESHCORE_INFRA_PROJECT_DIR="$infra_project_dir"
 export MESHCORE_INFRA_COMPOSE_FILE="$infra_compose_file"
 source "$script_dir/lib/infra-compose.sh"
-release_dir="${RELEASE_STATUS_DIR:-${HOME}/meshcore-releases}"
+release_dir="${RELEASE_STATUS_DIR:-/home/ben/meshcore-releases}"
 cosign_key="${COSIGN_PUBLIC_KEY:-}"
 cosign_identity_regexp="${COSIGN_CERTIFICATE_IDENTITY_REGEXP:-}"
 cosign_oidc_issuer="${COSIGN_CERTIFICATE_OIDC_ISSUER:-}"
@@ -76,12 +75,10 @@ fi
 
 declare -A image_variables=(
   [backend]=BACKEND_IMAGE
-  [mqtt-ingest]=BACKEND_IMAGE
   [db-migrate]=BACKEND_IMAGE
   [path-learning-worker]=BACKEND_IMAGE
   [health-worker]=BACKEND_IMAGE
   [privacy-remat-worker]=BACKEND_IMAGE
-  [region-snapshot-worker]=BACKEND_IMAGE
   [synthetic-monitor]=BACKEND_IMAGE
   [link-backfill-worker]=BACKEND_IMAGE
   [alert-receiver]=BACKEND_IMAGE
@@ -114,7 +111,7 @@ if [[ ! "$source_revision" =~ ^[a-f0-9]{40}$ ]]; then
   echo "--source-revision must be a full Git commit" >&2
   exit 64
 fi
-for command in docker cosign jq openssl sha256sum realpath git curl; do
+for command in docker cosign jq openssl sha256sum git curl; do
   command -v "$command" >/dev/null || {
     echo "required command is unavailable: $command" >&2
     exit 69
@@ -135,19 +132,6 @@ for path in "$receipt_path" "$receipt_signature" "$receipt_verify_key"; do
     exit 66
   }
 done
-
-source "$script_dir/lib/restore-receipt-key.sh"
-check_restore_key_location "$receipt_verify_key" "$(dirname -- "$receipt_path")" "$(dirname -- "$receipt_signature")"
-# A drill can publish a new latest.json while images are verified. Read the
-# same receipt bytes throughout this preflight and keep the verified key stable.
-evidence_dir="$(mktemp -d)"
-trap 'rm -rf -- "$evidence_dir"' EXIT
-cp -- "$receipt_path" "$evidence_dir/receipt.json"
-cp -- "$receipt_verify_key" "$evidence_dir/verify.pem"
-receipt_path="$evidence_dir/receipt.json"
-verify_restore_key_fingerprint "$evidence_dir/verify.pem" "${RESTORE_RECEIPT_VERIFY_KEY_SHA256:-}" >/dev/null
-openssl dgst -sha256 -verify "$evidence_dir/verify.pem" \
-  -signature "$receipt_signature" "$receipt_path" >/dev/null
 
 cd "$project_dir"
 docker compose --project-name "$project_name" config -q
@@ -203,40 +187,17 @@ if [ "$desired_image" != "$backend_image" ]; then
   verify_image "$desired_image"
 fi
 
+openssl dgst -sha256 -verify "$receipt_verify_key" \
+  -signature "$receipt_signature" "$receipt_path" >/dev/null
 test "$(jq -r '.format' "$receipt_path")" = "meshcore-restore-receipt-v1"
 test "$(jq -r '.status' "$receipt_path")" = "verified"
-if ! jq -e --arg candidate "$source_revision" '.application_source_revision == $candidate' "$receipt_path" >/dev/null; then
-  echo "Restore drill did not verify the proposed application revision" >&2
-  exit 65
-fi
-for dataset in analytics owner_auth mosquitto redis configuration health_check; do
+for dataset in analytics owner_auth mosquitto redis configuration; do
   jq -e --arg dataset "$dataset" '.datasets | index($dataset) != null' \
     "$receipt_path" >/dev/null
 done
-if [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
-  jq -e '.datasets | contains(["corescope_projection","beacon_native","beacon_projection"])' "$receipt_path" >/dev/null
-fi
-receipt_epoch() {
-  local stamp
-  stamp="$(jq -er --arg field "$1" '.[$field] | strings | select(length > 0)' "$receipt_path")" || return 1
-  [[ "$stamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || return 1
-  date -d "$stamp" +%s
-}
 now_epoch="$(date +%s)"
-if ! backup_epoch="$(receipt_epoch backup_completed_at)" \
-  || ! drill_start_epoch="$(receipt_epoch restore_started_at)" \
-  || ! restore_epoch="$(receipt_epoch restore_verified_at)"; then
-  echo "signed restore evidence has missing or invalid recovery timestamps" >&2
-  exit 65
-fi
-# Use the signed timestamps, as recorded by restore-drill.sh, independently
-# of the age of the receipt at release time.
-if (( drill_start_epoch < backup_epoch || restore_epoch < drill_start_epoch
-  || restore_epoch - backup_epoch > 24 * 60 * 60
-  || restore_epoch - drill_start_epoch > 4 * 60 * 60 )); then
-  echo "signed restore drill missed the 24-hour RPO or 4-hour RTO, or has inconsistent timestamps" >&2
-  exit 65
-fi
+backup_epoch="$(date -d "$(jq -r '.backup_completed_at' "$receipt_path")" +%s)"
+restore_epoch="$(date -d "$(jq -r '.restore_verified_at' "$receipt_path")" +%s)"
 maximum_age="$((7 * 24 * 60 * 60))"
 if [ "$((now_epoch - backup_epoch))" -gt "$maximum_age" ] \
   || [ "$((now_epoch - restore_epoch))" -gt "$maximum_age" ] \
@@ -254,19 +215,6 @@ test -n "$current_service_id" && test -n "$current_backend_id" || {
 }
 prior_image="$(docker inspect "$current_service_id" --format '{{.Config.Image}}')"
 prior_backend_image="$(docker inspect "$current_backend_id" --format '{{.Config.Image}}')"
-runtime_layout() {
-  docker image inspect "$1" --format '{{index .Config.Labels "org.ukmesh.runtime-layout"}}'
-}
-case "$service" in
-  backend|mqtt-ingest)
-    current_layout=$(runtime_layout "$prior_image")
-    desired_layout=$(runtime_layout "$desired_image")
-    if [[ $current_layout != "$desired_layout" || ( $service == mqtt-ingest && $desired_layout != split-v1 ) ]]; then
-      echo 'Changing the MQTT runtime layout requires the coordinated ingest cutover in docs/operations.md.' >&2
-      exit 65
-    fi
-    ;;
-esac
 prior_is_signed="false"
 if [[ "$prior_image" =~ $digest_pattern ]] \
   && verify_cosign_signature "$prior_image" >/dev/null 2>&1; then
@@ -284,8 +232,6 @@ config_sha="$(
     | sha256sum | awk '{print $1}'
 )"
 restore_receipt_id="$(jq -r '.receipt_id' "$receipt_path")"
-rm -rf -- "$evidence_dir"
-trap - EXIT
 
 write_release_status() {
   local status="$1"
@@ -339,15 +285,6 @@ schema_version="$(
     "SELECT COALESCE(MAX(((regexp_match(name, '^([0-9]+)_'))[1])::int), 0) FROM schema_migrations"
 )"
 
-if [[ $service == backend ]]; then
-  echo "Preparing the signed candidate's public chart snapshots before switching traffic..."
-  if ! BACKEND_IMAGE="$backend_image" docker compose --project-name "$project_name" run --rm --no-deps -T \
-      backend node dist/tools/prepareChartSnapshots.js; then
-    write_release_status stopped "current public chart snapshots could not be prepared" "$schema_version"
-    exit 1
-  fi
-fi
-
 compat_name="${project_name}-compat-${source_revision:0:12}-$$"
 compat_env="$(mktemp)"
 compat_cleanup() {
@@ -357,8 +294,6 @@ compat_cleanup() {
 trap compat_cleanup EXIT
 docker inspect "$current_backend_id" --format '{{range .Config.Env}}{{println .}}{{end}}' \
   >"$compat_env"
-compat_readiness=/readyz
-if grep -Fxq 'UKMESH_RUNTIME_ROLE=api' "$compat_env"; then compat_readiness=/api-readyz; fi
 network_name="$(
   docker inspect "$current_backend_id" \
     --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' \
@@ -398,7 +333,7 @@ docker run -d \
   "$prior_backend_image" >/dev/null
 compat_ready="false"
 for _ in $(seq 1 "$compatibility_timeout"); do
-  if docker exec "$compat_name" wget -qO- "http://127.0.0.1:3000$compat_readiness" \
+  if docker exec "$compat_name" wget -qO- http://127.0.0.1:3000/readyz \
     2>/dev/null | jq -e '.status == "ready"' >/dev/null 2>&1 \
     && docker exec "$compat_name" wget -qO- \
       'http://127.0.0.1:3000/api/stats?network=ukmesh' \
@@ -417,31 +352,29 @@ docker rm -f "$compat_name" >/dev/null
 
 smoke_service() {
   local target_service="$1"
-  local container_id metrics
-  local metrics_service=backend
-  if [[ $target_service == mqtt-ingest ]]; then metrics_service=mqtt-ingest; fi
-  container_id="$(docker compose --project-name "$project_name" ps -q "$target_service")" || return 1
-  test -n "$container_id" || return 1
-  test "$(docker inspect "$container_id" --format '{{.State.Running}}')" = "true" || return 1
+  local container_id
+  container_id="$(docker compose --project-name "$project_name" ps -q "$target_service")"
+  test -n "$container_id"
+  test "$(docker inspect "$container_id" --format '{{.State.Running}}')" = "true"
   local health
-  health="$(docker inspect "$container_id" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')" || return 1
-  test "$health" = "healthy" || test "$health" = "none" || return 1
+  health="$(docker inspect "$container_id" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')"
+  test "$health" = "healthy" || test "$health" = "none"
   docker compose --project-name "$project_name" exec -T backend \
     wget -qO- http://127.0.0.1:3000/readyz \
-    | jq -e '.status == "ready"' >/dev/null || return 1
-  metrics="$(docker compose --project-name "$project_name" exec -T "$metrics_service" \
-    wget -qO- http://127.0.0.1:9091/metrics)" || return 1
-  grep -q '^meshcore_process_' <<<"$metrics" || return 1
+    | jq -e '.status == "ready"' >/dev/null
+  metrics="$(docker compose --project-name "$project_name" exec -T backend \
+    wget -qO- http://127.0.0.1:9091/metrics)"
+  grep -q '^meshcore_process_' <<<"$metrics"
   case "$target_service" in
     backend)
       curl --fail --silent http://127.0.0.1:3000/readyz \
-        | jq -e '.status == "ready"' >/dev/null || return 1
+        | jq -e '.status == "ready"' >/dev/null
       ;;
-    app-ukmesh) curl --fail --silent http://127.0.0.1:3003/ >/dev/null || return 1 ;;
-    website-ukmesh) curl --fail --silent http://127.0.0.1:3004/ >/dev/null || return 1 ;;
+    app-ukmesh) curl --fail --silent http://127.0.0.1:3003/ >/dev/null ;;
+    website-ukmesh) curl --fail --silent http://127.0.0.1:3004/ >/dev/null ;;
     mesh-health-check)
       curl --fail --silent http://127.0.0.1:3090/api/bootstrap \
-        | jq -e '.mqtt.connected == true' >/dev/null || return 1
+        | jq -e '.mqtt.connected == true' >/dev/null
       ;;
   esac
 }

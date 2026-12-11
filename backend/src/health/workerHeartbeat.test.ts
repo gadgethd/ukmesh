@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { metricsRegistry } from '../metrics/registry.js';
-import { setWorkerHeartbeatCollector, workerHeartbeatAgeSeconds } from '../metrics/workers.js';
+import { metricsRegistry, setWorkerHeartbeatCollector, workerHeartbeatAgeSeconds } from '../metrics.js';
 import {
   LINK_WORKER_HEARTBEAT_KEY,
   linkWorkerHeartbeatCollector,

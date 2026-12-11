@@ -7,11 +7,11 @@ import test from 'node:test';
 import express, { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import pg from 'pg';
-import { upsertNode, insertNodeStatusSample } from '../repositories/nodeState.js';
+import { upsertNode, insertNodeStatusSample } from './index.js';
 import { persistStatusTelemetrySample } from '../mqtt/statusTelemetry.js';
 import { createNodeRepository } from '../repositories/nodes.js';
 import { registerNodeRoutes } from '../api/routes/nodes.js';
-import { networkFilters } from '../platform/query/networkFilters.js';
+import { networkFilters } from '../api/utils/networkFilters.js';
 
 // Worktree-local PostgreSQL WASM only: no DATABASE_URL or existing service.
 const moduleUrl = process.env['TEST_NODE_HISTORY_PGLITE_MODULE'];
@@ -25,14 +25,12 @@ test('name retention and search execute the production write paths, migration, i
   timeout: 120_000,
 }, async t => {
   const { PGlite } = await import(moduleUrl!);
-  const { pg_trgm } = await import(new URL('./contrib/pg_trgm.js', moduleUrl!).href);
-  const db = await PGlite.create({ extensions: { pg_trgm } });
+  const db = await PGlite.create();
   t.after(() => db.close());
   await db.exec(`
     CREATE SCHEMA core;
     CREATE SCHEMA mesh;
     CREATE SCHEMA ops;
-    CREATE EXTENSION pg_trgm WITH SCHEMA public;
     -- Post-move DDL in the applied migrations is unqualified. Resolve it into
     -- the core namespace: the write paths and repository SQL are core/mesh
     -- qualified and a public-only search_path cannot stand in for them.
@@ -87,12 +85,6 @@ test('name retention and search execute the production write paths, migration, i
   ));
   const migration = await readFile(new URL('./migrations/064_node_name_history.sql', import.meta.url), 'utf8');
   await db.exec(`BEGIN; ${migration} COMMIT;`);
-  for (const name of ['137_node_lookup_index.sql', '138_indexed_identity_lookup.sql',
-    '140_legacy_prefix_lookup.sql', '141_inline_identity_lookup.sql', '142_cover_normalized_node_lookup.sql',
-    '146_public_map_order_lookup.sql', '149_legacy_normalized_lookup.sql',
-    '150_share_normalized_lookup_order.sql', '155_index_public_map_candidates.sql']) {
-    await db.exec(`BEGIN; ${await readFile(new URL(`./migrations/${name}`, import.meta.url), 'utf8')} COMMIT;`);
-  }
   assert.equal((await db.query('SELECT * FROM core.node_name_history')).rows.length, 0, 'migration must not backfill nodes');
 
   const query = (sql: string, params?: unknown[]) => db.query(sql, params?.map(value => value ?? null));

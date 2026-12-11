@@ -8,17 +8,7 @@
 **/__pycache__
 **/.pytest_cache
 coverage
-plans
-data
-**/test-results
-**/playwright-report
 npm-debug.log*
 terrain-tiles
 mosquitto
-deploy/mqtt-credentials
 *.log
-# Optional development submodules do not belong in UKMesh image build contexts.
-third_party/corescope
-third_party/beacon-server
-third_party/beacon-web
-third_party/meshcore-health-check

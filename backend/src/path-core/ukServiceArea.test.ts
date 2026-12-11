@@ -11,10 +11,10 @@ const INSIDE: Array<[string, number, number]> = [
   ['Lerwick', 60.155, -1.145],
   ['Kirkwall', 58.981, -2.96],
   ['London', 51.507, -0.128],
-  ['Newbiggin coast', 55.1836, -1.5098],
-  ['Selsey coast', 50.7249, -0.7919],
-  ['Brixham coast', 50.3995, -3.4841],
-  ['Isle of Sheppey', 51.4446, 0.7412],
+  ['Newbiggin repeater', 55.1836, -1.5098],
+  ['Selsey repeater', 50.7249, -0.7919],
+  ['Brixham Berry Head repeater', 50.3995, -3.4841],
+  ['Sheppey repeater', 51.4446, 0.7412],
   ['Isle of Man', 54.236, -4.548],
   ['Jersey', 49.214, -2.131],
   ['Guernsey', 49.456, -2.582],
@@ -22,7 +22,7 @@ const INSIDE: Array<[string, number, number]> = [
   ['Dublin', 53.35, -6.26],
   ['Cork', 51.897, -8.474],
   ['Cooley Point', 53.981, -6.141],
-  ['County Mayo', 53.863, -9.278],
+  ['Mayo repeater (NOC-PYMC-JLO)', 53.863, -9.278],
   ['Slieve Rushen', 54.1546, -7.6281],
 ];
 

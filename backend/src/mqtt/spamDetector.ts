@@ -1,9 +1,5 @@
-import { createHash } from 'node:crypto';
-import { haversineKm } from '../platform/geo.js';
-import { query } from '../db/runtime.js';
-import type { DatabaseQueryFn } from '../db/contracts.js';
-import { readSpamSnapshot } from './spamSnapshot.js';
-import { spamDetectorSnapshotEntries, spamDetectorSnapshotUpdatedSeconds, spamDetectorRefreshHealthy, spamDetectorRefreshesTotal, setSpamDetectorRuntimeCollector } from '../metrics/spam.js';
+import { query } from '../db/index.js';
+import type { SpamSuspectRow } from '../db/index.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -111,16 +107,15 @@ const nodeFreqTracker = new Map<string, {
 
 // DB-backed established node locations (refreshed every 15 min at startup)
 // srcNodeId → { lat, lon, avgHops, advertCount }
-interface EstablishedNode {
+const establishedNodes = new Map<string, {
   lat: number;
   lon: number;
   avgHops: number;
   advertCount: number;
-}
-let establishedNodes = new Map<string, EstablishedNode>();
+}>();
 
-// Known src_node_ids from the most recent complete database snapshot
-let knownNodeIds = new Set<string>();
+// Known src_node_ids seen in the DB before this session (loaded once at startup)
+const knownNodeIds = new Set<string>();
 
 interface IdentityKeyStats {
   publicKey: string;
@@ -149,25 +144,15 @@ interface KeyRotationStats {
   sampleNames: string[];
 }
 
-let identityByName = new Map<string, IdentityNameStats>();
-let keyRotationByPublicKey = new Map<string, KeyRotationStats>();
+const identityByName = new Map<string, IdentityNameStats>();
+const keyRotationByPublicKey = new Map<string, KeyRotationStats>();
 
+// Coalesce repeated verdicts for the same identity until the MQTT packet batch
+// commits. The latest evaluation wins, avoiding one spam UPSERT per advert.
+const bufferedSpamSuspects = new Map<string, SpamSuspectRow>();
 const SPAM_RUNTIME_TRACKER_MAX = 10_000;
+const SPAM_BUFFERED_SUSPECTS_MAX = 1_000;
 const SPAM_NAMES_PER_NODE_MAX = 64;
-
-// Retain fixed-size digests rather than arbitrary input strings in runtime maps.
-function trackerKey(value: string): string {
-  return createHash('sha256').update(value).digest('base64');
-}
-
-export function spamDetectorRuntimeCounts() {
-  let arrivals = 0, names = 0;
-  for (const entry of nodeFreqTracker.values()) {
-    arrivals += entry.times.length;
-    names += entry.namesSeen.size;
-  }
-  return { trackers: nodeFreqTracker.size, arrivals, names };
-}
 
 function evictOldest<K, V>(map: Map<K, V>, capacity: number): void {
   while (map.size >= capacity) {
@@ -177,131 +162,107 @@ function evictOldest<K, V>(map: Map<K, V>, capacity: number): void {
   }
 }
 
+export function bufferSpamSuspect(suspect: SpamSuspectRow): void {
+  if (!bufferedSpamSuspects.has(`${suspect.network}:${suspect.srcNodeId}`)) {
+    evictOldest(bufferedSpamSuspects, SPAM_BUFFERED_SUSPECTS_MAX);
+  }
+  bufferedSpamSuspects.set(`${suspect.network}:${suspect.srcNodeId}`, suspect);
+}
+
+export function hasBufferedSpamSuspects(): boolean {
+  return bufferedSpamSuspects.size > 0;
+}
+
+export function drainBufferedSpamSuspects(): SpamSuspectRow[] {
+  const suspects = Array.from(bufferedSpamSuspects.values());
+  bufferedSpamSuspects.clear();
+  return suspects;
+}
+
+export function requeueBufferedSpamSuspects(suspects: readonly SpamSuspectRow[]): void {
+  for (const suspect of suspects) {
+    const key = `${suspect.network}:${suspect.srcNodeId}`;
+    if (!bufferedSpamSuspects.has(key)) bufferedSpamSuspects.set(key, suspect);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Startup & refresh
 // ---------------------------------------------------------------------------
 
-let refreshInFlight: Promise<void> | undefined;
-let initialized = false;
-let runtimeGeneration = 0;
-
-let closeMetrics: (() => void) | undefined;
-const refreshTimers = new Set<ReturnType<typeof setInterval>>();
 export async function initSpamDetector(): Promise<void> {
-  const generation = runtimeGeneration;
   await refreshSpamDetectorCaches();
-  if (generation !== runtimeGeneration) return;
-  if (initialized) return;
-  initialized = true;
-  closeMetrics = setSpamDetectorRuntimeCollector(spamDetectorRuntimeCounts);
-  const evidenceTimer = setInterval(() => { void refreshSpamDetectorCaches(); }, 15 * 60 * 1000);
-  const memoryTimer = setInterval(cleanupMemory, 5 * 60 * 1000);
-  evidenceTimer.unref(); memoryTimer.unref();
-  refreshTimers.add(evidenceTimer); refreshTimers.add(memoryTimer);
+  setInterval(refreshSpamDetectorCaches, 15 * 60 * 1000);
+  setInterval(cleanupMemory, 5 * 60 * 1000);
 }
 
-export function stopSpamDetector(): void {
-  runtimeGeneration++;
-  initialized = false;
-  closeMetrics?.(); closeMetrics = undefined;
-  for (const timer of refreshTimers) clearInterval(timer);
-  refreshTimers.clear();
+export async function refreshSpamDetectorCaches(): Promise<void> {
+  await Promise.all([
+    refreshEstablishedNodes(),
+    refreshIdentityEvidence(),
+  ]);
 }
 
-
-export function refreshSpamDetectorCaches(databaseQuery: DatabaseQueryFn = query): Promise<void> {
-  if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = Promise.all([
-    refreshEstablishedNodes(databaseQuery),
-    refreshIdentityEvidence(databaseQuery),
-  ]).then(() => undefined).finally(() => { refreshInFlight = undefined; });
-  return refreshInFlight;
-}
-
-function refreshSucceeded(dataset: 'established' | 'identity', entries: number): void {
-  spamDetectorSnapshotEntries.set({ dataset }, entries);
-  spamDetectorSnapshotUpdatedSeconds.set({ dataset }, Date.now() / 1000);
-  spamDetectorRefreshHealthy.set({ dataset }, 1);
-  spamDetectorRefreshesTotal.inc({ dataset, outcome: 'success' });
-}
-
-function refreshFailed(dataset: 'established' | 'identity'): void {
-  spamDetectorRefreshHealthy.set({ dataset }, 0);
-  spamDetectorRefreshesTotal.inc({ dataset, outcome: 'failure' });
-}
-
-async function refreshEstablishedNodes(databaseQuery: DatabaseQueryFn): Promise<void> {
+async function refreshEstablishedNodes(): Promise<void> {
   try {
-    const rows = await readSpamSnapshot<{
+    const res = await query<{
       src_node_id: string;
       avg_lat: number;
       avg_lon: number;
       avg_hops: number;
       advert_count: number;
-    }>(databaseQuery, `
-      WITH adverts AS MATERIALIZED (
-        SELECT p.src_node_id, p.hop_count, p.packet_hash,
-          NULLIF(p.payload->'appData'->'location'->>'latitude', '')::double precision AS lat,
-          NULLIF(p.payload->'appData'->'location'->>'longitude', '')::double precision AS lon
-        FROM mesh.packets p
-        WHERE p.packet_type = 4
-          AND p.time > NOW() - INTERVAL '30 days'
-          AND p.src_node_id IS NOT NULL
-          AND p.payload->'appData'->'location'->>'latitude' IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM core.nodes n
-            WHERE n.node_id = p.src_node_id AND n.advert_count >= $1
-          )
-      )
+    }>(`
       SELECT
         n.node_id AS src_node_id,
-        AVG(a.lat) AS avg_lat,
-        AVG(a.lon) AS avg_lon,
-        AVG(a.hop_count) AS avg_hops,
+        AVG(NULLIF(p.payload->'appData'->'location'->>'latitude', '')::double precision)  AS avg_lat,
+        AVG(NULLIF(p.payload->'appData'->'location'->>'longitude', '')::double precision) AS avg_lon,
+        AVG(p.hop_count)   AS avg_hops,
         n.advert_count
       FROM core.nodes n
-      JOIN adverts a ON a.src_node_id = n.node_id
+      JOIN mesh.packets p ON p.src_node_id = n.node_id
       WHERE n.advert_count >= $1
+        AND p.packet_type = 4
+        AND p.time > NOW() - INTERVAL '30 days'
+        AND p.payload->'appData'->'location'->>'latitude' IS NOT NULL
       GROUP BY n.node_id, n.advert_count
-      HAVING STDDEV(a.lat) < 0.3 AND COUNT(DISTINCT a.packet_hash) >= $1
+      HAVING
+        STDDEV(NULLIF(p.payload->'appData'->'location'->>'latitude', '')::double precision) < 0.3
+        AND COUNT(DISTINCT p.packet_hash) >= $1
     `, [ESTABLISHED_MIN_ADVERTS]);
 
-    const nextEstablished = new Map<string, EstablishedNode>();
-    const nextKnown = new Set<string>();
+    establishedNodes.clear();
+    knownNodeIds.clear();
 
-    for (const row of rows) {
+    for (const row of res.rows) {
       if (row.avg_lat == null || row.avg_lon == null) continue;
-      nextEstablished.set(row.src_node_id, {
+      establishedNodes.set(row.src_node_id, {
         lat: Number(row.avg_lat),
         lon: Number(row.avg_lon),
         avgHops: Number(row.avg_hops ?? 5),
         advertCount: Number(row.advert_count),
       });
-      nextKnown.add(row.src_node_id);
+      knownNodeIds.add(row.src_node_id);
     }
 
     // Also load all known node IDs (even without stable location) for slow-burn detection
-    const allIds = await readSpamSnapshot<{ node_id: string }>(databaseQuery,
+    const allIds = await query<{ node_id: string }>(
       `SELECT node_id
          FROM core.nodes
         WHERE last_seen > NOW() - INTERVAL '180 days'
-        ORDER BY last_seen DESC`
+        ORDER BY last_seen DESC
+        LIMIT 100000`
     );
-    for (const row of allIds) nextKnown.add(row.node_id);
-    establishedNodes = nextEstablished;
-    knownNodeIds = nextKnown;
-    refreshSucceeded('established', establishedNodes.size + knownNodeIds.size);
+    for (const row of allIds.rows) knownNodeIds.add(row.node_id);
 
     console.log(`[spam-detect] established nodes: ${establishedNodes.size}, known ids: ${knownNodeIds.size}`);
   } catch (err: unknown) {
-    refreshFailed('established');
     console.error('[spam-detect] refreshEstablishedNodes error:', (err as Error).message);
   }
 }
 
-async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<void> {
+async function refreshIdentityEvidence(): Promise<void> {
   try {
-    const keyRows = await readSpamSnapshot<{
+    const keyRows = await query<{
       name: string;
       public_key: string;
       advert_count: string;
@@ -309,7 +270,7 @@ async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<
       first_seen: Date;
       last_seen: Date;
       max_adverts_per_minute: string;
-    }>(databaseQuery, `
+    }>(`
       WITH base AS (
         SELECT
           payload->>'_summary' AS name,
@@ -357,7 +318,7 @@ async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<
       LEFT JOIN max_minute mm ON mm.name = ks.name AND mm.public_key = ks.public_key
     `, [IDENTITY_WINDOW_DAYS]);
 
-    const burstRows = await readSpamSnapshot<{ name: string; max_evidenced_keys_per_hour: string }>(databaseQuery, `
+    const burstRows = await query<{ name: string; max_evidenced_keys_per_hour: string }>(`
       WITH base AS (
         SELECT
           payload->>'_summary' AS name,
@@ -395,17 +356,17 @@ async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<
       GROUP BY name
     `, [IDENTITY_WINDOW_DAYS, EVIDENCED_KEY_MIN_ADVERTS, EVIDENCED_KEY_MIN_OBSERVERS]);
 
-    const rotationRows = await readSpamSnapshot<{
+    const rotationRows = await query<{
       public_key: string;
       name_count: string;
       advert_count: string;
       sample_names: string[];
-    }>(databaseQuery, `
+    }>(`
       SELECT
         upper(payload->>'publicKey') AS public_key,
         COUNT(DISTINCT payload->>'_summary') AS name_count,
         COUNT(DISTINCT packet_hash) AS advert_count,
-        (array_agg(DISTINCT left(payload->>'_summary', 32) ORDER BY left(payload->>'_summary', 32)))[1:4] AS sample_names
+        array_agg(DISTINCT left(payload->>'_summary', 32)) AS sample_names
       FROM mesh.packets
       WHERE packet_type = 4
         AND time > NOW() - ($1 * INTERVAL '1 day')
@@ -417,20 +378,20 @@ async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<
     `, [IDENTITY_WINDOW_DAYS]);
 
     const burstByName = new Map<string, number>();
-    for (const row of burstRows) {
+    for (const row of burstRows.rows) {
       burstByName.set(row.name, Number(row.max_evidenced_keys_per_hour ?? 0));
     }
 
     const nextIdentityByName = new Map<string, IdentityNameStats>();
-    for (const row of keyRows) {
+    for (const row of keyRows.rows) {
       const advertCount = Number(row.advert_count ?? 0);
       const observerCount = Number(row.observer_count ?? 0);
       const keyStats: IdentityKeyStats = {
         publicKey: row.public_key,
         advertCount,
         observerCount,
-        firstSeen: new Date(row.first_seen),
-        lastSeen: new Date(row.last_seen),
+        firstSeen: row.first_seen,
+        lastSeen: row.last_seen,
         maxAdvertsPerMinute: Number(row.max_adverts_per_minute ?? 0),
       };
 
@@ -462,7 +423,7 @@ async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<
     }
 
     const nextKeyRotation = new Map<string, KeyRotationStats>();
-    for (const row of rotationRows) {
+    for (const row of rotationRows.rows) {
       nextKeyRotation.set(row.public_key, {
         publicKey: row.public_key,
         nameCount: Number(row.name_count ?? 0),
@@ -471,20 +432,20 @@ async function refreshIdentityEvidence(databaseQuery: DatabaseQueryFn): Promise<
       });
     }
 
-    identityByName = nextIdentityByName;
-    keyRotationByPublicKey = nextKeyRotation;
-    refreshSucceeded('identity', keyRows.length + identityByName.size + keyRotationByPublicKey.size);
+    identityByName.clear();
+    for (const [name, stats] of nextIdentityByName) identityByName.set(name, stats);
+    keyRotationByPublicKey.clear();
+    for (const [key, stats] of nextKeyRotation) keyRotationByPublicKey.set(key, stats);
 
     const suspiciousNames = Array.from(identityByName.values()).filter((stats) => stats.evidencedKeys >= MULTI_KEY_CONFIRMED_THRESHOLD).length;
     console.log(`[spam-detect] identity evidence names: ${identityByName.size}, suspicious names: ${suspiciousNames}, rotating keys: ${keyRotationByPublicKey.size}`);
   } catch (err: unknown) {
-    refreshFailed('identity');
     console.error('[spam-detect] refreshIdentityEvidence error:', (err as Error).message);
   }
 }
 
 function cleanupMemory(): void {
-  const now = performance.now();
+  const now = Date.now();
 
   for (const [id, entry] of nodeFreqTracker) {
     entry.times = entry.times.filter(t => now - t < HIGH_FREQ_WINDOW_MS);
@@ -496,6 +457,18 @@ function cleanupMemory(): void {
 
 }
 
+// ---------------------------------------------------------------------------
+// Haversine distance
+// ---------------------------------------------------------------------------
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 // ---------------------------------------------------------------------------
 // Signal checks
@@ -555,21 +528,19 @@ function checkCoords(name: string, lat?: number, lon?: number): Signal[] {
 }
 
 function checkHighFreq(srcNodeId: string): Signal[] {
-  const now = performance.now();
-  let entry = nodeFreqTracker.get(trackerKey(srcNodeId));
+  const now = Date.now();
+  let entry = nodeFreqTracker.get(srcNodeId);
   if (!entry) {
     evictOldest(nodeFreqTracker, SPAM_RUNTIME_TRACKER_MAX);
     entry = { times: [], namesSeen: new Map() };
-    nodeFreqTracker.set(trackerKey(srcNodeId), entry);
+    nodeFreqTracker.set(srcNodeId, entry);
   }
   entry.times.push(now);
   entry.times = entry.times.filter(t => now - t < HIGH_FREQ_WINDOW_MS);
-  // The verdict only needs to know whether the latest 31 arrivals fit in a minute.
-  if (entry.times.length > EXTREME_HIGH_FREQ_COUNT + 1) entry.times.shift();
 
   if (entry.times.length > EXTREME_HIGH_FREQ_COUNT) {
     return [sig('EXTREME_ADVERT_FLOOD',
-      `More than ${EXTREME_HIGH_FREQ_COUNT} adverts in 60s from ${srcNodeId.slice(0, 12)}…`
+      `${entry.times.length} adverts in 60s from ${srcNodeId.slice(0, 12)}…`
     )];
   }
   return [];
@@ -588,18 +559,17 @@ function checkTimestamp(payloadTimestamp?: number): Signal[] {
 }
 
 function checkNameRotation(srcNodeId: string, name: string): Signal[] {
-  const now = performance.now();
-  let entry = nodeFreqTracker.get(trackerKey(srcNodeId));
+  const now = Date.now();
+  let entry = nodeFreqTracker.get(srcNodeId);
   if (!entry) {
     evictOldest(nodeFreqTracker, SPAM_RUNTIME_TRACKER_MAX);
     entry = { times: [], namesSeen: new Map() };
-    nodeFreqTracker.set(trackerKey(srcNodeId), entry);
+    nodeFreqTracker.set(srcNodeId, entry);
   }
-  const nameKey = trackerKey(name);
-  if (!entry.namesSeen.has(nameKey)) {
+  if (!entry.namesSeen.has(name)) {
     evictOldest(entry.namesSeen, SPAM_NAMES_PER_NODE_MAX);
   }
-  entry.namesSeen.set(nameKey, now);
+  entry.namesSeen.set(name, now);
 
   // Evict expired names
   for (const [n, ts] of entry.namesSeen) {

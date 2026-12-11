@@ -1,5 +1,4 @@
-import { readCurrentVisibilityGeneration as getPublicVisibilityGeneration } from '../privacy/authority.js';
-import { pool, query } from '../db/runtime.js';
+import { getPublicVisibilityGeneration, pool, query } from '../db/index.js';
 import {
   analysisGeneration,
   beginAnalysisRun,

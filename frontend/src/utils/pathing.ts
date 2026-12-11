@@ -1,8 +1,8 @@
-import type { MeshNode } from '../types/domain.js';
+import type { MeshNode } from '../hooks/useNodes.js';
 
 export const HIDDEN_NODE_MASK_RADIUS_MILES = 1;
 export const HIDDEN_NODE_MASK_RADIUS_METERS = HIDDEN_NODE_MASK_RADIUS_MILES * 1609.344;
-export const PROHIBITED_NODE_MARKER = '🚫';
+const PROHIBITED_NODE_MARKER = '🚫';
 export type HiddenMaskGeometry = {
   center: [number, number];
   point: [number, number];
