@@ -25,4 +25,6 @@
   <symbol id="ukmesh-nav-mail" viewBox="0 0 20 20"><path d="M3 5h14v10H3zm0 1 7 5 7-5"/></symbol>
   <symbol id="ukmesh-nav-code" viewBox="0 0 20 20"><path d="m7 6-4 4 4 4m6-8 4 4-4 4m-2-10-2 12"/></symbol>
   <symbol id="ukmesh-nav-lock" viewBox="0 0 20 20"><path d="M4 9h12v8H4zm3 0V6a3 3 0 0 1 6 0v3m-3 3v2"/></symbol>
+  <symbol id="ukmesh-nav-reload" viewBox="0 0 20 20"><path d="M16 7a6.5 6.5 0 1 0 .2 5.5M16 3v4h-4"/></symbol>
+  <symbol id="ukmesh-nav-open" viewBox="0 0 20 20"><path d="M11 3h6v6m0-6-8 8m0-7H4v12h12v-5"/></symbol>
 </svg>

@@ -43,8 +43,8 @@ export function MobileSiteNavigation(props: NavigationProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = () => dialog.current?.close();
   return <>
-    <button type="button" className="site-jump site-menu-trigger" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
-      <NavigationIcon name="menu" />Explore
+    <button type="button" className="site-jump site-menu-trigger" aria-label="Explore" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+      <NavigationIcon name="menu" /><span>Explore</span>
     </button>
     <dialog ref={dialog} className="site-finder" aria-labelledby="site-menu-title">
       <div className="site-finder__bar">

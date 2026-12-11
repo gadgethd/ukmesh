@@ -112,13 +112,15 @@ try {
     await destination.click();
     await expect(page).toHaveURL(origin + '/hopreach');
     assert.equal((await (await basemap).allHeaders()).referer, origin + '/');
-    await expect(page.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
+    const topBar = page.getByRole('banner');
+    await expect(topBar.getByRole('heading', { name: 'HopReach', exact: true })).toBeVisible();
+    await expect(topBar.getByRole('button', { name: 'Reload view' })).toBeVisible();
     const finder = page.getByRole('button', { name: 'Find a page' });
     await finder.click();
     await page.getByRole('searchbox', { name: 'Search pages' }).fill('HopReach');
     await expect(page.getByRole('dialog', { name: 'Find a page' }).getByRole('link', { name: 'HopReach' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', '/tools/hopreach/');
+    await expect(topBar.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', '/tools/hopreach/');
     const frame = page.frameLocator('iframe[title="HopReach coverage and planning"]');
     await expect(frame.locator('#map .leaflet-control-zoom')).toBeVisible();
     await expect(frame.locator('#count-active')).toHaveText('2');

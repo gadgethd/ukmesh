@@ -319,7 +319,9 @@ test('Health Check hosts the guided fork and keeps shared checks inside UK Mesh'
   }));
   const key = 'a'.repeat(64);
   await page.goto(`/health-check?node=${key}`);
-  await expect(page.getByRole('heading', { name: 'Health Check', exact: true })).toBeVisible();
+  const topBar = page.getByRole('banner');
+  await expect(topBar.getByRole('heading', { name: 'Health Check', exact: true })).toBeVisible();
+  await expect(topBar.getByRole('button', { name: 'Reload view' })).toBeVisible();
   const frame = page.locator('iframe[title="UK Mesh Health Check"]');
   await expect(frame).toHaveAttribute('src', `/tools/health-check/app?node=${key}`);
   await expect(page.getByRole('link', { name: 'Open full view' })).toHaveCount(0);
@@ -370,35 +372,56 @@ for (const width of [320, 390, 768, 1440]) {
   });
 }
 
-test('DEV navigation offers embedded views and standalone CoreScope and Beacon links', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 660 });
-  await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
-  await page.route('**/api/**', route => route.fulfill({ json: {} }));
-  await page.route('**/tools/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }));
-  await page.goto(devOrigin);
-  const explore = page.getByRole('button', { name: 'Explore', exact: true });
-  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+for (const width of [320, 1440]) {
+  test(`DEV tools use the top bar and retain standalone links at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 660 });
+    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.route('**/tools/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Fixture</title>' }));
+    await page.goto(devOrigin);
+    const explore = page.getByRole('button', { name: 'Explore', exact: true });
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    const topBar = page.getByRole('banner');
+    const compact = width < 1120;
 
-  await explore.click();
-  await expect(nav.getByRole('link', { name: 'CoreScope (external app)' })).toHaveAttribute('href', '/tools/corescope/#/live');
-  await expect(nav.getByRole('link', { name: 'Beacon (external app)' })).toHaveAttribute('href', '/tools/beacon/');
+    if (compact) await explore.click();
+    await expect(nav.getByRole('link', { name: 'CoreScope (external app)' })).toHaveAttribute('href', '/tools/corescope/#/live');
+    await expect(nav.getByRole('link', { name: 'Beacon (external app)' })).toHaveAttribute('href', '/tools/beacon/');
 
-  for (const [name, destination, source, fullView] of [
-    ['Live map', '/live-map', '/tools/corescope/', '/tools/corescope/#/live'],
-    ['Chats', '/feed', '/tools/beacon/channels.html', '/tools/beacon/'],
-    ['Packets', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/'],
-  ]) {
-    const link = nav.getByRole('link', { name, exact: true });
-    await link.click();
-    await expect(page).toHaveURL(devOrigin + destination);
-    await expect(nav).toHaveCount(0);
-    await expect(page.locator('main iframe')).toHaveAttribute('src', new RegExp(`^${source}`));
-    await expect(page.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', fullView);
-    await explore.click();
-    await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
-  }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-});
+    for (const [name, provider, destination, source, fullView] of [
+      ['Live map', 'CoreScope', '/live-map', '/tools/corescope/', '/tools/corescope/#/live'],
+      ['Chats', 'Beacon', '/feed', '/tools/beacon/channels.html', '/tools/beacon/'],
+      ['Packets', 'Beacon', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/'],
+    ]) {
+      await nav.getByRole('link', { name, exact: true }).click();
+      await expect(page).toHaveURL(devOrigin + destination);
+      if (compact) await expect(nav).toHaveCount(0);
+      await expect(topBar.getByRole('heading', { name, exact: true })).toBeVisible();
+      await expect(topBar.locator('.site-header__tool').getByText(provider, { exact: true })).toBeVisible();
+      await expect(topBar.locator('.site-header__location')).toBeHidden();
+      const frame = page.locator('main iframe');
+      await expect(frame).toHaveAttribute('src', new RegExp(`^${source}`));
+      await expect(topBar.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', fullView);
+      const header = (await topBar.boundingBox())!;
+      expect((await frame.boundingBox())!.y).toBeCloseTo(header.y + header.height, 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+      const reload = topBar.getByRole('button', { name: 'Reload view' });
+      await expect(reload).toBeVisible();
+      if (destination === '/live-map') {
+        const previousFrame = await frame.elementHandle();
+        await reload.click();
+        await expect.poll(() => previousFrame!.evaluate(element => element.isConnected)).toBe(false);
+        await expect(frame).toHaveAttribute('src', new RegExp(`^${source}`));
+      }
+      if (compact) await explore.click();
+      await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+    }
+    await nav.getByRole('link', { name: 'Radio guides', exact: true }).click();
+    await expect(topBar.getByRole('button', { name: 'Reload view' })).toHaveCount(0);
+    await expect(topBar.locator('.site-header__location')).toContainText('Radio guides');
+  });
+}
 
 test('phone layouts give primary content the full available width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });

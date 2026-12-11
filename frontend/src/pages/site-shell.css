@@ -11,7 +11,7 @@
 .site-main { grid-column: 2; grid-row: 2; min-width: 0; }
 .site-layout > .cookie-banner { grid-column: 2; grid-row: 3; }
 @media (max-width: 1119px) {
-  .site-layout { display: flex; flex-direction: column; }
+  .site-layout { --site-topbar: 56px; display: flex; flex-direction: column; }
   .site-main { flex: 1; }
 }
 html:has(.site-layout) { scroll-padding-top: 72px; }
@@ -19,7 +19,7 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 .site-tool-frame {
   display: block;
   inline-size: 100%;
-  block-size: max(28rem, calc(100dvh - 65px));
+  block-size: max(28rem, calc(100dvh - var(--site-topbar) - 1px));
   border: 0;
   background: var(--bg-base);
 }
@@ -193,26 +193,6 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 .site-section__head > a:hover { text-decoration-thickness: 2px; }
 
 .site-tool-workspace { background: var(--bg-base); }
-.site-tool-workspace__bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  min-height: 64px;
-  padding: 6px clamp(12px, 2vw, 24px);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
-}
-.site-tool-workspace__name { display: grid; gap: 2px; border-inline-start: 2px solid var(--accent); padding-inline-start: 9px; }
-.site-tool-workspace__name :is(h1, strong) { margin: 0; font-size: 19px; letter-spacing: -.025em; line-height: 1.15; }
-.site-tool-workspace__source { color: var(--text-secondary); font: 400 12px var(--font-mono); }
-.site-tool-workspace__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.site-tool-workspace__actions .site-btn { gap: 4px; padding-inline: 8px; font-size: 12px; }
-.site-tool-workspace .site-tool-frame { block-size: max(28rem, calc(100dvh - var(--site-topbar) - 66px)); }
 @media (max-width: 1119px) {
-  .site-tool-workspace .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 66px)); }
-}
-@media (max-width: 500px) {
-  .site-tool-workspace .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 95px)); }
+  .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 1px)); }
 }
