@@ -3,7 +3,8 @@ import { getCurrentSite, hasMcrsFlasher, hopReachEnabled } from './site.js';
 export type SiteIcon =
   | 'home' | 'menu' | 'map' | 'chat' | 'packets' | 'radar' | 'signal'
   | 'radio' | 'regions' | 'topology' | 'settings' | 'flash' | 'register' | 'link' | 'health' | 'book'
-  | 'stats' | 'weather' | 'activity' | 'shield' | 'search' | 'owner' | 'community' | 'mail' | 'code' | 'lock';
+  | 'stats' | 'weather' | 'activity' | 'shield' | 'search' | 'owner' | 'community' | 'mail' | 'code' | 'lock'
+  | 'reload' | 'open';
 export type SiteDestination = {
   to: string;
   label: string;

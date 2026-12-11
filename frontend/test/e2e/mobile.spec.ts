@@ -1,4 +1,5 @@
 import { publicOrigin, dashboardOrigin, devOrigin } from './localServers.js';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { installMapRoutes, installTerrainRoutes } from './mapFixtures.js';
 
@@ -106,16 +107,22 @@ const routedViews = [
   ['test site home', `${devOrigin}/`],
 ] as const;
 
-test('the documentation footer stays below the first viewport while the article loads', async ({ page }) => {
+test('the documentation reserves the first phone viewport while the article loads', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const body = await readFile(new URL('../../src/pages/content/docs.html', import.meta.url), 'utf8');
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
   await page.route(url => /\/docs(?:-[\w-]+)?\.html$/.test(url.pathname), async route => {
-    if (route.request().resourceType() === 'fetch') await hold;
-    await route.continue();
+    if (route.request().resourceType() !== 'fetch') return route.continue();
+    await hold;
+    await route.fulfill({ contentType: 'text/html', body });
   });
   try {
     await page.goto(`${publicOrigin}/docs`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('status').filter({ hasText: 'Loading' })).toBeVisible();
+    const document = page.locator('.site-static-document');
+    await expect(document.getByRole('status')).toHaveText('Loading documentation…');
+    const box = await document.boundingBox();
+    expect(box!.y + box!.height).toBeGreaterThanOrEqual(PHONE.height);
     await expect(page.getByRole('contentinfo')).not.toBeInViewport();
   } finally {
     release();

@@ -9,7 +9,7 @@
       "forbiddenChunks": []
     },
     "/health-check": {
-      "module": "src/pages/ukmesh/HealthCheckPage.tsx",
+      "module": "src/components/app/PublicWebsite.tsx",
       "scriptGzipKiB": 108,
       "cssGzipKiB": 9,
       "forbiddenChunks": ["recharts-", "maplibre-", "deck-", "McrsFlashPage"]
