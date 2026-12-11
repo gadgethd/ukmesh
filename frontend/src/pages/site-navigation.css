@@ -68,6 +68,7 @@
 }
 .site-header__tool-actions .site-btn { min-inline-size: 44px; gap: 6px; padding-inline: 9px; }
 .site-header__tool-actions svg { flex: none; }
+.site-header__tool-actions .site-btn::after { content: attr(aria-label); }
 .site-header__tool-status {
   position: absolute;
   inset-block-start: calc(100% + 10px);
@@ -216,7 +217,7 @@
   .site-menu__links .site-nav__link { min-height: 44px; }
 }
 @media (max-width: 899px) {
-  .site-header__tool-actions .site-btn span { display: none; }
+  .site-header__tool-actions .site-btn::after { display: none; }
 }
 @media (max-width: 719px) {
   .site-header__inner:has(.site-header__tool:not(:empty)) .site-jump span { display: none; }

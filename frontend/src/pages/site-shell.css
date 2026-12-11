@@ -192,7 +192,6 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 }
 .site-section__head > a:hover { text-decoration-thickness: 2px; }
 
-.site-tool-workspace { background: var(--bg-base); }
 @media (max-width: 1119px) {
   .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 1px)); }
 }
