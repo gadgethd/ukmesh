@@ -221,6 +221,11 @@ curl -fsS http://127.0.0.1:9092/-/ready >/dev/null
 | Privacy and owners | Verify the correct network scope, privacy convergence and certified region publication. Check owner login, revoke a rehearsal session and verify the owner grants and protected operator routes. |
 | Operations | Confirm monitoring and a controlled alert, expected background work, and disk, swap, queue and database health throughout the observation window. Record failures and hold traffic until resolved. |
 
+Check broker metrics from the live infrastructure project. The exporter needs
+authenticated MQTT at `tcp://mosquitto:1883` on the shared Docker network.
+Keep that port unpublished on the host and confirm Prometheus receives fresh broker
+metrics. Check WebSocket ingest on port `9001` separately.
+
 Keep an observation window after reopening traffic. Roll back for an exposed
 private record, wrong network scope, competing broker consumers, packet loss,
 failed readiness or a broken public origin.
