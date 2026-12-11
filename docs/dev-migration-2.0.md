@@ -1,5 +1,8 @@
 # Move from main to UKMesh 2.0 in DEV
 
+For the live upgrade, use the
+[production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md).
+
 Use this guide to start the 2.0 DEV stack or rehearse an upgrade with retained
 `main` data. The clean DEV stack can run today. An upgrade with retained data
 needs branch reconciliation and a restore rehearsal first. F2, the rehearsal

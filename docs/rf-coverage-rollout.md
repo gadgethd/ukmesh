@@ -141,6 +141,11 @@ The separate `link-worker` remains required because it writes observed
 
 ## Live verification
 
+On the release host, query the configured broker's private `GET /gpu/status`
+and confirm `worker_connected` is `true`. Check the next scheduled run reports
+`remote_gpu` and publishes both approved tiers. Keep the broker URL, token and
+raw worker logs in protected operator storage.
+
 On desktop and mobile, verify:
 
 - the first Standard tile appears progressively and new sessions enable RF

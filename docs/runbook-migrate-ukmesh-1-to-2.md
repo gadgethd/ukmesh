@@ -1,0 +1,250 @@
+# Migrate production from UKMesh 1.x to 2.0
+
+Follow this walkthrough on the production host during an approved release
+window. Use the isolated DEV stack for rehearsal and the operator workstation
+for recovery evidence. Keep the exact production credentials, observer records,
+private endpoints and receipts in protected operator storage.
+
+## 1. Record the running deployment
+
+- Record the current full Git revision, Compose project, checkout path, file
+  overlays, enabled profiles, external infrastructure project and immutable
+  image digests. Include CoreScope, Beacon server, Beacon web and Health Check
+  wherever they are deployed. Collect the previous CoreScope asset revision.
+- Decide which upgrade path applies by inspecting the **running** runtime. A
+  combined backend owns HTTP and MQTT. A split deployment has `backend` serving
+  HTTP and `mqtt-ingest` owning the broker session. The checked-out Compose file
+  alone cannot identify the running layout.
+- Record the schema ledger, analytics and owner database layouts, role grants,
+  MQTT endpoint and persistent client configuration, and the currently enabled
+  feature flags. Keep the broker password and ACL files, owner cookie signing
+  key, and active owner grant inventory.
+- Record the current tunnel or reverse-proxy routes and their upstreams,
+  including the site, map app, MQTT, CoreScope, Beacon, Health Check and existing
+  flasher. Record the active HopReach configuration override, RF data volume and
+  the expected GPU broker. Keep copies of the prior configuration and hashed
+  frontend assets for rollback.
+
+Use the actual project name and overlays from the inventory for every command on
+the host. In the standard live layout, run these commands from the existing
+application checkout. If it uses additional Compose files, append them in the
+reviewed order. Keep the existing protected environment and profiles active.
+
+```bash
+: "${COMPOSE_PROJECT_NAME:?Set the existing live Compose project}"
+export COMPOSE_PROJECT_NAME
+export COMPOSE_FILE=docker-compose.yml:docker-compose.live.yml
+docker compose config --quiet
+docker compose ps
+bash scripts/check-compose-adoption.sh backend
+```
+
+[Live Compose layout](operations.md#live-host-compose-overlay) ·
+[Compose adoption](runbook-release-rollback.md#compose-adoption-preflight)
+
+## 2. Rehearse and approve the release
+
+1. Pin one candidate revision. Record CI, companion source tests, the 1× and
+   10× production-profile results and the desktop/mobile browser checks. Recheck
+   affected gates if code, image inputs, feature flags or routing change.
+2. On an isolated copy of the recorded deployment, rehearse the migration,
+   explicit backfills, privacy convergence, owner access, both socket formats
+   and the broker handoff if needed. Run the previous image set against the
+   migrated copy with only one set of writers. Separately verify recovery from
+   a signed pre-upgrade backup. Record which rollback path is viable.
+3. Rehearse a browser tab left open across the switch. Compare the actual
+   previous worker and hashed assets with the candidate. Retain the old assets
+   for at least seven days or the longer agreed rollback window.
+
+[Candidate verification](production-verification.md) ·
+[Technical upgrade requirements](upgrade-2.0.md) ·
+[Backup and restore procedure](runbook-backup-restore.md)
+
+## 3. Select signed images and review configuration
+
+After approval, tag the reviewed production revision and publish the release.
+If branch promotion changes the release revision, verify the final revision
+and rerun the affected gates before tagging. The
+`Signed container release` workflow scans and publishes evidence for
+13 image digests. The signing job runs for a version tag through the
+`release-signing` environment. Verify each deployed digest, source revision
+and required companion source label before use. Use the same signed backend
+digest for the API, MQTT ingest and migration job.
+
+The following example checks the candidate backend with the operator's
+configured keyless trust policy. Run the corresponding verification for the
+other deployed images. Use the key-pair procedure if that is the enrolled
+release policy.
+
+```bash
+: "${SOURCE_REVISION:?Set the approved full release commit}"
+: "${CANDIDATE_BACKEND_IMAGE:?Set the signed backend repository digest}"
+test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+test -z "$(git status --porcelain --untracked-files=no)"
+cosign verify "$CANDIDATE_BACKEND_IMAGE" \
+  --certificate-identity-regexp "${COSIGN_CERTIFICATE_IDENTITY_REGEXP:?}" \
+  --certificate-oidc-issuer "${COSIGN_CERTIFICATE_OIDC_ISSUER:?}"
+docker pull "$CANDIDATE_BACKEND_IMAGE"
+test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+  "$CANDIDATE_BACKEND_IMAGE")" = "$SOURCE_REVISION"
+```
+
+| Area | What to carry into 2.0 |
+| --- | --- |
+| Database | Use the same external infrastructure, volumes and reviewed role settings. Keep the separate owner database and session schema if the installation uses them. Bootstrap missing roles before running grant migrations. |
+| MQTT | Keep the production endpoint, login, `MQTT_CLIENT_ID`, session store and reviewed ingest mode. Check the password directory bind before starting the dedicated service. Keep `MQTT_SELF_ENROLLMENT=false` for the initial upgrade if the physical pilot is pending. |
+| CoreScope and Beacon | Keep the existing public origins until the candidate origins pass HTTP, socket and visibility checks. Use the signed companion digests, restricted readers and matching CoreScope asset revision. |
+| Health Check and flasher | Preserve the standalone hostnames. Verify the mounted Health Check app and its same-origin WebSocket on the website. The public flasher keeps its existing hostname. |
+| HopReach | Keep the RF volume and any existing `HOPREACH_CONFIG_PATH`. The production default uses the existing Tailscale broker. Follow the next scheduled job on that route. To ship the new `/hopreach` website workspace, set the production build flag before creating the website image and configure the public RF projection. |
+| Browser and edge | Keep the original public hostname and path mappings and the prior hashed assets. Prepare targeted revalidation for mutable HTML, worker scripts and any APIs the old edge cached. |
+
+[Immutable release preflight](runbook-release-rollback.md#preconditions) ·
+[Companion origins](../deploy/companions/README.md) ·
+[HopReach workspace](hopreach-workspace.md) ·
+[RF rollout](rf-coverage-rollout.md)
+
+## 4. Migrate and replace the runtime
+
+Enter the rehearsed maintenance state. Record the UTC start, the last committed
+packet checkpoint, broker drop and queue counters, and current privacy
+generation. Keep the existing broker and its persistent session available.
+Complete the signed-image and restore-receipt preconditions for the release.
+Use the same reviewed Compose settings for the commands and release scripts.
+
+### Existing split deployment
+
+Use the controlled replacement for an adopted split installation. The script
+verifies release evidence, applies migrations, prepares and reads back public
+chart snapshots before replacing the API, and checks prior-image
+compatibility and service readiness. Resolve a failed step before replacing
+another service.
+
+```bash
+bash scripts/replace-container.sh backend \
+  --image="$CANDIDATE_BACKEND_IMAGE" --backend-image="$CANDIDATE_BACKEND_IMAGE" \
+  --source-revision="$SOURCE_REVISION"
+bash scripts/replace-container.sh mqtt-ingest \
+  --image="$CANDIDATE_BACKEND_IMAGE" --backend-image="$CANDIDATE_BACKEND_IMAGE" \
+  --source-revision="$SOURCE_REVISION"
+```
+
+[Release one service](runbook-release-rollback.md#release-one-service)
+
+### First split from a combined backend
+
+Use the following handoff only after rehearsal with the actual prior runtime,
+data and owner configuration. The single-service replacement script stops
+when the runtime layouts differ. Verify signatures, builds, recovery
+evidence and Compose adoption before using these explicit commands.
+Run each block in Bash and stop at any failed command.
+
+```bash
+set -euo pipefail
+BACKEND_IMAGE="$CANDIDATE_BACKEND_IMAGE" docker compose run --rm --no-deps -T db-migrate
+BACKEND_IMAGE="$CANDIDATE_BACKEND_IMAGE" docker compose run --rm --no-deps -T \
+  backend node dist/tools/prepareChartSnapshots.js
+```
+
+Check the migration ledger, grants, privacy convergence and chart preparation.
+After those checks pass, replace the combined backend with the API service.
+Confirm the old container has exited before starting the dedicated MQTT
+consumer. The API readiness endpoint checks the API during the handoff.
+Aggregate readiness includes ingest and follows after it starts.
+
+```bash
+set -euo pipefail
+prior_backend_id=$(docker compose ps --status running -q backend)
+test -n "$prior_backend_id"
+prior_ingest_id=$(docker compose ps --status running -q mqtt-ingest)
+test -z "$prior_ingest_id"
+BACKEND_IMAGE="$CANDIDATE_BACKEND_IMAGE" docker compose up -d \
+  --no-build --no-deps --wait --wait-timeout 240 backend
+curl -fsS http://127.0.0.1:3000/api-readyz | jq -e '.status == "ready"' >/dev/null
+candidate_backend_id=$(docker compose ps --status running -q backend)
+test -n "$candidate_backend_id"
+test "$candidate_backend_id" != "$prior_backend_id"
+running_containers=$(docker ps --no-trunc --format '{{.ID}}')
+if grep -Fxq -- "$prior_backend_id" <<< "$running_containers"; then
+  printf '%s\n' 'Stop the handoff. The previous backend is still running.' >&2
+  exit 1
+fi
+BACKEND_IMAGE="$CANDIDATE_BACKEND_IMAGE" docker compose up -d \
+  --no-build --no-deps --wait --wait-timeout 240 mqtt-ingest
+```
+
+Confirm broker session resumption and one owner per configured client ID.
+Wait for queue drain and verify commits and acknowledgements advance without
+increasing the drop counter. Offline delivery depends on retained sessions,
+eligible QoS 1 messages and available queue space.
+
+[MQTT handoff and restart](operations.md#restart-mqtt-ingest-or-the-api-independently) ·
+[Privacy convergence](privacy-convergence.md)
+
+### Workers, companion origins and public edge
+
+Use the signed replacement procedure for adopted services. Start new
+candidate services with the reviewed pinned Compose configuration. Keep the
+privacy and region snapshot workers on the candidate backend digest. Follow
+the rehearsed order for the remaining workers, frontend origins and optional
+companion overlay. Persist deployed digests in the managed settings.
+
+Check the candidate companion origins before switching their upstreams.
+With the documented overlay, check the CoreScope origin on loopback port
+`3191` and the Beacon feed and `/beacon/readyz` on port `3192`. Check
+the existing Health Check origin. Apply targeted cache revalidation and
+preserve the previous hashed assets.
+
+[Companion origin deployment](../deploy/companions/README.md) ·
+[Browser cutover and rollback](upgrade-2.0.md#browser-and-lifecycle-rollback-limits)
+
+## 5. Verify before opening traffic
+
+```bash
+docker compose ps
+curl -fsS http://127.0.0.1:3000/readyz | jq -e '.status == "ready"' >/dev/null
+docker compose exec -T mqtt-ingest wget -qO- http://127.0.0.1:3000/readyz \
+  | jq -e '.status == "ready"' >/dev/null
+curl -fsS http://127.0.0.1:9092/-/ready >/dev/null
+```
+
+| Check | Evidence to record |
+| --- | --- |
+| MQTT and public sockets | A known existing observer can reconnect. The broker resumes the ingest session and drains its queue. Both `legacy` and `columns-v1` receive an initial state and resume from a retained cursor. Keep the 72,000-packet delivery proof with the controlled DEV run. |
+| Public website and app | Open the original URLs on desktop and mobile. Check map, chats, packets, repeater search, regions, charts, Health Check, login and flasher. Exercise the actual companion upstreams and an old tab across the cache change. |
+| HopReach | On the release host, confirm the configured broker's private `GET /gpu/status` returns `worker_connected=true`. Confirm the coordinator reports `remote_gpu` during the scheduled refresh. Check the existing `/rf-coverage/` metadata, progress and Standard and Precision tiles. Check the new website projection if enabled. |
+| Privacy and owners | Verify the correct network scope, privacy convergence and certified region publication. Check owner login, revoke a rehearsal session and verify the owner grants and protected operator routes. |
+| Operations | Confirm monitoring and a controlled alert, expected background work, and disk, swap, queue and database health throughout the observation window. Record failures and hold traffic until resolved. |
+
+Keep an observation window after reopening traffic. Roll back for an exposed
+private record, wrong network scope, competing broker consumers, packet loss,
+failed readiness or a broken public origin.
+
+## 6. Roll back if needed
+
+Hold affected ingress. Use the previous signed images and matching
+configuration only if they passed the compatibility rehearsal on the migrated
+schema and the data remains sound. Stop candidate-only writers. When returning
+to a combined runtime, stop `mqtt-ingest` and verify it has exited before
+starting the previous backend. Restore prior companion origins and frontend
+assets. Check broker ownership, privacy, owner access and readiness before
+reopening traffic.
+
+If the prior images cannot use the migrated schema, or data needs recovery,
+stop ingest and the writers and use the verified backup recovery procedure.
+Track the selected recovery point and any packets to replay. Leave the
+migration ledger intact and retain the failed stores for review.
+
+[Release rollback](runbook-release-rollback.md#stop-and-rollback-conditions) ·
+[Backup and restore](runbook-backup-restore.md)
+
+## 7. Pilot MQTT self-service separately
+
+Use an owned MCRS repeater and Linux bridge to qualify the production
+enrollment path before enabling it. Verify the user can choose a plain
+username, a duplicate is rejected, and the generated 24-character password
+works. Confirm existing observers remain connected while creating
+credentials and the new observer's first packet reaches the database. After
+the plugin and reloader are installed, routine credential changes use a live
+reload.
+
+[MQTT onboarding and pilot](mqtt-onboarding.md)
