@@ -133,9 +133,9 @@
 .repeater-search-tools {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
-  margin-block: 16px;
+  margin-block-end: 16px;
 }
 
 .repeater-search-tools .repeater-search-box {
@@ -1194,10 +1194,10 @@
   .regions-rel__bc-node { padding: 4px 8px; }
   .regions-spec__format-row { flex-direction: column; gap: 4px; }
 }
+.repeater-page { padding-block: 16px 40px; }
 .repeater-page .repeater-search-box {
   width: 100%;
   max-width: none;
-  margin-bottom: 20px;
 }
 .repeater-page .repeater-details-card__empty {
   min-height: 0;

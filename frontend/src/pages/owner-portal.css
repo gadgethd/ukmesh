@@ -1071,7 +1071,6 @@
 }
 
 .owner-field__overview { border-top: 2px solid var(--accent); padding-block: 16px; }
-.owner-field__overview h1 { font-size: clamp(1.85rem, 4.8vw, 3.25rem); letter-spacing: -.045em; }
 .owner-field__sections { display: flex; flex-wrap: wrap; gap: 8px 20px; border-block: 1px solid var(--border); margin-block: 12px; }
 .owner-field__sections a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: .24em; }
 .owner-field #owner-access { border-top: 1px solid var(--border); padding-block-start: 20px; }

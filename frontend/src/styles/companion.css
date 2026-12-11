@@ -139,5 +139,3 @@
   .companion-page .companion-row__last { display: block; font-size: 10px; }
   .companion-page .companion-leaderboard { max-height: min(560px, calc(100vh - 260px)); }
 }
-
-.companion-intro p { margin-top: 8px; font-size: 15px; color: var(--text-secondary); }

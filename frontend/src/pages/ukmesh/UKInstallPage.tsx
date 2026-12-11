@@ -1,3 +1,4 @@
+import { SitePageHeader } from '../shared/SitePageHeader.js';
 import '../docs-pages.css';
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -25,8 +26,8 @@ export const UKInstallPage: React.FC = () => {
 
     <div className="site-content site-prose install-page setup-field">
 
+      <SitePageHeader title="Install MeshCore" subtitle="Radio setup" />
       <header className="install-page__intro">
-        <h1>Install MeshCore</h1>
         <p>Get a handheld on air, connect an observer to UK Mesh, or check what your existing radio is reporting.</p>
         <nav aria-label="Setup guides" className="install-page__guides">
           <a href="#companion-radio"><strong>Set up a companion radio</strong><span>Install firmware and configure UK radio settings.</span></a>

@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import './docs-pages.css';
 import { useEffect, useRef, useState } from 'react';
 import { boundedResponseText } from '../utils/api.js';
@@ -21,7 +22,7 @@ async function loadDocument(url: string, signal: AbortSignal) {
   return template.content;
 }
 
-export function StaticDocument({ url, title }: { url: string; title: string }) {
+export function StaticDocument({ url, title, section }: { url: string; title: string; section: string }) {
   const content = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -35,11 +36,9 @@ export function StaticDocument({ url, title }: { url: string; title: string }) {
     return () => controller.abort();
   }, [url, attempt]);
   return <div className="site-static-document" data-loading={status === 'loading' || undefined}>
-    <header className="site-page-hero">
-      <div className="site-content"><h1 className="site-page-hero__title">{title}</h1></div>
-    </header>
+    <SitePageHeader title={title} subtitle={section} />
     <div ref={content} />
-    {status === 'loading' && <p className="site-content" role="status">Loading documentation…</p>}
+    {status === 'loading' && <p className="site-content site-page-summary" role="status">Loading documentation…</p>}
     {status === 'error' && <div className="site-content">
       <p role="status">Could not load this page.</p>
       <button type="button" className="site-btn site-btn--ghost" onClick={() => {

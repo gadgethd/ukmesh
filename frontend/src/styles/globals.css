@@ -615,18 +615,6 @@ button .loading-indicator--inline,
   /* ── Website content / sections ──────────────────────────────────────── */
   .site-content { padding: 0 16px; }
   .site-section { padding: 24px 0; }
-  .site-page-hero {
-    padding: 16px 0 12px;
-  }
-  .site-page-hero .site-content {
-    display: block;
-  }
-  .site-page-hero__title {
-    margin-bottom: 6px;
-  }
-  .site-page-hero--stats {
-    margin-bottom: 12px;
-  }
 }
 
 .ui-visually-hidden {

@@ -269,7 +269,8 @@ for (const { path: route } of PUBLIC_ROUTES.filter(definition => definition.comp
   test(`public route ${route} has no serious or critical axe issue`, async ({ page }) => {
     await installFixtures(page);
     await page.goto(route);
-    const heading = route === '/health-check' ? '.site-header h1' : '.site-main h1';
+    const heading = route === '/' ? '.site-main h1' : '.site-header h1';
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
     await expect(page.locator(heading)).toHaveCount(1);
     if (route === '/docs' || route === '/privacy') {
       await expect(page.locator('.site-static-document .prose-section').first()).toBeVisible();

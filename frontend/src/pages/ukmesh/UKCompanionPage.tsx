@@ -1,3 +1,4 @@
+import { SitePageHeader } from '../shared/SitePageHeader.js';
 import { scopeKey as publicScopeKey } from '../../utils/scope.js';
 import '../docs-pages.css';
 import '../../styles/companion.css';
@@ -121,10 +122,8 @@ export const UKCompanionPage: React.FC = () => {
 
   return (
     <>
-      <header className="site-content site-workspace-title companion-intro">
-        <h1>Companion activity</h1>
-        <p>Companion radios ranked by unique messages heard on public channels in the last 24 hours.</p>
-      </header>
+      <SitePageHeader title="Companion activity" subtitle="Analysis" />
+      <p className="site-content site-page-summary">Companion radios ranked by unique messages heard on public channels in the last 24 hours.</p>
 
       <section className="site-section site-section--dark companion-page">
         <div className="site-content">

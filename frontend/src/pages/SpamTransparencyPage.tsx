@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from '../components/Map/maplibre.js';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -494,13 +495,13 @@ export function SpamPage() {
 
   return (
     <div className="site-content sm-page">
-      <header className="sm-header site-data-heading">
-        <h1>Spam Watch</h1>
+      <SitePageHeader title="Spam Watch" subtitle="Analysis" />
+      <div className="site-page-intro">
         <p className="sm-sub">
           Suspected spam incidents on the UK mesh. Incidents group similar messages and rotating sender names.
           Details show broad areas and omit exact identities and locations.
         </p>
-      </header>
+      </div>
 
       {error && (
         <div className="sm-error" role="alert">

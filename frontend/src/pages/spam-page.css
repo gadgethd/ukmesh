@@ -9,14 +9,6 @@
 }
 
 /* ── Header ─────────────────────────────────────────────────────────────── */
-.sm-header { margin-bottom: 8px; }
-.sm-header h1 {
-  margin: 0 0 10px;
-  font-size: clamp(28px, 3.4vw, 36px);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-}
 .sm-sub {
   margin: 0;
   max-width: 74ch;

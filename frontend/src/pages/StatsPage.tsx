@@ -5,6 +5,8 @@ import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { getCurrentSite } from '../config/site.js';
 import { useStatsPageData } from '../hooks/useStatsPageData.js';
 import { scopeIsReady, scopeKey, type PublicScope } from '../utils/scope.js';
+import { NavigationIcon } from './shared/SiteNavigation.js';
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import './stats-page.css';
 import './path-modal.css';
 
@@ -25,13 +27,14 @@ export function StatsPage() {
   const scope = { network, observer, privacyGeneration };
   return (
     <div className="stats-page site-content">
-      <header className="site-workspace-title">
-        <div><h1>Network statistics</h1><p>Track packet traffic, paths and signal strength.</p></div>
-        <div className="site-workspace-title__actions">
-          <Link className="site-btn site-btn--ghost" to="/feed/packets">View packets</Link>
-          <Link className="site-btn site-btn--ghost" to="/topology">Open topology</Link>
-        </div>
-      </header>
+      <SitePageHeader title="Network statistics" subtitle="Analysis">
+        <Link className="site-btn site-btn--ghost" to="/feed/packets" aria-label="View packets" title="View packets">
+          <NavigationIcon name="packets" />
+        </Link>
+        <Link className="site-btn site-btn--ghost" to="/topology" aria-label="Open topology" title="Open topology">
+          <NavigationIcon name="topology" />
+        </Link>
+      </SitePageHeader>
       {scopeIsReady(scope) ? <ScopedStats key={scopeKey(scope)} scope={scope} /> : (
         <div className="stats-page__request-state" role="status">
           <p>Network statistics are unavailable.</p>

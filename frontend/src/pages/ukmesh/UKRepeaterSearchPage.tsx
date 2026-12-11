@@ -1,3 +1,4 @@
+import { SitePageHeader } from '../shared/SitePageHeader.js';
 import '../../styles/repeater.css';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Link, useNavigationType, useSearchParams } from 'react-router';
@@ -13,6 +14,7 @@ import { ConfirmedNeighbours, type NodeLink } from '../../components/ConfirmedNe
 import { timeAgo } from '../../utils/time.js';
 import { isPublicRepeater, liveMapLink, nearestRepeaters } from '../../utils/exploreLinks.js';
 import type { MeshNode } from '../../types/domain.js';
+import { NavigationIcon } from '../shared/SiteNavigation.js';
 
 interface PacketHistory {
   time: string;
@@ -413,15 +415,16 @@ export const UKRepeaterSearchPage: React.FC = () => {
 
   return (
     <>
-      <section className="site-section repeater-page">
+      <section className="repeater-page">
         <div className="site-content">
-          <header className="site-workspace-title">
-            <div><h1>Repeater search</h1><p>Look up a node or find nearby repeaters.</p></div>
-            <div className="site-workspace-title__actions">
-              <Link className="site-btn site-btn--ghost" to="/regions">Browse regions</Link>
-              <Link className="site-btn site-btn--ghost" to="/topology">View repeater links</Link>
-            </div>
-          </header>
+          <SitePageHeader title="Repeater search" subtitle="Network">
+            <Link className="site-btn site-btn--ghost" to="/regions" aria-label="Browse regions" title="Browse regions">
+              <NavigationIcon name="regions" />
+            </Link>
+            <Link className="site-btn site-btn--ghost" to="/topology" aria-label="View repeater links" title="View repeater links">
+              <NavigationIcon name="topology" />
+            </Link>
+          </SitePageHeader>
           <div className="repeater-search-tools">
           <Combobox
               label="Search repeaters"
@@ -429,7 +432,7 @@ export const UKRepeaterSearchPage: React.FC = () => {
               onValueChange={changeQuery}
               onSelectionChange={selectNode}
               options={searchOptions}
-              placeholder="Name, observer code or key prefix"
+              placeholder="Name, code or key prefix"
               className="repeater-search-box"
               inputClassName="repeater-search-box__input"
               popoverClassName="repeater-search-box__results"

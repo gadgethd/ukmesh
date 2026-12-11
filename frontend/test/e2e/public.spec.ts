@@ -397,8 +397,7 @@ for (const width of [320, 1440]) {
       await expect(page).toHaveURL(devOrigin + destination);
       if (compact) await expect(nav).toHaveCount(0);
       await expect(topBar.getByRole('heading', { name, exact: true })).toBeVisible();
-      await expect(topBar.locator('.site-header__tool').getByText(provider, { exact: true })).toBeVisible();
-      await expect(topBar.locator('.site-header__location')).toBeHidden();
+      await expect(topBar.locator('.site-header__page').getByText(provider, { exact: true })).toBeVisible();
       const frame = page.locator('main iframe');
       await expect(frame).toHaveAttribute('src', new RegExp(`^${source}`));
       await expect(topBar.getByRole('link', { name: 'Open full view' })).toHaveAttribute('href', fullView);
@@ -419,7 +418,29 @@ for (const width of [320, 1440]) {
     }
     await nav.getByRole('link', { name: 'Radio guides', exact: true }).click();
     await expect(topBar.getByRole('button', { name: 'Reload view' })).toHaveCount(0);
-    await expect(topBar.locator('.site-header__location')).toContainText('Radio guides');
+    await expect(topBar.getByRole('heading', { name: 'UK Mesh documentation' })).toBeVisible();
+  });
+}
+
+for (const width of [320, 1440]) {
+  test(`repeater search shares the site header with its shortcuts at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 });
+    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.goto('/repeater');
+
+    const banner = page.getByRole('banner');
+    await expect(banner.getByRole('heading', { name: 'Repeater search' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole('combobox', { name: 'Search repeaters' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Find nearby' })).toBeVisible();
+    await expect(banner.getByRole('link', { name: 'View repeater links' })).toHaveAttribute('href', '/topology');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    await banner.getByRole('link', { name: 'Browse regions' }).click();
+    await expect(banner.getByRole('heading', { name: 'MeshCore regions' })).toBeVisible();
+    await expect(banner.getByRole('link', { name: 'Browse regions' })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Filter by region' })).toBeVisible();
   });
 }
 
@@ -640,7 +661,7 @@ test('public navigation and its pages use the dark UK Mesh palette', async ({ pa
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   for (const destination of [null, 'Repeaters', 'Setup']) {
     if (destination) await nav.getByRole('link', { name: destination, exact: true }).click();
-    await expect(page.locator('main h1')).toBeVisible();
+    await expect(page.locator(destination ? '.site-header h1' : 'main h1')).toBeVisible();
     await expect(page.locator('.site-layout')).toHaveCSS('background-color', 'rgb(10, 16, 23)');
     await expect(page.locator('.site-header')).toHaveCSS('background-color', 'rgb(16, 25, 35)');
   }

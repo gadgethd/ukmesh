@@ -1,7 +1,4 @@
-.regions-page { padding-top: 48px; padding-bottom: 64px; }
-.regions-page__header { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: 24px; }
-.regions-page__header h1 { margin: 4px 0 10px; }
-.regions-page__header p { max-width: 760px; color: var(--text-secondary); }
+.regions-page { padding-top: 16px; padding-bottom: 64px; }
 .regions-page__eyebrow { color: var(--accent) !important; font: 600 11px/1 var(--font-mono); letter-spacing: 0.13em; text-transform: uppercase; }
 .regions-page__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 14px; max-width: 420px; }
 .regions-page__toggle { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 14px; cursor: pointer; }
@@ -50,8 +47,6 @@
 }
 
 @media (max-width: 640px) {
-  .regions-page { padding-top: 28px; }
-  .regions-page__header { align-items: flex-start; flex-direction: column; gap: 12px; }
   .regions-page__controls { justify-content: flex-start; width: 100%; gap: 10px 14px; }
   .regions-page__toggle:has(.site-select) { display: grid; grid-template-columns: 60px minmax(0, 1fr); width: 100%; }
   .regions-page__toggle .site-select { width: 100%; min-width: 0; }

@@ -13,11 +13,10 @@ export function SiteLayout({ brandName }: SiteLayoutProps) {
   const statisticsRoute = useMatch('/stats');
   const { pathname, search, hash } = useLocation();
   const [groups] = useState(getSiteNavigation);
-  const [toolSlot, setToolSlot] = useState<HTMLDivElement | null>(null);
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const destinations = groups.flatMap(group => group.links);
   const page = destinations.find(link => link.to === pathname);
   const active = destinations.find(link => link.to === pathname + search + hash) ?? page;
-  const section = groups.find(group => active && group.links.includes(active))?.label;
   const previousPage = useRef(pathname);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -47,8 +46,7 @@ export function SiteLayout({ brandName }: SiteLayoutProps) {
             <img src="/favicon.svg" alt="" width={30} height={30} />
             <span>{brandName}</span>
           </Link>
-          {active && <span className="site-header__location" aria-hidden="true">{section} <span>/</span> {active.label}</span>}
-          <div ref={setToolSlot} className="site-header__tool" />
+          <div ref={setHeaderSlot} className="site-header__page" />
           <div className="site-header__actions">
             <SitePageFinder groups={groups} />
             <NavLink to="/login" aria-label="Owner portal" className="site-header__owner">
@@ -61,7 +59,7 @@ export function SiteLayout({ brandName }: SiteLayoutProps) {
       <SiteNavigation groups={groups} active={active} />
 
       <main ref={mainRef} className={statisticsRoute ? 'site-main site-main--statistics' : 'site-main'} id="site-main" tabIndex={-1}>
-        <Outlet context={toolSlot} />
+        <Outlet context={headerSlot} />
       </main>
 
       {!cookieConsent && (

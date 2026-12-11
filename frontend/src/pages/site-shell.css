@@ -76,40 +76,6 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 .site-btn--ghost:hover { background: var(--bg-hover); border-color: var(--accent-glow); }
 
 
-/* ── Page hero (inner pages) ───────────────────────────────────────────── */
-.site-page-hero {
-  padding: clamp(20px, 3vw, 38px) 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
-}
-.site-page-hero .site-content {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.site-page-hero__title {
-  font-size: clamp(20px, 2.2vw, 28px);
-  font-weight: 700;
-  color: var(--text-primary);
-  margin: 0;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  flex: 0 0 auto;
-}
-.site-page-hero__sub {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.45;
-  max-width: 820px;
-  margin: 0;
-  flex: 1 1 360px;
-}
-.site-page-hero--stats {
-  margin-bottom: 16px;
-}
-
-
 .cookie-banner {
   position: fixed;
   right: 18px;
