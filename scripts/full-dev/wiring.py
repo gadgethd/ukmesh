@@ -43,6 +43,7 @@ def worker_token():
 publish('prometheus.yml', (root / 'logging/prometheus.yml').read_text().replace(
     'mosquitto:9001', 'ukmesh-sample-mqtt:9001'))
 coverage = yaml.safe_load((root / 'rf-coverage/config.ukmesh.yaml').read_text())
+coverage['gpu']['remote']['broker_addr'] = '127.0.0.1:8081'
 coverage['remote_worker']['token'] = worker_token()
 publish('hopreach.yaml', yaml.safe_dump(coverage, sort_keys=False), mode=0o600)
 

@@ -67,6 +67,10 @@ due work with its checkpoint intact.
 
 ## Pair a private GPU worker
 
+- Existing UKMesh production deployments retain the Tailscale broker in the
+  default configuration. Keep any existing `HOPREACH_CONFIG_PATH` override
+  mounted during the upgrade. The full DEV stack generates its own configuration
+  for the embedded broker.
 - In DEV, put a generated 64-character hexadecimal token in
   `plans/lean-runtime/runtime/hopreach-worker.token` with mode `0600` and
   restart HopReach with `bash scripts/dev-all.sh restart hopreach`. A main
