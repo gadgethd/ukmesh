@@ -277,12 +277,6 @@
   gap: 12px;
   margin-bottom: 26px;
 }
-.install-page__intro h1 {
-  margin: 0;
-  font: 720 clamp(1.85rem, 3.1vw, 3.05rem)/1.12 var(--font-body);
-  letter-spacing: -.05em;
-  overflow-wrap: anywhere;
-}
 .install-page__intro p {
   color: var(--text-secondary);
   font-size: 1rem;

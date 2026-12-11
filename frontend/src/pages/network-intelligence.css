@@ -1,7 +1,4 @@
-.topology-page { padding-top: 48px; padding-bottom: 64px; }
-.topology-page__header { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: 24px; }
-.topology-page__header h1 { margin: 4px 0 10px; }
-.topology-page__header p { max-width: 760px; color: var(--text-secondary); }
+.topology-page { padding-top: 16px; padding-bottom: 64px; }
 .topology-page__toggle { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 14px; cursor: pointer; }
 .topology-page__stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
 .topology-page__stats--six { grid-template-columns: repeat(3, 1fr); }
@@ -53,8 +50,6 @@
 }
 
 @media (max-width: 640px) {
-  .topology-page { padding-top: 28px; }
-  .topology-page__header { align-items: flex-start; flex-direction: column; gap: 12px; }
   .topology-page__stats { grid-template-columns: 1fr 1fr; }
   .topology-page__workspace { grid-template-columns: 1fr; }
   .topology-page__map { height: clamp(14rem, 62dvh, 40rem); }

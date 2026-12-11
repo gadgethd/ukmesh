@@ -24,7 +24,6 @@ export function OwnerLoginSection(props: {
 }) {
   return (
     <section className="prose-section owner-login">
-      <h1>Login</h1>
       <p>Sign in with the MQTT username and password for your observer.</p>
       <form className="owner-login__form" onSubmit={props.onSubmit}>
         <div className="owner-login__field">

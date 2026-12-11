@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import { observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import React from 'react';
@@ -5,8 +6,8 @@ import { Link } from 'react-router';
 
 export const ContactPage: React.FC = () => (
   <div className="site-content site-prose">
+    <SitePageHeader title="Contact" subtitle="UK Mesh" />
     <section className="prose-section">
-      <h1>Contact</h1>
       <p>
         Get in touch about the website, the UK mesh network or an observer account.
       </p>

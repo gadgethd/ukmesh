@@ -1,7 +1,4 @@
-.tropo-page { padding-top: 48px; padding-bottom: 64px; }
-.tropo-page__header { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: 24px; }
-.tropo-page__header h1 { margin: 4px 0 10px; }
-.tropo-page__header p { max-width: 780px; color: var(--text-secondary); }
+.tropo-page { padding-top: 16px; padding-bottom: 64px; }
 .tropo-page__status { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 0 auto; }
 .tropo-page__badge { padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); font: 600 10px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
 .tropo-page__badge--quiet { color: #8aa6c4; border-color: rgba(138, 166, 196, 0.4); background: rgba(138, 166, 196, 0.08); }
@@ -83,8 +80,6 @@
 }
 
 @media (max-width: 640px) {
-  .tropo-page { padding-top: 28px; }
-  .tropo-page__header { align-items: flex-start; flex-direction: column; gap: 12px; }
   .tropo-page__status { align-items: flex-start; }
   .tropo-page__stats { grid-template-columns: 1fr 1fr; }
   .tropo-page__map { height: clamp(14rem, 62dvh, 40rem); }

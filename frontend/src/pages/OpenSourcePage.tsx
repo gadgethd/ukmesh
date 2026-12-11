@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import './docs-pages.css';
 import React from 'react';
 
@@ -77,8 +78,8 @@ export const OpenSourcePage: React.FC = () => (
   <>
     <div className="site-content site-prose">
 
+      <SitePageHeader title="Open source" subtitle="UK Mesh" />
       <section className="prose-section">
-        <h1>Open source</h1>
         <div className="oss-banner">
           <p>The UK Mesh repository includes the website, backend, RF analysis and Docker setup.</p>
           <a href="https://github.com/gadgethd/ukmesh" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--primary">

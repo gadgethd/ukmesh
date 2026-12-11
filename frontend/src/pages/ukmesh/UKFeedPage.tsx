@@ -1,3 +1,4 @@
+import { SitePageHeader } from '../shared/SitePageHeader.js';
 import { POLLING } from '../../config/polling.js';
 import React, { useMemo, useEffect, useLayoutEffect, useState, useRef } from 'react';
 import './feed-page.css';
@@ -288,7 +289,7 @@ export const UKFeedPage: React.FC = () => {
 
   return (
     <>
-      <h1 className="ui-visually-hidden">Packet Feed</h1>
+      <SitePageHeader title="Packet Feed" subtitle="Live" />
 
       <div className={`uk-feed-layout${selectedPacketHash ? ' uk-feed-layout--has-selection' : ''}`}>
 

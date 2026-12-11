@@ -92,7 +92,7 @@ try {
                   row.querySelector('span')?.textContent === 'Channel message' && row.querySelector('time[datetime]'))
                 : route === '/feed' ? document.querySelector('main')?.textContent?.includes('Synthetic CI message')
                 : route === '/stats' ? document.querySelector('.stats-page [role="tabpanel"]') !== null
-                : document.querySelector('main h1')?.textContent === 'UK Mesh documentation';
+                : document.querySelector('.site-static-document .prose-section h2') !== null;
               if (!ready) return;
               reported = true;
               observer.disconnect();

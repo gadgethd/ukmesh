@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useOutletContext } from 'react-router';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
+import { SitePageHeader } from '../shared/SitePageHeader.js';
 
 export function ToolFrame({ src, title, heading, provider, fullViewUrl = src }: {
   src: string;
@@ -10,7 +9,6 @@ export function ToolFrame({ src, title, heading, provider, fullViewUrl = src }: 
   provider?: string;
   fullViewUrl?: string | false;
 }) {
-  const toolSlot = useOutletContext<HTMLDivElement | null>();
   const [attempt, setAttempt] = useState(0);
   const frameKey = `${src}:${attempt}`;
   const [loadedFrame, setLoadedFrame] = useState('');
@@ -24,23 +22,17 @@ export function ToolFrame({ src, title, heading, provider, fullViewUrl = src }: 
   }, [frameKey, loaded]);
 
   return <>
-    {toolSlot && createPortal(<>
-      <div className="site-header__tool-name">
-        <h1>{heading}</h1>
-        {provider && <span>{provider}</span>}
-      </div>
-      <div className="site-header__tool-actions">
-        {(slowFrame === frameKey && !loaded) && <span className="site-header__tool-status" role="status">Taking longer to load</span>}
-        <button type="button" className="site-btn site-btn--ghost" aria-label="Reload view" title="Reload view"
-          onClick={() => setAttempt(value => value + 1)}>
-          <NavigationIcon name="reload" />
-        </button>
-        {fullViewUrl && <a href={fullViewUrl} target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost"
-          aria-label="Open full view" title="Open full view">
-          <NavigationIcon name="open" />
-        </a>}
-      </div>
-    </>, toolSlot)}
+    <SitePageHeader title={heading} subtitle={provider}>
+      {(slowFrame === frameKey && !loaded) && <span className="site-header__page-status" role="status">Taking longer to load</span>}
+      <button type="button" className="site-btn site-btn--ghost" aria-label="Reload view" title="Reload view"
+        onClick={() => setAttempt(value => value + 1)}>
+        <NavigationIcon name="reload" />
+      </button>
+      {fullViewUrl && <a href={fullViewUrl} target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost"
+        aria-label="Open full view" title="Open full view">
+        <NavigationIcon name="open" />
+      </a>}
+    </SitePageHeader>
     <iframe key={frameKey} className="site-tool-frame" src={src} title={title} referrerPolicy="no-referrer"
       sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
       allow="clipboard-write; geolocation; fullscreen" onLoad={() => setLoadedFrame(frameKey)} />

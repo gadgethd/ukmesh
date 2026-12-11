@@ -17,12 +17,14 @@
 .site-workspace-title p { max-width: 65ch; margin: 7px 0 0; font-size: 1rem; color: var(--text-secondary); }
 .site-workspace-title__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .site-workspace-title__actions .site-btn { gap: 6px; }
-.site-data-heading {
-  padding-inline-start: 12px;
-  border-inline-start: 2px solid var(--accent);
+
+.site-page-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-block-end: 16px;
 }
-.site-main .site-data-heading h1 {
-  margin-block-start: 0;
-  font: 720 clamp(1.85rem, 3.1vw, 3.05rem)/1.12 var(--font-body);
-  letter-spacing: -.05em;
-}
+.site-page-intro > :first-child { flex: 1 1 26rem; min-inline-size: 0; }
+.site-page-intro p { margin-block: 0; max-width: 68ch; color: var(--text-secondary); }
+.site-page-summary { margin-block: 0; padding-block: 16px 0; color: var(--text-secondary); }

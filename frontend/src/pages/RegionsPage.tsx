@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import React, { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
@@ -161,9 +162,9 @@ export const RegionsPage: React.FC = () => {
 
   return (
     <div className="regions-page site-content">
-      <header className="regions-page__header site-data-heading">
+      <SitePageHeader title="MeshCore regions" subtitle="Network" />
+      <div className="site-page-intro">
         <div>
-          <h1>MeshCore regions</h1>
           <p>
             Choose a region to see which repeaters have relayed its traffic. The shaded areas show where it was heard.
           </p>
@@ -238,7 +239,7 @@ export const RegionsPage: React.FC = () => {
             </select>
           </label>
         </div>
-      </header>
+      </div>
 
       {error && <div className="regions-page__error" role="alert">
         <p>Could not load the regions list.</p>

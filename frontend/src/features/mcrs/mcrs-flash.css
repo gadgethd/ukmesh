@@ -3,12 +3,6 @@
   line-height: 1.55;
 }
 .mcrs-header { margin-block-end: 1.75rem; }
-.mcrs-header h1 {
-  margin: .45rem 0;
-  font-size: clamp(2rem, 4.5vw, 3.25rem);
-  line-height: 1.1;
-  letter-spacing: -.035em;
-}
 .mcrs-header p { max-width: 62ch; margin: .6rem 0; }
 .mcrs-page a { color: var(--accent); text-underline-offset: .2em; }
 .mcrs-steps {

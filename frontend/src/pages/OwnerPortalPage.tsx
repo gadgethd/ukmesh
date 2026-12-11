@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import { hasMcrsFlasher, observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import './owner-portal.css';
@@ -50,7 +51,7 @@ export const OwnerPortalPage: React.FC = () => {
 
   return (
     <>
-
+      <SitePageHeader title={dashboard ? 'Repeater owner dashboard' : 'Login'} subtitle="Owner portal" />
       <div
         className="site-content site-prose site-prose--wide owner-field"
       >
@@ -64,7 +65,6 @@ export const OwnerPortalPage: React.FC = () => {
             <section className="prose-section owner-field__overview" id="owner-overview">
               <div className="owner-head">
                 <div>
-                  <h1>Repeater owner dashboard</h1>
                   <p className="prose-note">Select a repeater to check its last report, radio links and sharing settings.</p>
                 </div>
                 <div className="owner-head__actions">

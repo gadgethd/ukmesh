@@ -1,3 +1,4 @@
+import { SitePageHeader } from '../../pages/shared/SitePageHeader.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
@@ -129,9 +130,9 @@ function Flasher({ manual }: { manual: boolean }) {
     setSettings(current => ({ ...current, [key]: key === 'iata' ? value.toUpperCase() : value }));
 
   return <div className="site-content mcrs-page">
-    <header className="mcrs-header site-data-heading">
+    <SitePageHeader title={manual ? 'Register observer' : 'MCRS repeater flasher'} subtitle="Radio setup" />
+    <header className="mcrs-header">
       <Link to="/install">Installation guides</Link>
-      <h1>{manual ? 'Register observer' : 'MCRS repeater flasher'}</h1>
       <p>{manual ? 'Use the manual enrollment form for a configured repeater or Linux bridge.'
         : 'Flash your repeater over USB, connect it to Wi‑Fi and register it as an observer on the UK Mesh test network.'}</p>
       {manual ? <Link to="/flash">Open the USB flasher</Link> : <Link to="/flash?mode=manual">Manual enrollment for existing observers</Link>}

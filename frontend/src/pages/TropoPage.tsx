@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { TropoMap } from '../components/Map/TropoMap.js';
@@ -81,14 +82,12 @@ export const TropoPage: React.FC = () => {
 
   return (
     <div className="tropo-page site-content">
-      <header className="tropo-page__header site-data-heading">
-        <div>
-          <h1>Tropospheric ducting</h1>
-          <p>
-            A five-day VHF and UHF forecast for the UK and surrounding waters, based on NOAA weather data.
-            The figures cover UK land. On the map, an index of 100 marks the ducting threshold.
-          </p>
-        </div>
+      <SitePageHeader title="Tropospheric ducting" subtitle="Analysis" />
+      <div className="site-page-intro">
+        <p>
+          A five-day VHF and UHF forecast for the UK and surrounding waters, based on NOAA weather data.
+          The figures cover UK land. On the map, an index of 100 marks the ducting threshold.
+        </p>
         {data && (
           <div className="tropo-page__status">
             <span className={`tropo-page__badge ${statusClass}`}>
@@ -97,7 +96,7 @@ export const TropoPage: React.FC = () => {
             <span className="tropo-page__updated">Updated {formatGenerated(data.generated_at)}</span>
           </div>
         )}
-      </header>
+      </div>
 
       {error && (
         <div className="tropo-page__error" role="alert">

@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import React, { lazy, useEffect, useMemo, useState } from 'react';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
@@ -124,13 +125,11 @@ export const TopologyPage: React.FC = () => {
 
   return (
     <div className="topology-page site-content">
-      <header className="topology-page__header site-data-heading">
-        <div>
-          <h1>Repeater topology</h1>
-          <p>
-            Repeater links observed in the last {payload?.windowDays ?? 30} days. A line shows where repeaters were heard relaying traffic.
-          </p>
-        </div>
+      <SitePageHeader title="Repeater topology" subtitle="Network" />
+      <div className="site-page-intro">
+        <p>
+          Repeater links observed in the last {payload?.windowDays ?? 30} days. A line shows where repeaters were heard relaying traffic.
+        </p>
         <label className="topology-page__toggle">
           <input type="checkbox" checked={strongOnly} onChange={(event) => setStrongOnly(event.target.checked)} />
           Multibyte evidence only
@@ -146,7 +145,7 @@ export const TopologyPage: React.FC = () => {
             {regions.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
-      </header>
+      </div>
 
       {error && <div className="topology-page__error" role="alert"><p>Could not load repeater links.</p><button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry topology</button></div>}
       {!payload && !error && <div className="topology-page__pending"><LoadingIndicator label="Loading network topology…" variant="inline" /></div>}
