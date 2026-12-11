@@ -9,6 +9,23 @@ import { devOrigin } from './localServers.js';
 
 const isolatedFixtureTest = test.extend({ serviceWorkers: 'block' });
 
+isolatedFixtureTest('known routes keep their page titles and canonical URLs', async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto('/docs/');
+  await expect(page).toHaveTitle('Docs — UK Mesh Network');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://ukmesh.com/docs');
+  await page.goto('/missing-page');
+  await expect(page).toHaveTitle('Page not found — UK Mesh Network');
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+});
+
+isolatedFixtureTest('DEV pages have titles without production canonical URLs', async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.goto(`${devOrigin}/docs`);
+  await expect(page).toHaveTitle('Docs — UK Mesh Test');
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+});
+
 async function installPublicPolicy(page: Page, regionScoping = false) {
   await page.route('**/api/runtime-config', route => route.fulfill({ json: {
     version: 1, packetArcs: false, heatmap: false, regionScoping, privacyGeneration: 1, refreshAfterSeconds: 300,
