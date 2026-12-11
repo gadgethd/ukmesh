@@ -179,14 +179,15 @@ their original seven-day expiry. Stable worker `.mjs` URLs bypass the immutable
 app-asset cache.
 
 Run `npm --prefix frontend run test:sw-cutover` for the isolated native Chromium
-protocol check. It uses invented HTML/hashed assets and a temporary browser
-profile; production website journeys remain a separate quality gate. Supply
-`--previous-runtime /absolute/path/to/archived-sw-runtime.js` to rehearse the
-actual recorded prior source, and `--output /absolute/ignored/evidence-directory`
-to retain runtime hashes and checks. Without that input, CI uses a previous-
-namespace fixture. The check covers an old tab, a waiting update, activation,
-offline lazy loading, online/offline rollback and persisted seven-day expiry
-after a worker restart. Its simulated expiry affects only the temporary origin.
+protocol check. It uses invented HTML and hashed assets in a temporary browser
+profile. CI uses a `v10` fixture. Supply
+`--previous-runtime /absolute/path/to/archived-sw-runtime.js` when the archived
+worker uses `v10`. For a deployment already using `v11`, rehearse its actual
+worker and hashed assets in a separate browser journey on an isolated origin.
+Use `--output /absolute/ignored/evidence-directory` to retain fixture runtime
+hashes and checks. The script covers an old tab, a waiting update, activation,
+offline lazy loading, online and offline rollback, and seven-day expiry after
+a worker restart.
 
 For an authorized cutover, invalidate mutable HTML, `/sw.js` and `/sw-runtime.js`
 as required by the deployed edge policy. The metadata key belongs to browser
