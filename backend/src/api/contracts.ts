@@ -186,6 +186,16 @@ const REGION_SUMMARY_SCHEMA = {
           firstSeen: { type: ['string', 'null'], format: 'date-time' },
           lastSeen: { type: ['string', 'null'], format: 'date-time' },
           members: { type: 'array', items: REGION_MEMBER_SCHEMA },
+          footprint: {
+            description: 'Estimated GeoJSON MultiPolygon coordinates. Empty when no local area is supported.',
+            type: 'array', items: {
+              type: 'array', minItems: 1, items: {
+                type: 'array', minItems: 4, items: {
+                  type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' },
+                },
+              },
+            },
+          },
         },
         additionalProperties: false,
       },

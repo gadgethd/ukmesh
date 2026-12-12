@@ -2,7 +2,7 @@ import {
   confidenceFor,
   hasCoordinates,
   regionColor,
-  regionRing,
+  regionPolygons,
   unattributedRing,
   type RegionRepeater,
   type RegionSummary,
@@ -29,16 +29,14 @@ export function buildRegionAreasGeoJSON(
   // footprint is unambiguous; clearing the selection restores all shapes.
   const visibleRegions = selectedRegion
     ? regions.filter((region) => region.name === selectedRegion)
-    : regions;
+    : regions.filter(region => !region.name.endsWith('-admin'));
   return {
     type: 'FeatureCollection',
     features: visibleRegions.flatMap((region) => {
-      const ring = regionRing(region);
-      if (!ring) return [];
       const selected = region.name === selectedRegion;
-      return [{
+      return regionPolygons(region).map(coordinates => ({
         type: 'Feature' as const,
-        geometry: { type: 'Polygon' as const, coordinates: [ring] },
+        geometry: { type: 'Polygon' as const, coordinates },
         properties: {
           region: region.name,
           color: regionColor(region.name),
@@ -49,7 +47,7 @@ export function buildRegionAreasGeoJSON(
           packets: region.packetsTotal,
           members: region.memberCount,
         },
-      }];
+      }));
     }),
   };
 }

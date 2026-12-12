@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as maplibregl from './maplibre.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
-import { hasCoordinates, regionRing } from '../../features/regions/model.js';
+import { hasCoordinates, regionPolygons } from '../../features/regions/model.js';
 import {
   buildRegionAreasGeoJSON,
   buildRegionRepeatersGeoJSON,
@@ -376,9 +376,9 @@ export function RegionsMap({
     if (node && hasCoordinates(node)) {
       bounds.extend([node.lon, node.lat]);
     } else if (selected) {
-      const ring = regionRing(selected);
-      if (ring) {
-        for (const point of ring) bounds.extend(point);
+      const areas = regionPolygons(selected);
+      if (areas.length) {
+        for (const [outer] of areas) for (const point of outer!) bounds.extend(point);
       } else {
         for (const member of selected.members) {
           if (hasCoordinates(member)) bounds.extend([member.lon, member.lat]);
