@@ -33,7 +33,7 @@
       "cssGzipKiB": 9,
       "forbiddenChunks": ["MapLibreMap", "maplibre-", "deck-", "StatsDecodedPathDialog"]
     },
-    "/feed": {
+    "/feed/packets": {
       "module": "src/pages/ukmesh/UKFeedPage.tsx",
       "scriptGzipKiB": 500,
       "cssGzipKiB": 11,

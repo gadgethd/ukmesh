@@ -96,7 +96,7 @@ async function expectNoViewportOverflow(page: Page) {
 
 const routedViews = [
   ['UK home', `${publicOrigin}/`],
-  ['UK feed', `${publicOrigin}/feed/packets`],
+  ['UK feed', `${publicOrigin}/feed`],
   ['UK packets', `${publicOrigin}/feed/packets`],
   ['UK repeaters', `${publicOrigin}/repeater`],
   ['UK companions', `${publicOrigin}/companion`],
@@ -135,6 +135,7 @@ for (const [name, url] of routedViews) {
   test(`${name} fits a phone viewport`, async ({ page }) => {
     await page.setViewportSize(PHONE);
     await installApiFixtures(page);
+    if (name === "UK feed") await page.route("**/tools/beacon/**", route => route.fulfill({ contentType: "text/html", body: "<title>Channels</title>" }));
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 

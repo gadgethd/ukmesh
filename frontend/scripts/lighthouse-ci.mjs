@@ -90,7 +90,7 @@ try {
               const ready = route === '/regions' ? document.querySelector('.regions-page__stats strong')?.textContent === '1'
                 : route === '/' ? [...document.querySelectorAll('.mesh-home__events li')].some(row =>
                   row.querySelector('span')?.textContent === 'Channel message' && row.querySelector('time[datetime]'))
-                : route === '/feed' ? document.querySelector('main')?.textContent?.includes('Synthetic CI message')
+                : route === '/feed/packets' ? document.querySelector('main')?.textContent?.includes('Synthetic CI message')
                 : route === '/stats' ? document.querySelector('.stats-page [role="tabpanel"]') !== null
                 : document.querySelector('.site-static-document .prose-section h2') !== null;
               if (!ready) return;

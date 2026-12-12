@@ -6,9 +6,10 @@ test('CoreScope keeps the selected repeater and viewport in embedded and full vi
   const node = 'a'.repeat(64);
   const query = '?map=50.2,-3,13&node=' + node + '&unrelated=unused';
   for (const suffix of ['', '?embed=1&lat=54']) {
-    const result = mountedMap('/tools/corescope/#/live' + suffix, query);
+    const result = mountedMap('/tools/corescope/#/live' + suffix, query, '#region=LHR');
     const params = new URLSearchParams(result.split('?')[1]);
     assert.equal(params.get('node'), node);
+    assert.equal(params.get('region'), 'LHR');
     assert.equal(params.get('lat'), '50.2');
     assert.equal(params.get('lon'), '-3');
     assert.equal(params.get('zoom'), '13');
