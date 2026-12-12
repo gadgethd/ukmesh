@@ -5,30 +5,26 @@ import React from 'react';
 import { Link } from 'react-router';
 
 export const ContactPage: React.FC = () => (
-  <div className="site-content site-prose">
+  <div className="site-content site-prose mesh-width contact-page">
     <SitePageHeader title="Contact" subtitle="UK Mesh" />
-    <section className="prose-section">
-      <p>
-        Get in touch about the website, the UK mesh network or an observer account.
-      </p>
-    </section>
+    <header className="mesh-intro">
+      <div>
+        <h2>Get in touch</h2>
+        <p>Ask about the network, report a website problem or get help with your observer account.</p>
+      </div>
+    </header>
     <div className="contact-page__options">
       <section className="prose-section">
         <h2>Discord and email</h2>
-        <ul>
-          <li>
-            <strong>Discord</strong> <code>sudogadget</code>
-          </li>
-          <li>
-            <strong>Email</strong> <a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a>
-          </li>
-        </ul>
+        <dl>
+          <div><dt>Discord</dt><dd><code>sudogadget</code></dd></div>
+          <div><dt>Email</dt><dd><a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a></dd></div>
+        </dl>
       </section>
       <section className="prose-section">
         <h2>Adding an observer</h2>
-        <p>
-          Use the <Link to={observerRegistrationLink()}>observer registration form</Link> to set up an account or request help with older firmware.
-        </p>
+        <p>Set up an account or request help with older firmware.</p>
+        <Link className="site-btn site-btn--primary" to={observerRegistrationLink()}>Register an observer</Link>
       </section>
     </div>
   </div>

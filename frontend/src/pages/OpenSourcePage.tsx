@@ -76,17 +76,18 @@ const Section: React.FC<{ title: string; items: LibEntry[] }> = ({ title, items 
 
 export const OpenSourcePage: React.FC = () => (
   <>
-    <div className="site-content site-prose">
+    <div className="site-content site-prose mesh-width">
 
       <SitePageHeader title="Open source" subtitle="UK Mesh" />
-      <section className="prose-section">
-        <div className="oss-banner">
-          <p>The UK Mesh repository includes the website, backend, RF analysis and Docker setup.</p>
-          <a href="https://github.com/gadgethd/ukmesh" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--primary">
-            View the source on GitHub
-          </a>
+      <header className="mesh-intro">
+        <div>
+          <h2>Inside UK Mesh</h2>
+          <p>Explore the website, backend, RF analysis and Docker setup in the UK Mesh repository.</p>
         </div>
-      </section>
+        <a href="https://github.com/gadgethd/ukmesh" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--primary">
+          View the source on GitHub
+        </a>
+      </header>
 
       <Section title="Frontend" items={FRONTEND} />
       <Section title="Backend" items={BACKEND} />

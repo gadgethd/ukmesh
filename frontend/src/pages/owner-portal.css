@@ -5,10 +5,19 @@
   border-radius: var(--radius-lg);
 }
 .owner-link-repeater .observer-registration { max-width: none; }
+.owner-field .owner-login {
+  max-width: 30rem;
+  margin: clamp(12px, 7vh, 80px) auto;
+  padding: clamp(18px, 4vw, 34px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: radial-gradient(ellipse at top left, #123044, transparent 62%), var(--bg-panel);
+}
+.owner-login .mesh-title + p { margin-block: 12px 24px; }
 .owner-login__form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
   margin-top: 14px;
 }
 .owner-login__field { display: grid; min-inline-size: 0; gap: 6px; }
@@ -19,7 +28,7 @@
 .owner-login__input {
   width: 100%;
   min-height: 44px;
-  background: var(--bg-panel);
+  background: var(--bg-base);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text-primary);
@@ -32,8 +41,7 @@
 }
 .owner-login__button {
   grid-column: 1 / -1;
-  width: fit-content;
-  min-width: 140px;
+  width: 100%;
 }
 .owner-login__error {
   color: #ff8f8f;
@@ -957,7 +965,7 @@
   .owner-status-panel__sample { text-align: left; }
 }
 @media (max-width: 640px) {
-  .owner-login__form { grid-template-columns: minmax(0, 1fr); }
+
   .owner-summary-grid { grid-template-columns: 1fr; }
   .owner-dashboard-grid { grid-template-columns: 1fr; }
   .owner-panel--map,

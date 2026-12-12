@@ -9,14 +9,6 @@
 }
 
 /* ── Header ─────────────────────────────────────────────────────────────── */
-.sm-sub {
-  margin: 0;
-  max-width: 74ch;
-  color: var(--text-secondary);
-  line-height: 1.65;
-  font-size: 14px;
-}
-
 /* ── Error ──────────────────────────────────────────────────────────────── */
 .sm-error {
   margin: 18px 0;
@@ -148,25 +140,26 @@
 .sm-page .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1); opacity: 0.9; }
 
 /* ── Sections ───────────────────────────────────────────────────────────── */
-.sm-section { margin: 28px 0; }
-.sm-section h2 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 14px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--text-secondary);
+.sm-empty-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 16px;
 }
-.sm-section h2::before {
-  content: '';
-  width: 3px;
-  height: 14px;
-  background: var(--accent);
-  border-radius: 2px;
+.sm-section {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  padding: 0 16px 16px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.sm-section h2 {
+  margin: 0 -16px 16px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  background: var(--bg-panel-alt);
+  font: 400 21px var(--font-mono);
 }
 .sm-count {
   font-family: var(--font-mono);
@@ -427,7 +420,7 @@
 
 /* ── Footer ─────────────────────────────────────────────────────────────── */
 .sm-footer {
-  margin-top: 40px;
+  margin-top: 16px;
   padding-top: 18px;
   border-top: 1px solid var(--border);
   color: var(--text-muted);
