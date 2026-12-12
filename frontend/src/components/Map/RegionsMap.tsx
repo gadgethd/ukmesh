@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as maplibregl from './maplibre.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
-import { DEFAULT_CENTER } from './mapConfig.js';
+import { hasCoordinates, regionRing } from '../../features/regions/model.js';
 import {
   buildRegionAreasGeoJSON,
   buildRegionRepeatersGeoJSON,
@@ -15,7 +15,7 @@ const REGION_AREAS_LINE_LAYER = 'region-areas-line';
 const REGION_REPEATER_HIT_LAYER = 'region-repeater-hit';
 const REGION_REPEATER_HALO_LAYER = 'region-repeater-halo';
 const REGION_REPEATER_LAYER = 'region-repeater';
-const REGIONS_INITIAL_VIEW = { lat: DEFAULT_CENTER[0], lon: -2.3, zoom: 5.7 } as const;
+const REGIONS_INITIAL_VIEW = { lat: 54.6, lon: -3, zoom: 5, minZoom: 3 } as const;
 const UNATTRIBUTED_SOURCE = 'region-unattributed';
 const UNATTRIBUTED_FILL_LAYER = 'region-unattributed-fill';
 const UNATTRIBUTED_LINE_LAYER = 'region-unattributed-line';
@@ -23,7 +23,6 @@ const UNATTRIBUTED_LABEL_LAYER = 'region-unattributed-label';
 
 type RegionsMapProps = {
   regions: readonly RegionSummary[];
-  includeLowConfidence: boolean;
   repeaters: readonly RegionRepeater[];
   shapesVisible: boolean;
   repeatersVisible: boolean;
@@ -42,7 +41,7 @@ type RegionsMapProps = {
   onRepeaterSelect: (nodeId: string) => void;
 };
 
-type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration' | 'includeLowConfidence'> & {
+type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration'> & {
   map: maplibregl.Map;
 };
 
@@ -146,6 +145,7 @@ function RegionsMapOverlay({
       addRegionsLayer(map, {
         ...regionRepeaterBase,
         id: REGION_REPEATER_HALO_LAYER,
+        minzoom: 7,
         paint: {
           'circle-radius': ['+', ['get', 'radius'], 5],
           'circle-color': [
@@ -164,7 +164,8 @@ function RegionsMapOverlay({
         paint: {
           'circle-radius': [
             'interpolate', ['linear'], ['zoom'],
-            5, ['case', ['==', ['get', 'status'], 'green'], 3.6, 3],
+            3, 1.3,
+            5, ['case', ['==', ['get', 'status'], 'green'], 2.5, 2],
             8, ['case', ['==', ['get', 'status'], 'green'], 5.4, 4.2],
             12, ['case', ['==', ['get', 'status'], 'green'], 7.5, 6],
           ],
@@ -188,7 +189,7 @@ function RegionsMapOverlay({
             ['==', ['get', 'status'], 'green'], '#052e16',
             '#450a0a',
           ],
-          'circle-stroke-width': ['case', ['get', 'selected'], 2.4, 1.1],
+          'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 0.5, 8, ['case', ['get', 'selected'], 2.4, 1.1]],
           'circle-stroke-opacity': 0.92,
         },
       });
@@ -216,6 +217,7 @@ function RegionsMapOverlay({
       });
       addRegionsLayer(map, {
         id: UNATTRIBUTED_LABEL_LAYER,
+        minzoom: 7,
         type: 'symbol',
         source: UNATTRIBUTED_SOURCE,
         layout: {
@@ -347,7 +349,6 @@ function RegionsMapOverlay({
 
 export function RegionsMap({
   regions,
-  includeLowConfidence,
   repeaters,
   shapesVisible,
   repeatersVisible,
@@ -367,8 +368,30 @@ export function RegionsMap({
 }: RegionsMapProps): React.ReactElement {
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const handleMapReady = useCallback((nextMap: maplibregl.Map | null) => setMap(nextMap), []);
-  const shapedRegions = regions.filter((region) => region.members.some((member) => member.lat != null && member.lon != null)).length;
-  const locatedRepeaters = repeaters.filter((repeater) => Number.isFinite(repeater.lat) && Number.isFinite(repeater.lon)).length;
+  const selected = regions.find(region => region.name === selectedRegion);
+  const node = repeaters.find(repeater => repeater.nodeId === selectedNodeId);
+  const fitSelection = useCallback(() => {
+    if (!map) return;
+    const bounds = new maplibregl.LngLatBounds();
+    if (node && hasCoordinates(node)) {
+      bounds.extend([node.lon, node.lat]);
+    } else if (selected) {
+      const ring = regionRing(selected);
+      if (ring) {
+        for (const point of ring) bounds.extend(point);
+      } else {
+        for (const member of selected.members) {
+          if (hasCoordinates(member)) bounds.extend([member.lon, member.lat]);
+        }
+      }
+    }
+    if (bounds.isEmpty()) {
+      bounds.extend([-8.7, 49.8]);
+      bounds.extend([2, 60.9]);
+    }
+    map.fitBounds(bounds, { padding: { top: 36, bottom: 58, left: 28, right: 28 }, maxZoom: node ? 12 : 10, duration: 0 });
+  }, [map, selected, node]);
+  useEffect(fitSelection, [fitSelection]);
 
   return (
     <div className="regions-page__map" aria-label="MeshCore region scoping map">
@@ -396,23 +419,11 @@ export function RegionsMap({
           onRepeaterSelect={onRepeaterSelect}
         />
       )}
-      <div className="regions-page__map-meta" aria-live="polite">
-        <strong>Region scoping</strong>
-        <span>{shapedRegions} region shapes · {locatedRepeaters} mapped repeaters{unattributed.length > 0 ? ` · ${unattributed.length} unnamed footprints` : ''}</span>
-        <span>
-          {regionFilter
-            ? `Filtered to ${regionFilter}`
-            : includeLowConfidence
-              ? 'All observed regions'
-              : 'Established regions · low-confidence hidden'}
-        </span>
-      </div>
-      <div className="regions-page__map-legend" aria-label="Regions map legend">
-        <span><i className="regions-page__legend-swatch regions-page__legend-swatch--green" /> Region-capable repeater · solid = strong evidence</span>
-        <span><i className="regions-page__legend-swatch regions-page__legend-swatch--red" /> No scoped relay observed</span>
-        <span><i className="regions-page__legend-swatch regions-page__legend-swatch--area" /> Region footprint (convex hull of members relaying ≥10% of region traffic; bridge repeaters excluded)</span>
-        <span><i className="regions-page__legend-swatch regions-page__legend-swatch--unnamed" /> Unnamed footprint — scoped traffic whose region name cannot be derived (private regions by design)</span>
-      </div>
+      {map && (
+        <button type="button" className="regions-page__fit" onClick={fitSelection}>
+          {node ? 'Centre on node' : selected ? 'Fit region' : 'Fit UK'}
+        </button>
+      )}
     </div>
   );
 }

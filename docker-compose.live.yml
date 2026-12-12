@@ -8,6 +8,13 @@
 # meshcore-infra project on this external network and must be healthy before the
 # application project is reconciled.
 services:
+  # Keep the 92-day grouped cursor within the DB's 512 MiB spill cap.
+  # The bounded hash-range fallback can take longer on the live dataset.
+  region-snapshot-worker:
+    environment:
+      REGION_SCOPE_WORK_MEM_KB: ${REGION_SCOPE_WORK_MEM_KB:-131072}
+      REGION_SCOPE_RUN_TIMEOUT_MS: ${REGION_SCOPE_RUN_TIMEOUT_MS:-900000}
+
   db-migrate:
     # Upstream's CI-oriented compose makes db-migrate depend on timescaledb
     # (service_healthy), which only exists in docker-compose.ci.yml. On this
