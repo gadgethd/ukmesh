@@ -327,13 +327,13 @@
   gap: 8px;
 }
 .owner-summary-grid.site-stats-grid--6 {
+  margin-block: 16px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .owner-summary-grid .site-stat {
   align-items: flex-start;
   text-align: left;
-  min-height: 110px;
-  padding: 16px 14px;
+  min-height: 84px;
 }
 .owner-summary-grid .site-stat__value {
   font-size: clamp(0.95rem, 1.55vw, 1.45rem);
@@ -767,7 +767,17 @@
   font-size: 11px;
   font-family: var(--font-mono);
 }
+.site-main .owner-field:has(#owner-overview) { max-width: 1440px; margin-inline: auto; }
+.owner-field summary { cursor: pointer; padding-block: 10px; }
+.owner-node-identity :is(.owner-key, summary) {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.owner-key { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.owner-key button { background: none; color: #ff9393; font: inherit; cursor: pointer; border: 0; padding: 10px 0; }
 .owner-node-identities {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  align-items: start;
   display: grid;
   gap: 10px;
   margin: 16px 0;
@@ -830,6 +840,7 @@
 }
 .owner-node-identity__head {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
 }
@@ -840,8 +851,7 @@
   min-height: 44px;
   font: inherit;
   font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font-size: 1rem;
   text-align: left;
   cursor: pointer;
   color: var(--text-primary);
@@ -850,13 +860,6 @@
 .owner-node-identity__head span {
   color: var(--text-secondary);
   font-size: 12px;
-}
-.owner-node-identity__canonical {
-  color: var(--text-secondary);
-  font-size: 12px;
-  margin: 6px 0 0;
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
 }
 .owner-node-identity__members {
   list-style: none;
@@ -966,7 +969,7 @@
 }
 @media (max-width: 640px) {
 
-  .owner-summary-grid { grid-template-columns: 1fr; }
+
   .owner-dashboard-grid { grid-template-columns: 1fr; }
   .owner-panel--map,
 .owner-panel--packets { grid-row: auto; grid-column: auto; }
@@ -976,7 +979,7 @@
   .owner-list__metrics { justify-content: flex-start; }
   .owner-telemetry-strip { grid-template-columns: 1fr; }
   .owner-head { flex-direction: column; align-items: flex-start; }
-  .owner-node-identity__head { flex-direction: column; gap: 4px; }
+
   .owner-map { height: 260px; }
 }
 @media (max-width: 1180px) {

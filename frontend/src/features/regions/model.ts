@@ -213,19 +213,34 @@ export function convexHull(points: ReadonlyArray<Coordinate>): Coordinate[] {
   return lower.concat(upper);
 }
 
-/**
- * Closed GeoJSON ring for a region: the convex hull of its resolved relay
- * members (repeater-role members preferred). Universal bridge repeaters are
- * excluded — they relay most regions' traffic, so their positions carry no
- * signal about this region's footprint. Null when fewer than three located
- * non-bridge members remain or the hull degenerates to a line.
- */
+// Estimate one local core. Never join distant groups through a chain of relays.
+// The support radius grows slowly with evidence and stops at 75 km.
 export function regionRing(region: RegionSummary): Coordinate[] | null {
-  const located = region.members.filter((member) => member.isBridge !== true && hasCoordinates(member));
-  const repeaterMembers = located.filter((member) => member.role === 2);
-  const source = repeaterMembers.length >= 3 ? repeaterMembers : located;
-  if (source.length < 3) return null;
-  const hull = convexHull(source.map((member) => [member.lon, member.lat] as Coordinate));
+  if (region.packetsTotal < 10) return null;
+  const located = region.members.filter(m => !m.isBridge && m.packets >= 3 && hasCoordinates(m));
+  const repeaters = located.filter(m => m.role === 2);
+  const points = repeaters.length >= 3 ? repeaters : located;
+  if (points.length < 3) return null;
+  const radius = Math.min(75, 15 + 3 * Math.sqrt(region.packetsTotal));
+  let best = 0;
+  let core: Coordinate[] = [];
+  for (const centre of points) {
+    const scale = Math.cos(centre.lat! * Math.PI / 180);
+    const cluster: Coordinate[] = [];
+    let score = 0;
+    for (const m of points) {
+      const km = 111.32 * Math.hypot(m.lat! - centre.lat!, (m.lon! - centre.lon!) * scale);
+      if (km > radius) continue;
+      cluster.push([m.lon!, m.lat!]);
+      // Cap one busy station's influence and favour tightly grouped neighbours.
+      score += (1 + Math.min(1, m.packets / region.packetsTotal)) * (1 - 0.5 * km / radius);
+    }
+    if (cluster.length >= 3 && score > best && convexHull(cluster).length >= 3) {
+      core = cluster;
+      best = score;
+    }
+  }
+  const hull = convexHull(core);
   if (hull.length < 3) return null;
   const ring = hull.map(([lon, lat]) => [Number(lon.toFixed(5)), Number(lat.toFixed(5))] as Coordinate);
   return [...ring, ring[0]!];

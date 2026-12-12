@@ -121,6 +121,8 @@ export const TopologyPage: React.FC = () => {
   const regions = useMemo(() => [...new Set((payload?.nodes ?? []).map((node) => node.region ?? 'Unknown'))].sort(), [payload]);
 
   const selected = nodes.find((node) => node.nodeId === selectedNodeId) ?? null;
+  const neighbours = new Set(plot.links.flatMap(({ source, target }) =>
+    source === selectedNodeId ? [target] : target === selectedNodeId ? [source] : []));
   const bridgeIds = useMemo(() => new Set(payload?.analysis.bridgeNodeIds ?? []), [payload]);
   const isolatedIds = useMemo(() => new Set(payload?.analysis.isolatedNodeIds ?? []), [payload]);
 
@@ -187,7 +189,7 @@ export const TopologyPage: React.FC = () => {
               {selected ? (
                 <div className="topology-page__selected">
                   <strong>{selected.name ?? selected.nodeId.slice(0, 12)}</strong>
-                  <span>{selected.degree} viable relationships</span>
+                  <span>{selected.region && selected.region + " · "}{selected.degree} viable relationships</span>
                   <span>{compactNumber(selected.observations)} observations</span>
                   {bridgeIds.has(selected.nodeId) && <span className="topology-page__flag">Likely bridge between network segments</span>}
                   {isolatedIds.has(selected.nodeId) && <span className="topology-page__flag">No recent viable relationships</span>}
@@ -198,9 +200,10 @@ export const TopologyPage: React.FC = () => {
                   )}
                   <button type="button" onClick={() => setSelectedNodeId(null)}>Show hub ranking</button>
                 </div>
-              ) : (
-                <ol>
-                  {nodes.filter((node) => node.degree > 0).slice(0, 12).map((node) => (
+              ) : null}
+              {selected && <h3>Linked repeaters ({neighbours.size})</h3>}
+              <ol>
+                  {nodes.filter(node => selected ? neighbours.has(node.nodeId) : node.degree > 0).slice(0, selected ? nodes.length : 12).map((node) => (
                     <li key={node.nodeId}>
                       <button
                         type="button"
@@ -212,8 +215,7 @@ export const TopologyPage: React.FC = () => {
                       </button>
                     </li>
                   ))}
-                </ol>
-              )}
+              </ol>
               {payload.limited && <p className="topology-page__note">Showing the 300 strongest recent links.</p>}
             </aside>
           </div>

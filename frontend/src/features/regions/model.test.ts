@@ -152,3 +152,11 @@ test('region snapshots accept a fresh empty database and reject malformed nested
   assert.equal(isUnattributedPayload({ ...empty, clusters: [] }), false);
   assert.equal(isUnattributedPayload({ ...empty, totals, clusters: [{ topNodes: [null] }] }), false);
 });
+
+test('small samples and isolated high-volume relays cannot stretch a local footprint', () => {
+  const group = [member('A', 2, 54, -1), member('B', 2, 54.1, -1), member('C', 2, 54, -1.1)];
+  assert.equal(regionRing(region(group, { packetsTotal: 9 })), null);
+  const local = regionRing(region(group));
+  assert.ok(local);
+  assert.deepEqual(regionRing(region([...group, member('X', 2, 57, -1, 99), member('Y', 2, 54.2, -1, 1)])), local);
+});

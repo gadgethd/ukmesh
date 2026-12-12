@@ -332,3 +332,46 @@ for (const target of ['packet-sharing', 'public-feed'] as const) {
     } finally { await browser.close(); }
   });
 }
+
+browserTest('direct owner visit groups stale repeaters and confirms only the selected key', { timeout: 35000 }, async () => {
+  const writes: unknown[] = [];
+  const { browser, page } = await setup(async r => { await r.fulfill({ json: live(first) }); }, async r => {
+    const path = new URL(r.request().url()).pathname;
+    if (path === '/api/owner/session') {
+      const nodes = [
+        { ...node(second, 'Old relay'), last_seen: '2020-01-01T00:00:00Z' },
+        { ...node(first, 'First repeater'), last_seen: new Date().toISOString() },
+        { ...node(peerId, 'Companion'), role: 1, last_seen: new Date().toISOString() },
+      ];
+      await r.fulfill({ json: { ok: true, mqttUsername: 'fixture-owner', dashboard: { nodes } } });
+    } else if (path === '/api/owner/csrf') {
+      await r.fulfill({ json: { csrfToken: 'fixture' } });
+    } else if (path === '/api/owner/remove-repeater') {
+      writes.push(r.request().postDataJSON());
+      await r.fulfill({ json: { ok: false } });
+    } else return false;
+    return true;
+  });
+  try {
+    await openOwnerDashboard(page, 'live');
+    const grid = page.locator('.owner-summary-grid');
+    await expect(grid).toHaveCSS('display', 'grid');
+    await expect(grid.locator('.site-stat').first()).toHaveCSS('display', 'flex');
+    await expect(page.getByRole('button', { name: 'View First repeater' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.owner-node-identity:visible')).toHaveCount(1);
+    await page.getByText('Inactive repeaters (1)').click();
+    const button = page.locator('.owner-node-identity').filter({ hasText: 'Old relay' }).getByText('Remove');
+    let warning = '';
+    page.once('dialog', dialog => { warning = dialog.message(); void dialog.dismiss(); });
+    await button.click();
+    assert.match(warning, /MQTT/);
+    assert.ok(warning.includes(second));
+    assert.equal(writes.length, 0);
+    page.once('dialog', dialog => { void dialog.accept(); });
+    await button.click();
+    await expect(page.getByText(/Could not confirm removal/)).toBeVisible();
+    assert.deepEqual(writes, [{ nodeId: second, confirm: true }]);
+  } finally {
+    await browser.close();
+  }
+});
