@@ -138,7 +138,7 @@ try {
             tbtMs: metric('total-blocking-time'), accessibility: lhr.categories.accessibility.score, seo: lhr.categories.seo.score };
           if (Object.values(sample).some(value => !Number.isFinite(value))) throw new Error('missing navigation metric');
           samples.push(sample);
-          await writeFile(path.join(output, `${route.slice(1) || 'home'}-${mode}-${run}.json`), result.report);
+          await writeFile(path.join(output, `${route.slice(1).replaceAll('/', '-') || 'home'}-${mode}-${run}.json`), result.report);
         } finally { await browser?.disconnect(); await chrome.kill(); }
       }
       const medians = Object.fromEntries(Object.keys(samples[0]).map(key => [key, median(samples.map(sample => sample[key]))]));
