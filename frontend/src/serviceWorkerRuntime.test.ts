@@ -341,3 +341,18 @@ test('missing old assets can use the retained cache without masking new asset er
   assert.equal((await fixture.runtime.handleFetch(new Request('https://mesh.test/assets/new-missing-c3d4.js'))).status, 404);
   assert.equal(fixture.runtime.shouldHandle(new Request('https://mesh.test/assets/maplibre-worker.mjs')), false);
 });
+
+test('the live website can upgrade directly from v9 and still roll back for seven days', async () => {
+  let time = 100;
+  const fixture = await createRuntimeFixture({ now: () => time });
+  const previous = await fixture.cacheStorage.open('meshcore-app-v9');
+  await previous.put('/', new Response('v9 website'));
+  await fixture.runtime.install();
+  await fixture.runtime.activate();
+  assert.equal(fixture.runtime.policy['previousAppCache'], 'meshcore-app-v9');
+  await fixture.runtime.handleMessage({ type: 'SET_ROLLBACK_MODE', enabled: true });
+  assert.equal(await (await fixture.runtime.handleFetch({ url: 'https://mesh.test/', mode: 'navigate' })).text(), 'v9 website');
+  time += 7 * 24 * 60 * 60_000;
+  await fixture.runtime.cleanupOldCaches(true);
+  assert.ok(!(await fixture.cacheStorage.keys()).includes('meshcore-app-v9'));
+});

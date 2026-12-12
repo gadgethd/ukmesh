@@ -11,11 +11,14 @@ import { SW_CACHE_POLICY as policy } from '../public/sw-runtime.js';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
 const option = name => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };
-const previousVersion = policy.previousAppCache.match(/-(v\d+)$/)?.[1];
+const previousPath = option('--previous-runtime');
+const archived = previousPath ? await readFile(previousPath, 'utf8') : undefined;
+const previousVersion = archived ? archived.match(/version: ['"](v[0-9]+)['"]/)?.[1] : policy.previousAppCache.match(/-(v\d+)$/)?.[1];
 assert.ok(previousVersion);
+const previousApp = 'meshcore-app-' + previousVersion;
+assert.ok(!archived || archived.includes(previousApp));
 const currentSource = await readFile(path.join(root, 'public/sw-runtime.js'), 'utf8');
 const wrapper = await readFile(path.join(root, 'public/sw.js'), 'utf8');
-const previousPath = option('--previous-runtime');
 // CI exercises the protocol with the previous namespace. An archived runtime
 // can be supplied for a rehearsal against its exact previous implementation.
 const previousPolicy = { ...policy, version: previousVersion };
@@ -23,7 +26,7 @@ for (const [current, previous] of [['tileCache','previousTileCache'], ['appCache
   previousPolicy[current] = policy[previous];
   previousPolicy[previous] = policy[previous].replace(/v\d+$/, `v${Number(previousVersion.slice(1)) - 1}`);
 }
-const previousSource = previousPath ? await readFile(previousPath, 'utf8')
+const previousSource = previousPath ? archived
   : currentSource.replace(/Object\.freeze\(\{[\s\S]*?\n\}\);/, `Object.freeze(${JSON.stringify(previousPolicy)});`);
 assert.ok(previousSource.includes(`'${previousVersion}'`) || previousSource.includes(`"${previousVersion}"`));
 let phase = previousVersion, removeOldAssets = false, disconnectNetwork = false;
@@ -118,7 +121,7 @@ try {
   await updater.waitForFunction(version => window.entryVersion === version, currentVersion);
   await updater.evaluate(url => fetch(url).then(response => response.text()), asset('lazy', currentVersion));
   const names = await updater.evaluate(() => caches.keys());
-  assert.ok(names.includes(policy.appCache) && names.includes(policy.previousAppCache));
+  assert.ok(names.includes(policy.appCache) && names.includes(previousApp));
   checks.push('activation preserves old tab and both asset generations');
   disconnectNetwork = true;
   await context.setOffline(true);
@@ -169,7 +172,7 @@ try {
   await waitLifecycle(version => version.versionId === active.versionId && version.runningStatus === 'stopped');
   removeOldAssets = true; phase = currentVersion;
   assert.equal(await updater.evaluate(url => fetch(url, { cache: 'no-store' }).then(response => response.status), asset('lazy', previousVersion)), 404);
-  await updater.waitForFunction(async previous => !(await caches.keys()).includes(previous), policy.previousAppCache);
+  await updater.waitForFunction(async previous => !(await caches.keys()).includes(previous), previousApp);
   assert.ok((await updater.evaluate(() => caches.keys())).includes(policy.appCache));
   checks.push('persisted seven-day expiry removes previous caches and refuses stale fallback');
   const evidence = { checkedAt: new Date().toISOString(), browser: browser.version(), currentVersion, previousVersion, previousSource: previousPath ? 'archived implementation' : 'previous namespace fixture', currentRuntimeSha256: createHash('sha256').update(currentSource).digest('hex'), previousRuntimeSha256: createHash('sha256').update(previousSource).digest('hex'), checks, requests: requests.length };
