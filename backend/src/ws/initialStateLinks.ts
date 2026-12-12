@@ -1,3 +1,6 @@
+import { setImmediate as checkpoint } from 'node:timers/promises';
+import type { PrivatePrefixCache } from '../privacy/privatePrefixCache.js';
+
 type RecentViableLink = {
   last_observed: string;
   observed_count: number;
@@ -23,4 +26,33 @@ export function selectInitialViableLinks<T extends RecentViableLink>(
     ))
     .slice(0, limit)
     .map(({ link }) => link);
+}
+
+/** A topology link has only its two endpoints. Reuse their decisions within
+ * this one policy snapshot while large graph reads yield to live delivery. */
+export async function publicInitialViableLinks<T extends { node_a_id: string; node_b_id: string }>(
+  links: readonly T[], policy: PrivatePrefixCache, signal: AbortSignal,
+): Promise<T[]> {
+  const decisions = new Map<string, boolean>();
+  const visible = (nodeId: string) => {
+    let allowed = decisions.get(nodeId);
+    if (allowed === undefined) {
+      allowed = ['ukmesh', 'test'].every(network => policy.classify({
+        network, rxNodeId: nodeId, srcNodeId: null, pathHashes: null, pathHashSizeBytes: null,
+      }).visibilityOk);
+      decisions.set(nodeId, allowed);
+    }
+    return allowed;
+  };
+  signal.throwIfAborted();
+  const result: T[] = [];
+  let started = performance.now();
+  for (const link of links) {
+    if (visible(link.node_a_id) && visible(link.node_b_id)) result.push(link);
+    if (performance.now() - started >= 4) {
+      await checkpoint(undefined, { signal });
+      started = performance.now();
+    }
+  }
+  return result;
 }

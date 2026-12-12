@@ -11,6 +11,33 @@
       "targets": [{"expr": "meshcore_websocket_clients", "legendFormat": "clients"}],
       "title": "Connected WebSocket clients",
       "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 10},
+      "id": 2,
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le, format) (rate(meshcore_websocket_packet_delivery_age_seconds_bucket[5m])))", "legendFormat": "{{format}}"}],
+      "title": "Oldest packet in each replay frame (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 10},
+      "id": 3,
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le, format) (rate(meshcore_websocket_snapshot_age_seconds_bucket[5m])))", "legendFormat": "{{format}}"}],
+      "title": "Initial snapshot age (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 18},
+      "id": 4,
+      "targets": [{"expr": "sum by (format) (increase(meshcore_websocket_cursor_resets_total[15m]))", "legendFormat": "{{format}}"}],
+      "title": "Journal cursor resets (15 minutes)",
+      "type": "timeseries"
     }
   ],
   "schemaVersion": 39,
@@ -19,5 +46,5 @@
   "time": {"from": "now-6h", "to": "now"},
   "title": "MeshCore — WebSocket clients",
   "uid": "meshcore-ws-clients",
-  "version": 1
+  "version": 2
 }

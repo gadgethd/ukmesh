@@ -1,10 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { SitePageHeader } from './shared/SitePageHeader.js';
+import React, { lazy, useEffect, useMemo, useState } from 'react';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
-import { TopologyMap } from '../components/Map/TopologyMap.js';
+import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import { getCurrentSite } from '../config/site.js';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { fetchJson, withScopeParams } from '../utils/api.js';
 import './network-intelligence.css';
+
+const TopologyMap = lazy(() => import('../components/Map/TopologyMap.js').then(module => ({ default: module.TopologyMap })));
 
 type TopologyNode = {
   nodeId: string;
@@ -58,7 +61,8 @@ export const TopologyPage: React.FC = () => {
   const network = site.networkFilter ?? site.network;
   const observer = site.observerId;
   const [payload, setPayload] = useState<TopologyPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [strongOnly, setStrongOnly] = useState(false);
   const [rfValidation, setRfValidation] = useState<RfValidationPayload | null>(null);
@@ -69,24 +73,26 @@ export const TopologyPage: React.FC = () => {
   useEffect(() => {
     const controller = new AbortController();
     setPayload(null);
-    setError(null);
+    setError(false);
     setSelectedNodeId(null);
+    if (privacyGeneration < 1) return () => controller.abort();
     fetchJson<TopologyPayload>(
       withScopeParams('/api/topology?limit=300', { network, observer }),
       { signal: controller.signal, cache: 'no-store' },
       { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024 },
     )
-      .then(setPayload)
-      .catch((reason: unknown) => {
-        if ((reason as DOMException).name !== 'AbortError') setError((reason as Error).message);
+      .then(result => { if (!controller.signal.aborted) setPayload(result); })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
       });
     return () => controller.abort();
-  }, [network, observer, privacyGeneration]);
+  }, [network, observer, privacyGeneration, attempt]);
 
   useEffect(() => {
     const controller = new AbortController();
     setRfValidation(null);
     setRfError(false);
+    if (privacyGeneration < 1) return () => controller.abort();
     fetchJson<RfValidationPayload>(
       withScopeParams('/api/rf-validation?limit=100', { network, observer }),
       { signal: controller.signal, cache: 'no-store' },
@@ -119,22 +125,18 @@ export const TopologyPage: React.FC = () => {
 
   return (
     <div className="topology-page site-content">
-      <header className="topology-page__header">
-        <div>
-          <p className="topology-page__eyebrow">Network intelligence</p>
-          <h1>Repeater topology</h1>
-          <p>
-            The strongest viable repeater relationships observed during the last {payload?.windowDays ?? 30} days.
-            Lines are evidence of observed relay relationships, not guaranteed routes.
-          </p>
-        </div>
+      <SitePageHeader title="Repeater topology" subtitle="Network" />
+      <div className="site-page-intro">
+        <p>
+          Repeater links observed in the last {payload?.windowDays ?? 30} days. A line shows where repeaters were heard relaying traffic.
+        </p>
         <label className="topology-page__toggle">
           <input type="checkbox" checked={strongOnly} onChange={(event) => setStrongOnly(event.target.checked)} />
           Multibyte evidence only
         </label>
         <label className="topology-page__toggle topology-page__region-toggle">Region
           <select
-            className="topology-page__region-select"
+            className="site-select"
             aria-label="Filter topology by region"
             value={region}
             onChange={(event) => setRegion(event.target.value)}
@@ -143,10 +145,10 @@ export const TopologyPage: React.FC = () => {
             {regions.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
-      </header>
+      </div>
 
-      {error && <div className="topology-page__error" role="alert">{error}</div>}
-      {!payload && !error && <LoadingIndicator label="Loading network topology…" variant="inline" />}
+      {error && <div className="topology-page__error" role="alert"><p>Could not load repeater links.</p><button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry topology</button></div>}
+      {!payload && !error && <div className="topology-page__pending"><LoadingIndicator label="Loading network topology…" variant="inline" /></div>}
 
       {payload && (
         <>
@@ -160,6 +162,7 @@ export const TopologyPage: React.FC = () => {
           </div>
 
           <div className="topology-page__workspace">
+            <LazyMapBoundary className="topology-page__map" label="Geographic repeater topology map">
             <TopologyMap
               nodes={plot.nodes}
               links={plot.links}
@@ -172,6 +175,7 @@ export const TopologyPage: React.FC = () => {
               privacyGeneration={privacyGeneration}
               onNodeSelect={setSelectedNodeId}
             />
+            </LazyMapBoundary>
 
             <aside className="topology-page__hubs">
               <h2>{selected ? 'Selected repeater' : 'Most connected'}</h2>
@@ -227,7 +231,7 @@ export function RfValidationPanel({ data, unavailable, onRetry }: {
   return (
     <section className="topology-page__validation">
       <div className="topology-page__validation-head">
-        <div><p className="topology-page__eyebrow">Model validation</p><h2>Predicted versus observed RF</h2></div>
+        <h2>Predicted versus observed RF</h2>
         {data && <p>{data.methodology}</p>}
       </div>
       {unavailable ? (

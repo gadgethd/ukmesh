@@ -1,0 +1,32 @@
+FROM golang@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS build
+ARG COMPANION_REVISION
+WORKDIR /src
+COPY internal/ internal/
+COPY cmd/server/ cmd/server/
+COPY cmd/ingestor/ cmd/ingestor/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd cmd/server && CGO_ENABLED=1 go build -trimpath -tags 'netgo osusergo sqlite_omit_load_extension' \
+      -ldflags "-s -w -linkmode external -extldflags=-static -X main.Commit=${COMPANION_REVISION}" -o /out/corescope-server . \
+    && cd ../ingestor && CGO_ENABLED=1 go build -trimpath -tags 'netgo osusergo sqlite_omit_load_extension' \
+      -ldflags '-s -w -linkmode external -extldflags=-static' -o /out/corescope-ingestor .
+
+# Mount the public map under the website without changing upstream sources.
+COPY public/ /assets/
+RUN grep -Fq 'new WebSocket(`${proto}//${location.host}`)' /assets/app.js \
+    && sed -i 's|${proto}//${location.host}`)|${proto}//${location.host}/tools/corescope/ws`)|' /assets/app.js
+
+FROM scratch
+ARG UKMESH_VERSION=2.0.0
+ARG SOURCE_REVISION=unknown
+ARG COMPANION_REVISION=unknown
+LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      io.ukmesh.companion.revision="${COMPANION_REVISION}"
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/ /bin/
+COPY --from=build /assets/ /public/
+COPY channel-rainbow.json /app/channel-rainbow.json
+WORKDIR /app
+USER 1000:1000
+ENTRYPOINT ["/bin/corescope-server"]
+CMD ["-config-dir","/config","-public","/public"]

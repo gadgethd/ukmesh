@@ -2,6 +2,14 @@
 
 Place additive, versioned SQL migrations here. Do not put whole-table historical backfills in this folder.
 
+`153_node_lookup_heap_locality.sql` performs one bounded physical layout
+upgrade of `core.nodes` using its existing normalized lookup index. It preserves
+row values and adds no index. The migration owner uses a 5-second lock timeout
+and 60-second statement timeout; failure rolls back atomically. Later DEV bulk
+imports finalize layout in `sample:prepare`, after loading and convergence.
+This is explicit initialization/import maintenance, not a runtime clustering loop
+or a guarantee that later writes will preserve physical order indefinitely.
+
 The immutable `016_private_prefixes.sql` has a PostgreSQL ambiguity in its
 historical rollup query. Environments that already applied it retain and verify
 its checksum. A completely empty database records an explicit
@@ -49,3 +57,41 @@ Why it was skipped is stored in
 replacement), next to the `superseded-post-move` ledger row written in the same
 transaction. `src/db/migrationSupersession.integration.test.ts` proves both
 paths against a real database.
+
+## Main and DEV migration history
+
+Both branches shipped filenames starting with 136, 137 and 138. The runner
+accepts the exact pairs listed in `migrations.ts`. Main's radio and owner grants
+under 136 and 137 have the same executable SQL as DEV's 157 and 158. Both paths
+can replay those changes safely.
+
+If Main's `138_rollup_privacy_dimension.sql` already ran, the database keeps
+its nine-column hourly rollup key. A seven-column database keeps its key and
+records the exact Main file checksum with `retained-legacy-rollup-key` in
+both ledger tables. The runner checks that each ledger agrees with the actual
+key. The packet writer and hourly rebuild use the key that exists. Public
+chart snapshots use privacy-filtered packet reads in both configurations.
+`npm run stats:parity-audit -- --network ukmesh --include-private` compares
+unfiltered hourly counts on either key. The public comparison certifies only
+the expanded key after privacy materialization catches up.
+
+Run `npm run test:migration-integration` with an owned loopback TimescaleDB
+fixture to check clean bootstrap, both histories, ingest, hourly rebuild, and
+the prior writers' conflict targets. The release rehearsal must also start
+the actual previous production images against the restored, upgraded schema.
+
+### Retained index builds
+
+The runner stages pending migrations 143, 153, 155, 156 and 164 by their original
+filename and checksum. Existing ledger entries are preserved. Ordinary tables
+use concurrent index builds. Timescale hypertables use one transaction per
+chunk, which can block writes on the chunk being indexed. Measure concurrent
+ingest and map reads on the retained-size fixture before promoting a release.
+A conflicting index definition stops the migration. A matching interrupted
+index is rebuilt on retry. Each step limits lock acquisition to one second and
+execution to sixty seconds, respecting stricter session limits.
+
+Migration 153 refreshes planner statistics. Schedule the optional heap
+reordering separately in an approved maintenance window if measured reads
+justify the exclusive lock. Inspect `execution_mode = 'online-staged'` in
+`public.schema_migrations` for the staged path.

@@ -1,52 +1,74 @@
 {
   "name": "meshcore-analytics-frontend",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "budget": "node scripts/check-performance-budgets.mjs",
+    "budget": "node scripts/check-performance-budgets.mjs && npm run budget:routes",
     "lint:css": "node scripts/check-css-structure.mjs",
     "soak:production": "node scripts/soak-production.mjs",
     "preview": "vite preview",
     "test": "tsx --test $(find src -name '*.test.ts' -print)",
     "test:e2e": "playwright test --config=playwright.production.config.ts --project=public-desktop --project=dashboard-desktop --project=dashboard-mobile && npm run test:regions",
     "test:basemap": "VITE_APP_HOSTNAME=app.ukmesh.com VITE_BUILD_TARGET=app VITE_SITE=ukmesh VITE_NETWORK=ukmesh VITE_RF_COVERAGE_ENABLED=true npm run build && playwright test --config=playwright.basemap.config.ts",
+    "test:feed-browsers": "playwright test --config=playwright.feed-cross-browser.config.ts",
     "test:mobile": "playwright test mobile.spec.ts --project=mobile-regression",
     "test:dev-renderer": "playwright test --config=playwright.development.config.ts",
-    "test:regions": "playwright test --config=playwright.regions.config.ts"
+    "test:regions": "playwright test --config=playwright.regions.config.ts",
+    "test:browser-contracts": "node scripts/test-browser-contracts.mjs",
+    "bench:website": "node scripts/benchmark-website.mjs",
+    "check": "tsc --noEmit && npm test && npm run lint:css",
+    "budget:routes": "node scripts/check-route-budgets.mjs",
+    "lighthouse:ci": "node scripts/lighthouse-ci.mjs",
+    "bench:map": "node scripts/benchmark-map.mjs",
+    "test:sw-cutover": "node scripts/check-service-worker-cutover.mjs"
   },
   "dependencies": {
     "@deck.gl/aggregation-layers": "^9.4.2",
     "@deck.gl/core": "^9.4.2",
     "@deck.gl/layers": "^9.4.2",
     "@deck.gl/mapbox": "^9.4.2",
+    "@noble/hashes": "2.0.1",
+    "esptool-js": "0.7.1",
     "fuse.js": "^7.5.0",
+    "leaflet": "1.9.4",
+    "leaflet.markercluster": "1.5.3",
     "maplibre-gl": "6.19.0",
+    "polygon-clipping": "^0.15.7",
     "react": "19.3.1",
     "react-aria-components": "^1.22.1",
     "react-dom": "19.3.1",
     "react-is": "^19.3.1",
-    "react-router": "8.5.3",
+    "react-router": "8.5.2",
     "recharts": "^3.10.1",
-    "zustand": "^5.1.0",
-    "polygon-clipping": "^0.15.7"
+    "web-vitals": "6.2.3",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.1",
+    "@axe-core/playwright": "^4.14.0",
     "@playwright/test": "^1.65.1",
-    "@types/react": "^19.3.3",
+    "@types/d3-force": "^3.0.10",
+    "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/w3c-web-serial": "1.0.8",
     "@vitejs/plugin-react": "^6.3.0",
-    "postcss": "8.5.34",
+    "lighthouse": "13.6.0",
+    "picomatch": "file:vendor/picomatch-4.0.8-ukmesh.1.tgz",
+    "postcss": "8.5.33",
+    "puppeteer-core": "25.17.0",
+    "terser": "5.51.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "8.4.0",
-    "terser": "5.51.4",
-    "@types/d3-force": "^3.0.10"
+    "vite": "8.3.6",
+    "ws": "8.23.1"
   },
   "overrides": {
-    "postcss": "8.5.34"
+    "picomatch": "$picomatch",
+    "postcss": "8.5.33",
+    "vite": {
+      "rolldown": "1.2.16"
+    }
   }
 }

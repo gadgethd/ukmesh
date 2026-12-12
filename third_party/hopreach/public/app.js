@@ -1,5 +1,7 @@
 (function () {
   const cfg = window.HOPREACH_CONFIG;
+  const coverageImage = (image) => (cfg.tilesBase || "data/") + image;
+  const observationApi = cfg.observationApi || "/corescope-api/api";
 
   document.getElementById("site-title").textContent = cfg.siteName;
   document.getElementById("site-subtitle").textContent = cfg.siteSubtitle;
@@ -27,10 +29,10 @@
     collapsibleHtml(title, bodyHtml, storageKey) {
       const collapsed = localStorage.getItem(`hopreach.mapControlCollapsed.${storageKey}`) === "1";
       return `
-        <div class="map-control-header" data-storage-key="${storageKey}">
+        <button type="button" class="map-control-header" aria-expanded="${!collapsed}" data-storage-key="${storageKey}">
           <span>${title}</span>
-          <span class="map-control-chevron">${collapsed ? "▸" : "▾"}</span>
-        </div>
+          <span class="map-control-chevron" aria-hidden="true">${collapsed ? "▸" : "▾"}</span>
+        </button>
         <div class="map-control-body${collapsed ? " hidden" : ""}">${bodyHtml}</div>
       `;
     },
@@ -39,15 +41,9 @@
     wireCollapsible(div) {
       const header = div.querySelector(".map-control-header");
       if (!header) return;
-      header.addEventListener("click", () => {
-        const key = header.dataset.storageKey;
-        const body = div.querySelector(".map-control-body");
-        const chevron = header.querySelector(".map-control-chevron");
-        const nowCollapsed = !body.classList.contains("hidden");
-        body.classList.toggle("hidden", nowCollapsed);
-        chevron.textContent = nowCollapsed ? "▸" : "▾";
-        localStorage.setItem(`hopreach.mapControlCollapsed.${key}`, nowCollapsed ? "1" : "0");
-      });
+      header.addEventListener("click", () => setMapControlHeaderCollapsed(
+        header, !div.querySelector(".map-control-body").classList.contains("hidden"),
+      ));
     },
   };
 
@@ -68,6 +64,7 @@
     if (!body) return;
     const chevron = header.querySelector(".map-control-chevron");
     body.classList.toggle("hidden", collapsed);
+    header.setAttribute("aria-expanded", String(!collapsed));
     if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
     const key = header.dataset.storageKey;
     if (key) localStorage.setItem(`hopreach.mapControlCollapsed.${key}`, collapsed ? "1" : "0");
@@ -97,7 +94,13 @@
   }
   document.getElementById("map-declutter-toggle").addEventListener("click", toggleMapDeclutter);
 
-  const baseLayers = {
+  const osmUrl = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const osmAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  const osmOptions = { attribution: osmAttribution, maxZoom: 19, referrerPolicy: "origin" };
+  const baseLayers = cfg.ukmesh ? {
+    "Dark": L.tileLayer(osmUrl, { ...osmOptions, className: "ukmesh-dark-tiles" }),
+    "Streets": L.tileLayer(osmUrl, osmOptions),
+  } : {
     // _nolabels (not _all): place names/roads are drawn separately, in the
     // "labels" pane below, which sits *above* the coverage overlay — see
     // that pane's setup further down. Using _all here as well as the
@@ -107,7 +110,7 @@
       maxZoom: 19,
     }),
     "Streets": L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: osmAttribution,
       maxZoom: 19,
     }),
     "Satellite": L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
@@ -121,7 +124,29 @@
   };
   const BASEMAP_STORAGE_KEY = "hopreach.basemap";
   const savedBasemap = localStorage.getItem(BASEMAP_STORAGE_KEY);
-  const initialBasemap = baseLayers[savedBasemap] ? savedBasemap : "Dark";
+  const initialBasemap = Object.hasOwn(baseLayers, savedBasemap) ? savedBasemap : "Dark";
+  if (cfg.ukmesh) {
+    let outlineRequested = false;
+    async function showBasemapOutline() {
+      if (outlineRequested) return;
+      outlineRequested = true;
+      try {
+        const response = await fetch("/basemap/uk-land.geojson");
+        if (!response.ok) throw new Error("UK outline unavailable");
+        const land = await response.json();
+        const pane = map.createPane("ukmesh-outline");
+        pane.style.zIndex = "190";
+        pane.style.pointerEvents = "none";
+        L.geoJSON(land, {
+          pane: "ukmesh-outline", interactive: false, attribution: "Natural Earth",
+          style: { color: "#2f4a63", weight: 1.4, fillColor: "#121a23", fillOpacity: 1 },
+        }).addTo(map);
+      } catch {
+        // Keep the workspace usable even when both basemap resources are unavailable.
+      }
+    }
+    for (const layer of Object.values(baseLayers)) layer.on("tileerror", showBasemapOutline);
+  }
   baseLayers[initialBasemap].addTo(map);
 
   const layersControl = L.control.layers(baseLayers, {}, { collapsed: true, position: "topright" }).addTo(map);
@@ -438,6 +463,7 @@
     maxZoom: 19,
   });
   function syncLabelsLayer(basemapName) {
+    if (cfg.ukmesh) return;
     if (basemapName === "Dark") {
       if (!map.hasLayer(darkRoads)) darkRoads.addTo(map);
       if (!map.hasLayer(darkLabels)) darkLabels.addTo(map);
@@ -590,7 +616,7 @@
     if (!cm || !cm.tiles || cm.tiles.length === 0) return;
     const tileLayers = cm.tiles.map((t) => {
       const b = t.bounds;
-      const overlay = L.imageOverlay(`data/${t.image}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
+      const overlay = L.imageOverlay(`${coverageImage(t.image)}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
         interactive: false,
       });
       // Nearest-neighbour, same as the main coverage layer (see
@@ -616,7 +642,7 @@
       // the best chance of finding a region that's gone quiet recently,
       // since this call's only job is discovering which real regions
       // exist at all, not tallying anything within a specific window.
-      const resp = await fetch("/corescope-api/api/scope-stats?window=7d");
+      const resp = await fetch(observationApi + "/scope-stats?window=7d");
       if (resp.ok) {
         const data = await resp.json();
         regionNames = (data.byRegion || []).map((r) => r.name).filter(Boolean);
@@ -797,7 +823,7 @@
   function showError(msg) {
     const banner = document.getElementById("error-banner");
     banner.textContent = msg;
-    banner.style.display = "block";
+    banner.style.display = msg ? "block" : "none";
   }
 
   function addCoverageLegend(freqMHz) {
@@ -821,10 +847,10 @@
           <label for="coverage-opacity">Opacity</label>
           <input type="range" id="coverage-opacity" min="0" max="100" value="100">
         </div>
-        <div class="map-control-header" data-storage-key="legend-note">
+        <button type="button" class="map-control-header" aria-expanded="${!noteCollapsed}" data-storage-key="legend-note">
           <span>Details</span>
-          <span class="map-control-chevron">${noteCollapsed ? "▸" : "▾"}</span>
-        </div>
+          <span class="map-control-chevron" aria-hidden="true">${noteCollapsed ? "▸" : "▾"}</span>
+        </button>
         <div class="map-control-body${noteCollapsed ? " hidden" : ""}">
           <div class="legend-note">Terrain-aware estimate (free-space path loss + knife-edge diffraction over real elevation data). Best server per point — not foliage/building-aware.</div>
         </div>
@@ -888,13 +914,34 @@
         return r.json();
       })
       .then((geojson) => {
-        const isFirstLoad = !lastGeneratedAt;
+        const isFirstLoad = !currentGeojson;
+        if (cfg.ukmesh && currentGeojson?.visibility_generation && currentGeojson.visibility_generation !== geojson.visibility_generation) {
+          location.reload();
+          return;
+        }
         currentGeojson = geojson;
         renderFilteredRepeaters(isFirstLoad);
+        if (cfg.ukmesh) {
+          const counts = { active: 0, degraded: 0, silent: 0 };
+          for (const feature of geojson.features) {
+            if (Object.hasOwn(counts, feature.properties.status)) counts[feature.properties.status]++;
+          }
+          for (const [status, count] of Object.entries(counts)) {
+            document.getElementById(`count-${status}`).textContent = count;
+          }
+          showError("");
+          refreshPublicCoverage();
+        }
       })
       .catch((err) => {
         console.error(err);
-        showError(`Could not load repeater data: ${err.message}`);
+        if (cfg.ukmesh) {
+          currentGeojson = { type: "FeatureCollection", features: [] };
+          currentMeta = null;
+          renderFilteredRepeaters(false);
+          refreshPublicCoverage();
+        }
+        showError("Repeater data is temporarily unavailable.");
       });
   }
 
@@ -904,7 +951,28 @@
   // server-side, or an older meta.json predates it).
   function currentCoverageMeta() {
     if (!currentMeta || !currentMeta.coverage) return null;
+    if (cfg.ukmesh && (!currentGeojson || currentMeta.visibility_generation !== currentGeojson.visibility_generation)) return null;
     return currentMeta.coverage[positionMode] || currentMeta.coverage.standard;
+  }
+
+  const coverageTimestamp = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short",
+  });
+  let displayedCoverage = null;
+  function refreshPublicCoverage() {
+    const generation = currentGeojson?.visibility_generation;
+    const coverage = Number.isSafeInteger(generation) && generation > 0 && currentMeta?.visibility_generation === generation
+      ? currentMeta?.coverage ?? null : null;
+    if (displayedCoverage !== coverage) {
+      displayedCoverage = coverage;
+      ensurePositionModeControl(coverage);
+      applyCoverageLayer();
+    }
+    const updated = Date.parse(currentMeta?.generated_at);
+    document.getElementById("last-updated").textContent =
+      coverage && Object.keys(coverage).length && Number.isFinite(updated)
+        ? `Coverage updated ${coverageTimestamp.format(updated)}`
+        : "Coverage unavailable";
   }
 
   // Coverage rasters are served pre-split into a grid of tiles (see
@@ -917,7 +985,6 @@
   // where one huge one isn't.
   function applyCoverageLayer() {
     const cm = currentCoverageMeta();
-    if (!cm || !cm.tiles || cm.tiles.length === 0) return;
     // Rebuilding must not resurrect a layer that's currently meant to be
     // hidden (Simulate mode's declutter, an active scope filter, or a plain
     // manual untick) — a background meta refresh lands whenever a run
@@ -931,7 +998,9 @@
       coverageWasVisible = map.hasLayer(coverageLayer);
       layersControl.removeLayer(coverageLayer);
       map.removeLayer(coverageLayer);
+      coverageLayer = null;
     }
+    if (!cm?.tiles?.length) return;
 
     // Always crisp (nearest-neighbour), regardless of tier. This used to be
     // smooth (bilinear) for Standard/Calibrated and crisp only for
@@ -947,7 +1016,7 @@
     // tiers looking blockier when zoomed in past their native resolution.
     coverageTileOverlays = cm.tiles.map((t) => {
       const b = t.bounds;
-      const overlay = L.imageOverlay(`data/${t.image}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
+      const overlay = L.imageOverlay(`${coverageImage(t.image)}?t=${Date.parse(currentMeta.generated_at)}`, [[b.South, b.West], [b.North, b.East]], {
         opacity: 1,
         interactive: false,
       });
@@ -1011,11 +1080,15 @@
       .then((meta) => {
         currentMeta = meta;
         lastGeneratedAt = meta.generated_at;
-        document.getElementById("count-active").textContent = meta.counts.active;
-        document.getElementById("count-degraded").textContent = meta.counts.degraded;
-        document.getElementById("count-silent").textContent = meta.counts.silent;
+        if (cfg.ukmesh) {
+          refreshPublicCoverage();
+          return;
+        }
+        document.getElementById("count-active").textContent = meta.counts?.active ?? "–";
+        document.getElementById("count-degraded").textContent = meta.counts?.degraded ?? "–";
+        document.getElementById("count-silent").textContent = meta.counts?.silent ?? "–";
         document.getElementById("last-updated").textContent =
-          `Last updated: ${new Date(meta.generated_at).toLocaleString()}`;
+          `Coverage updated ${new Date(meta.generated_at).toLocaleString()}`;
         const versionTag = document.getElementById("version-tag");
         if (versionTag && meta.version) versionTag.textContent = `(${meta.version})`;
 
@@ -1031,7 +1104,13 @@
           if (scopeFilterState[name] && name !== "unscoped") renderScopeOverlay(name);
         }
       })
-      .catch((err) => console.error("meta.json load failed", err));
+      .catch((err) => {
+        if (cfg.ukmesh) {
+          currentMeta = null;
+          refreshPublicCoverage();
+        }
+        console.error("meta.json load failed", err);
+      });
   }
 
   function loadData() {
@@ -1059,7 +1138,7 @@
   const PROGRESS_STALE_MS = 3 * 60 * 1000;
 
   function pollProgress() {
-    fetch(`data/progress.json?t=${Date.now()}`)
+    fetch(`${cfg.progressUrl || "data/progress.json"}?t=${Date.now()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((progress) => {
         const banner = document.getElementById("progress-banner");
@@ -1097,7 +1176,15 @@
 
   loadData();
   pollProgress();
-  setInterval(pollProgress, 2000);
+  setInterval(() => {
+    if (!cfg.ukmesh || !document.hidden) pollProgress();
+  }, cfg.ukmesh ? 10000 : 2000);
+  if (cfg.ukmesh) {
+    setInterval(() => { if (!document.hidden) loadData(); }, 30000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) loadData();
+    });
+  }
 
   // Minimal surface for planner.js to hook into — it's loaded after this
   // script and has no other way to reach the map/layers control.

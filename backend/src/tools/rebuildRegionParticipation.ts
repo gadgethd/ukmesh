@@ -8,7 +8,7 @@
  * Then tally node -> region -> distinct packets, plus unscoped relay evidence
  * (route 1, multibyte, 7d) for the green/red classification, and refresh:
  *   core.region_scope_stats, core.region_scope_members, core.repeater_scope_status,
- *   core.region_scope_run
+ *   core.region_scope_run, core.region_scope_unattributed
  *
  * Membership floor: a node counts as a region member only when it relayed at
  * least MEMBER_MIN_SHARE_PCT (regions/memberShare.ts, currently 10%) of that
@@ -20,42 +20,48 @@
  * or via:  npm run regions:rebuild
  *
  * Env:
- *   DATABASE_URL                 required (same as the backend)
+ *   MESHCORE_WORKER_DATABASE_URL  worker DSN (DATABASE_URL fallback)
  *   REGION_SCOPE_WINDOW_DAYS     scoped window in days (default 92, 7..365)
  *   MESHCORE_REGION_NAMES        extra probe names (comma-separated)
  *   MESHCORE_CHANNEL_SECRETS     extra channel secrets for the decoder keyStore
  *   REGION_SCOPE_DRY_RUN=1       compute + log but do not write
+ *   REGION_SCOPE_ALLOW_EMPTY=1   publish a complete empty corpus (worker sets it)
+ *   REGION_SCOPE_MAX_PACKETS     upper bound on distinct hashes per SQL unit (default 550000)
+ *   REGION_SCOPE_MAX_NODES       node cap (default 100000)
+ *   REGION_SCOPE_STATEMENT_TIMEOUT_MS SQL deadline (default 120000)
+ *   REGION_SCOPE_WORK_MEM_KB     per-operation PostgreSQL scratch memory (default 16384)
+ *   REGION_SCOPE_BITMAP_SCAN=auto   allow bitmap scans for bounded packet reads (0/1 override the full session)
  *
- * All four tables are refreshed wholesale inside ONE transaction (delete +
+ * All five tables are refreshed wholesale inside ONE transaction (delete +
  * insert), so readers never observe an empty or partial state. If the scoped
  * corpus is non-empty but nothing decodes, the tool aborts without writing
  * (a broken probe list must never wipe good data).
  */
 
 import pg from 'pg';
+import { pathToFileURL } from 'node:url';
+import { analyticsConnectionOptions } from '../platform/config/database.js';
+import { regionRebuildSettings } from '../regions/rebuildSettings.js';
+import { createRegionDecodeCache } from '../regions/decodeCache.js';
+import { prepareScopedPacketSnapshot, readHeldScopedPackets, readScopedPackets, type ScopedPacketRow } from '../regions/scopedPackets.js';
+import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
+import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
+import { UKMESH_NETWORK_SQL_LIST } from '../networks.js';
 import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
 import { decodePacketCompat } from '../mqtt/decodePacket.js';
 import { MEMBER_MIN_SHARE_PCT, meetsMemberShare } from '../regions/memberShare.js';
 import { regionProbeNamesWithEnv } from '../regions/regionNames.js';
-import { decodeRegionForPacket, transportCode0Of } from '../regions/scopeDecode.js';
-import { clusterUnattributedPackets, type UnattributedPacket } from '../regions/unattributed.js';
-import { isPrivateNode } from '../api/utils/privateNode.js';
+import { createRegionProbe, transportCode0Of } from '../regions/scopeDecode.js';
+import { createUnattributedClusterer, type LocatedNode } from '../regions/unattributed.js';
+import { isPrivateNode } from '../privacy/privateNode.js';
+import { withHeavyWorkAdmission, tryWithHeavyWorkAdmission,
+  type HeavyWorkAdmissionOptions, type HeavyWorkAdmissionResult } from '../analysis/heavyWorkAdmission.js';
+import { REGION_SNAPSHOT_DEFERRED_EXIT_CODE, REGION_SNAPSHOT_TRY_ADMISSION_ARG, type RegionSnapshotStage } from '../regions/snapshotOutcome.js';
 
 const { Pool } = pg;
 
 // Documented MeshCore public channel material, not an application credential.
 const DEFAULT_PUBLIC_CHANNEL_KEY = '8b3387e9c5cdea6ac9e5edbaa115cd72';
-const DEFAULT_WINDOW_DAYS = 92;
-const UNRESOLVED_ELEMENT_LOG_LIMIT = 12;
-
-interface ScopedPacketRow {
-  packet_hash: string;
-  t0: Date;
-  t1: Date;
-  raw: string | null;
-  elems: string[] | null;
-  observers: string[] | null;
-}
 
 interface NodeMetaRow {
   node_id: string;
@@ -70,10 +76,8 @@ interface UnscopedElementRow {
   c: string;
 }
 
-function boundedWindowDays(raw: string | undefined): number {
-  const value = Number(raw ?? DEFAULT_WINDOW_DAYS);
-  if (!Number.isFinite(value)) return DEFAULT_WINDOW_DAYS;
-  return Math.max(7, Math.min(365, Math.trunc(value)));
+function reportStage(stage: RegionSnapshotStage): void {
+  process.send?.(stage);
 }
 
 function buildChannelSecrets(): string[] {
@@ -86,103 +90,102 @@ function buildChannelSecrets(): string[] {
   return secrets;
 }
 
-function resolveElement(prefixIndex: Map<string, string[]>, element: string): string | null {
+function resolveElement(prefixIndex: Map<string, string | null>, element: string): string | null {
   const normalized = element.trim().toUpperCase();
   if (!/^[0-9A-F]{2,6}$/.test(normalized)) return null;
-  const candidates = prefixIndex.get(normalized);
-  if (!candidates || candidates.length === 0) return null;
-  const hits = candidates.filter((candidate) => candidate.startsWith(normalized));
-  return hits.length === 1 ? hits[0] : null;
+  return prefixIndex.get(normalized) ?? null;
 }
 
-async function main(): Promise<void> {
-  if (!process.env['DATABASE_URL']) throw new Error('DATABASE_URL is required');
-  const windowDays = boundedWindowDays(process.env['REGION_SCOPE_WINDOW_DAYS']);
+export async function rebuildRegionParticipation(): Promise<void> {
+  await rebuildWithAdmission(async options => ({ acquired: true, value: await withHeavyWorkAdmission(options) }));
+}
+
+export function tryRebuildRegionParticipation(): Promise<HeavyWorkAdmissionResult<void>> {
+  return rebuildWithAdmission(tryWithHeavyWorkAdmission);
+}
+
+async function rebuildWithAdmission(
+  admit: (options: HeavyWorkAdmissionOptions<void>) => Promise<HeavyWorkAdmissionResult<void>>,
+): Promise<HeavyWorkAdmissionResult<void>> {
+  const settings = regionRebuildSettings();
+  const database = analyticsConnectionOptions(process.env, undefined,
+    `-c work_mem=${settings.workMemKb}kB -c enable_bitmapscan=${settings.bitmapScan ? 'on' : 'off'}`);
+  if (!database.connectionString) throw new Error('MESHCORE_WORKER_DATABASE_URL or DATABASE_URL is required');
+  const { windowDays } = settings;
   const dryRun = process.env['REGION_SCOPE_DRY_RUN'] === '1';
   const probeNames = regionProbeNamesWithEnv(process.env['MESHCORE_REGION_NAMES']);
-  const keyStore = MeshCoreDecoder.createKeyStore({ channelSecrets: buildChannelSecrets() });
+  const probeRegion = createRegionProbe(probeNames);
+  const channelSecrets = buildChannelSecrets();
+  const keyStore = MeshCoreDecoder.createKeyStore({ channelSecrets });
 
   const pool = new Pool({
-    connectionString: process.env['DATABASE_URL'],
+    ...database,
     application_name: 'meshcore-regions-rebuild',
     max: 2,
-    statement_timeout: 0,
-    query_timeout: 0,
+    connectionTimeoutMillis: 5_000,
+    statement_timeout: settings.statementTimeoutMs,
+    query_timeout: settings.statementTimeoutMs + 1_000,
   });
 
   try {
+    return await admit({ pool, workload: 'region-snapshot', task: async (publisher, yieldAtCheckpoint) => {
+    let ownsLock = false;
+    let reader: pg.PoolClient | undefined;
+    let taskError: { value: unknown } | undefined;
+    try {
+    ownsLock = (await publisher.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_lock(hashtext('meshcore-region-snapshot-publish')) AS locked",
+    )).rows[0]?.locked === true;
+    if (!ownsLock) throw new Error('REGION_SNAPSHOT_PUBLISHER_BUSY');
+    reader = await pool.connect();
+    const source = reader;
     const startedAt = Date.now();
     console.log(`[regions] probe list: ${probeNames.length} names; window ${windowDays}d${dryRun ? ' (dry run)' : ''}`);
+    const { metadata: { visibilityGeneration, window, nodeRows, unscopedRows }, heldRows, snapshotMs } =
+      await prepareScopedPacketSnapshot(source, settings, async () => {
+        const visibilityGeneration = await readPublicResponseGeneration(sql => source.query(sql));
+        const { rows: [window] } = await source.query<{cutoff: string}>('SELECT transaction_timestamp()::text AS cutoff');
+        reportStage('nodes');
+        const { rows: nodeRows } = await source.query<NodeMetaRow>(
+          `SELECT DISTINCT ON (node_id) node_id, role, name, lat, lon
+             FROM core.nodes
+            WHERE network IN (${UKMESH_NETWORK_SQL_LIST})
+            ORDER BY node_id, last_seen DESC NULLS LAST
+            LIMIT $1`, [settings.maxNodes + 1],
+        );
+        if (nodeRows.length > settings.maxNodes) throw new Error('REGION_SCOPE_NODE_CAPACITY');
+        reportStage('unscoped-relays');
+        await source.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
+        const { rows: unscopedRows } = await source.query<UnscopedElementRow>(
+          `SELECT e, count(DISTINCT p.packet_hash) AS c
+             FROM mesh.packets p, unnest(p.path_hashes) AS e
+            WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
+              AND ${publicPacketPrivacySql('p')}
+              AND p.route_type = 1
+              AND p.path_hash_size_bytes >= 2
+              AND p.time > transaction_timestamp() - interval '7 days'
+              AND p.time <= transaction_timestamp()
+              AND length(e) >= 4
+            GROUP BY e
+            LIMIT $1`, [settings.maxNodes * 3 + 1],
+        );
 
-    const { rows: scopedRows } = await pool.query<ScopedPacketRow>(
-      `SELECT p.packet_hash,
-              min(p.time) AS t0,
-              max(p.time) AS t1,
-              (array_agg(p.raw_hex ORDER BY p.time DESC)
-                 FILTER (WHERE p.route_type IN (0, 3) AND p.raw_hex <> ''))[1] AS raw,
-              (array_agg(DISTINCT e) FILTER (WHERE e IS NOT NULL))[1:80] AS elems,
-              (array_agg(DISTINCT p.rx_node_id) FILTER (WHERE p.rx_node_id IS NOT NULL))[1:40] AS observers
-         FROM mesh.packets p
-         LEFT JOIN LATERAL unnest(p.path_hashes) AS e ON TRUE
-        WHERE p.route_type IN (0, 3)
-          AND p.time > now() - make_interval(days => $1)
-        GROUP BY p.packet_hash`,
-      [windowDays],
-    );
-    console.log(`[regions] scoped packets: ${scopedRows.length} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
-    if (scopedRows.length === 0) throw new Error('no scoped packets found in window; refusing to wipe tables');
-
-    const regionTotals = new Map<string, number>();
-    const regionFirstSeen = new Map<string, Date>();
-    const regionLastSeen = new Map<string, Date>();
-    const packetRegion = new Map<string, string | null>();
-    const unattributedRows: ScopedPacketRow[] = [];
-    let decodedCount = 0;
-    for (const row of scopedRows) {
-      let region: string | null = null;
-      if (row.raw) {
-        const compat = decodePacketCompat(row.raw, keyStore);
-        if (compat.metadataValid && compat.transportCodes) {
-          const tc0 = transportCode0Of(compat.transportCodes);
-          region = decodeRegionForPacket(
-            probeNames,
-            compat.decoded?.payloadType,
-            compat.decoded?.payload?.raw,
-            tc0,
-          );
-        }
-      }
-      packetRegion.set(row.packet_hash, region);
-      if (!region) unattributedRows.push(row);
-      if (region) {
-        decodedCount += 1;
-        regionTotals.set(region, (regionTotals.get(region) ?? 0) + 1);
-        const first = regionFirstSeen.get(region);
-        if (!first || row.t0 < first) regionFirstSeen.set(region, row.t0);
-        const last = regionLastSeen.get(region);
-        if (!last || row.t1 > last) regionLastSeen.set(region, row.t1);
-      }
+        return { visibilityGeneration, window, nodeRows, unscopedRows };
+      });
+    reportStage('scoped-packets');
+    if (snapshotMs !== undefined) {
+      console.log(`[regions] released source snapshot before packet decoding in ${Math.round(snapshotMs)}ms`);
     }
-    const unknownCount = scopedRows.length - decodedCount;
-    console.log(`[regions] decoded ${decodedCount}/${scopedRows.length} (${unknownCount} unknown)`);
-    if (decodedCount === 0) throw new Error('no scoped packets decoded; refusing to wipe tables');
-
-    const { rows: nodeRows } = await pool.query<NodeMetaRow>(
-      `SELECT DISTINCT ON (node_id) node_id, role, name, lat, lon
-         FROM core.nodes
-        ORDER BY node_id, last_seen DESC NULLS LAST`,
-    );
     const nodeRoles = new Map<string, number | null>();
-    const prefixIndex = new Map<string, string[]>();
+    const prefixIndex = new Map<string, string | null>();
     for (const row of nodeRows) {
       const nodeId = (row.node_id ?? '').trim().toUpperCase();
       if (!/^[0-9A-F]+$/.test(nodeId)) continue;
       nodeRoles.set(nodeId, row.role);
       for (const length of [2, 4, 6]) {
         const key = nodeId.slice(0, length);
-        const list = prefixIndex.get(key);
-        if (list) list.push(nodeId);
-        else prefixIndex.set(key, [nodeId]);
+        // Once ambiguous, a prefix cannot identify a relay during this refresh.
+        prefixIndex.set(key, prefixIndex.has(key) ? null : nodeId);
       }
     }
 
@@ -191,55 +194,45 @@ async function main(): Promise<void> {
     // gap geographically without inventing a region name. Nodes that opted out
     // of public display are dropped here, so no cluster geometry is derived
     // from them.
-    const nodeInfo = new Map<string, { lat: number; lon: number; name: string | null }>();
+    const nodeInfo = new Map<string, Readonly<LocatedNode>>();
     for (const row of nodeRows) {
       const nodeId = (row.node_id ?? '').trim().toUpperCase();
       if (!nodeId || isPrivateNode(row.name)) continue;
       const lat = row.lat == null ? Number.NaN : Number(row.lat);
       const lon = row.lon == null ? Number.NaN : Number(row.lon);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-      nodeInfo.set(nodeId, { lat, lon, name: row.name ?? null });
+      nodeInfo.set(nodeId, { nodeId, lat, lon, name: row.name ?? null });
     }
+    nodeRows.length = 0;
 
-    const unattributedPackets: UnattributedPacket[] = [];
-    for (const row of unattributedRows) {
-      const nodes: NonNullable<UnattributedPacket['nodes']>[number][] = [];
-      const seen = new Set<string>();
-      const add = (nodeId: string): void => {
-        if (!nodeId || seen.has(nodeId)) return;
-        const info = nodeInfo.get(nodeId);
-        if (!info) return;
-        seen.add(nodeId);
-        nodes.push({ nodeId, lat: info.lat, lon: info.lon, name: info.name });
-      };
-      for (const element of row.elems ?? []) {
-        const resolved = resolveElement(prefixIndex, element);
-        if (resolved) add(resolved);
-      }
-      for (const observer of row.observers ?? []) add(observer.trim().toUpperCase());
-      unattributedPackets.push({
-        hash: row.packet_hash,
-        nodes,
-        firstSeen: row.t0,
-        lastSeen: row.t1,
-      });
-    }
-    const unattributedClusters = clusterUnattributedPackets(unattributedPackets, {
-      radiusKm: 60,
-      minPackets: 10,
-    });
-    console.log(`[regions] unattributed: ${unattributedRows.length} packets -> ` +
-      `${unattributedClusters.clusters.length} clusters ` +
-      `(${unattributedClusters.clusteredPackets} clustered, ` +
-      `${unattributedClusters.discardedPackets} below floor, ` +
-      `${unattributedClusters.unlocatedPackets} unlocated)`);
-
-    const scopedByNode = new Map<string, Map<string, Set<string>>>();
-    const scopedTotal = new Map<string, Set<string>>();
+    const regionTotals = new Map<string, number>();
+    const regionFirstSeen = new Map<string, Date>();
+    const regionLastSeen = new Map<string, Date>();
+    const scopedByNode = new Map<string, Map<string, number>>();
+    const scopedTotal = new Map<string, number>();
     const elementStats = new Map<string, number>();
-    const unresolvedSamples: string[] = [];
-    for (const row of scopedRows) {
-      const region = packetRegion.get(row.packet_hash) ?? null;
+    const unattributed = createUnattributedClusterer({ radiusKm: 60, minPackets: 10 });
+    let decodedCount = 0;
+
+    const decodeCache = createRegionDecodeCache(process.env['REGION_DECODE_CACHE_FILE'], probeNames, channelSecrets, raw => {
+      const compat = decodePacketCompat(raw, keyStore);
+      if (!compat.metadataValid || !compat.transportCodes) return null;
+      return probeRegion(compat.decoded?.payloadType, compat.decoded?.payload?.raw,
+        transportCode0Of(compat.transportCodes));
+    });
+    const visitScopedPacket = (row: ScopedPacketRow) => {
+      const region = row.raw ? decodeCache.resolve(row.raw) : null;
+      if (region) {
+        decodedCount += 1;
+        regionTotals.set(region, (regionTotals.get(region) ?? 0) + 1);
+        const first = regionFirstSeen.get(region);
+        if (!first || row.t0 < first) regionFirstSeen.set(region, row.t0);
+        const last = regionLastSeen.get(region);
+        if (!last || row.t1 > last) regionLastSeen.set(region, row.t1);
+      }
+
+      const countedNodes = new Set<string>();
+      const locatedNodes: LocatedNode[] = [];
       for (const element of row.elems ?? []) {
         if (!element) continue;
         const lengthKey = `elem_len_${element.length}`;
@@ -248,47 +241,67 @@ async function main(): Promise<void> {
         if (!nodeId) {
           const unresolvedKey = `unresolved_len_${element.length}`;
           elementStats.set(unresolvedKey, (elementStats.get(unresolvedKey) ?? 0) + 1);
-          if (unresolvedSamples.length < UNRESOLVED_ELEMENT_LOG_LIMIT) unresolvedSamples.push(element);
           continue;
         }
-        let total = scopedTotal.get(nodeId);
-        if (!total) {
-          total = new Set<string>();
-          scopedTotal.set(nodeId, total);
-        }
-        total.add(row.packet_hash);
+        // Overlapping path prefixes can resolve to the same node in one packet.
+        if (countedNodes.has(nodeId)) continue;
+        countedNodes.add(nodeId);
+        scopedTotal.set(nodeId, (scopedTotal.get(nodeId) ?? 0) + 1);
         if (region) {
           let byRegion = scopedByNode.get(nodeId);
-          if (!byRegion) {
-            byRegion = new Map<string, Set<string>>();
-            scopedByNode.set(nodeId, byRegion);
-          }
-          let hashes = byRegion.get(region);
-          if (!hashes) {
-            hashes = new Set<string>();
-            byRegion.set(region, hashes);
-          }
-          hashes.add(row.packet_hash);
+          if (!byRegion) { byRegion = new Map(); scopedByNode.set(nodeId, byRegion); }
+          byRegion.set(region, (byRegion.get(region) ?? 0) + 1);
+        } else {
+          const info = nodeInfo.get(nodeId);
+          if (info) locatedNodes.push(info);
         }
       }
-    }
+      if (!region) {
+        for (const observer of row.observers ?? []) {
+          const nodeId = observer.trim().toUpperCase();
+          if (countedNodes.has(nodeId)) continue;
+          const info = nodeInfo.get(nodeId);
+          if (!info) continue;
+          countedNodes.add(nodeId);
+          locatedNodes.push(info);
+        }
+        unattributed.add({ hash: row.packet_hash, nodes: locatedNodes, firstSeen: row.t0, lastSeen: row.t1 });
+      }
+    };
+    const completedUnit = async (unit: number) => {
+      process.send?.({ regionUnit: unit });
+      await yieldAtCheckpoint(paused => process.send?.({ regionHandoff: unit, paused }));
+    };
+    const scopedPacketCount = await (heldRows === undefined
+      ? readScopedPackets(source, settings, visitScopedPacket, completedUnit)
+      : readHeldScopedPackets(source, heldRows, visitScopedPacket, completedUnit))
+      .finally(() => decodeCache.close());
+    nodeInfo.clear();
+    console.log(`[regions] scoped packets: ${scopedPacketCount} (${Math.round((Date.now() - startedAt) / 1000)}s)`);
+    if (scopedPacketCount === 0 && !settings.allowEmpty) throw new Error('no scoped packets found in window; refusing to wipe tables');
+    const unattributedPacketCount = scopedPacketCount - decodedCount;
+    console.log(`[regions] decoded ${decodedCount}/${scopedPacketCount} (${unattributedPacketCount} unknown)`);
+    if (scopedPacketCount > 0 && decodedCount === 0) throw new Error('no scoped packets decoded; refusing to wipe tables');
+    const unattributedClusters = unattributed.finish();
+    console.log(`[regions] unattributed: ${unattributedPacketCount} packets -> ` +
+      `${unattributedClusters.clusters.length} clusters ` +
+      `(${unattributedClusters.clusteredPackets} clustered, ` +
+      `${unattributedClusters.discardedPackets} below floor, ` +
+      `${unattributedClusters.unlocatedPackets} unlocated)`);
     console.log(`[regions] element stats: ${JSON.stringify(Object.fromEntries([...elementStats.entries()].sort()))}`);
 
-    const { rows: unscopedRows } = await pool.query<UnscopedElementRow>(
-      `SELECT e, count(DISTINCT p.packet_hash) AS c
-         FROM mesh.packets p, unnest(p.path_hashes) AS e
-        WHERE p.route_type = 1
-          AND p.path_hash_size_bytes >= 2
-          AND p.time > now() - interval '7 days'
-          AND length(e) >= 4
-        GROUP BY e`,
-    );
+    if (heldRows === undefined) await source.query('COMMIT');
+    reader.release();
+    reader = undefined;
+    if (unscopedRows.length > settings.maxNodes * 3) throw new Error('REGION_SCOPE_ELEMENT_CAPACITY');
     const unscoped = new Map<string, number>();
     for (const row of unscopedRows) {
       if (!row.e) continue;
       const nodeId = resolveElement(prefixIndex, row.e);
       if (nodeId) unscoped.set(nodeId, (unscoped.get(nodeId) ?? 0) + Number(row.c));
     }
+    unscopedRows.length = 0;
+    prefixIndex.clear();
     console.log(`[regions] unscoped relay evidence (7d): ${unscoped.size} nodes, ${[...unscoped.values()].reduce((sum, value) => sum + value, 0)} relay counts`);
 
     // Region view (members = relays with resolved ids carrying at least
@@ -303,11 +316,11 @@ async function main(): Promise<void> {
     const regionView = new Map<string, { memberCount: number; repeaterMemberCount: number }>();
     let memberRowsTotal = 0;
     for (const [nodeId, byRegion] of scopedByNode) {
-      for (const [region, hashes] of byRegion) {
+      for (const [region, count] of byRegion) {
         memberRowsTotal += 1;
-        if (!meetsMemberShare(hashes.size, regionTotals.get(region) ?? 0)) continue;
+        if (!meetsMemberShare(count, regionTotals.get(region) ?? 0)) continue;
         const role = nodeRoles.get(nodeId) ?? null;
-        members.push({ region, nodeId, packets: hashes.size, role });
+        members.push({ region, nodeId, packets: count, role });
         const view = regionView.get(region) ?? { memberCount: 0, repeaterMemberCount: 0 };
         view.memberCount += 1;
         if (role === 2) view.repeaterMemberCount += 1;
@@ -332,16 +345,16 @@ async function main(): Promise<void> {
       const byRegion = scopedByNode.get(nodeId);
       const regions: Record<string, number> = {};
       if (byRegion) {
-        for (const [region, hashes] of [...byRegion.entries()].sort((a, b) => b[1].size - a[1].size)) {
-          if (!meetsMemberShare(hashes.size, regionTotals.get(region) ?? 0)) continue;
-          regions[region] = hashes.size;
+        for (const [region, count] of [...byRegion.entries()].sort((a, b) => b[1] - a[1])) {
+          if (!meetsMemberShare(count, regionTotals.get(region) ?? 0)) continue;
+          regions[region] = count;
         }
       }
       classification.push({
         nodeId,
         status: scoped ? 'green' : 'red',
         evidence: scoped ? 'scoped' : (unscoped.get(nodeId) ?? 0) > 0 ? 'unscoped-only' : 'none',
-        scopedPackets: scoped ? scoped.size : 0,
+        scopedPackets: scoped ?? 0,
         unscopedPackets7d: unscoped.get(nodeId) ?? 0,
         regions,
       });
@@ -355,27 +368,26 @@ async function main(): Promise<void> {
       console.log(`  ${region}: packets=${total} members=${view.memberCount} repeaters=${view.repeaterMemberCount}`);
     }
     console.log(`[regions] classification: green=${greenCount} red=${redCount}`);
-    if (unresolvedSamples.length > 0) {
-      console.log(`[regions] unresolved element samples: ${unresolvedSamples.join(', ')}`);
-    }
 
     if (dryRun) {
       console.log(JSON.stringify({
         status: 'dry-run',
-        scopedPackets: scopedRows.length,
+        scopedPackets: scopedPacketCount,
         decodedPackets: decodedCount,
         regions: regionTotals.size,
         members: members.length,
         classification: classification.length,
-        unattributedPackets: unattributedRows.length,
+        unattributedPackets: unattributedPacketCount,
         unattributedClusters: unattributedClusters.clusters.length,
       }));
       return;
     }
 
-    const client = await pool.connect();
+    reportStage('publish');
+    const client = publisher;
     try {
       await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout = '5s'");
       await client.query('DELETE FROM core.region_scope_members');
       await client.query('DELETE FROM core.region_scope_stats');
       await client.query('DELETE FROM core.repeater_scope_status');
@@ -457,35 +469,64 @@ async function main(): Promise<void> {
       }
 
       await client.query(
-        `INSERT INTO core.region_scope_run (id, finished_at, window_days, scoped_packets, decoded_packets)
-         VALUES (TRUE, now(), $1, $2, $3)`,
-        [windowDays, scopedRows.length, decodedCount],
+        `INSERT INTO core.region_scope_run (id, finished_at, window_days, scoped_packets, decoded_packets, visibility_generation, network)
+         VALUES (TRUE, $5::timestamptz, $1, $2, $3, $4, 'ukmesh')`,
+        [windowDays, scopedPacketCount, decodedCount, visibilityGeneration, window!.cutoff],
       );
+      if (await readPublicResponseGeneration((sql) => client.query(sql)) !== visibilityGeneration) {
+        throw new Error('REGION_SNAPSHOT_VISIBILITY_CHANGED');
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
-    } finally {
-      client.release();
     }
 
     console.log(JSON.stringify({
       status: 'complete',
-      scopedPackets: scopedRows.length,
+      scopedPackets: scopedPacketCount,
       decodedPackets: decodedCount,
       regions: regionTotals.size,
       members: members.length,
       classification: classification.length,
-      unattributedPackets: unattributedRows.length,
+      unattributedPackets: unattributedPacketCount,
       unattributedClusters: unattributedClusters.clusters.length,
       elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
     }));
+    } catch (error) {
+      taskError = { value: error };
+      throw error;
+    } finally {
+      reader?.release(true);
+      if (ownsLock) {
+        try {
+          const released = await publisher.query<{ pg_advisory_unlock: boolean }>(
+            "SELECT pg_advisory_unlock(hashtext('meshcore-region-snapshot-publish'))",
+          );
+          if (released.rows[0]?.pg_advisory_unlock !== true) throw new Error('REGION_SNAPSHOT_PUBLISHER_RELEASE');
+        } catch (error) {
+          if (taskError) throw new AggregateError([taskError.value, error], 'REGION_SNAPSHOT_TASK_AND_RELEASE_FAILED');
+          throw error;
+        }
+      }
+    }
+    } });
   } finally {
     await pool.end();
   }
 }
 
-main().catch((error: unknown) => {
-  console.error('[regions] failed:', error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const run = async () => {
+    if (process.argv.includes(REGION_SNAPSHOT_TRY_ADMISSION_ARG)) {
+      const result = await tryRebuildRegionParticipation();
+      if (!result.acquired) process.exitCode = REGION_SNAPSHOT_DEFERRED_EXIT_CODE;
+    } else {
+      await rebuildRegionParticipation();
+    }
+  };
+  run().catch((error: unknown) => {
+    console.error('[regions] failed:', error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

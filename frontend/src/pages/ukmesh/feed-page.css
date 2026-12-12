@@ -1,9 +1,9 @@
 /* ── Feed: main layout ─────────────────────────────────────────────────── */
 .uk-feed-layout {
   display: grid;
-  grid-template-columns: 180px minmax(0, 840px) 1fr;
+  grid-template-columns: clamp(9rem, 14%, 14rem) minmax(0, 1.3fr) minmax(15rem, 1fr);
   grid-template-rows: 1fr;
-  height: calc(100vh - 140px);
+  height: max(22rem, calc(100dvh - 140px));
   min-width: 0;
   overflow: hidden;
 }
@@ -119,6 +119,9 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* The measured virtualizer owns anchors, including staying at the top on
+     prepend. Native anchoring would independently move the same scroll. */
+  overflow-anchor: none;
   align-content: start;
   min-width: 0;
 }
@@ -419,6 +422,44 @@
 .uk-feed-path-modal {
   width: min(960px, calc(100vw - 32px));
   max-height: min(90vh, 920px);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-bright);
+  border-radius: 12px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+}
+
+.uk-feed-path-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.uk-feed-path-modal__title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.uk-feed-path-modal__summary {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.uk-feed-path-modal__close {
+  width: auto;
+  min-width: 110px;
 }
 
 .uk-feed-path-modal__body {
@@ -430,8 +471,12 @@
   gap: 16px;
 }
 
-.uk-feed-path-modal__body .stats-page__path-modal-map {
+.uk-feed-path-modal__map {
   flex: 0 0 auto;
+  height: 420px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .uk-feed-path-modal__body .uk-feed-path-tree {
@@ -450,6 +495,29 @@
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 640px) {
+  .uk-feed-path-modal {
+    max-height: min(90dvh, calc(100dvh - 20px));
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .uk-feed-path-modal__header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .uk-feed-path-modal__close {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .uk-feed-path-modal__map {
+    height: min(46dvh, 320px);
+  }
+}
+
 .uk-feed-stats__latest {
   margin: 8px 0 0;
   font-size: 13px;
@@ -457,6 +525,18 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.uk-feed-packet-activate {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .uk-feed-packet-row {
@@ -471,32 +551,6 @@
 
 .uk-feed-packet-row:hover {
   background: var(--bg-hover);
-}
-
-/* MeshOS writes a non-standard 2-byte tag on Public 2: readable, unverifiable. */
-.uk-feed-packet-row--meshos {
-  background: rgba(245, 166, 35, 0.08);
-  border-left: 2px solid rgba(245, 166, 35, 0.6);
-  padding-left: 10px;
-}
-
-.uk-feed-packet-row--meshos:hover {
-  background: rgba(245, 166, 35, 0.14);
-}
-
-.uk-feed-packet-row__meshos-badge {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid rgba(245, 166, 35, 0.55);
-  border-radius: 2px;
-  color: #f5a623;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  vertical-align: 1px;
-  cursor: help;
 }
 
 .uk-feed-packet-row--selected {
@@ -514,6 +568,13 @@
   min-width: 0;
 }
 
+.uk-feed-packet-row__hash {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .uk-feed-packet-row__observer {
   color: var(--accent);
   font-weight: 500;
@@ -524,6 +585,7 @@
 }
 
 .uk-feed-packet-row__summary {
+  display: block;
   margin: 3px 0 0;
   font-size: 13px;
   color: var(--text-primary);
@@ -671,6 +733,16 @@
   margin-top: 4px;
 }
 
+.feed-detail__map-recovery {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+}
 .feed-detail__no-map {
   height: 60px;
   display: flex;
@@ -1007,7 +1079,7 @@
   html .uk-feed-channel-item {
     flex: 0 0 auto;
     width: auto;
-    min-height: 40px;
+    min-height: 44px;
     padding: 8px 14px;
     border: 1px solid var(--border);
     border-radius: 999px;
@@ -1016,13 +1088,14 @@
 
   html .uk-feed-channel-toggle {
     flex: 0 0 auto;
-    min-height: 40px;
+    min-height: 44px;
     padding: 8px 10px;
     font-size: 14px;
     white-space: nowrap;
   }
 
   html .uk-feed-chat {
+    grid-row: 3;
     width: 100%;
     min-height: max(360px, calc(100dvh - 260px));
     max-height: none;
@@ -1036,7 +1109,7 @@
   html .uk-feed-search {
     width: 100%;
     min-width: 0;
-    min-height: 42px;
+    min-height: 44px;
     font-size: 16px;
   }
 
@@ -1066,8 +1139,43 @@
   }
 
   html .uk-feed-right {
-    display: none;
+    display: contents;
   }
+  html .uk-feed-right > .uk-feed-map { display: none; }
+  html .uk-feed-right > .uk-feed-stats {
+    display: grid;
+    grid-row: 2;
+    grid-template-rows: auto minmax(50px, auto);
+    gap: 6px;
+    padding: 8px 12px;
+  }
+  html .uk-feed-right > .uk-feed-stats > :is(.uk-feed-stats__selected, .uk-feed-stats__latest) { display: none; }
+
+  html .uk-feed-right .uk-feed-stats__row {
+    display: grid;
+    grid-template-columns: 8px repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "dot connection update"
+      "observers observers rate"
+      "packet packet packet";
+    grid-template-rows: minmax(2lh, auto) repeat(2, minmax(20px, auto));
+    align-items: start;
+    gap: 4px 8px;
+    line-height: 16px;
+    margin-bottom: 0;
+  }
+  html .uk-feed-stats__row > .uk-feed-live-dot { grid-area: dot; margin-top: 4px; }
+  html .uk-feed-stats__label--connection { grid-area: connection; }
+  html .uk-feed-stats__label--update { grid-area: update; }
+  html .uk-feed-stats__label--observers { grid-area: observers; }
+  html .uk-feed-stats__label--rate { grid-area: rate; }
+  html .uk-feed-stats__label--packet { grid-area: packet; }
+  html .uk-feed-right .uk-feed-stats__sep { display: none; }
+  html .uk-feed-right .uk-feed-type-tags {
+    align-content: start;
+    margin-top: 0;
+  }
+  html .uk-feed-right .uk-feed-type-tag { line-height: 16px; }
 
   html .uk-feed-mobile-stats {
     display: block;
@@ -1085,6 +1193,12 @@
     padding: 10px 12px;
     background: var(--bg-panel-alt);
     border-bottom: 1px solid var(--border);
+  }
+}
+
+@media (min-width: 520px) and (max-width: 860px) {
+  html .uk-feed-right > .uk-feed-stats {
+    grid-template-rows: auto minmax(22px, auto);
   }
 }
 
@@ -1180,7 +1294,7 @@
     font-size: 0.8rem;
   }
   .uk-feed-right {
-    display: none;
+    display: contents;
   }
   .uk-feed-mobile-stats {
     display: block;

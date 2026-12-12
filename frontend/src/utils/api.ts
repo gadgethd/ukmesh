@@ -21,6 +21,7 @@ export type FetchJsonOptions<T> = {
   maxBytes?: number;
   validate?: (value: unknown) => value is T;
   readErrorMessage?: boolean;
+  fetchImpl?: typeof fetch;
 };
 
 export function withScopeParams(path: string, scope: ApiScope = {}): string {
@@ -38,13 +39,37 @@ export function statsEndpoint(scope: ApiScope = {}): string {
   return withScopeParams('/api/stats', scope);
 }
 
-export function chartStatsEndpoint(scope: ApiScope = {}): string {
-  return withScopeParams('/api/stats/charts', scope);
-}
-
 export function uncachedEndpoint(url: string): string {
   const sep = url.includes('?') ? '&' : '?';
   return `${url}${sep}_ts=${Date.now()}`;
+}
+
+export async function boundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declaredLength = Number(response.headers.get('content-length'));
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('maxBytes must be a positive integer');
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    void response.body?.cancel().catch(() => {});
+    throw new ApiResponseError('Response exceeds byte limit', response.status, response.url);
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parts: string[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        void reader.cancel().catch(() => {});
+        throw new ApiResponseError('Response exceeds byte limit', response.status, response.url);
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return parts.join('');
+  } finally { reader.releaseLock(); }
 }
 
 export async function checkedJson<T>(
@@ -61,7 +86,7 @@ export async function checkedJson<T>(
     if (options.readErrorMessage && response.headers.get('content-type')?.includes('application/json')
       && (!Number.isFinite(declaredLength) || declaredLength <= errorLimit)) {
       try {
-        const body = await response.text();
+        const body = await boundedResponseText(response, errorLimit);
         if (new TextEncoder().encode(body).byteLength <= errorLimit) {
           const value: unknown = JSON.parse(body);
           if (value && typeof value === 'object' && 'error' in value
@@ -71,20 +96,14 @@ export async function checkedJson<T>(
         }
       } catch { /* Retain the HTTP status message for unreadable error bodies. */ }
     }
+    void response.body?.cancel().catch(() => {});
     throw new ApiResponseError(
       message,
       response.status,
       response.url,
     );
   }
-  const declaredLength = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    throw new ApiResponseError('Response exceeds byte limit', response.status, response.url);
-  }
-  const body = await response.text();
-  if (new TextEncoder().encode(body).byteLength > maxBytes) {
-    throw new ApiResponseError('Response exceeds byte limit', response.status, response.url);
-  }
+  const body = await boundedResponseText(response, maxBytes);
   let value: unknown;
   try {
     value = JSON.parse(body);
@@ -108,7 +127,7 @@ export async function fetchJson<T>(
     : timeoutSignal;
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  const response = await fetch(input, {
+  const response = await (options.fetchImpl ?? globalThis.fetch)(input, {
     ...init,
     signal,
     headers,

@@ -1,5 +1,5 @@
 import { deliverWebhook } from '../security/outboundWebhook.js';
-import { observerRegistrationWebhookDeliveriesTotal } from '../metrics.js';
+import { observerRegistrationWebhookDeliveriesTotal } from '../metrics/observerRegistration.js';
 
 const MAX_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 1_000;

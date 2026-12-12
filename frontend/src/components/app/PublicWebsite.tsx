@@ -1,9 +1,13 @@
 import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { PUBLIC_ROUTES, type PublicRouteComponent } from '../../config/publicRoutes.js';
+import { getCurrentSite, hasMcrsFlasher, hopReachEnabled } from '../../config/site.js';
+import HealthCheckPage from '../../pages/ukmesh/HealthCheckPage.js';
+import HopReachPage from '../../pages/ukmesh/HopReachPage.js';
+import LiveMapPage from '../../pages/ukmesh/LiveMapPage.js';
+import { ToolFrame } from '../../pages/ukmesh/ToolFrame.js';
 
 const OpenSourcePage = lazy(() => import('../../pages/OpenSourcePage.js').then(({ OpenSourcePage: Component }) => ({ default: Component })));
-const StatsPage = lazy(() => import('../../pages/StatsPage.js').then(({ StatsPage: Component }) => ({ default: Component })));
 const ContactPage = lazy(() => import('../../pages/ContactPage.js').then(({ ContactPage: Component }) => ({ default: Component })));
 const PrivacyPage = lazy(() => import('../../pages/PrivacyPage.js').then(({ PrivacyPage: Component }) => ({ default: Component })));
 const OwnerPortalPage = lazy(() => import('../../pages/OwnerPortalPage.js').then(({ OwnerPortalPage: Component }) => ({ default: Component })));
@@ -18,33 +22,49 @@ const SpamPage = lazy(() => import('../../pages/SpamTransparencyPage.js').then((
 const TopologyPage = lazy(() => import('../../pages/TopologyPage.js').then(({ TopologyPage: Component }) => ({ default: Component })));
 const RegionsPage = lazy(() => import('../../pages/RegionsPage.js').then(({ RegionsPage: Component }) => ({ default: Component })));
 const TropoPage = lazy(() => import('../../pages/TropoPage.js').then(({ TropoPage: Component }) => ({ default: Component })));
+const StatsPage = lazy(() => import('../../pages/StatsPage.js').then(({ StatsPage: Component }) => ({ default: Component })));
+const McrsFlashPage = import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
+  ? lazy(() => import('../../features/mcrs/McrsFlashPage.js').then(({ McrsFlashPage: Component }) => ({ default: Component })))
+  : null;
 const NotFoundPage = lazy(() => import('../../pages/NotFoundPage.js').then(({ NotFoundPage: Component }) => ({ default: Component })));
 
 const PUBLIC_ROUTE_ELEMENTS: Record<PublicRouteComponent, React.ReactElement> = {
   home: <UKHomePage />,
   feed: <UKFeedPage />,
+  'live-map': <LiveMapPage />,
+  'health-check': <HealthCheckPage />,
   repeater: <UKRepeaterSearchPage />,
   companion: <UKCompanionPage />,
   install: <UKInstallPage />,
   docs: <UKBestPracticePage />,
   owner: <OwnerPortalPage />,
   'open-source': <OpenSourcePage />,
-  stats: <StatsPage />,
   spam: <SpamPage />,
   topology: <TopologyPage />,
   regions: <RegionsPage />,
   tropo: <TropoPage />,
+  stats: <StatsPage />,
   contact: <ContactPage />,
   privacy: <PrivacyPage />,
 };
 
 export function PublicWebsite() {
+  const tools = getCurrentSite().embeddedTools;
   return <BrowserRouter><Routes>
     <Route element={<UKLayout />}>
+      {McrsFlashPage && hasMcrsFlasher() && <Route path="flash" element={<McrsFlashPage />} />}
+      {hopReachEnabled && <Route path="hopreach" element={<HopReachPage />} />}
       {PUBLIC_ROUTES.map((route) => {
-        const element = route.redirectTo
+        let element = route.redirectTo
           ? <Navigate to={route.redirectTo} replace />
           : route.component ? PUBLIC_ROUTE_ELEMENTS[route.component] : null;
+        if (tools && route.component === 'feed') {
+          const chats = route.path === '/feed';
+          const source = chats ? tools.feedUrl : tools.packetFeedUrl;
+          const title = chats ? 'Beacon channel messages' : 'Beacon raw packet feed';
+          if (source) element = <ToolFrame title={title} heading={chats ? 'Chats' : 'Packets'} provider="Beacon"
+            src={source} fullViewUrl={tools.fullFeedUrl} />;
+        }
         return route.path === '/'
           ? <Route key={route.path} index element={element} />
           : <Route key={route.path} path={route.path.slice(1)} element={element} />;

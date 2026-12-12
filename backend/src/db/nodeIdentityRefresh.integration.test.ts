@@ -52,14 +52,98 @@ test('identity refresh publishes a validated generation and reuses only fresh, m
   await pool.query('UPDATE ops.public_visibility_state SET generation=2');
   const changed = await refreshNodeIdentityAliases(pool, {maxAgeMs:1800000});
   assert.equal(changed.reusedRecentRefresh,undefined);
-  // A privacy transition after the read snapshot must reject publication.
-  let changedDuringRead=false;
-  const intercepted={connect:async()=>{const client=await pool.connect();return {query:async (sql:string,params?:unknown[])=>{
-    const result=await client.query(sql,params);
-    if(sql.includes('FROM core.nodes')&&!changedDuringRead){changedDuringRead=true;await pool.query('UPDATE ops.public_visibility_state SET generation=3');}
-    return result;
-  },release:(destroy?:boolean)=>client.release(destroy)};}};
-  await assert.rejects(refreshNodeIdentityAliases(intercepted),/visibility changed/);
+  // Hold the refresh open after an actual evidence write. Another session can
+  // persist a packet under the ingest visibility fence, then advance privacy.
+  await pool.query(`INSERT INTO core.nodes(node_id,name,role,network)
+    VALUES($1,'Unambiguous fixture',2,'ukmesh')`, ['B'.repeat(64)]);
+  await pool.query(`INSERT INTO core.node_identity_match_evidence
+    (node_a_id,node_b_id,source_kind,updated_at) VALUES ($1,$2,'automatic',NOW()-INTERVAL '1 day')`,
+    ['C'.repeat(64),'D'.repeat(64)]);
+  let stagedEvidence = false;
+  const intercepted = {connect: async () => {
+    const client = await pool.connect();
+    return {
+      query: async (sql: string, params?: unknown[]) => {
+        const result = await client.query(sql, params);
+        if (sql.includes('INSERT INTO core.node_identity_match_evidence') && !stagedEvidence) {
+          stagedEvidence = true;
+          const writer = await pool.connect();
+          try {
+            await writer.query('BEGIN');
+            await writer.query('SELECT generation FROM ops.public_visibility_state WHERE singleton FOR SHARE NOWAIT');
+            await writer.query(`INSERT INTO mesh.packets(rx_node_id,packet_type,time) VALUES ('fixture',4,NOW())`);
+            await writer.query('COMMIT');
+            await writer.query('UPDATE ops.public_visibility_state SET generation=3');
+          } catch (error) {
+            await writer.query('ROLLBACK');
+            throw error;
+          } finally {
+            writer.release();
+          }
+        }
+        return result;
+      },
+      release: (destroy?: boolean) => client.release(destroy),
+    };
+  }};
+  await assert.rejects(refreshNodeIdentityAliases(intercepted), /visibility changed/);
+  assert.equal(stagedEvidence, true);
+  assert.deepEqual((await pool.query('SELECT node_a_id,node_b_id FROM core.node_identity_match_evidence')).rows,
+    [{node_a_id: 'C'.repeat(64),node_b_id: 'D'.repeat(64)}]);
+  assert.equal((await pool.query(`SELECT COUNT(*)::int AS n FROM mesh.packets WHERE rx_node_id='fixture'`)).rows[0].n,1);
   assert.equal((await pool.query('SELECT visibility_generation::text generation FROM core.node_identity_refresh_state')).rows[0].generation,'2');
   assert.equal((await pool.query("SELECT COUNT(*)::int n FROM pg_locks WHERE locktype='advisory' AND pid<>pg_backend_pid() AND objid = ((hashtext('meshcore-node-identity-refresh')::bigint & 4294967295)::oid) AND objsubid=1 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n,0);
+
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map(value => value.repeat(64));
+  await pool.query(`INSERT INTO core.node_identity_match_evidence
+    (node_a_id,node_b_id,source_kind,decision,updated_at) VALUES
+      ($1,$2,'automatic','seed',NOW()-INTERVAL '1 day'),
+      ($1,$3,'manual','manual',NOW()-INTERVAL '1 day')`, [a, b, c]);
+  await pool.query(`CREATE TABLE ${schema}.evidence_deletions (node_a_id text, node_b_id text);
+    CREATE FUNCTION ${schema}.record_evidence_deletion() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO ${schema}.evidence_deletions VALUES (OLD.node_a_id, OLD.node_b_id);
+        RETURN OLD;
+      END
+    $$;
+    CREATE TRIGGER record_evidence_deletion AFTER DELETE ON core.node_identity_match_evidence
+      FOR EACH ROW EXECUTE FUNCTION ${schema}.record_evidence_deletion()`);
+  await refreshNodeIdentityAliases(pool);
+  assert.deepEqual((await pool.query(`SELECT node_a_id,node_b_id,source_kind,decision
+    FROM core.node_identity_match_evidence ORDER BY node_a_id,node_b_id`)).rows, [
+    {node_a_id: a, node_b_id: b, source_kind: 'automatic', decision: 'ambiguous'},
+    {node_a_id: a, node_b_id: c, source_kind: 'manual', decision: 'manual'},
+  ]);
+  assert.deepEqual((await pool.query(`SELECT * FROM ${schema}.evidence_deletions`)).rows,
+    [{node_a_id: c, node_b_id: d}]);
+
+  await pool.query(`INSERT INTO core.nodes(node_id,name,role,network)
+    SELECT lpad(to_hex(i),64,'0'),'Batched fixture repeater',2,'ukmesh'
+    FROM generate_series(1,24) i`);
+  const batchSizes: number[] = [];
+  const recordingPool = {
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: async (sql: string, params?: unknown[]) => {
+          const result = await client.query(sql, params);
+          if (sql.includes('INSERT INTO core.node_identity_match_evidence')) {
+            batchSizes.push(params!.length / 9);
+            if (batchSizes.length === 2) {
+              await pool.query('UPDATE ops.public_visibility_state SET generation=4');
+            }
+          }
+          return result;
+        },
+        release: (destroy?: boolean) => client.release(destroy),
+      };
+    },
+  };
+  await assert.rejects(refreshNodeIdentityAliases(recordingPool), /visibility changed/);
+  assert.deepEqual(batchSizes, [250, 27]);
+  assert.equal((await pool.query('SELECT COUNT(*)::int n FROM core.node_identity_match_evidence')).rows[0].n, 2);
+  const published = await refreshNodeIdentityAliases(pool);
+  assert.equal(published.ambiguousPairs, 277);
+  assert.equal(published.acceptedPairs, 0);
+  assert.equal((await pool.query('SELECT COUNT(*)::int n FROM core.node_identity_match_evidence')).rows[0].n, 278);
 });

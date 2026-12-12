@@ -1,13 +1,13 @@
 export const SW_CACHE_POLICY = Object.freeze({
-  version: 'v9',
-  tileCache: 'meshcore-tiles-v9',
-  appCache: 'meshcore-app-v9',
-  metadataCache: 'meshcore-meta-v9',
-  basemapMetadataCache: 'meshcore-basemap-v9',
-  previousTileCache: 'meshcore-tiles-v8',
-  previousAppCache: 'meshcore-app-v8',
-  previousMetadataCache: 'meshcore-meta-v8',
-  previousBasemapMetadataCache: 'meshcore-basemap-v8',
+  version: 'v11',
+  tileCache: 'meshcore-tiles-v11',
+  appCache: 'meshcore-app-v11',
+  metadataCache: 'meshcore-meta-v11',
+  basemapMetadataCache: 'meshcore-basemap-v11',
+  previousTileCache: 'meshcore-tiles-v10',
+  previousAppCache: 'meshcore-app-v10',
+  previousMetadataCache: 'meshcore-meta-v10',
+  previousBasemapMetadataCache: 'meshcore-basemap-v10',
   maxTileEntries: 6_000,
   maxTileBytes: 96 * 1024 * 1024,
   pruneTargetRatio: 0.9,
@@ -45,12 +45,26 @@ function isBasemapMetadataUrl(url) {
   return isBasemapUrl(url) && !isTileUrl(url);
 }
 
+function coreScopeAssetVersion(url) {
+  return /^\/corescope\/static\/[\w./-]+\.(?:js|css|svg|png|webp|woff2?|ico)$/.test(url.pathname)
+    ? Number(/^\?v=(\d{1,14})$/.exec(url.search)?.[1]) || 0 : 0;
+}
+
 function isAppAssetUrl(url, origin) {
   const parsed = new URL(url, origin);
-  if (parsed.origin !== origin || !parsed.pathname.startsWith('/assets/')) return false;
+  if (parsed.origin !== origin) return false;
+  if (coreScopeAssetVersion(parsed)) return true;
+  if (!parsed.pathname.startsWith('/assets/')) return false;
   // MapLibre's worker bundle keeps a stable filename across releases; caching
   // it forever pairs a new page bundle with an old worker. Revalidate instead.
   return !parsed.pathname.endsWith('.mjs');
+}
+
+function isAppNavigation(request, origin) {
+  if (request.mode !== 'navigate') return false;
+  const { origin: requestOrigin, pathname } = new URL(request.url, origin);
+  return requestOrigin === origin
+    && !/^\/(?:api|beacon|hopreach|tools\/hopreach|corescope\/api|corescope\/ws|corescope\/config\.js|internal|rf-coverage|terrain-tiles|ws)(?:\/|$)/.test(pathname);
 }
 
 function estimatedResponseBytes(response) {
@@ -120,7 +134,7 @@ export function createTileMetadata(initial = []) {
 export function createServiceWorkerRuntime(environment) {
   const policy = { ...SW_CACHE_POLICY, ...(environment.policy ?? {}) };
   const now = environment.now ?? Date.now;
-  const metadataUrl = new URL('/__meshcore_sw_metadata_v9__', environment.origin).toString();
+  const metadataUrl = new URL(`/__meshcore_sw_metadata_${policy.version}__`, environment.origin).toString();
   let metadata;
   let metadataState = {
     version: 1,
@@ -136,6 +150,15 @@ export function createServiceWorkerRuntime(environment) {
   const readMetadata = async () => {
     if (metadataPromise) return metadataPromise;
     metadataPromise = (async () => {
+      // The public website skips v10. Keep the cache that actually served this origin.
+      if (policy.version === 'v11' && policy.previousAppCache === 'meshcore-app-v10') {
+        const names = await environment.caches.keys();
+        if (names.includes('meshcore-app-v9') && !names.includes(policy.previousAppCache)) {
+          for (const key of ['previousTileCache', 'previousAppCache', 'previousMetadataCache', 'previousBasemapMetadataCache']) {
+            policy[key] = policy[key].replace(/-v10$/, '-v9');
+          }
+        }
+      }
       const metadataCache = await environment.caches.open(policy.metadataCache);
       const response = await metadataCache.match(metadataUrl);
       if (response) {
@@ -297,14 +320,28 @@ export function createServiceWorkerRuntime(environment) {
     const cache = await environment.caches.open(activeAppCacheName());
     const cached = await cache.match(request);
     if (cached) return cached;
+    const retainedAsset = async () => {
+      if (metadataState.rollbackMode || (metadataState.activatedAt > 0
+        && now() - metadataState.activatedAt >= policy.rollbackWindowMs)) return undefined;
+      const previous = await environment.caches.open(policy.previousAppCache);
+      return previous.match(request);
+    };
     try {
       const response = await environment.fetch(request);
       if (response.ok && !metadataState.rollbackMode) {
         await cache.put(request, response.clone());
+        if (coreScopeAssetVersion(new URL(request.url, environment.origin))) {
+          const versions = await cache.keys(request, { ignoreSearch: true });
+          versions.sort((left, right) => coreScopeAssetVersion(new URL(right.url)) - coreScopeAssetVersion(new URL(left.url)));
+          // Keep the current companion file and one prior release for open tabs.
+          await Promise.all(versions.slice(2).map((asset) => cache.delete(asset)));
+        }
       }
-      return response;
+      // An old tab can still request its old hashed chunks after activation.
+      // Keep fallback in the previous namespace so its expiry is not extended.
+      return response.ok ? response : await retainedAsset() ?? response;
     } catch {
-      return Response.error();
+      return await retainedAsset() ?? Response.error();
     }
   };
 
@@ -337,10 +374,10 @@ export function createServiceWorkerRuntime(environment) {
     shouldHandle: (request) => (
       isBasemapUrl(request.url)
       || isAppAssetUrl(request.url, environment.origin)
-      || request.mode === 'navigate'
+      || isAppNavigation(request, environment.origin)
     ),
     install: async () => {
-      // No skipWaiting here: activation is controlled by an explicit message.
+      // The browser activates this worker when existing clients close.
       await readMetadata();
     },
     activate: async () => {

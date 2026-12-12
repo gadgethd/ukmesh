@@ -1,68 +1,11 @@
-import { pool, query } from '../db/index.js';
-import { publicPacketPrivacySql } from '../api/utils/networkFilters.js';
+import type pg from 'pg';
+import { pool, query } from '../db/runtime.js';
+import { HOURLY_ROLLUP_KEY, HOURLY_ROLLUP_PRIVACY_KEY, readHourlyRollupLayout } from '../db/hourlyRollup.js';
+import { publicPacketPrivacySql } from '../platform/query/networkFilters.js';
 
 const PUBLIC_PACKET_PRIVACY_SQL = publicPacketPrivacySql('p');
 
 type CountRow = { count: string };
-
-/**
- * One hour-slice rollup rebuild, shared by the historical backfill, the
- * post-deploy catch-up and the privacy rebuild. The caller deletes the slice
- * and runs this inside a transaction with its own lock/timeout policy.
- *
- * The privacy dimension and the visibility generation come from the packets
- * themselves, so a rebuilt rollup row means exactly what the raw read path
- * means by the same predicate (publicPacketPrivacySql): visibility_ok IS TRUE
- * AND is_private IS NOT TRUE, plus the generation the rows were accumulated
- * under.
- */
-const HOURLY_ROLLUP_INSERT_SQL = `
-  WITH current_visibility AS MATERIALIZED (
-    SELECT generation FROM ops.public_visibility_state WHERE singleton = TRUE
-  ),
-  source AS (
-    SELECT
-      p.network,
-      date_trunc('hour', p.time) AS hour,
-      COALESCE(p.packet_type, -1) AS packet_type,
-      COALESCE(p.hop_count, -1) AS hop_count,
-      COALESCE(p.route_type, -1) AS route_type,
-      COALESCE(NULLIF(TRIM(p.transport_codes), ''), '') AS transport_code,
-      COALESCE(NULLIF(TRIM(p.region_scope), ''), '') AS region_scope,
-      p.is_private IS TRUE AS is_private,
-      p.visibility_ok IS TRUE AS visibility_ok,
-      current_visibility.generation AS visibility_generation,
-      COUNT(*)::bigint AS packet_count,
-      COALESCE(SUM(p.rssi), 0)::double precision AS rssi_sum,
-      COUNT(p.rssi)::bigint AS rssi_count,
-      COALESCE(SUM(p.snr), 0)::double precision AS snr_sum,
-      COUNT(p.snr)::bigint AS snr_count
-    FROM mesh.packets p
-    CROSS JOIN current_visibility
-    WHERE p.time >= $1::timestamptz
-      AND p.time < $2::timestamptz
-      AND (
-        p.network = 'test'
-        OR COALESCE(NULLIF(p.topic_prefix, ''), split_part(p.topic, '/', 1)) <> 'meshcore-test'
-      )
-    GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
-  ), inserted AS (
-    INSERT INTO mesh.packet_hourly_stats (
-      network, hour, packet_type, hop_count, route_type,
-      transport_code, region_scope, is_private, visibility_ok,
-      visibility_generation, packet_count,
-      rssi_sum, rssi_count, snr_sum, snr_count, updated_at
-    )
-    SELECT
-      network, hour, packet_type, hop_count, route_type,
-      transport_code, region_scope, is_private, visibility_ok,
-      visibility_generation, packet_count,
-      rssi_sum, rssi_count, snr_sum, snr_count, NOW()
-    FROM source
-    RETURNING packet_count
-  )
-  SELECT COALESCE(SUM(packet_count), 0)::text AS count FROM inserted`;
-
 
 function argValue(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -120,6 +63,60 @@ async function describeHourlyBackfill(days: number): Promise<void> {
   console.log('[stats-rollup-backfill] hourly dry-run', result.rows[0]);
 }
 
+async function rebuildHourlySlice(client: pg.PoolClient, start: Date, end: Date): Promise<number> {
+  // Serialize replacement rows with the normal writer's aggregate increments.
+  await client.query('LOCK TABLE mesh.packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE');
+  const layout = await readHourlyRollupLayout((sql, params) => client.query(sql, params));
+  const privacyRollup = layout === 'privacy';
+  const key = privacyRollup ? `${HOURLY_ROLLUP_KEY}, ${HOURLY_ROLLUP_PRIVACY_KEY}` : HOURLY_ROLLUP_KEY;
+  const bounds = [start.toISOString(), end.toISOString()];
+  await client.query(
+    `DELETE FROM mesh.packet_hourly_stats
+      WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
+    bounds,
+  );
+  const inserted = await client.query<CountRow>(
+    `WITH source AS (
+       SELECT
+         p.network,
+         date_trunc('hour', p.time) AS hour,
+         COALESCE(p.packet_type, -1) AS packet_type,
+         COALESCE(p.hop_count, -1) AS hop_count,
+         COALESCE(p.route_type, -1) AS route_type,
+         COALESCE(NULLIF(TRIM(p.transport_codes), ''), '') AS transport_code,
+         COALESCE(NULLIF(TRIM(p.region_scope), ''), '') AS region_scope,${privacyRollup ? `
+         p.is_private IS TRUE AS is_private,
+         p.visibility_ok IS TRUE AS visibility_ok,` : ''}
+         COUNT(*)::bigint AS packet_count,
+         COALESCE(SUM(p.rssi), 0)::double precision AS rssi_sum,
+         COUNT(p.rssi)::bigint AS rssi_count,
+         COALESCE(SUM(p.snr), 0)::double precision AS snr_sum,
+         COUNT(p.snr)::bigint AS snr_count
+       FROM mesh.packets p
+       WHERE p.time >= $1::timestamptz
+         AND p.time < $2::timestamptz
+         AND (
+           p.network = 'test'
+           OR COALESCE(NULLIF(p.topic_prefix, ''), split_part(p.topic, '/', 1)) <> 'meshcore-test'
+         )
+       GROUP BY 1, 2, 3, 4, 5, 6, 7${privacyRollup ? ', 8, 9' : ''}
+     ), inserted AS (
+       INSERT INTO mesh.packet_hourly_stats (
+         ${key}${privacyRollup ? ', visibility_generation' : ''}, packet_count,
+         rssi_sum, rssi_count, snr_sum, snr_count, updated_at
+       )
+       SELECT
+         ${key}${privacyRollup ? `, (SELECT visibility_generation FROM ops.packet_visibility_materialization_state WHERE singleton)` : ''},
+         packet_count, rssi_sum, rssi_count, snr_sum, snr_count, NOW()
+       FROM source
+       RETURNING packet_count
+     )
+     SELECT COALESCE(SUM(packet_count), 0)::text AS count FROM inserted`,
+    bounds,
+  );
+  return Number(inserted.rows[0]?.count ?? 0);
+}
+
 async function backfillHourlyStats(days: number, pauseMs: number): Promise<void> {
   const jobName = 'packet-hourly-stats-v1';
   const checkpoint = await query<{
@@ -171,16 +168,7 @@ async function backfillHourlyStats(days: number, pauseMs: number): Promise<void>
       await client.query('BEGIN');
       await client.query(`SET LOCAL lock_timeout = '5s'`);
       await client.query(`SET LOCAL statement_timeout = '2min'`);
-      await client.query(
-        `DELETE FROM mesh.packet_hourly_stats
-          WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      const inserted = await client.query<CountRow>(
-        HOURLY_ROLLUP_INSERT_SQL,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      processed += Number(inserted.rows[0]?.count ?? 0);
+      processed += await rebuildHourlySlice(client, cursor, sliceEnd);
       const complete = sliceEnd >= bounds.windowEnd;
       await client.query(
         `INSERT INTO ops.maintenance_backfill_checkpoints (
@@ -269,18 +257,9 @@ async function catchUpCurrentHour(): Promise<void> {
       await client.query('BEGIN');
       await client.query(`SET LOCAL lock_timeout = '5s'`);
       await client.query(`SET LOCAL statement_timeout = '30s'`);
-      await client.query('LOCK TABLE mesh.packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE');
-      await client.query(
-        `DELETE FROM mesh.packet_hourly_stats
-          WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      const inserted = await client.query<CountRow>(
-        HOURLY_ROLLUP_INSERT_SQL,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
+      const count = await rebuildHourlySlice(client, cursor, sliceEnd);
       await client.query('COMMIT');
-      processed += Number(inserted.rows[0]?.count ?? 0);
+      processed += count;
       slices += 1;
     } catch (error) {
       await client.query('ROLLBACK');
@@ -296,62 +275,6 @@ async function catchUpCurrentHour(): Promise<void> {
 }
 
 /**
- * Rebuild the last N completed hours regardless of the historical checkpoint.
- *
- * Existing rollup rows carry the migration defaults (is_private=false,
- * visibility_ok=true, visibility_generation=0), which read as "public" and are
- * wrong until recomputed. This mode exists for that one-time rebuild and for
- * the bounded rebuild after a visibility generation change. Each hour is a
- * delete + rebuild inside one transaction under the writer lock, so an
- * interrupted run is safe to restart: already-rebuilt hours simply rebuild
- * again to the same values.
- */
-async function rebuildRecentHours(hours: number, pauseMs: number): Promise<void> {
-  const bounds = await query<{ end: string }>(`SELECT date_trunc('hour', NOW())::text AS end`);
-  const end = new Date(bounds.rows[0]?.end ?? '');
-  if (!Number.isFinite(end.getTime())) throw new Error('database did not return a rebuild bound');
-  const start = new Date(end.getTime() - hours * 3_600_000);
-  let cursor = start;
-  let slices = 0;
-  let processed = 0;
-  while (cursor < end) {
-    const sliceEnd = new Date(Math.min(end.getTime(), cursor.getTime() + 3_600_000));
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`SET LOCAL lock_timeout = '5s'`);
-      await client.query(`SET LOCAL statement_timeout = '2min'`);
-      await client.query('LOCK TABLE mesh.packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE');
-      await client.query(
-        `DELETE FROM mesh.packet_hourly_stats
-          WHERE hour >= $1::timestamptz AND hour < $2::timestamptz`,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      const inserted = await client.query<CountRow>(
-        HOURLY_ROLLUP_INSERT_SQL,
-        [cursor.toISOString(), sliceEnd.toISOString()],
-      );
-      await client.query('COMMIT');
-      processed += Number(inserted.rows[0]?.count ?? 0);
-      slices += 1;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-    cursor = sliceEnd;
-    if (pauseMs > 0 && cursor < end) {
-      await new Promise((resolve) => setTimeout(resolve, pauseMs));
-    }
-  }
-  console.log(
-    `[stats-rollup-backfill] privacy rebuild complete; slices=${slices} rows=${processed} `
-    + `window=${start.toISOString()}..${end.toISOString()}`,
-  );
-}
-
-/**
  * Reconstruct small stats rollups without putting a history scan in a schema
  * migration transaction. Each time slice is an independent, idempotent UPSERT,
  * allowing normal ingest to proceed between short database statements.
@@ -359,7 +282,6 @@ async function rebuildRecentHours(hours: number, pauseMs: number): Promise<void>
  *   node dist/tools/backfillStatsRollups.js                 # describe only
  *   node dist/tools/backfillStatsRollups.js --apply
  *   node dist/tools/backfillStatsRollups.js --apply --catch-up-current-hour
- *   node dist/tools/backfillStatsRollups.js --apply --rebuild-hours 24
  *   node dist/tools/backfillStatsRollups.js --apply --daily-days 31 --observer-days 8
  */
 async function backfillDailyStats(days: number): Promise<void> {
@@ -505,17 +427,10 @@ async function main(): Promise<void> {
   const observerDays = boundedPositiveInteger('--observer-days', 8, 31);
   const hourlyDays = boundedPositiveInteger('--hourly-days', 8, 366);
   const pauseMs = boundedPositiveInteger('--pause-ms', 50, 5_000);
-  const rebuildHoursFlag = argValue('--rebuild-hours');
 
   console.log(
-    `[stats-rollup-backfill] hourly=${hourlyDays} day(s), daily=${dailyDays} calendar day(s), observer=${observerDays} rolling day(s), apply=${apply}, catchUpCurrentHour=${catchUpCutoverHour}, rebuildHours=${rebuildHoursFlag ?? 'off'}`,
+    `[stats-rollup-backfill] hourly=${hourlyDays} day(s), daily=${dailyDays} calendar day(s), observer=${observerDays} rolling day(s), apply=${apply}, catchUpCurrentHour=${catchUpCutoverHour}`,
   );
-  if (rebuildHoursFlag != null) {
-    if (!apply) throw new Error('--rebuild-hours requires --apply');
-    const rebuildHours = boundedPositiveInteger('--rebuild-hours', 24, 24 * 366);
-    await rebuildRecentHours(rebuildHours, pauseMs);
-    return;
-  }
   if (catchUpCutoverHour) {
     if (!apply) throw new Error('--catch-up-current-hour requires --apply');
     await catchUpCurrentHour();

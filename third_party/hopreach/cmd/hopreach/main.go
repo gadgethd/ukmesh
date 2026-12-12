@@ -35,6 +35,7 @@ type commandFlags struct {
 	forceAllTiers bool
 	prepare       bool
 	scheduled     bool
+	resumeRemote  bool
 	node          string
 }
 
@@ -45,6 +46,7 @@ func registerFlags(fs *flag.FlagSet) *commandFlags {
 	fs.BoolVar(&opts.forceAllTiers, "force-all-tiers", false, "also recompute every tier regardless of same-day freshness (implies -force); use after a config change that invalidates existing output, not for a routine restart/deploy")
 	fs.BoolVar(&opts.prepare, "prepare", false, "render config.js, nginx's site config, and the cron file from config.yaml, then exit")
 	fs.BoolVar(&opts.scheduled, "scheduled", false, "wait up to one hour for the calculator lock and refresh unless a run completed since the latest daily cron slot")
+	fs.BoolVar(&opts.resumeRemote, "resume-remote", false, "resume a parked remote GPU run when the worker is available")
 	fs.StringVar(&opts.node, "node", "", "compute standard-tier coverage for one 64-hex repeater public key, then exit")
 	return opts
 }
@@ -64,6 +66,9 @@ func main() {
 	if opts.scheduled && (opts.prepare || opts.node != "") {
 		log.Fatal("hopreach: -scheduled cannot be used with -prepare or -node")
 	}
+	if opts.resumeRemote && (opts.prepare || opts.node != "" || opts.scheduled || opts.force || opts.forceAllTiers) {
+		log.Fatal("hopreach: -resume-remote must run on its own")
+	}
 	var nodePublicKey string
 	if opts.node != "" {
 		var err error
@@ -78,6 +83,14 @@ func main() {
 		log.Fatalf("hopreach: %v", err)
 	}
 
+	publicNetwork := os.Getenv("HOPREACH_PUBLIC_NETWORK")
+	switch publicNetwork {
+	case "test":
+	case "", "ukmesh":
+		publicNetwork = ""
+	default:
+		log.Fatal("hopreach: HOPREACH_PUBLIC_NETWORK must be ukmesh or test")
+	}
 	if opts.prepare {
 		if err := runPrepare(yc, path); err != nil {
 			log.Fatalf("hopreach: -prepare: %v", err)
@@ -109,9 +122,11 @@ func main() {
 	defer lock.Close()
 
 	cfg := toAppConfig(yc)
+	cfg.publicNetwork = publicNetwork
 	cfg.forceRecompute = opts.force || opts.forceAllTiers
 	cfg.forceAllTiers = opts.forceAllTiers
 	cfg.scheduled = opts.scheduled
+	cfg.resumeRemote = opts.resumeRemote
 	if nodePublicKey != "" {
 		result, runErr := runNode(cfg, nodePublicKey)
 		if encodeErr := json.NewEncoder(os.Stdout).Encode(result); encodeErr != nil {
@@ -125,10 +140,7 @@ func main() {
 	}
 	if err := run(cfg); err != nil {
 		if errors.Is(err, compute.ErrRemoteParked) {
-			// Not a failure: the GPU lane was closed for longer than the
-			// wait budget. Checkpoints are on disk, so the next scheduled
-			// run resumes instead of starting over — never fall back to CPU.
-			log.Printf("hopreach: %v — checkpoints kept; the next scheduled run resumes", err)
+			log.Printf("hopreach: %v; keeping the current coverage", err)
 			os.Exit(3)
 		}
 		log.Fatalf("hopreach: %v", err)

@@ -1,6 +1,7 @@
 import type { QueryResultRow } from 'pg';
 
-export const CHART_SNAPSHOT_SCHEMA_VERSION = 2;
+// Earlier imports could stamp another policy generation onto the saved payload.
+export const CHART_SNAPSHOT_SCHEMA_VERSION = 4;
 export const CHART_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 export const CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS = 60_000;
 
@@ -80,6 +81,19 @@ export function validateChartSnapshotPayload(
   return { generatedAtMs, payload: record };
 }
 
+/** A portable snapshot must identify the same public projection that created it. */
+export function validateChartSnapshotImport(
+  payload: unknown, scope: string, maxAgeMs: number, visibilityGeneration: number,
+  visibilityChangedAtMs: number, nowMs = Date.now(),
+): ValidChartSnapshot | null {
+  const validated = validateChartSnapshotPayload(payload, scope, maxAgeMs, nowMs, visibilityGeneration);
+  if (!validated || !Number.isFinite(visibilityChangedAtMs) || validated.generatedAtMs < visibilityChangedAtMs) return null;
+  const metadata = validated.payload['snapshot'] as Record<string, unknown>;
+  if (metadata['schemaVersion'] !== CHART_SNAPSHOT_SCHEMA_VERSION || metadata['scopeKind'] !== 'network'
+    || Object.hasOwn(validated.payload, 'representation')) return null;
+  return validated;
+}
+
 export async function loadStoredChartSnapshot(
   query: ChartSnapshotQuery,
   scope: string,
@@ -91,11 +105,12 @@ export async function loadStoredChartSnapshot(
   }
   const result = await query<StoredChartSnapshotRow>(
     `SELECT scope_key, schema_version, visibility_generation, generated_at, payload
-      FROM analytics.stats_chart_snapshots
+      FROM analytics.stats_chart_snapshot_versions
       WHERE scope_key = $1
         AND schema_version = $2
+        AND visibility_generation = $3
       LIMIT 1`,
-    [scope, CHART_SNAPSHOT_SCHEMA_VERSION],
+    [scope, CHART_SNAPSHOT_SCHEMA_VERSION, visibilityGeneration],
   );
   return result.rows[0] ?? null;
 }
@@ -122,22 +137,21 @@ export async function saveStoredChartSnapshot(
   if (!validated) throw new Error('chart snapshot payload is invalid');
   const encoded = JSON.stringify(validated.payload);
   const result = await query<{ scope_key: string }>(
-    `INSERT INTO analytics.stats_chart_snapshots
+    `INSERT INTO analytics.stats_chart_snapshot_versions
        (scope_key, schema_version, visibility_generation, generated_at, payload, updated_at)
      SELECT $1, $2, $3, $4::timestamptz, $5::jsonb, NOW()
        FROM ops.public_visibility_state
       WHERE singleton = TRUE
         AND generation = $3
-     ON CONFLICT (scope_key) DO UPDATE SET
-       schema_version = EXCLUDED.schema_version,
+     ON CONFLICT (scope_key, schema_version) DO UPDATE SET
        visibility_generation = EXCLUDED.visibility_generation,
        generated_at = EXCLUDED.generated_at,
        payload = EXCLUDED.payload,
        updated_at = NOW()
-     WHERE analytics.stats_chart_snapshots.visibility_generation < EXCLUDED.visibility_generation
+     WHERE analytics.stats_chart_snapshot_versions.visibility_generation < EXCLUDED.visibility_generation
         OR (
-          analytics.stats_chart_snapshots.visibility_generation = EXCLUDED.visibility_generation
-          AND analytics.stats_chart_snapshots.generated_at <= EXCLUDED.generated_at
+          analytics.stats_chart_snapshot_versions.visibility_generation = EXCLUDED.visibility_generation
+          AND analytics.stats_chart_snapshot_versions.generated_at <= EXCLUDED.generated_at
         )
      RETURNING scope_key`,
     [

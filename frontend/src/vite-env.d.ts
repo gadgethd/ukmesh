@@ -12,6 +12,7 @@ interface ImportMetaEnv {
   readonly VITE_SITE_HOME_URL: string;
   readonly VITE_RF_COVERAGE_ENABLED: string | undefined;
   readonly VITE_PACKET_ARCS_ENABLED: string | undefined;
+  readonly VITE_HOPREACH_ENABLED: string | undefined;
   readonly VITE_HEATMAP_ENABLED: string | undefined;
 }
 

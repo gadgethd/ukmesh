@@ -8,6 +8,11 @@
   - runs additive versioned migrations
 - historical backfills must not run on backend startup
 
+Existing shipped migrations remain immutable. Migration 059 includes a historical
+observation-ledger backfill; budget that one-time work in the isolated upgrade
+rehearsal described in [RAM ingestion](ram-first-ingestion.md). The schema-only
+rule applies to new migrations and does not erase historical data work.
+
 ## Use the right layer
 
 ### Base schema
@@ -33,13 +38,17 @@ Use for:
 - recalculating historical summaries
 
 Run historical work deliberately during a low-traffic window. For example,
-after building the current backend image, reconstruct the bounded stats
-rollups without restarting the live API:
+on an isolated development stack, build the current backend image and
+reconstruct bounded stats rollups without restarting its API:
 
 ```bash
 docker compose build backend
 docker compose run --rm --no-deps backend node dist/tools/backfillStatsRollups.js --apply
 ```
+
+Production uses the approved immutable backend digest and the
+[release procedure](runbook-release-rollback.md); do not build over a deployed
+release.
 
 `backfillStatsRollups` uses independent daily/24-hour slices and monotonic
 upserts, so a live ingest write cannot be replaced by an older candidate. It
@@ -55,7 +64,8 @@ resume without skipping or double-counting a slice.
 
 ## History contract and retention inventory
 
-Content-bearing packets have a hard 30-day bound. Timescale drops complete
+The configured packet-content retention target is 30 days. With the reviewed
+policies enabled, Timescale drops complete
 chunks, while the health worker deletes exact expired rows from the partial
 boundary chunk in deterministic 25,000-row batches; new packet chunks are one
 day. Content-free path reconstruction reads `packet_paths`, so it continues
@@ -66,12 +76,24 @@ node/link/coverage state, and privacy state remain longer lived.
 Run the exact, read-only inventory before considering compression or deletion:
 
 ```bash
-docker compose exec backend npm run db:lifecycle
+docker compose exec backend node dist/tools/dataLifecycle.js
 ```
 
 It reports exact expired rows, expired/compressed Timescale chunks, relation
 bytes, oldest/newest timestamps, and the affected features for every target.
 The inventory can be expensive by design; run it away from peak ingest.
+It also reports the actual Timescale job configuration, `scheduled` state and
+whether each retention job matches the current policy. A declared compression
+capability does not show that a compression job is scheduled or any chunk is
+compressed.
+
+Migration 050 declared 180 days for status samples; the current application
+policy and bounded cleanup specify 30 days. Retained databases can therefore
+report that mismatch. The apply command uses `if_not_exists`: it creates a
+missing job and preserves an existing job's interval and scheduling state.
+Changing an existing interval or enabling a disabled job requires a separately
+reviewed per-table lifecycle operation with the receipt and allowlist gates
+below. Record the actual state during upgrade/rollback rehearsal.
 
 Compression and retention are separate, table-at-a-time changes. Migration
 050 declares Timescale retention policies for packets, status samples, and
@@ -103,22 +125,22 @@ First inspect the read-only inventory and record the named backup and restore
 receipt for the change:
 
 ```bash
-docker compose exec backend npm run db:lifecycle
+docker compose exec backend node dist/tools/dataLifecycle.js
 ```
 
 After approval, enable the reviewed core retention windows with one explicit
-command per table. The packet content window is 30 days in the current
-repository policy; status telemetry is 180 days and neighbour telemetry is
-seven days. `packet_paths` is never a retention target:
+command per table. The packet content and status telemetry windows are 30 days
+in the current repository policy; neighbour telemetry is seven days.
+`packet_paths` is never a retention target:
 
 ```bash
-docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-retention --target=packets \
   --approve=apply-data-lifecycle-retention-packets
-docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-retention --target=node_status_samples \
   --approve=apply-data-lifecycle-retention-node_status_samples
-docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-retention --target=node_neighbor_samples \
   --approve=apply-data-lifecycle-retention-node_neighbor_samples
 ```
@@ -128,16 +150,16 @@ headroom. The reviewed policy compresses packets, path rows, and status after
 14 days, and neighbour samples after one day:
 
 ```bash
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-compression --target=packets \
   --approve=apply-data-lifecycle-compression-packets
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-compression --target=packet_paths \
   --approve=apply-data-lifecycle-compression-packet_paths
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-compression --target=node_status_samples \
   --approve=apply-data-lifecycle-compression-node_status_samples
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend npm run db:lifecycle -- \
+docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
   --apply-compression --target=node_neighbor_samples \
   --approve=apply-data-lifecycle-compression-node_neighbor_samples
 ```
@@ -149,8 +171,11 @@ is present; missing targets make the application fail closed.
 
 ## Expired forensic data
 
-Expired packet content, status samples, and neighbour history are not served by
-the production application. For forensic access, restore a named backup that
+Enforce the reviewed retention policies before admitting production reads.
+Content removed by those policies is restore-only. API windows do not replace
+cleanup: channel history still has a 90-day query upper bound, while its content
+retention target is 30 days. Confirm expiry using the inventory rather than
+assuming a route alone enforces that target. For forensic access, restore a named backup that
 predates the expiry into an isolated restore environment, keep the database and
 application read-only, disable MQTT ingest and all background writers, and
 limit access to the authorized investigation. Never restore old data over the
@@ -192,8 +217,12 @@ Backend startup should be safe against a production-sized database. If a change 
 
 ## Compose deployment
 
-`docker compose up -d --build` runs the one-shot `db-migrate` service after
-TimescaleDB becomes healthy and before the backend starts. It applies only
+The one-shot `db-migrate` service must complete before application startup.
+The base application Compose file uses separately managed infrastructure; the
+CI overlay supplies owned TimescaleDB, Redis and Mosquitto for its empty-volume
+smoke. The contributor helper uses its own isolated Compose file. Production
+follows the immutable [release runbook](runbook-release-rollback.md).
+The migration tool applies only
 unrecorded files from `backend/src/db/migrations/`; after a successful run it
 exits with no changes on later deploys.
 
@@ -223,6 +252,11 @@ create the roles that `072_backend_grants.sql` requires. An operator runs both
 before the first migration on a new database; the CI overlay mounts them into
 the same init hook so the empty-volume smoke exercises the real grant path
 instead of skipping it.
+
+On a fresh split-role install, apply the named main-database runtime grants after
+the last migration and before starting the application processes. The grant
+script is safe to repeat in a transaction. The upgrade guide gives the command
+and role requirements. [Upgrade procedure](upgrade-2.0.md#owner-authorization-and-configuration)
 
 Existing production services keep `DATABASE_SKIP_SCHEMA_INIT=true`, so they do
 not repeat base-schema DDL during ordinary startup. For a manual migration run,

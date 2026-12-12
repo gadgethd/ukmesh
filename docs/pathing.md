@@ -34,43 +34,6 @@ can override a geometric rejection; otherwise physics gates still apply.
 A node without coordinates needs observed directed transitions to participate
 in an inferred route. Its coordinates stay null so the map breaks the line.
 
-## Service area
-
-Path candidates must sit inside the mesh service area: Great Britain, the island
-of Ireland, the Isle of Man, Jersey and Guernsey, buffered by 3 km. The gate
-removes repeaters that cannot have relayed the packet — chiefly continental
-Europe (France, the Netherlands, Belgium, Germany, Denmark and further), which
-arrive in the same ingest stream and can collide with a two- or three-byte
-prefix.
-
-Ireland is inside the area deliberately. Observed routes cross the North Channel
-on coherent 9–77 km hops through `Alba-Éireann-01`, `Slieve Rushen` and the
-Dublin and Mayo repeaters, and some of that traffic is received by Irish
-observers that publish into the `ukmesh` scope. A United-Kingdom-only gate was
-tried first and measured: it drops 108 live Irish nodes and strips the Irish half
-of those paths, so it was rejected as a regression rather than shipped.
-
-The buffer exists because the raw coastline is not the right test. 29 live UK
-repeaters sit up to 1.9 km offshore — Newbiggin, Selsey, Brixham Berry Head,
-Sheppey, St Osyth, Hove and others — while the nearest repeater outside the area
-is 6.9 km out, so 3 km separates the two cleanly instead of deleting real nodes.
-An unbuffered coastline filter also has to reject Stornoway, because coarse
-country polygons routinely omit parts of the Western Isles.
-
-`path-core/ukServiceArea.ts` answers membership from a precomputed 0.05° grid:
-each cell is exactly classified as entirely inside, entirely outside, or
-boundary, and the 3.8% of boundary cells fall back to exact point-in-polygon.
-The classification uses true box containment, not corner sampling — a concave
-bay can hide inside a cell whose corners all land on land. A pass over the
-resolver's 20,000-candidate ceiling takes roughly 16 ms, against roughly 380 ms
-for the polygon alone, which is why the grid is not optional.
-
-This gate applies to path candidates only. The public map still shows
-international `meshcore/*` traffic deliberately; hiding it is a product
-decision, not part of this rule. The geometry and the grid are generated files —
-regenerate them together, with the scripts named in
-`backend/src/path-core/ukServiceAreaGrid.ts`, if the service area ever changes.
-
 ## Observation handling
 
 Flood paths describe recorded relays; direct paths describe routing

@@ -4,8 +4,8 @@ import { SiteLayout } from '../shared/SiteLayout.js';
 import { SeoHead } from '../../components/SeoHead.js';
 import { JsonLd } from '../../components/JsonLd.js';
 import '../site-shell.css';
-import '../site-content.css';
-import '../docs-pages.css';
+import '../site-navigation.css';
+import '../site-workspace.css';
 
 export const UKLayout: React.FC = () => {
   const site = getCurrentSite();
@@ -13,25 +13,7 @@ export const UKLayout: React.FC = () => {
     <>
     <SeoHead />
     <JsonLd />
-    <SiteLayout
-      brandName={site.displayName}
-      footerName={site.footerName}
-      appUrl={site.appUrl}
-      showFeed
-      showRepeaterSearch
-      showCompanion
-      showRegions
-      showTopology
-      showTropo
-      showSpam
-      showAbout={false}
-      showInstall
-      showBestPractice
-      showMqtt={false}
-      showPackets={false}
-      showOpenSource={false}
-      showStats={false}
-    />
+    <SiteLayout brandName={site.displayName} />
     </>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useWatchlist, type WatchEntry } from '../../hooks/useWatchlist.js';
 import { getCurrentSite } from '../../config/site.js';
 
@@ -10,31 +10,41 @@ export function watchEntryHref(entry: WatchEntry): string {
   if (entry.category === 'node') target.searchParams.set('node', entry.id);
   if (entry.category === 'search') target.searchParams.set('search', entry.id);
   if (entry.category === 'region' || entry.category === 'observer') {
-    target.pathname = '/stats';
-    target.searchParams.set('tab', 'observers');
+    target.pathname = '/feed/packets';
     target.searchParams.set('region', entry.id);
   }
   if (entry.category === 'packet_type') {
-    target.pathname = '/feed';
+    target.pathname = '/feed/packets';
     target.searchParams.set('type', entry.id);
   }
   if (entry.category === 'spam_incident') {
     target.pathname = '/spam';
     target.searchParams.set('incident', entry.id);
   }
-  target.searchParams.set('network', entry.scope);
   return target.toString();
 }
 
-export const WatchlistPanel: React.FC = () => {
+export function WatchlistPanel({ collapsible = true }: { collapsible?: boolean }) {
   const { entries, remove } = useWatchlist();
   const [open, setOpen] = useState(() => {
     try {
-      const stored = localStorage.getItem('meshcore-watchlist-collapsed-v1');
-      if (stored != null) return stored !== '1';
-      return !window.matchMedia('(max-width: 640px)').matches;
+      return localStorage.getItem('meshcore-watchlist-collapsed-v1') !== '1';
     } catch { return true; }
   });
+  const list = entries.length === 0 ? <p>Star nodes, searches, regions, packet types, or spam incidents to keep them here.</p> : (
+    <ul>{entries.map((entry) => (
+      <li key={`${entry.category}:${entry.id}`}>
+        <a href={watchEntryHref(entry)}>
+          <small>{entry.category.replace(/_/g, ' ')} · {entry.scope}</small>
+          {entry.label}
+        </a>
+        <button type="button" onClick={() => remove(entry.category, entry.id, entry.scope)} aria-label={`Remove ${entry.label} from watchlist`}>×</button>
+      </li>
+    ))}</ul>
+  );
+
+  if (!collapsible) return <div className="watchlist-panel watchlist-panel--expanded">{list}</div>;
+
   return (
     <details
       className="watchlist-panel"
@@ -47,17 +57,7 @@ export const WatchlistPanel: React.FC = () => {
       }}
     >
       <summary>Watchlist <span>{entries.length}</span></summary>
-      {entries.length === 0 ? <p>Star nodes, searches, regions, packet types, or spam incidents to keep them here.</p> : (
-        <ul>{entries.map((entry) => (
-          <li key={`${entry.category}:${entry.id}`}>
-            <a href={watchEntryHref(entry)}>
-              <small>{entry.category.replace(/_/g, ' ')} · {entry.scope}</small>
-              {entry.label}
-            </a>
-            <button type="button" onClick={() => remove(entry.category, entry.id, entry.scope)} aria-label={`Remove ${entry.label} from watchlist`}>×</button>
-          </li>
-        ))}</ul>
-      )}
+      {list}
     </details>
   );
-};
+}

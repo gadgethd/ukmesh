@@ -20,7 +20,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
+      - name: Verify package and local image release identity
+        run: node scripts/check-release-identity.mjs
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r scripts/requirements-checks.txt
       - name: Verify release component coverage
         run: scripts/check-release-components.sh
       - name: Validate vulnerability waivers
@@ -70,7 +76,7 @@ jobs:
             context: .
             file: Dockerfile.website
             build_args: |
-              VITE_APP_HOSTNAME=app.ukmesh.com
+              VITE_APP_HOSTNAME=www.ukmesh.com
               VITE_SITE=ukmesh
           - component: website-dev
             image: meshcore-website-dev
@@ -94,23 +100,67 @@ jobs:
             image: meshcore-hopreach
             context: third_party/hopreach
             file: third_party/hopreach/Dockerfile
-            build_args: VERSION=v0.1.32-ukmesh.3
+            build_args: |
+              VERSION=v0.1.32-ukmesh.5
+              SOURCE_REVISION=${{ github.sha }}
+              SOURCE_REPOSITORY=https://github.com/gadgethd/ukmesh
           - component: mosquitto-reloader
             image: meshcore-mosquitto-reloader
             context: .
             file: Dockerfile.mosquitto-reloader
             build_args: ''
+          - component: corescope
+            image: ukmesh-corescope
+            context: third_party/corescope
+            file: Dockerfile.corescope
+            companion_path: third_party/corescope
+            build_args: ''
+          - component: beacon-server
+            image: ukmesh-beacon-server
+            context: third_party/beacon-server
+            file: Dockerfile.beacon-server
+            companion_path: third_party/beacon-server
+            build_args: ''
+          - component: beacon-web
+            image: ukmesh-beacon-web
+            context: third_party/beacon-web
+            file: Dockerfile.beacon-web
+            companion_path: third_party/beacon-web
+            build_args: ''
           - component: health-check
             image: meshcore-health-check
             context: .
             file: Dockerfile.mesh-health-check
-            build_args: MESH_HEALTH_CHECK_REF=c93af192ec7cc0ecdfb3e9d0ea163840202ccbfc
+            build_args: ''
     env:
       REGISTRY: ghcr.io
       IMAGE_NAME: ${{ github.repository_owner }}/${{ matrix.image }}
       SOURCE_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Read validated release identity
+        id: identity
+        run: node scripts/check-release-identity.mjs >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned Health Check source
+        if: matrix.component == 'health-check'
+        id: health_source
+        run: |
+          git submodule update --init -- third_party/meshcore-health-check
+          revision=$(bash scripts/healthcheck-source.sh --verify)
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+      - name: Check out the pinned companion source
+        if: matrix.companion_path
+        id: companion
+        env:
+          SOURCE_PATH: ${{ matrix.companion_path }}
+        run: |
+          git submodule update --init --depth 1 -- "$SOURCE_PATH"
+          expected=$(git rev-parse "HEAD:$SOURCE_PATH")
+          test "$(git -C "$SOURCE_PATH" rev-parse HEAD)" = "$expected"
+          printf 'revision=%s\n' "$expected" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -123,6 +173,10 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           labels: |
             org.opencontainers.image.revision=${{ env.SOURCE_REVISION }}
+            ${{ (steps.companion.outputs.revision || steps.health_source.outputs.revision) && format('io.ukmesh.companion.revision={0}', steps.companion.outputs.revision || steps.health_source.outputs.revision) || '' }}
+            io.ukmesh.release.version=${{ steps.identity.outputs.version }}
+            ${{ matrix.component == 'hopreach' && 'org.opencontainers.image.source=https://github.com/gadgethd/ukmesh' || '' }}
+            ${{ matrix.component == 'hopreach' && 'org.opencontainers.image.licenses=AGPL-3.0-only WITH Commons-Clause' || '' }}
           tags: |
             type=sha,format=long
             type=ref,event=tag
@@ -137,6 +191,11 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             SOURCE_REVISION=${{ env.SOURCE_REVISION }}
+            UKMESH_VERSION=${{ steps.identity.outputs.version }}
+            ${{ matrix.component == 'health-check' && format('MESH_HEALTH_CHECK_REF={0}', steps.health_source.outputs.revision) || '' }}
+            ${{ matrix.component == 'website' && format('VITE_HOPREACH_ENABLED={0}', vars.UKMESH_HOPREACH_ENABLED || 'false') || '' }}
+            ${{ matrix.component == 'website-dev' && format('VITE_HOPREACH_ENABLED={0}', vars.DEV_HOPREACH_ENABLED || 'false') || '' }}
+            ${{ matrix.companion_path && format('COMPANION_REVISION={0}', steps.companion.outputs.revision) || '' }}
             ${{ matrix.build_args }}
           provenance: false
           sbom: false
@@ -182,11 +241,13 @@ jobs:
       - name: Write release inventory
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          COMPANION_REVISION: ${{ steps.companion.outputs.revision || steps.health_source.outputs.revision }}
           ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
         run: |
           jq -n \
             --arg component "${{ matrix.component }}" \
             --arg source_revision "$SOURCE_REVISION" \
+            --arg companion_revision "$COMPANION_REVISION" \
             --arg release_revision "$GITHUB_SHA" \
             --arg image "${REGISTRY}/${IMAGE_NAME}@${DIGEST}" \
             --arg sbom "sbom-${{ matrix.component }}.spdx.json" \
@@ -203,7 +264,7 @@ jobs:
               scan: $scan,
               signature: $signature,
               provenance: $provenance
-            }' > "inventory-${{ matrix.component }}.json"
+            } + (if $companion_revision == "" then {} else {companion_revision: $companion_revision} end)' > "inventory-${{ matrix.component }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-${{ github.sha }}-${{ matrix.component }}
@@ -245,6 +306,9 @@ jobs:
           - component: rf-worker
           - component: hopreach
           - component: mosquitto-reloader
+          - component: corescope
+          - component: beacon-server
+          - component: beacon-web
           - component: health-check
     steps:
       - name: Download the image job's release evidence
@@ -267,7 +331,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
       - name: Sign and attest the approved digest
         env:
           IMAGE: ${{ steps.image.outputs.image }}

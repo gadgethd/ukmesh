@@ -1,3 +1,5 @@
+import { chartFixture, publicFixture } from '../../scripts/lighthouse-fixtures.mjs';
+import { PUBLIC_ROUTES } from '../../src/config/publicRoutes.js';
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -24,65 +26,7 @@ const TEST_MAP_STYLE = {
   ],
 };
 
-const chartStats = {
-  packetsPerHour: [{ hour: '12:00', count: 24 }],
-  packetsPerDay: [{ day: 'Mon', count: 120 }],
-  radiosPerHour: [{ hour: '12:00', count: 8 }],
-  radiosPerDay: [{ day: 'Mon', count: 32 }],
-  packetTypes: [{ label: 'Advert', count: 80 }, { label: 'Group', count: 40 }],
-  channelTraffic: [{ channel: 'Public', count: 40, pct: 50, allPct: 33 }],
-  hopDistribution: [{ hops: 1, count: 60 }],
-  prefixCollisions: [{ prefix: 'ab', repeats: 3 }],
-  observerRegions: [],
-  observerDiversity: {
-    averageObserversPerPacket: 2.5,
-    maxObserversPerPacket: 6,
-    totalPackets24h: 120,
-    singleObserverPackets24h: 20,
-    singleObserverPct24h: 16.7,
-  },
-  signalSummary: {
-    avgRssi: -92,
-    medianRssi: -91,
-    avgSnr: 4.5,
-    medianSnr: 4.2,
-    rssiSamples24h: 120,
-    snrSamples24h: 120,
-  },
-  routeTypes: [],
-  transportCodes: [],
-  pathDecodeTrend: [],
-  pathHashes: {
-    last24hHops: { one_byte: 30, two_byte: 20, three_byte: 10 },
-    multibytePackets24h: 30,
-    fullyDecodedMultibyte24h: 20,
-    latestMultibyteAt: '2026-07-18T12:00:00Z',
-    latestMultibyteHash: 'fixture-multibyte',
-    latestFullyDecodedAt: '2026-07-18T12:00:00Z',
-    latestFullyDecodedHash: 'fixture-path',
-    latestFullyDecodedHops: 1,
-    latestFullyDecodedPath: 'North -> South',
-    latestFullyDecodedNodes: [
-      { ord: 1, node_id: 'node-north', name: 'North', lat: 54.5, lon: -1.2 },
-      { ord: 2, node_id: 'node-south', name: 'South', lat: 53.5, lon: -1.1 },
-    ],
-    longestFullyDecodedAt: '2026-07-18T12:00:00Z',
-    longestFullyDecodedHash: 'fixture-longest',
-    longestFullyDecodedHops: 1,
-    longestFullyDecodedPath: 'North -> South',
-    longestFullyDecodedNodes: [
-      { ord: 1, node_id: 'node-north', name: 'North', lat: 54.5, lon: -1.2 },
-      { ord: 2, node_id: 'node-south', name: 'South', lat: 53.5, lon: -1.1 },
-    ],
-  },
-  summary: {
-    totalPackets24h: 120,
-    totalPackets7d: 720,
-    uniqueRadios24h: 32,
-    peakHour: '12:00',
-    peakHourCount: 24,
-  },
-};
+
 
 const repeater = {
   node_id: NODE_ID,
@@ -100,10 +44,16 @@ const repeater = {
 
 async function fulfillApi(route: Route) {
   const pathname = new URL(route.request().url()).pathname;
-  if (pathname === '/api/stats/observers/live') return route.fulfill({ json: {
-    generatedAt: new Date().toISOString(), windowMinutes: 15, regions: [],
+  if (pathname.startsWith('/api/regions/')) return route.fulfill({ json: publicFixture(pathname) });
+  if (pathname === '/api/runtime-config') return route.fulfill({ json: {
+    version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300,
   } });
-  if (pathname === '/api/stats/charts') return route.fulfill({ json: chartStats });
+  if (pathname === '/api/feed/regions') return route.fulfill({ json: {
+    network: 'ukmesh', observer: null, visibilityGeneration: 1, regions: ['LHR'],
+  } });
+  if (pathname === '/api/stats/charts' || pathname === '/api/stats/observers/live') {
+    return route.fulfill({ json: publicFixture(pathname) });
+  }
   if (pathname === '/api/stats') {
     return route.fulfill({
       json: {
@@ -253,43 +203,78 @@ async function expectNoSeriousAxeIssues(page: Page) {
     }))).toEqual([]);
 }
 
-const publicRoutes = [
-  '/',
-  '/feed',
-  '/repeater',
-  '/companion',
-  '/install',
-  '/docs',
-  '/login',
-  '/open-source',
-  '/stats',
-  '/topology',
-  '/spam',
-] as const;
-
-test('observer activity stays live while the chart snapshot is old', async ({ page }) => {
+test('public statistics deep links, keyboard tabs, and decoded path details work', async ({ page }) => {
   await installFixtures(page);
-  const generatedAt = '2026-11-01T12:00:00Z';
-  await page.route('**/api/stats/charts?**', route => route.fulfill({ json: {
-    ...chartStats, snapshot: { generatedAt },
-  } }));
-  await page.route('**/api/stats/observers/live?**', route => route.fulfill({ json: {
-    generatedAt: new Date().toISOString(), windowMinutes: 15,
-    regions: [{ iata: 'EDI', activeObservers: 2, lastPacketAt: new Date().toISOString() }],
-  } }));
-  await page.goto('/stats?tab=observers');
-  // The live observer line is driven by /stats/observers/live, not by the
-  // chart snapshot, so it must stay current while the snapshot is days old.
-  await expect(page.getByText(/active in the last 15 minutes/)).toBeVisible();
-  const timestamp = page.getByText(/^Chart data as of/);
-  await expect(timestamp).toContainText('2026');
+  await page.goto('/stats?tab=paths');
+  await expect(page.getByRole('heading', { name: 'Network statistics' })).toBeVisible();
+  const paths = page.getByRole('tab', { name: 'Paths' });
+  await expect(paths).toHaveAttribute('aria-selected', 'true');
+  const openPath = page.getByRole('button', { name: 'Fixture A -> Fixture B', exact: true });
+  await openPath.click();
+  const dialog = page.getByRole('dialog', { name: 'Decoded path map' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Fixture A', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(openPath).toBeFocused();
+
+  await paths.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('tab', { name: 'Observers' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/tab=observers$/);
+  await expect(page.getByText('Active observers by region')).toBeVisible();
+  await expect(page.getByText('2 active')).toBeVisible();
+  await expect(page.getByText('Observer packet history')).toBeVisible();
 });
 
-for (const route of publicRoutes) {
+test('public statistics can be reached from Explore on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await installFixtures(page);
+  await page.goto('/feed/packets');
+  await page.getByRole('button', { name: 'Explore', exact: true }).click();
+  await page.getByRole('link', { name: /^Statistics/ }).click();
+  await expect(page).toHaveURL(/\/stats$/);
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Observed packets (24h)', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Signal' }).click();
+  await expect(page.getByText('RSSI samples', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+  await page.getByRole('tab', { name: 'Paths' }).click();
+  await page.getByRole('button', { name: 'Fixture A -> Fixture B', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Decoded path map' });
+  const bounds = await dialog.boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.width).toBeLessThanOrEqual(375);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(812);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('statistics rejects an out-of-date snapshot and retries', async ({ page }) => {
+  await installFixtures(page);
+  let snapshotGeneration = 2;
+  await page.route('**/api/stats/charts?*', route => route.fulfill({
+    json: { ...chartFixture, snapshot: { ...chartFixture.snapshot, visibilityGeneration: snapshotGeneration } },
+  }));
+  await page.goto('/stats');
+  await expect(page.getByText('Stats are unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  snapshotGeneration = 1;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
+});
+
+for (const { path: route } of PUBLIC_ROUTES.filter(definition => definition.component)) {
   test(`public route ${route} has no serious or critical axe issue`, async ({ page }) => {
     await installFixtures(page);
     await page.goto(route);
-    await expect(page.locator('.site-main')).toBeVisible();
+    const heading = route === '/' ? '.site-main h1' : '.site-header h1';
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+    await expect(page.locator(heading)).toHaveCount(1);
+    if (route === '/docs' || route === '/privacy') {
+      await expect(page.locator('.site-static-document .prose-section').first()).toBeVisible();
+    }
     await expectNoSeriousAxeIssues(page);
   });
 }
@@ -318,31 +303,6 @@ test('dashboard dialogs trap focus, close with Escape, and restore the trigger',
   await expect(trigger).toBeFocused();
 });
 
-test('stats tabs support Arrow, Home, and End and the path dialog restores focus', async ({ page }) => {
-  await installFixtures(page);
-  await page.goto('/stats');
-
-  const overview = page.getByRole('tab', { name: 'Overview' });
-  await expect(overview).toHaveAttribute('aria-selected', 'true');
-  await overview.focus();
-  await page.keyboard.press('End');
-  await expect(page.getByRole('tab', { name: 'Signal' })).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('Home');
-  await expect(overview).toHaveAttribute('aria-selected', 'true');
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Traffic' })).toHaveAttribute('aria-selected', 'true');
-
-  const paths = page.getByRole('tab', { name: 'Paths' });
-  await paths.click();
-  const pathTrigger = page.getByRole('button', { name: 'North -> South' }).first();
-  await pathTrigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Decoded path map' });
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(pathTrigger).toBeFocused();
-});
-
 test('repeater search exposes keyboard selection and tolerates IME composition', async ({ page }) => {
   await installFixtures(page);
   await page.goto('/repeater');
@@ -355,16 +315,17 @@ test('repeater search exposes keyboard selection and tolerates IME composition',
   await expect(page.getByRole('heading', { name: 'Alpha Repeater' })).toBeVisible();
   await expect(page.getByText(/54\.50000, 0\.00000/)).toBeVisible();
 
-  await search.press('ControlOrMeta+a');
-  const cdp = await page.context().newCDPSession(page);
+  // Let Chromium perform composition. Assigning input.value updates React's
+  // value tracker before a synthetic input event and does not model user input.
+  await search.selectText();
+  const ime = await page.context().newCDPSession(page);
   try {
-    await cdp.send('Input.imeSetComposition', { text: '東', selectionStart: 1, selectionEnd: 1 });
-    await cdp.send('Input.insertText', { text: '東' });
-  } finally {
-    await cdp.detach();
-  }
+    await ime.send('Input.imeSetComposition', { text: '東', selectionStart: 1, selectionEnd: 1 });
+    await ime.send('Input.insertText', { text: '東' });
+  } finally { await ime.detach(); }
   await expect(search).toHaveAttribute('aria-autocomplete', 'list');
   await expect(search).toHaveValue('東');
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === '東');
 });
 
 test('reduced-motion preference removes repeating CSS animation', async ({ page }, info) => {
@@ -385,7 +346,7 @@ test('keyboard-only dashboard flow selects a node, reads details, and toggles a 
   await installDashboardWebSocket(page);
   await page.goto(dashboardBaseUrl(info));
 
-  const packet = page.locator('.packet-item').filter({ hasText: 'Keyboard fixture message' });
+  const packet = page.getByRole('button', { name: /^(?:Pin|Unpin) GRP packet: Keyboard fixture message$/ });
   await expect(packet).toHaveAttribute('aria-label', /Pin GRP packet/);
   await packet.focus();
   await page.keyboard.press('Space');

@@ -2,6 +2,7 @@
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-builder
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
+COPY frontend/vendor/*.tgz ./vendor/
 RUN npm ci
 COPY frontend/ ./
 ARG VITE_APP_HOSTNAME
@@ -26,11 +27,13 @@ ENV VITE_SITE_HOME_URL=$VITE_SITE_HOME_URL
 ENV VITE_RF_COVERAGE_ENABLED=$VITE_RF_COVERAGE_ENABLED
 RUN npm run build && npm run budget
 
-FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+FROM nginx:alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
 # Keep the newer pinned base and apply the verified Brotli security update.
 RUN apk add --no-cache --upgrade brotli-libs=1.2.1-r0
 ARG SOURCE_REVISION=unknown
-LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
+ARG UKMESH_VERSION=2.0.0
+LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/gadgethd/ukmesh"
 COPY --from=frontend-builder /build/frontend/dist /usr/share/nginx/html
 COPY nginx.app.conf /etc/nginx/conf.d/default.conf

@@ -1,5 +1,7 @@
+import { OWNER_CACHE_POLICIES } from './cachePolicies.js';
 import type { OwnerRepository } from './ownerRepository.js';
 import type { OwnerSession } from './ownerSession.js';
+import { estimateAirUtilisation } from '../stats/telemetryEstimate.js';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
 
 type OwnerDashboard = {
@@ -113,6 +115,7 @@ type OwnerServiceDeps = {
 };
 
 export function createOwnerService(deps: OwnerServiceDeps) {
+  let closed = false;
   const {
     ownerLiveCacheTtlMs,
     ownerLiveCache,
@@ -125,22 +128,12 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     repository,
     invalidateOwnerNodeIdCache,
   } = deps;
-  const ownerLastHopCache = new BoundedTtlMap<string, OwnerLastHopCacheEntry>({
-    name: 'owner_last_hop',
-    maxEntries: 1_024,
-    maxWeight: 64 * 1024 * 1024,
-    ttlMs: ownerLastHopCacheTtlMs,
-  });
+  const ownerLastHopCache = new BoundedTtlMap<string, OwnerLastHopCacheEntry>(OWNER_CACHE_POLICIES.ownerLastHopCache, { ttlMs: ownerLastHopCacheTtlMs });
   const ownerDashboardCache = new BoundedTtlMap<string, {
     ts: number;
     dashboard: OwnerDashboard;
     nodeIds: string[];
-  }>({
-    name: 'owner_dashboard',
-    maxEntries: 512,
-    maxWeight: 16 * 1024 * 1024,
-    ttlMs: ownerDashboardCacheTtlMs,
-  });
+  }>(OWNER_CACHE_POLICIES.ownerDashboardCache, { ttlMs: ownerDashboardCacheTtlMs });
 
   function dashboardCacheKey(mqttUsername: string): string {
     return `u:${mqttUsername.trim()}`;
@@ -152,6 +145,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
   const PREWARM_MAX_NODES = 6;
   async function prewarmOwnerLiveData(ownedNodeIds: string[]): Promise<void> {
     for (const nodeId of ownedNodeIds.slice(0, PREWARM_MAX_NODES)) {
+      if (closed) return;
       const cached = ownerLiveCache.get(nodeId);
       if (cached && Date.now() - cached.ts < ownerLiveCacheTtlMs) continue;
       try {
@@ -191,15 +185,14 @@ export function createOwnerService(deps: OwnerServiceDeps) {
       .sort((a, b) => a.bucket.localeCompare(b.bucket));
   }
 
-  function mergeLastHopPoints(existing: LastHopStrengthPoint[], recent: LastHopStrengthPoint[], windowDays: number): LastHopStrengthPoint[] {
-    const merged = new Map<string, LastHopStrengthPoint>();
-    for (const point of existing) {
-      merged.set(`${point.bucket}|${point.lastHopNodeId ?? ''}|${point.lastHopName}|${point.resolution}`, point);
-    }
-    for (const point of recent) {
-      merged.set(`${point.bucket}|${point.lastHopNodeId ?? ''}|${point.lastHopName}|${point.resolution}`, point);
-    }
-    return trimLastHopPoints(Array.from(merged.values()), windowDays);
+  function lastHopCacheKey(nodeId: string, ownedNodeIds: string[], windowDays: number): string {
+    // Direct-peer classification excludes every node in this ownership scope.
+    return `${windowDays}d:${JSON.stringify([...new Set(ownedNodeIds)].sort())}:${nodeId}`;
+  }
+
+  function mergeLastHopPoints(existing: LastHopStrengthPoint[], recent: LastHopStrengthPoint[], since: string, windowDays: number): LastHopStrengthPoint[] {
+    // The query recomputes the entire interval, including groups that disappeared.
+    return trimLastHopPoints([...existing.filter(point => point.bucket < since), ...recent], windowDays);
   }
 
   function latestBucketOf(points: LastHopStrengthPoint[]): string | null {
@@ -232,7 +225,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
 
     // Seed the session-dashboard cache so the first /owner/session poll (15s later)
     // is a hit, and warm the live cache so the first node switch is instant.
-    ownerDashboardCache.set(dashboardCacheKey(mqttUsername), {
+    if (!closed) ownerDashboardCache.set(dashboardCacheKey(mqttUsername), {
       ts: Date.now(),
       dashboard,
       nodeIds: mappedNodeIds,
@@ -258,7 +251,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     if (dashboard.nodes.length < 1) {
       throw new Error('NO_ACTIVE_OWNER_NODE');
     }
-    ownerDashboardCache.set(cacheKey, { ts: Date.now(), dashboard, nodeIds: freshNodeIds });
+    if (!closed) ownerDashboardCache.set(cacheKey, { ts: Date.now(), dashboard, nodeIds: freshNodeIds });
     return { dashboard, nodeIds: freshNodeIds };
   }
 
@@ -353,7 +346,6 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     })();
 
     const telemetry24h = (() => {
-      const ESTIMATED_AIRTIME_SECONDS_PER_PUBLISH = 0.12;
       const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
       const bucketMs = 5 * 60 * 1000;
       type Point = {
@@ -386,56 +378,8 @@ export function createOwnerService(deps: OwnerServiceDeps) {
           ? null
           : clamp(((sample.batteryMv - 3200) / 1000) * 100, 0, 100);
 
-        let channelUtilPct = sample.channelUtilization;
-        let airUtilTxPct = sample.airUtilTx;
+        const { channelUtilPct, airUtilTxPct } = estimateAirUtilisation(sample, prev);
 
-        if ((channelUtilPct == null || airUtilTxPct == null) && prev) {
-          const uptimeDelta = (sample.uptimeSecs ?? 0) - (prev.uptimeSecs ?? 0);
-          const txDelta = (sample.txAirSecs ?? 0) - (prev.txAirSecs ?? 0);
-          const rxDelta = (sample.rxAirSecs ?? 0) - (prev.rxAirSecs ?? 0);
-          if (uptimeDelta > 0 && txDelta >= 0 && rxDelta >= 0) {
-            if (airUtilTxPct == null) {
-              airUtilTxPct = clamp((txDelta / uptimeDelta) * 100, 0, 100);
-            }
-            if (channelUtilPct == null) {
-              channelUtilPct = clamp(((txDelta + rxDelta) / uptimeDelta) * 100, 0, 100);
-            }
-          }
-        }
-
-        if ((channelUtilPct == null || airUtilTxPct == null) && prev) {
-          const currentUptimeMs = sample.uptimeMs;
-          const previousUptimeMs = prev.uptimeMs;
-          const deltaUptimeSeconds =
-            currentUptimeMs != null && previousUptimeMs != null && currentUptimeMs > previousUptimeMs
-              ? (currentUptimeMs - previousUptimeMs) / 1000
-              : 0;
-          const deltaRxCalls =
-            sample.rxPublishCalls != null && prev.rxPublishCalls != null
-              ? Math.max(0, sample.rxPublishCalls - prev.rxPublishCalls)
-              : 0;
-          const deltaTxCalls =
-            sample.txPublishCalls != null && prev.txPublishCalls != null
-              ? Math.max(0, sample.txPublishCalls - prev.txPublishCalls)
-              : 0;
-
-          if (deltaUptimeSeconds > 0) {
-            if (airUtilTxPct == null) {
-              airUtilTxPct = clamp(
-                (deltaTxCalls * ESTIMATED_AIRTIME_SECONDS_PER_PUBLISH / deltaUptimeSeconds) * 100,
-                0,
-                100,
-              );
-            }
-            if (channelUtilPct == null) {
-              channelUtilPct = clamp(
-                ((deltaTxCalls + deltaRxCalls) * ESTIMATED_AIRTIME_SECONDS_PER_PUBLISH / deltaUptimeSeconds) * 100,
-                0,
-                100,
-              );
-            }
-          }
-        }
 
         const bucketStartMs = Math.floor(sample.timeMs / bucketMs) * bucketMs;
         bucketed.set(bucketStartMs, {
@@ -554,7 +498,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
         time: new Date(row.time).toISOString(),
       })),
     };
-    ownerLiveCache.set(selectedNodeId, { ts: Date.now(), data: responseData });
+    if (!closed) ownerLiveCache.set(selectedNodeId, { ts: Date.now(), data: responseData });
     return responseData;
   }
 
@@ -570,9 +514,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
       throw new Error('NODE_NOT_OWNED');
     }
 
-    // Window is part of the cache key: the 7d and 30d series build and merge
-    // independently instead of trimming each other's points.
-    const cacheKey = `${windowDays}d:${selectedNodeId}`;
+    const cacheKey = lastHopCacheKey(selectedNodeId, ownedNodeIds, windowDays);
     const cacheEntry = ownerLastHopCache.get(cacheKey);
     if (cacheEntry && Date.now() - cacheEntry.ts < ownerLastHopCacheTtlMs) {
       return cacheEntry.data;
@@ -584,11 +526,11 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     } else {
       const recent = await buildOwnerLastHopResponse(selectedNodeId, ownedNodeIds, cacheEntry.latestBucket, windowDays);
       responseData = {
-        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, windowDays),
+        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, cacheEntry.latestBucket, windowDays),
       };
     }
 
-    ownerLastHopCache.set(cacheKey, {
+    if (!closed) ownerLastHopCache.set(cacheKey, {
       ts: Date.now(),
       data: responseData,
       latestBucket: latestBucketOf(responseData.points),
@@ -604,7 +546,7 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     if (!ownedNodeIds.includes(nodeId)) {
       throw new Error('NODE_NOT_OWNED');
     }
-    const cacheKey = `${windowDays}d:${nodeId}`;
+    const cacheKey = lastHopCacheKey(nodeId, ownedNodeIds, windowDays);
     const cacheEntry = ownerLastHopCache.get(cacheKey);
     if (cacheEntry && minAgeMs > 0 && Date.now() - cacheEntry.ts < minAgeMs) {
       return false;
@@ -614,13 +556,13 @@ export function createOwnerService(deps: OwnerServiceDeps) {
     if (cacheEntry && cacheEntry.latestBucket) {
       const recent = await buildOwnerLastHopResponse(nodeId, ownedNodeIds, cacheEntry.latestBucket, windowDays);
       responseData = {
-        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, windowDays),
+        points: mergeLastHopPoints(cacheEntry.data.points, recent.points, cacheEntry.latestBucket, windowDays),
       };
     } else {
       responseData = await buildOwnerLastHopResponse(nodeId, ownedNodeIds, undefined, windowDays);
     }
 
-    ownerLastHopCache.set(cacheKey, {
+    if (!closed) ownerLastHopCache.set(cacheKey, {
       ts: Date.now(),
       data: responseData,
       latestBucket: latestBucketOf(responseData.points),
@@ -644,6 +586,12 @@ export function createOwnerService(deps: OwnerServiceDeps) {
   }
 
   return {
+    close() {
+      if (closed) return;
+      closed = true;
+      ownerLastHopCache.shutdown(); ownerLastHopCache.clear();
+      ownerDashboardCache.shutdown(); ownerDashboardCache.clear();
+    },
     authenticateOwner,
     getSessionDashboard,
     getOwnerLiveData,

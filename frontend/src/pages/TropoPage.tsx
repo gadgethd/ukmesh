@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { TropoMap } from '../components/Map/TropoMap.js';
@@ -21,33 +22,33 @@ const PLAY_INTERVAL_MS = 1400;
 
 export const TropoPage: React.FC = () => {
   const [data, setData] = useState<TropoIndex | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
     setData(null);
-    setError(null);
+    setError(false);
     fetch(FORECAST_URL, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Forecast data is unavailable (HTTP ${response.status}).`);
         return (await response.json()) as TropoIndex;
       })
       .then((payload) => {
+        if (controller.signal.aborted) return;
         if (!Array.isArray(payload.steps) || payload.steps.length === 0) {
           throw new Error('The forecast manifest contains no steps.');
         }
         setData(payload);
         setSelected(initialStepIndex(payload));
       })
-      .catch((reason: unknown) => {
-        if ((reason as DOMException).name !== 'AbortError') {
-          setError((reason as Error).message || 'Could not load the forecast.');
-        }
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     if (!playing || !data) return undefined;
@@ -81,17 +82,12 @@ export const TropoPage: React.FC = () => {
 
   return (
     <div className="tropo-page site-content">
-      <header className="tropo-page__header">
-        <div>
-          <p className="tropo-page__eyebrow">Propagation intelligence</p>
-          <h1>Tropospheric ducting</h1>
-          <p>
-            A five-day forecast of anomalous VHF/UHF propagation over the UK and surrounding waters,
-            derived from NOAA&apos;s GFS pressure-level profiles. Headline figures use UK land cells;
-            the shading shows the wider forecast area, including surrounding waters. Index 100 is the
-            physical ducting threshold.
-          </p>
-        </div>
+      <SitePageHeader title="Tropospheric ducting" subtitle="Analysis" />
+      <div className="site-page-intro">
+        <p>
+          A five-day VHF and UHF forecast for the UK and surrounding waters, based on NOAA weather data.
+          The figures cover UK land. On the map, an index of 100 marks the ducting threshold.
+        </p>
         {data && (
           <div className="tropo-page__status">
             <span className={`tropo-page__badge ${statusClass}`}>
@@ -100,13 +96,13 @@ export const TropoPage: React.FC = () => {
             <span className="tropo-page__updated">Updated {formatGenerated(data.generated_at)}</span>
           </div>
         )}
-      </header>
+      </div>
 
       {error && (
         <div className="tropo-page__error" role="alert">
           <strong>Forecast unavailable</strong>
-          <span>{error}</span>
-          <span>The page will pick up the next NOAA GFS run automatically.</span>
+          <p>Could not load the latest forecast.</p>
+          <button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry forecast</button>
         </div>
       )}
 

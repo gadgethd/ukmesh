@@ -3,20 +3,27 @@ import './styles/map-app.css';
 import type * as maplibregl from 'maplibre-gl';
 import { MapLibreMap } from './components/Map/MapLibreMap.js';
 import { LiveOverlayController } from './components/Map/LiveOverlayController.js';
-import { FilterPanel, type Filters } from './components/FilterPanel/FilterPanel.js';
+import { FilterPanel } from './components/FilterPanel/FilterPanel.js';
+import { FOCUS_SEARCH_EVENT, PACKET_OBSERVED_EVENT } from './utils/appEvents.js';
+import type { Filters } from './types/filters.js';
 import { PacketFeed } from './components/PacketFeed.js';
 import { DisclaimerModal } from './components/app/DisclaimerModal.js';
+import { PacketHistoryGap } from './components/app/PacketHistoryGap.js';
 import { AppTopBar } from './components/app/AppTopBar.js';
 import { RegionSelector } from './components/app/RegionSelector.js';
 import { useRegionScope } from './hooks/useRegionScope.js';
+import { useRealtimeScopeSession } from './hooks/useRealtimeScopeSession.js';
+import { scopeKey } from './utils/scope.js';
 import { MobileControls } from './components/app/MobileControls.js';
 import { LoadingIndicator } from './components/LoadingIndicator.js';
 import { Dialog, DialogTitle } from './components/ui/Dialog.js';
 import { useWebSocket } from './hooks/useWebSocket.js';
 import { nodeStore } from './hooks/useNodes.js';
-import { requestRfNodeCoverage, rfNodeCoverageState, useRfCoverage, type RfCoverageTierName } from './hooks/useRfCoverage.js';
+import { requestRfNodeCoverage } from './features/rf/client.js';
+import { rfNodeCoverageState, type RfCoverageTierName } from './features/rf/model.js';
+import { useRfCoverage } from './hooks/useRfCoverage.js';
 import { useDashboardStats, type DashboardStats } from './hooks/useDashboardStats.js';
-import { linkStateStore } from './hooks/useLinkState.js';
+import { linkStateStore } from './features/realtime/linkStore.js';
 import { useAppMessageHandler } from './hooks/useAppMessageHandler.js';
 import { useMessageTags } from './hooks/useMessageTags.js';
 import {
@@ -53,7 +60,6 @@ const DEFAULT_FILTERS: Filters = {
   coverage: false,
   heatmap: false,
   betaPaths: false,
-  betaPathThreshold: 0.45,
   hexClashes: false,
   hexClashMaxHops: 3,
 };
@@ -91,7 +97,7 @@ export const App: React.FC = () => {
             ? (parsed.filters ?? parsed)
             : null;
         if (migrated) {
-          stored = { ...DEFAULT_FILTERS, ...migrated, betaPathThreshold: 0.45 };
+          stored = { ...DEFAULT_FILTERS, ...migrated };
           localStorage.setItem(FILTERS_KEY, JSON.stringify({ version: FILTERS_VERSION, filters: stored }));
           localStorage.removeItem(LEGACY_FILTERS_KEY);
         }
@@ -129,12 +135,19 @@ export const App: React.FC = () => {
   const [initialStateLoaded, setInitialStateLoaded] = useState(false);
   const [initialPollLoaded, setInitialPollLoaded] = useState(false);
   const [pollRefreshing, setPollRefreshing] = useState(false);
+  const [pollAttempt, setPollAttempt] = useState(0);
+  const [pollOutcome, setPollOutcome] = useState<{ scope: string; at: number | null; failed: boolean } | null>(null);
   const [mapLight, setMapLight] = useState(() => localStorage.getItem('map-theme') === 'light');
   const [rfCoverageTier, setRfCoverageTier] = useState<RfCoverageTierName>(() => (
     localStorage.getItem(RF_TIER_KEY) === 'precision' ? 'precision' : 'standard'
   ));
-  const rfCoverage = useRfCoverage(RF_COVERAGE_ENABLED);
   const [rfCoverageNodeKey, setRfCoverageNodeKey] = useState<string | null>(null);
+  const rfCoverage = useRfCoverage(RF_COVERAGE_ENABLED, {
+    layerVisible: filters.coverage,
+    nodeKey: rfCoverageNodeKey,
+    nodeRequestVisible: !!rfCoverageNodeKey && selectedNodeId?.toLowerCase() === rfCoverageNodeKey,
+    discoverOnMount: localStorage.getItem(RF_VISIBILITY_KEY) === null && !initialLayersSpecifiedRef.current,
+  });
   const [showShortcutGuide, setShowShortcutGuide] = useState(false);
   const [isPageVisible, setIsPageVisible] = useState(
     () => (typeof document === 'undefined' ? true : document.visibilityState === 'visible'),
@@ -148,19 +161,10 @@ export const App: React.FC = () => {
   // switch into another deployment's dataset.
   const networkFilter = site.networkFilter ?? 'ukmesh';
   const observerFilter = site.observerId;
-  const realtimeScopeKey = `${networkFilter}|${observerFilter ?? 'all'}|privacy-${runtimeFeatures.privacyGeneration}${region ? `|region-${region}` : ''}`;
-  const [scopeState, setScopeState] = useState({ key: '', nodeEpoch: -1, linkEpoch: -1 });
-  const scopeReady = scopeState.key === realtimeScopeKey;
-  // Publish external-store resets after React commits, before painting. Doing
-  // this during render updates mounted subscribers such as NodeSearch mid-render.
-  useLayoutEffect(() => {
-    if (scopeState.key === realtimeScopeKey) return;
-    setScopeState({
-      key: realtimeScopeKey,
-      nodeEpoch: nodeStore.reset(realtimeScopeKey),
-      linkEpoch: linkStateStore.reset(realtimeScopeKey),
-    });
-  }, [realtimeScopeKey, scopeState.key]);
+  const publicScope = { network: networkFilter, observer: observerFilter, region, privacyGeneration: runtimeFeatures.privacyGeneration };
+  const realtimeScopeKey = scopeKey(publicScope);
+  const scopeState = useRealtimeScopeSession(publicScope, true);
+  const scopeReady = scopeState.ready;
 
   const stats = useDashboardStats(fetchedStats, realtimeScopeKey);
   const previousRegionRef = useRef(region);
@@ -345,7 +349,7 @@ export const App: React.FC = () => {
             cache: 'no-store',
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(MAP_FETCH_TIMEOUT_MS)]),
           }),
-          fetch(uncachedEndpoint(withScopeParams('/api/stats', { network: networkFilter, observer: observerFilter })), {
+          fetch(uncachedEndpoint(withScopeParams('/api/stats', { network: networkFilter, observer: observerFilter, region })), {
             cache: 'no-store',
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(MAP_FETCH_TIMEOUT_MS)]),
           }),
@@ -368,11 +372,16 @@ export const App: React.FC = () => {
           const payload = await statsRes.value.json() as DashboardStats;
           if (!cancelled) setFetchedStats(payload);
         }
+        if (!cancelled) {
+          const healthy = packetsRes.status === 'fulfilled' && packetsRes.value.ok && statsRes.status === 'fulfilled' && statsRes.value.ok;
+          setPollOutcome(previous => ({ scope: realtimeScopeKey, at: healthy ? Date.now() : previous?.scope === realtimeScopeKey ? previous.at : null, failed: !healthy }));
+        }
       } catch (error) {
         // Scope changes can abort the body after fetch has already fulfilled.
         // Keep that cancellation inside the poller and let the next poll retry.
-        if (!cancelled && (error as DOMException).name !== 'AbortError') {
+        if (!cancelled) {
           console.warn('[app] live data refresh failed');
+          setPollOutcome(previous => ({ scope: realtimeScopeKey, at: previous?.scope === realtimeScopeKey ? previous.at : null, failed: true }));
         }
       } finally {
         if (!cancelled) {
@@ -391,7 +400,7 @@ export const App: React.FC = () => {
       controller?.abort();
       if (timer) window.clearTimeout(timer);
     };
-  }, [isPageVisible, networkFilter, observerFilter, region, scopeReady, scopeState.nodeEpoch]);
+  }, [isPageVisible, networkFilter, observerFilter, region, scopeReady, scopeState.nodeEpoch, pollAttempt, realtimeScopeKey]);
 
   useEffect(() => {
     if (!filters.packetHistory && !(heatmapEnabled && filters.heatmap)) {
@@ -488,7 +497,7 @@ export const App: React.FC = () => {
       scopeState.linkEpoch,
     ),
     onPacketObserved: (count) => {
-      window.dispatchEvent(new CustomEvent('meshcore:packet-observed', { detail: { count } }));
+      window.dispatchEvent(new CustomEvent(PACKET_OBSERVED_EVENT, { detail: { count } }));
     },
   });
 
@@ -499,13 +508,14 @@ export const App: React.FC = () => {
     scopeReady,
   );
   // Live tag enrichment for the feed panel (tags land ~2s after a packet).
-  useMessageTags({ network: networkFilter, observer: observerFilter }, realtimeScopeKey);
+  useMessageTags({ network: networkFilter, observer: observerFilter }, realtimeScopeKey, scopeReady);
   const wsState = wsConnection.readyState;
   wsConnectedRef.current = wsState === 'connected';
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      if (event.defaultPrevented || target?.closest('[role="dialog"]')) return;
       const isEditing = target?.matches('input, textarea, select, [contenteditable="true"]');
       if (event.key === '?' && !isEditing) {
         event.preventDefault();
@@ -515,7 +525,7 @@ export const App: React.FC = () => {
         setSelectedNodeId(null);
       } else if (!isEditing && event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        window.dispatchEvent(new Event('meshcore:focus-search'));
+        window.dispatchEvent(new Event(FOCUS_SEARCH_EVENT));
       } else if (!isEditing && event.key.toLowerCase() === 's') {
         event.preventDefault();
         void handleShare();
@@ -529,11 +539,18 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleShare]);
 
+  const healthUrl = new URL(region ? `/health-check?${new URLSearchParams({ region })}` : '/health-check', site.appHomeUrl).href;
   return (
     <div className="app-shell" data-node-open={selectedNodeId ? 'true' : undefined} data-live-feed={filters.livePackets ? 'true' : undefined} data-mobile-fullscreen={fullScreenMap ? 'true' : undefined} data-feed-open={mobileFeedOpen ? 'true' : undefined}>
+      <a href="#map-workspace" className="ui-skip-link">Skip to map</a>
       <AppTopBar
         homeUrl={site.appHomeUrl}
-        wsState={wsState}
+        healthUrl={healthUrl}
+        connection={wsConnection}
+        hasData={initialStateLoaded || (pollOutcome?.scope === realtimeScopeKey && pollOutcome.at !== null)}
+        refreshedAt={pollOutcome?.scope === realtimeScopeKey ? pollOutcome.at : null}
+        refreshing={pollRefreshing}
+        refreshFailed={pollOutcome?.scope === realtimeScopeKey && pollOutcome.failed}
         onShowDisclaimer={() => setShowDisclaimer(true)}
         stats={stats}
         mapLight={mapLight}
@@ -547,7 +564,9 @@ export const App: React.FC = () => {
       />
 
       <MobileControls
+        healthUrl={healthUrl}
         map={mlMap}
+        scope={publicScope}
         filters={filters}
         onFiltersChange={handleFiltersChange}
         activeMode={activeMode}
@@ -558,6 +577,7 @@ export const App: React.FC = () => {
         onShare={handleShare}
         shareLabel={shareLabel}
         onNodeSelect={setSelectedNodeId}
+        onShowShortcuts={() => setShowShortcutGuide(true)}
         fullScreenMap={fullScreenMap}
         onToggleFullScreenMap={() => setFullScreenMap((value) => !value)}
         feedOpen={mobileFeedOpen}
@@ -567,7 +587,7 @@ export const App: React.FC = () => {
         }}
       />
 
-      <div className="map-layer">
+      <div className="map-layer" id="map-workspace" role="main" tabIndex={-1}>
         <MapLibreMap
           showLinks={filters.links}
           showTerrain={filters.terrain}
@@ -623,6 +643,13 @@ export const App: React.FC = () => {
             variant="overlay"
           />
         )}
+        {(wsConnection.historyGap || (pollOutcome?.scope === realtimeScopeKey && pollOutcome.failed)) && <div className="app-data-status">
+          {wsConnection.historyGap && <PacketHistoryGap gap={wsConnection.historyGap} />}
+          {pollOutcome?.scope === realtimeScopeKey && pollOutcome.failed && <>
+            <span role="alert">Refresh failed. {pollOutcome.at !== null || initialStateLoaded ? 'Showing the last received data.' : 'Waiting for map data.'}</span>
+            <button type="button" disabled={pollRefreshing} onClick={() => setPollAttempt(value => value + 1)}>Retry</button>
+          </>}
+        </div>}
         {initialPollLoaded && pollRefreshing && (
           <div className="app-refresh-status">
             <LoadingIndicator label="Refreshing map data..." variant="inline" />
@@ -650,7 +677,7 @@ export const App: React.FC = () => {
         {VIEWSHED_ENABLED && <PlannerComparison enabled />}
       </React.Suspense>
 
-      {filters.livePackets && !fullScreenMap && <PacketFeed />}
+      {filters.livePackets && !fullScreenMap && <PacketFeed key={realtimeScopeKey} />}
 
       {annotation && (
         <button type="button" className="map-annotation" onClick={handleEditAnnotation} title="Edit shared annotation">
