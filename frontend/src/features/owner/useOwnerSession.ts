@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { POLLING } from '../../config/polling.js';
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
 import { ApiResponseError, fetchJson } from '../../utils/api.js';
-import { fetchOwnerCsrfToken, isOwnerSessionResponse, isRecord, lastHopSeriesCache,
+import { defaultOwnerNode, fetchOwnerCsrfToken, isOwnerSessionResponse, isRecord, lastHopSeriesCache,
   ownerLoginCredentials, ownerLoginValidationError,
   type OwnerDashboard, type OwnerSessionResponse } from './model.js';
 
@@ -32,9 +32,7 @@ export function useOwnerSession() {
         if (controller.signal.aborted) return;
         setDashboard(json.dashboard);
         setOwnerSessionKey(json.mqttUsername ?? null);
-        if (json.dashboard.nodes[0]?.node_id) {
-          setSelectedNodeId(json.dashboard.nodes[0].node_id);
-        }
+        setSelectedNodeId(defaultOwnerNode(json.dashboard.nodes)?.node_id ?? '');
         setLoading(false);
       })
       .catch(() => {
@@ -64,7 +62,7 @@ export function useOwnerSession() {
     setSelectedNodeId((current) => (
       json.dashboard.nodes.some((node) => node.node_id === current)
         ? current
-        : (json.dashboard.nodes[0]?.node_id ?? '')
+        : (defaultOwnerNode(json.dashboard.nodes)?.node_id ?? '')
     ));
   }, {
     enabled: hasDashboard,
@@ -108,9 +106,7 @@ export function useOwnerSession() {
         setOwnerSessionGeneration(value => value + 1);
         setDashboard(json.dashboard);
         setOwnerSessionKey(json.mqttUsername ?? credentials.mqttUsername);
-        if (json.dashboard.nodes[0]?.node_id) {
-          setSelectedNodeId(json.dashboard.nodes[0].node_id);
-        }
+        setSelectedNodeId(defaultOwnerNode(json.dashboard.nodes)?.node_id ?? '');
         setMqttUsername('');
         setMqttPassword('');
       })

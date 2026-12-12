@@ -17,6 +17,15 @@ export type OwnerNode = {
   pending?: boolean;
 };
 
+export function activeRepeater(node: OwnerNode, now = Date.now()): boolean {
+  const seen = Date.parse(node.last_seen ?? '');
+  return !node.pending && node.role === 2 && seen <= now && now - seen <= 14 * 86400000;
+}
+
+export function defaultOwnerNode(nodes: OwnerNode[]) {
+  return nodes.find(node => activeRepeater(node)) ?? nodes[0];
+}
+
 export function nodeRoleLabel(role: number | null): string {
   if (role === 1) return 'Companion';
   if (role === 3) return 'Room Server';

@@ -10,7 +10,8 @@ import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { useOwnerSession } from '../features/owner/useOwnerSession.js';
 import { useOwnerSharing } from '../features/owner/useOwnerSharing.js';
 import { useOwnerLive } from '../features/owner/useOwnerLive.js';
-import { PACKET_LABELS, ROUTE_LABELS, cleanPacketBody, fmtTs, formatCompactTs, formatPathLoss,
+import { fetchJson } from '../utils/api.js';
+import { activeRepeater, fetchOwnerCsrfToken, type OwnerNode, PACKET_LABELS, ROUTE_LABELS, cleanPacketBody, fmtTs, formatCompactTs, formatPathLoss,
   isPacketSharingOwner, linkBadge, nodeRoleLabel, type LivePeer } from '../features/owner/model.js';
 import { LastHopStrengthChart, TELEMETRY_SERIES, TelemetryMiniChart, TelemetryStatCard,
   TrendBars, formatUptime } from './owner/OwnerPortalCharts.js';
@@ -43,6 +44,88 @@ export const OwnerPortalPage: React.FC = () => {
 
   const canCompare = (dashboard?.nodes.filter(node => !node.pending).length ?? 0) > 1;
   const selectedPending = dashboard?.nodes.some(node => node.node_id === selectedNodeId && node.pending);
+  const now = Date.now();
+  const nodes = dashboard?.nodes ?? [];
+  const active = nodes.filter(node => activeRepeater(node, now));
+  const inactive = nodes.filter(node => node.role === 2 && !node.pending && !activeRepeater(node, now));
+  const other = nodes.filter(node => node.role !== 2 || node.pending);
+  const [removing, setRemoving] = React.useState(false);
+  const [removeError, setRemoveError] = React.useState('');
+  const removal = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    setRemoving(false);
+    setRemoveError('');
+    return () => removal.current?.abort();
+  }, [ownerSessionGeneration]);
+  async function remove(node: OwnerNode) {
+    if (removing || !window.confirm(
+      `Remove ${node.name ?? 'this key'} from your account?\n\n${node.node_id}\n\n` +
+      'This revokes MQTT publishing for this key when broker permissions update. Reconnecting alone will not restore access. Contact an operator to reauthorise it. ' +
+      'Other linked keys and history remain. Removing your last key signs you out.'
+    )) return;
+    const controller = new AbortController();
+    removal.current = controller;
+    setRemoving(true);
+    setRemoveError('');
+    try {
+      const csrf = await fetchOwnerCsrfToken();
+      if (controller.signal.aborted) return;
+      const result = await fetchJson<{ ok: boolean }>('/api/owner/remove-repeater', {
+        method: 'POST', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ nodeId: node.node_id, confirm: true }),
+      });
+      if (!result.ok) throw new Error();
+      if (!controller.signal.aborted) window.location.reload();
+    } catch {
+      if (!controller.signal.aborted) {
+        setRemoving(false);
+        setRemoveError('Could not confirm removal. Refresh to check linked keys before retrying.');
+      }
+    }
+  }
+  const card = (node: OwnerNode) => (
+    <article
+      key={node.canonicalId}
+      className={`owner-node-identity${node.node_id === selectedNodeId ? ' owner-node-identity--selected' : ''}${compareNodeIds.includes(node.node_id) ? ' owner-node-identity--comparing' : ''}`}
+      data-canonical-id={node.canonicalId}
+    >
+      {!node.pending && canCompare ? (
+        <button
+          type="button"
+          className={`owner-node-identity__compare${compareNodeIds.includes(node.node_id) ? ' owner-node-identity__compare--active' : ''}`}
+          aria-pressed={compareNodeIds.includes(node.node_id)}
+          aria-label={`${compareNodeIds.includes(node.node_id) ? 'Remove' : 'Add'} ${node.name ?? 'this repeater'} ${compareNodeIds.includes(node.node_id) ? 'from' : 'to'} the RX strength comparison`}
+          title={compareNodeIds.includes(node.node_id) ? 'Remove from comparison' : 'Add to comparison'}
+          onClick={() => toggleCompareNode(node.node_id)}
+        >
+          {compareNodeIds.includes(node.node_id) ? '✓' : '+'}
+        </button>
+      ) : null}
+      <div className="owner-node-identity__head">
+        <button type="button" className="owner-node-identity__view"
+          aria-label={`View ${node.name ?? 'unnamed node'}`}
+          aria-pressed={node.node_id === selectedNodeId}
+          onClick={() => {
+            setSelectedNodeId(node.node_id);
+            if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
+          }}>
+          {node.name ?? (node.pending ? 'New repeater' : 'Unnamed node')}
+        </button>
+        <span>{node.pending ? 'Awaiting first report' : activeRepeater(node, now) ? 'Active' : node.role === 2 ? 'Inactive' : nodeRoleLabel(node.role)}</span>
+      </div>
+      <div className="owner-key">
+        <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No reports'}</span>
+        <button type="button" disabled={removing} onClick={() => void remove(node)}>Remove</button>
+      </div>
+      <details>
+        <summary>{node.node_id.slice(0, 10)}… · {node.members.length} {node.members.length === 1 ? 'key' : 'keys'}</summary>
+        <ul className="owner-node-identity__members" aria-label={`Member keys for ${node.name ?? node.canonicalId}`}>
+          {node.members.map(member => <li key={member}><code>{member}</code></li>)}
+        </ul>
+      </details>
+    </article>
+  );
   const peerGroups: { label: string; peers: (LivePeer & { packets_7d?: number; best_hops?: number | null })[]; empty: string; description?: string }[] = [
     { label: 'Direct Senders', peers: live?.incomingPeers ?? [], empty: 'No direct sender nodes found in the last 24 hours.' },
     { label: 'Nodes That Heard This Repeater', peers: live?.heardBy ?? [], empty: 'No nodes have received packets from this node in the last 7 days.',
@@ -65,7 +148,7 @@ export const OwnerPortalPage: React.FC = () => {
             <section className="prose-section owner-field__overview" id="owner-overview">
               <div className="owner-head">
                 <div>
-                  <p className="prose-note">Select a repeater to check its last report, radio links and sharing settings.</p>
+                  <p className="prose-note">Select a repeater for details. Use + to compare signals.</p>
                 </div>
                 <div className="owner-head__actions">
                   {canLinkRepeater && !linkingRepeater && <Link className="site-btn site-btn--primary" to="?view=link-repeater">Link a repeater</Link>}
@@ -92,44 +175,17 @@ export const OwnerPortalPage: React.FC = () => {
                   <a href="/install#mqtt-observer">MQTT setup and troubleshooting</a>
                 </div>
               ) : null}
-              <div className="owner-node-identities" aria-label="Owned repeater identities">
-                {dashboard.nodes.map((node) => (
-                  <article
-                    key={node.canonicalId}
-                    className={`owner-node-identity${node.node_id === selectedNodeId ? ' owner-node-identity--selected' : ''}${compareNodeIds.includes(node.node_id) ? ' owner-node-identity--comparing' : ''}`}
-                    data-canonical-id={node.canonicalId}
-                  >
-                    {!node.pending && canCompare ? (
-                      <button
-                        type="button"
-                        className={`owner-node-identity__compare${compareNodeIds.includes(node.node_id) ? ' owner-node-identity__compare--active' : ''}`}
-                        aria-pressed={compareNodeIds.includes(node.node_id)}
-                        aria-label={`${compareNodeIds.includes(node.node_id) ? 'Remove' : 'Add'} ${node.name ?? 'this repeater'} ${compareNodeIds.includes(node.node_id) ? 'from' : 'to'} the RX strength comparison`}
-                        title={compareNodeIds.includes(node.node_id) ? 'Remove from comparison' : 'Add to comparison'}
-                        onClick={() => toggleCompareNode(node.node_id)}
-                      >
-                        {compareNodeIds.includes(node.node_id) ? '✓' : '+'}
-                      </button>
-                    ) : null}
-                    <div className="owner-node-identity__head">
-                      <button type="button" className="owner-node-identity__view"
-                        aria-label={`View ${node.name ?? 'unnamed node'}`}
-                        aria-pressed={node.node_id === selectedNodeId}
-                        onClick={() => {
-                          setSelectedNodeId(node.node_id);
-                          if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
-                        }}>
-                        {node.name ?? (node.pending ? 'New repeater' : 'Unnamed node')}
-                      </button>
-                      <span>{node.pending ? 'Awaiting first report' : node.members.length === 1 ? '1 member key' : node.members.length + ' member keys'}</span>
-                    </div>
-                    <p className="owner-node-identity__canonical">Canonical ID <code>{node.canonicalId}</code></p>
-                    <ul className="owner-node-identity__members" aria-label={`Member keys for ${node.name ?? node.canonicalId}`}>
-                      {node.members.map((member) => <li key={member}><code>{member}</code></li>)}
-                    </ul>
-                  </article>
-                ))}
-              </div>
+              <h2>Active · last 14 days ({active.length})</h2>
+              {active.length > 0 && <div className="owner-node-identities">{active.map(card)}</div>}
+              {inactive.length > 0 && <details open={!active.length}>
+                <summary>Inactive repeaters ({inactive.length})</summary>
+                <div className="owner-node-identities">{inactive.map(card)}</div>
+              </details>}
+              {other.length > 0 && <details>
+                <summary>Other devices and pending keys ({other.length})</summary>
+                <div className="owner-node-identities">{other.map(card)}</div>
+              </details>}
+              {removeError && <p role="alert">{removeError}</p>}
               {selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
               <OwnerPanelState label="Live summary" {...livePanelState}>
               <div className="site-stats-grid site-stats-grid--6 owner-summary-grid">

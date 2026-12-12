@@ -165,6 +165,18 @@ function TopologyMapOverlay({
           'circle-stroke-opacity': 0.92,
         },
       });
+      if (map.getStyle().glyphs && !map.getLayer('topology-names')) {
+        map.addLayer({
+          id: 'topology-names', source: 'topology-nodes', type: 'symbol',
+          layout: {
+            'text-field': ['step', ['zoom'], ['case', ['get', 'selected'], ['get', 'label'], ''], 7, ['get', 'label']],
+            'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-padding': 5,
+            'text-variable-anchor': ['top', 'bottom', 'left', 'right'], 'text-radial-offset': 1,
+            'symbol-sort-key': ['case', ['get', 'selected'], -10000, ['-', 0, ['get', 'degree']]],
+          },
+          paint: { 'text-color': '#ffffff', 'text-halo-color': '#061322', 'text-halo-width': 2 },
+        });
+      }
       setStyleGeneration(value => value + 1);
     };
     install();
@@ -174,8 +186,13 @@ function TopologyMapOverlay({
       const nodeId = event.features?.[0]?.properties?.['node_id'];
       if (typeof nodeId === 'string' && nodeId.length > 0) onNodeSelect(nodeId);
     };
-    const handlePointerEnter = () => { map.getCanvas().style.cursor = 'pointer'; };
-    const handlePointerLeave = () => { map.getCanvas().style.cursor = ''; };
+    const tip = new maplibregl.Popup({ closeButton: false, offset: 12, focusAfterOpen: false });
+    const handlePointerEnter = (event: maplibregl.MapLayerMouseEvent) => {
+      map.getCanvas().style.cursor = 'pointer';
+      const props = event.features?.[0]?.properties;
+      if (props) tip.setLngLat(event.lngLat).setText(`${props['label']} · ${props['degree']} links`).addTo(map);
+    };
+    const handlePointerLeave = () => { map.getCanvas().style.cursor = ''; tip.remove(); };
     map.on('click', TOPOLOGY_NODE_HIT_LAYER, handleNodeClick);
     map.on('mouseenter', TOPOLOGY_NODE_HIT_LAYER, handlePointerEnter);
     map.on('mouseleave', TOPOLOGY_NODE_HIT_LAYER, handlePointerLeave);
@@ -184,6 +201,7 @@ function TopologyMapOverlay({
     map.addControl(navigation, 'top-right');
 
     return () => {
+      handlePointerLeave();
       map.off('style.load', install);
       map.off('click', TOPOLOGY_NODE_HIT_LAYER, handleNodeClick);
       map.off('mouseenter', TOPOLOGY_NODE_HIT_LAYER, handlePointerEnter);
@@ -191,6 +209,7 @@ function TopologyMapOverlay({
       try { map.removeControl(navigation); } catch { /* map may already be removing */ }
       try {
         for (const layerId of [
+          'topology-names',
           TOPOLOGY_NODE_LAYER,
           TOPOLOGY_NODE_HALO_LAYER,
           TOPOLOGY_NODE_HIT_LAYER,
@@ -274,12 +293,12 @@ export function TopologyMap({
         />
       )}
       <div className="topology-page__map-meta" aria-live="polite">
-        <strong>Live topology</strong>
+        <strong>{nodes.find(n => n.nodeId === selectedNodeId)?.name ?? 'Live topology'}</strong>
         <span>{positionedNodeCount} mapped repeaters · {links.length} observed relationships</span>
-        <span>{strongOnly ? 'Showing multibyte-backed relationships' : 'Showing all viable relationships'}</span>
+        <span>{strongOnly ? 'Showing multibyte-backed relationships' : 'Select a dot to trace its links · Zoom for names'}</span>
       </div>
       <div className="topology-page__map-legend" aria-label="Topology map legend">
-        <span><i className="topology-page__legend-swatch topology-page__legend-swatch--link" /> Relationship · line weight = observations</span>
+        <span><i className="topology-page__legend-swatch topology-page__legend-swatch--link" /> Thicker lines · more observations</span>
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--strong" /> Multibyte evidence</span>
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--bridge" /> Likely bridge</span>
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--isolated" /> Isolated</span>
