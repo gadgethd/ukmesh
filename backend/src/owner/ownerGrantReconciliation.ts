@@ -1,6 +1,8 @@
 // Keep legacy config-backed grant transitions tolerant of a rolling update.
 export const OWNER_GRANT_REVOCATION_GRACE_MS = 120_000;
 
+export const OWNER_REMOVAL_REASON = 'owner-removed';
+
 export type ConfiguredOwnerGrant = {
   mqttUsername: string;
   nodeId: string;
@@ -9,6 +11,7 @@ export type ConfiguredOwnerGrant = {
 export type CurrentOwnerGrant = {
   mqttUsername: string;
   nodeId: string;
+  revocationReason?: string | null;
   revokedAt: string | Date | null;
   verificationMethod: string | null;
   grantGeneration: string | null;
@@ -55,6 +58,7 @@ export function planOperatorConfiguredOwnerGrantSync(
 
   for (const grant of desired) {
     const row = currentByKey.get(grantKey(grant));
+    if (row?.revokedAt && row.revocationReason === OWNER_REMOVAL_REASON) continue;
     if (row && !row.revokedAt &&
         (row.verificationMethod === 'operator-database' || row.verificationMethod === 'device-signature')) continue;
     if (row?.verificationMethod === 'operator-config'

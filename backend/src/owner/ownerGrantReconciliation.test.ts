@@ -82,3 +82,11 @@ test('temporary operator map entries preserve independent device proof', () => {
   assert.deepEqual(planOperatorConfiguredOwnerGrantSync(desired, [row], GENERATION), []);
   assert.deepEqual(planOperatorConfiguredOwnerGrantSync([], [row], GENERATION), []);
 });
+
+test('config refresh respects a voluntary removal', () => {
+  const grant = { mqttUsername: 'fixture', nodeId: NODE_A };
+  assert.deepEqual(planOperatorConfiguredOwnerGrantSync([grant], [{
+    ...grant, revokedAt: new Date(), revocationReason: 'owner-removed',
+    verificationMethod: 'operator-config', grantGeneration: null, updatedAt: new Date(),
+  }], GENERATION), []);
+});

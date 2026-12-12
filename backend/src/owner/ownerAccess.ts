@@ -38,6 +38,7 @@ export function __setOwnerGrantSourceForTests(source: VerifiedOwnerGrantSource |
 
 export function invalidateOwnerNodeIdCache(mqttUsername: string): void {
   ownerNodeIdCache.delete(mqttUsername.trim());
+  ownerNodeIdInflight.delete(mqttUsername.trim());
 }
 
 export async function resolveOwnerNodeIds(mqttUsername: string): Promise<string[]> {
@@ -70,7 +71,7 @@ export async function resolveOwnerNodeIds(mqttUsername: string): Promise<string[
   };
   const tracked = load()
     .then((nodeIds) => {
-      ownerNodeIdCache.set(cacheKey, { ts: Date.now(), nodeIds });
+      if (ownerNodeIdInflight.get(cacheKey) === tracked) ownerNodeIdCache.set(cacheKey, { ts: Date.now(), nodeIds });
       return nodeIds;
     })
     .finally(() => {
