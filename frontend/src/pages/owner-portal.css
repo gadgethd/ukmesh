@@ -767,7 +767,7 @@
   font-size: 11px;
   font-family: var(--font-mono);
 }
-.site-main .owner-field { max-width: 1440px; margin-inline: auto; }
+.site-main .owner-field:has(#owner-overview) { max-width: 1440px; margin-inline: auto; }
 .owner-field summary { cursor: pointer; padding-block: 10px; }
 .owner-node-identity :is(.owner-key, summary) {
   color: var(--text-secondary);

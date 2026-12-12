@@ -175,16 +175,18 @@ export const OwnerPortalPage: React.FC = () => {
                   <a href="/install#mqtt-observer">MQTT setup and troubleshooting</a>
                 </div>
               ) : null}
-              <h2>Active · last 14 days ({active.length})</h2>
-              {active.length > 0 && <div className="owner-node-identities">{active.map(card)}</div>}
-              {inactive.length > 0 && <details open={!active.length}>
-                <summary>Inactive repeaters ({inactive.length})</summary>
-                <div className="owner-node-identities">{inactive.map(card)}</div>
-              </details>}
-              {other.length > 0 && <details>
-                <summary>Other devices and pending keys ({other.length})</summary>
-                <div className="owner-node-identities">{other.map(card)}</div>
-              </details>}
+              <div role="group" aria-label="Owned repeater identities">
+                <h2>Active · last 14 days ({active.length})</h2>
+                {active.length > 0 && <div className="owner-node-identities">{active.map(card)}</div>}
+                {inactive.length > 0 && <details open={!active.length}>
+                  <summary>Inactive repeaters ({inactive.length})</summary>
+                  <div className="owner-node-identities">{inactive.map(card)}</div>
+                </details>}
+                {other.length > 0 && <details>
+                  <summary>Other devices and pending keys ({other.length})</summary>
+                  <div className="owner-node-identities">{other.map(card)}</div>
+                </details>}
+              </div>
               {removeError && <p role="alert">{removeError}</p>}
               {selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
               <OwnerPanelState label="Live summary" {...livePanelState}>
