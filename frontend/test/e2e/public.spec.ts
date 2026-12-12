@@ -19,12 +19,13 @@ isolatedFixtureTest('known routes keep their page titles and canonical URLs', as
   await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
 });
 
-isolatedFixtureTest('guide and privacy topics navigate to readable sections on phones and desktops', async ({ page }) => {
+isolatedFixtureTest('article topics navigate to readable sections on phones and desktops', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   for (const [path, topic, width] of [
     ['/docs', 'Troubleshooting', 375],
     ['/privacy', 'Your rights', 1440],
+    ['/open-source', 'RF and mapping', 1024],
   ] as const) {
     await page.setViewportSize({ width, height: 760 });
     await page.goto(path);
