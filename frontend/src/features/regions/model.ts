@@ -177,7 +177,7 @@ export function compactNumber(value: number): string {
 
 export type Coordinate = [number, number];
 
-function hasCoordinates(member: { lat: number | null; lon: number | null }): member is { lat: number; lon: number } {
+export function hasCoordinates(member: { lat: number | null; lon: number | null }): member is { lat: number; lon: number } {
   const { lat, lon } = member;
   return lat != null && lon != null
     && Number.isFinite(lat) && Number.isFinite(lon)

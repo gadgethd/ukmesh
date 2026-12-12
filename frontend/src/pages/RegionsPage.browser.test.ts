@@ -48,6 +48,15 @@ browserTest('regions survive repeated style loads with current filters and visib
     const map = await mapHandle(page);
     await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('region-repeater'))
       && map.queryRenderedFeatures({ layers: ['region-repeater'] }).length > 0), { timeout: 30_000 }).toBe(true);
+    const ukZoom = await map.evaluate(map => map.getZoom());
+    await page.getByLabel('Filter by region').selectOption('northwest');
+    await expect(page.getByRole('button', { name: 'Fit region' })).toBeVisible();
+    await expect.poll(() => map.evaluate(map => map.getZoom())).toBeGreaterThan(ukZoom);
+    await map.evaluate(map => { map.jumpTo({ center: [0, 51], zoom: 10 }); });
+    await page.getByRole('button', { name: 'Fit region' }).click();
+    await expect.poll(() => map.evaluate(map => map.getBounds().contains([-2.5, 54.4]))).toBe(true);
+    await page.getByLabel('Filter by region').selectOption('');
+    await expect.poll(() => map.evaluate(map => map.getZoom())).toBeCloseTo(ukZoom);
     await page.locator('.regions-page__controls select').nth(1).selectOption('green');
     await page.getByLabel('Region shapes', { exact: true }).uncheck();
     for (let attempt = 0; attempt < 2; attempt += 1) {
