@@ -7,7 +7,7 @@ x-service-journal: &service-journal
     labels: "com.docker.compose.service,com.docker.compose.project"
 
 x-anubis-base: &anubis-base
-  image: ghcr.io/techarohq/anubis@sha256:5cf4c0d6c7ea01a356c6685a779971bdd28d6a5a4a6719201f73a9c4ae108db0
+  image: ghcr.io/techarohq/anubis@sha256:5fcbce70ee6168be5b226d19bec90111d0acd0daf13028fa06b044cf3ebbbd5f
   restart: always
   user: "1000:1000"
   read_only: true
@@ -928,7 +928,7 @@ services:
 
   loki:
     <<: *internal-hosts
-    image: grafana/loki@sha256:5fe9fa99e9a747297cdf0239a5b25d192d8f668bd6505b09beef4dffcab5aac2
+    image: grafana/loki@sha256:2ec89e3d043b0d2a869f3db6747a417869cb9ee28b32904615bedc0f4bca87d8
     restart: always
     logging: *service-journal
     mem_limit: &loki-memory "${LOKI_MEMORY_LIMIT:-192m}"
@@ -948,7 +948,7 @@ services:
       - ./logging/loki.yaml:/etc/loki/loki.yaml:ro
       - loki_data:/loki
     healthcheck:
-      test: ["CMD", "/busybox/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/ready"]
+      test: ["CMD", "/usr/bin/loki", "-version"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -956,7 +956,7 @@ services:
 
   alloy:
     <<: *internal-hosts
-    image: grafana/alloy@sha256:491b0578c04983fd54fe99b587b6fab4404dc46d0dc16677bd6b00cc1140b308
+    image: grafana/alloy@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
     restart: always
     logging:
       driver: json-file
@@ -998,7 +998,7 @@ services:
           IFS=' ' read -r -t 2 protocol status rest <&3;
           [[ "$$protocol" == HTTP/1.[01] && "$$status" == 200 ]]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 5
       start_period: 10s
     depends_on:
@@ -1007,7 +1007,7 @@ services:
 
   prometheus:
     <<: *internal-hosts
-    image: prom/prometheus@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    image: prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     restart: always
     logging: *service-journal
     mem_limit: &prometheus-memory "${PROMETHEUS_MEMORY_LIMIT:-320m}"
@@ -1123,7 +1123,7 @@ services:
 
   alertmanager:
     <<: *internal-hosts
-    image: prom/alertmanager@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     restart: always
     logging: *service-journal
     mem_limit: &alertmanager-memory "${ALERTMANAGER_MEMORY_LIMIT:-64m}"
@@ -1152,7 +1152,7 @@ services:
 
   postgres-exporter:
     <<: *internal-hosts
-    image: quay.io/prometheuscommunity/postgres-exporter@sha256:fb96c4413985d4b23ab02b19022b3d70a86c8e0a62f41ab15ebb6f4673781a5d
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     restart: always
     logging: *service-journal
     mem_limit: &postgres-exporter-memory "${POSTGRES_EXPORTER_MEMORY_LIMIT:-32m}"
@@ -1171,7 +1171,7 @@ services:
       retries: 5
   redis-exporter:
     <<: *internal-hosts
-    image: oliver006/redis_exporter@sha256:4c8000eb3525e0f6ed1327499861e272fcce358a9e7a87dd9db74c44607e6d8e
+    image: oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
     restart: always
     logging: *service-journal
     mem_limit: &redis-exporter-memory "${REDIS_EXPORTER_MEMORY_LIMIT:-48m}"
@@ -1192,7 +1192,7 @@ services:
       retries: 5
   node-exporter:
     <<: *internal-hosts
-    image: prom/node-exporter@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
+    image: prom/node-exporter@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     restart: always
     logging: *service-journal
     mem_limit: &node-exporter-memory "${NODE_EXPORTER_MEMORY_LIMIT:-32m}"
@@ -1218,7 +1218,7 @@ services:
 
   blackbox-exporter:
     <<: *internal-hosts
-    image: prom/blackbox-exporter@sha256:a50c4c0eda297baa1678cd4dc4712a67fdea713b832d43ce7fcc5f9bea05094d
+    image: prom/blackbox-exporter@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
     restart: always
     logging: *service-journal
     mem_limit: &blackbox-exporter-memory "${BLACKBOX_EXPORTER_MEMORY_LIMIT:-32m}"
