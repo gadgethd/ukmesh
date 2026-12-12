@@ -1,0 +1,263 @@
+--- a/frontend/src/config/site.ts
++++ b/frontend/src/config/site.ts
+@@ -50,7 +50,6 @@
+   feedUrl: '/tools/beacon/channels.html',
+   fullFeedUrl: '/tools/beacon/',
+ };
+-// The public Beacon projection serves channels only. UKMesh serves its own packet feed.
+ const devHttpsTools = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
+   ? { ...mountedTools, packetFeedUrl: '/tools/beacon/packets.html' } : undefined;
+ 
+@@ -78,7 +77,7 @@
+     network: 'ukmesh',
+     networkFilter: 'ukmesh',
+     appUrl: 'https://www.ukmesh.com/live-map',
+-    embeddedTools: mountedTools,
++    embeddedTools: { ...mountedTools, packetFeedUrl: '/tools/beacon/packets.html' },
+     appHomeUrl: 'https://www.ukmesh.com',
+     mapHomeUrl: 'https://www.ukmesh.com/live-map',
+     ...mqttEnrollmentDefaults,
+--- a/frontend/src/components/app/PublicWebsite.tsx
++++ b/frontend/src/components/app/PublicWebsite.tsx
+@@ -63,7 +63,7 @@
+           const source = chats ? tools.feedUrl : tools.packetFeedUrl;
+           const title = chats ? 'Beacon channel messages' : 'Beacon raw packet feed';
+           if (source) element = <ToolFrame title={title} heading={chats ? 'Chats' : 'Packets'} provider="Beacon"
+-            src={source} fullViewUrl={tools.fullFeedUrl} />;
++            src={source} fullViewUrl={source} />;
+         }
+         return route.path === '/'
+           ? <Route key={route.path} index element={element} />
+--- a/third_party/beacon-web/src/lib/constants.ts
++++ b/third_party/beacon-web/src/lib/constants.ts
+@@ -5,7 +5,7 @@
+ function defaultWsUrl(): string {
+   if (typeof window === "undefined") return "ws://localhost:8080/ws";
+   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+-  return `${protocol}//${window.location.host}${ukmeshFeed ? "/beacon/ws" : "/ws"}`;
++  return `${protocol}//${window.location.host}${location.pathname.endsWith("/packets.html") ? "/tools/beacon/ws" : "/beacon/ws"}`;
+ }
+ 
+ export const WS_URL = ukmeshFeed ? defaultWsUrl() : runtimeEnv("VITE_WS_URL", import.meta.env.VITE_WS_URL) ?? defaultWsUrl();
+--- a/third_party/beacon-web/src/api/client.ts
++++ b/third_party/beacon-web/src/api/client.ts
+@@ -53,11 +53,11 @@
+ 
+ // No referrer or mode options: the analyzer's scrape block lets /api calls through on their Referer or Origin.
+ function apiFetch(url: URL, signal?: AbortSignal): Promise<Response> {
+-  if (import.meta.env.MODE === "ukmesh-feed") {
++  if (import.meta.env.MODE === "companion") {
+     const deadline = AbortSignal.timeout(10_000);
+     return fetch(url.toString(), {
+       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+-      credentials: "omit",
++      credentials: "same-origin",
+       cache: "no-store",
+       redirect: "error",
+     });
+--- a/third_party/beacon-web/src/ukmesh-feed/privacy.ts
++++ b/third_party/beacon-web/src/ukmesh-feed/privacy.ts
+@@ -41,7 +41,7 @@
+       try {
+         const options: RequestInit = {
+           cache: "no-store",
+-          credentials: "omit",
++          credentials: "same-origin",
+           redirect: "error",
+           signal: AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_MS)]),
+         };
+--- a/third_party/beacon-web/src/ukmesh-feed/embedded.tsx
++++ b/third_party/beacon-web/src/ukmesh-feed/embedded.tsx
+@@ -5,12 +5,18 @@
+ import "../index.css";
+ import "./theme.css";
+ 
++import { useBeaconRevision } from "./privacy";
++function Conversation() {
++  const revision = useBeaconRevision();
++  if (!revision) return <p role="status">{revision === null ? "Reconnecting to Beacon…" : "Loading chats…"}</p>;
++  return <FeedChannels key={revision} />;
++}
+ void ready.then(() => createRoot(document.getElementById("root")!).render(
+   <StrictMode>
+     <main className="ukmesh-feed ukmesh-feed-main ukmesh-feed-main--embedded">
+       <h1 className="sr-only">Beacon channels</h1>
+       <section className="ukmesh-feed-panel" aria-label="Channel messages">
+-        <FeedChannels />
++        <Conversation />
+       </section>
+     </main>
+   </StrictMode>,
+--- a/third_party/beacon-web/src/features/channels/ChannelList.tsx
++++ b/third_party/beacon-web/src/features/channels/ChannelList.tsx
+@@ -159,6 +159,12 @@
+     setSelection(channels.find((ch) => ch.id === id) ?? null);
+     setHeardCounts({});
+   }, [channels]);
++
++  useEffect(() => {
++    if (!publicFeed || isMobile || selectedId !== null) return;
++    const initial = channels.find(ch => ch.name === "Public");
++    if (initial) handleSelect(initial.id);
++  }, [channels, publicFeed, isMobile, selectedId, handleSelect]);
+ 
+   const handleScopeChange = useCallback((scope: string) => {
+     pendingMessages.current.clear();
+--- a/third_party/beacon-web/src/App.tsx
++++ b/third_party/beacon-web/src/App.tsx
+@@ -48,7 +48,7 @@
+ 
+ // global singletons
+ 
+-const queryClient = new QueryClient({
++function newClient() {return new QueryClient({
+   defaultOptions: {
+     queries: {
+       ...queryRetryDefaults,
+@@ -57,15 +57,16 @@
+   },
+ });
+ 
+-const wsManager = new WsManager(WS_URL);
+-
+-const WS_EVENTS = ["packetObservation", "channelMessage", "observerStatus", "nodeUpdate"];
++}
++
++const WS_EVENTS = ["packetObservation"];
+ 
+ // Compute the initial region selection on first load: URL params win (shareable links), then the
+ // persisted selection, then the pre-multi-select single-IATA key (migrated), else all regions.
+ function computeInitialSelection(params: URLSearchParams): RegionSelection {
+   const fromUrl = parseSelection(params);
+-  if (!isAllRegions(fromUrl)) return fromUrl;
++  // The embed has no region selector. Keep standalone preferences local to that view.
++  if ((window.self !== window.top && window.location.pathname.endsWith("/packets.html")) || !isAllRegions(fromUrl)) return fromUrl;
+   const stored = deserializeSelection(localStorage.getItem("beacon-region-selection"));
+   if (!isAllRegions(stored)) return stored;
+   const legacy = localStorage.getItem("beacon-region");
+@@ -193,10 +194,11 @@
+ }
+ 
+ function AppInner() {
++  const [wsManager] = useState(() => new WsManager(WS_URL));
+   const [searchParams, setSearchParams] = useSearchParams();
+   const navigate = useNavigate();
+   const isMobile = useIsMobile();
+-  usePreloadLazyTabs();
++
+   // The URL is the single source of truth for the active tab — back/forward just work, and an
+   // unknown ?tab value falls back to Packets instead of rendering a blank pane.
+   // "Stats" was renamed to "Analytics"; keep old ?tab=Stats links working.
+@@ -415,16 +417,12 @@
+   );
+ }
+ 
++import { useBeaconRevision } from "./ukmesh-feed/privacy";
++function ActivePackets() {
++  const [queryClient] = useState(newClient);
++  return <QueryClientProvider client={queryClient}><ThemeProvider><AppInner /></ThemeProvider></QueryClientProvider>;
++}
+ export function App() {
+-  return (
+-    <BrowserRouter>
+-      <QueryClientProvider client={queryClient}>
+-        <ThemeProvider>
+-          <SplashScreen />
+-          <VersionGate />
+-          <AppInner />
+-        </ThemeProvider>
+-      </QueryClientProvider>
+-    </BrowserRouter>
+-  );
+-}
++  const revision = useBeaconRevision();
++  return <BrowserRouter>{revision ? <ActivePackets key={revision} /> : <p role="status">{revision === null ? "Reconnecting to Beacon…" : "Loading packets…"}</p>}</BrowserRouter>;
++}
+--- a/third_party/beacon-web/src/components/AppShell.tsx
++++ b/third_party/beacon-web/src/components/AppShell.tsx
+@@ -430,6 +430,14 @@
+ export function AppShell({ activeTab, onTabChange, wsManager, children }: AppShellProps) {
+   const { t } = useTranslation();
+   const isMobile = useIsMobile();
++  // UKMesh supplies the navigation and page title for this embedded view.
++  if ((window.self !== window.top && window.location.pathname.endsWith("/packets.html")) && activeTab === "Packets") {
++    return (
++      <main aria-label="Packets" className="flex h-dvh min-h-0 min-w-0 flex-col">
++        <ErrorBoundary resetKey={activeTab}>{children}</ErrorBoundary>
++      </main>
++    );
++  }
+   return (
+     <div className="flex flex-col h-dvh">
+       <InstanceBanner text={BANNER} />
+@@ -461,25 +469,6 @@
+         </header>
+       )}
+ 
+-      <nav className="hidden md:flex bg-bg-surface border-b border-border px-4 shrink-0" role="tablist">
+-        {ENABLED_TABS.map((tab) => (
+-          <button
+-            key={tab}
+-            type="button"
+-            role="tab"
+-            aria-selected={activeTab === tab}
+-            className={`px-[18px] py-2.5 text-xs font-medium tracking-wider border-b-2 cursor-pointer transition-colors ${
+-              activeTab === tab
+-                ? "text-primary border-primary"
+-                : "text-text-muted border-transparent hover:text-text-normal"
+-            }`}
+-            onClick={() => onTabChange(tab)}
+-          >
+-            {t(`tabs.${tab}`, { defaultValue: tab })}
+-          </button>
+-        ))}
+-      </nav>
+-
+       <main className="flex-1 flex flex-col min-h-0 min-w-0">
+         <ErrorBoundary resetKey={activeTab}>{children}</ErrorBoundary>
+       </main>
+@@ -488,7 +477,7 @@
+         <span>{APP_NAME} v{__APP_VERSION__}</span>
+       </footer>
+ 
+-      <BottomNav activeTab={activeTab} onTabChange={onTabChange} />
++
+     </div>
+   );
+ }
+--- a/third_party/beacon-web/channels.html
++++ b/third_party/beacon-web/channels.html
+@@ -3,7 +3,7 @@
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>Beacon Channels | UKMesh DEV</title>
++    <title>Chats | UKMesh</title>
+   </head>
+   <body>
+     <div id="root"></div>
+--- a/third_party/beacon-web/index.html
++++ b/third_party/beacon-web/index.html
+@@ -1,20 +1,12 @@
+ <!doctype html>
+-<html lang="en">
++<html lang="en-GB">
+   <head>
+     <meta charset="UTF-8" />
+-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>BEACON</title>
+-    <link rel="preconnect" href="https://fonts.googleapis.com" />
+-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+-    <link
+-      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap"
+-      rel="stylesheet"
+-    />
++    <title>Packets | UKMesh</title>
+   </head>
+   <body>
+     <div id="root"></div>
+-    <script src="/config.js"></script>
+     <script type="module" src="/src/main.tsx"></script>
+   </body>
+ </html>
