@@ -177,7 +177,7 @@ export function compactNumber(value: number): string {
 
 export type Coordinate = [number, number];
 
-export function hasCoordinates(member: { lat: number | null; lon: number | null }): member is { lat: number; lon: number } {
+export function hasCoordinates<T extends { lat: number | null; lon: number | null }>(member: T): member is T & { lat: number; lon: number } {
   const { lat, lon } = member;
   return lat != null && lon != null
     && Number.isFinite(lat) && Number.isFinite(lon)
@@ -197,50 +197,63 @@ export function convexHull(points: ReadonlyArray<Coordinate>): Coordinate[] {
   if (unique.length <= 2) return unique;
   const cross = (o: Coordinate, a: Coordinate, b: Coordinate): number =>
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower: Coordinate[] = [];
-  for (const point of unique) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, point) <= 0) lower.pop();
-    lower.push(point);
+  function half(sorted: Coordinate[]): Coordinate[] {
+    const result: Coordinate[] = [];
+    for (const point of sorted) {
+      while (result.length >= 2 && cross(result[result.length - 2]!, result[result.length - 1]!, point) <= 0) result.pop();
+      result.push(point);
+    }
+    result.pop();
+    return result;
   }
-  const upper: Coordinate[] = [];
-  for (let index = unique.length - 1; index >= 0; index -= 1) {
-    const point = unique[index]!;
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, point) <= 0) upper.pop();
-    upper.push(point);
-  }
-  lower.pop();
-  upper.pop();
-  return lower.concat(upper);
+  return half(unique).concat(half(unique.reverse()));
+}
+
+// UK Mesh's approximate North East service area. Follow the east coast north
+// from just above York, the English side of the border, then the Pennines.
+// This is a geographic guide, independent of which relays heard a packet.
+const northEast: Coordinate[] = [
+  [-2.12, 54.04], [-0.18, 54.04], [-0.09, 54.12], [-0.23, 54.19],
+  [-0.37, 54.28], [-0.67, 54.5], [-1.15, 54.65], [-1.3, 54.78],
+  [-1.37, 55], [-1.57, 55.34], [-1.61, 55.5], [-1.8, 55.64],
+  [-2.02, 55.77], [-2.2, 55.66], [-2.18, 55.55], [-2.34, 55.46],
+  [-2.5, 55.33], [-2.65, 55.2], [-2.55, 54.95], [-2.4, 54.66],
+  [-2.27, 54.42], [-2.12, 54.04],
+];
+
+export function hasGeographicArea(region: RegionSummary): boolean {
+  return region.name.toLowerCase() === 'eng-ne';
 }
 
 // Estimate one local core. Never join distant groups through a chain of relays.
 // The support radius grows slowly with evidence and stops at 75 km.
 export function regionRing(region: RegionSummary): Coordinate[] | null {
+  if (hasGeographicArea(region)) return northEast;
   if (region.packetsTotal < 10) return null;
-  const located = region.members.filter(m => !m.isBridge && m.packets >= 3 && hasCoordinates(m));
+  const located = region.members.filter(hasCoordinates).filter(m => !m.isBridge && m.packets >= 3);
   const repeaters = located.filter(m => m.role === 2);
   const points = repeaters.length >= 3 ? repeaters : located;
   if (points.length < 3) return null;
   const radius = Math.min(75, 15 + 3 * Math.sqrt(region.packetsTotal));
   let best = 0;
-  let core: Coordinate[] = [];
+  let hull: Coordinate[] = [];
   for (const centre of points) {
-    const scale = Math.cos(centre.lat! * Math.PI / 180);
+    const scale = Math.cos(centre.lat * Math.PI / 180);
     const cluster: Coordinate[] = [];
     let score = 0;
     for (const m of points) {
-      const km = 111.32 * Math.hypot(m.lat! - centre.lat!, (m.lon! - centre.lon!) * scale);
+      const km = 111.32 * Math.hypot(m.lat - centre.lat, (m.lon - centre.lon) * scale);
       if (km > radius) continue;
-      cluster.push([m.lon!, m.lat!]);
+      cluster.push([m.lon, m.lat]);
       // Cap one busy station's influence and favour tightly grouped neighbours.
       score += (1 + Math.min(1, m.packets / region.packetsTotal)) * (1 - 0.5 * km / radius);
     }
-    if (cluster.length >= 3 && score > best && convexHull(cluster).length >= 3) {
-      core = cluster;
-      best = score;
-    }
+    if (score <= best || cluster.length < 3) continue;
+    const candidate = convexHull(cluster);
+    if (candidate.length < 3) continue;
+    hull = candidate;
+    best = score;
   }
-  const hull = convexHull(core);
   if (hull.length < 3) return null;
   const ring = hull.map(([lon, lat]) => [Number(lon.toFixed(5)), Number(lat.toFixed(5))] as Coordinate);
   return [...ring, ring[0]!];

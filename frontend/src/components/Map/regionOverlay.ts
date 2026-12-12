@@ -1,5 +1,6 @@
 import {
   confidenceFor,
+  hasCoordinates,
   regionColor,
   regionRing,
   unattributedRing,
@@ -19,15 +20,6 @@ export type RegionRepeaterFilters = {
   memberIds: ReadonlySet<string> | null;
   selectedNodeId: string | null;
 };
-
-function hasCoordinates(repeater: RegionRepeater): repeater is RegionRepeater & { lat: number; lon: number } {
-  const { lat, lon } = repeater;
-  return lat != null && lon != null
-    && Number.isFinite(lat) && Number.isFinite(lon)
-    && lat >= -90 && lat <= 90
-    && lon >= -180 && lon <= 180
-    && !(Math.abs(lat) < 1e-6 && Math.abs(lon) < 1e-6);
-}
 
 export function buildRegionAreasGeoJSON(
   regions: readonly RegionSummary[],

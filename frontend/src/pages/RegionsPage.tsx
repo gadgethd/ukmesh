@@ -15,6 +15,7 @@ import {
   confidenceFor,
   formatGeneratedAt,
   isEstablished,
+  hasGeographicArea,
   isRegionSummaryPayload,
   isRegionRepeatersPayload,
   isUnattributedPayload,
@@ -43,7 +44,7 @@ export const RegionsPage: React.FC = () => {
   const { privacyGeneration, regionScoping } = runtime;
   const network = site.networkFilter ?? site.network;
   const observer = site.observerId;
-  const [unnamedVisible, setUnnamedVisible] = useState(true);
+  const [unnamedPreference, setUnnamedVisible] = useState<boolean>();
   const [attempt, setAttempt] = useState(0);
   const key = scopeKey({ network, observer, privacyGeneration });
   const [result, setResult] = useState<{ key: string; attempt: number; data: {
@@ -134,6 +135,7 @@ export const RegionsPage: React.FC = () => {
     [regions, requestedRegion],
   );
   const selectedRegion = selectedRegionData?.name ?? null;
+  const unnamedVisible = unnamedPreference ?? !selectedRegion;
   const availableRegions = selectedRegionData && !displayRegions.includes(selectedRegionData)
     ? [selectedRegionData, ...displayRegions] : displayRegions;
   const selectedRepeater = useMemo(
@@ -353,8 +355,8 @@ export const RegionsPage: React.FC = () => {
           <div className="regions-page__context">
             <details>
               <summary>How to read this map</summary>
-              <p>Choose a region to see its relay members. Shading estimates the busiest local group. It needs 10 packets and three distinct, non-collinear relay positions with at least three packets each. The radius grows with traffic up to 75 km. Bridges are excluded.</p>
-              <p>Green dots show scoped traffic. Solid dots indicate stronger evidence. Red dots have no observed scoped relay. Dashed areas group traffic without a matching public name.</p>
+              <p>ENG NE shows the approximate North East area. Other shapes estimate local activity from 10+ packets and three non-bridge sites with 3+ packets each, within a radius of up to 75 km.</p>
+              <p>Green dots relayed scoped traffic. Red dots did not. Dashed areas group unnamed traffic.</p>
             </details>
             <span>Last {summary.windowDays ?? 92} days{generatedLabel ? ` · Updated ${generatedLabel}` : ''}</span>
           </div>
@@ -387,24 +389,9 @@ export function RepeaterPanel({ repeater, site, region, onClear }: {
       <span className={`regions-page__badge regions-page__badge--${repeater.status}`}>
         {repeater.status === 'green' ? 'Region-capable' : 'No scoped relay observed'}
       </span>
-      {repeater.status === 'green' ? (
-        regionCount > 0 ? (
-          <span>
-            Relayed {compactNumber(repeater.scopedPackets)} cryptographically scoped packets
-            across {regionCount} region{regionCount === 1 ? '' : 's'}.
-          </span>
-        ) : (
-          <span>
-            Relayed {compactNumber(repeater.scopedPackets)} cryptographically scoped packets, but no
-            single region exceeded the 10% membership floor.
-          </span>
-        )
-      ) : (
-        <span>
-          Unscoped relay evidence: {compactNumber(repeater.unscopedPackets7d)} packets in the last
-          7 days. No region-scoped traffic was observed relaying through it.
-        </span>
-      )}
+      <span>{tier
+        ? `${compactNumber(repeater.scopedPackets)} scoped packets · ${regionCount} qualifying regions`
+        : `${compactNumber(repeater.unscopedPackets7d)} unscoped packets in 7 days`}</span>
       {tier && <span className="regions-page__note">{CONFIDENCE_LABELS[tier]}</span>}
       {regionEntries.length > 0 && (
         <div className="regions-page__chips">
@@ -443,6 +430,11 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
         {compactNumber(region.packetsTotal)} scoped packets · {region.memberCount} significant relay
         members ({region.repeaterMemberCount} repeaters)
       </span>
+      <p className="regions-page__note">
+        {hasGeographicArea(region)
+          ? 'Approximate area east of the Pennines from north of York to the Scottish border. Relays may lie outside it.'
+          : 'Members relayed at least 10% of scoped packets. Shared relays can cause overlap.'}
+      </p>
       {mapUrl && <a className="site-btn site-btn--primary" href={liveMapLink(mapUrl, { region: region.name })}>Open region on Live Map</a>}
       {topMembers.length > 0 ? (
         <>
@@ -459,12 +451,8 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
           </ol>
         </>
       ) : (
-        <span>No significant relay members — no repeater relayed at least 10% of this region's traffic, or its relay hops could not be attributed.</span>
+        <span>No confirmed relays reached the 10% threshold.</span>
       )}
-      <p className="regions-page__note">
-        Members relayed at least 10% of scoped packets. Distant relays can appear outside
-        the shaded core. Shared relays can cause overlap.
-      </p>
       <button type="button" className="regions-page__clear" onClick={onClear}>Clear selection</button>
     </div>
   );
