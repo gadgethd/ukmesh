@@ -160,3 +160,28 @@ test('small samples and isolated high-volume relays cannot stretch a local footp
   assert.ok(local);
   assert.deepEqual(regionRing(region([...group, member('X', 2, 57, -1, 99), member('Y', 2, 54.2, -1, 1)])), local);
 });
+
+test('ENG NE spans the eastern corridor even when only a narrow line of relays is observed', () => {
+  const ring = regionRing(region([
+    member('A', 2, 54.75, -1.63), member('B', 2, 54.92, -1.65), member('C', 2, 55.05, -1.67),
+    member('outside', 2, 53.63, -1.84),
+  ], { name: 'eng-ne' }));
+  assert.ok(ring);
+  assert.deepEqual(ring[0], ring[ring.length - 1]);
+  assert.deepEqual(regionRing(region([], { name: 'ENG-NE' })), ring);
+  const contains = (lon: number, lat: number) => {
+    let inside = false;
+    for (let i = 1; i < ring.length; i++) {
+      const [x, y] = ring[i - 1]!;
+      const [u, v] = ring[i]!;
+      if ((y > lat) !== (v > lat) && lon < x + (u - x) * (lat - y) / (v - y)) inside = !inside;
+    }
+    return inside;
+  };
+  for (const [lon, lat] of [[-1.62, 54.98], [-1.23, 54.57], [-1.43, 54.34], [-1.7, 55.41]] as const) {
+    assert.ok(contains(lon, lat));
+  }
+  for (const [lon, lat] of [[-1.08, 53.96], [-2.94, 54.89], [-2.8, 55.6], [-0.1, 55]] as const) {
+    assert.ok(!contains(lon, lat));
+  }
+});
