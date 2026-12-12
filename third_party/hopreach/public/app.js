@@ -920,7 +920,9 @@
           return;
         }
         currentGeojson = geojson;
-        renderFilteredRepeaters(isFirstLoad);
+        // UK Mesh includes distant observations. Preserve its configured UK view
+        // and any pan or zoom made while the first response was loading.
+        renderFilteredRepeaters(isFirstLoad && !cfg.ukmesh);
         if (cfg.ukmesh) {
           const counts = { active: 0, degraded: 0, silent: 0 };
           for (const feature of geojson.features) {
