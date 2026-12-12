@@ -334,10 +334,6 @@
   align-items: flex-start;
   text-align: left;
   min-height: 84px;
-  flex-direction: column-reverse;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 14px;
 }
 .owner-summary-grid .site-stat__value {
   font-size: clamp(0.95rem, 1.55vw, 1.45rem);

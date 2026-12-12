@@ -162,46 +162,27 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
   .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 1px)); }
 }
 
-/* ── Live stats ────────────────────────────────────────────────────────── */
-.site-stats-grid {
+/* Shared by owner telemetry and network statistics. */
+:is(.owner-summary-grid, .health-system-grid) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 12px;
 }
-.site-stats-grid--6 {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-}
-.site-stat {
+:is(.owner-summary-grid, .health-system-grid) .site-stat {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  text-align: left;
-  gap: 10px;
-  min-height: 132px;
-  padding: 18px;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 14px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.site-stat__value {
+:is(.owner-summary-grid, .health-system-grid) .site-stat__value {
+  font: 700 1.25rem/1.25 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
-  font-size: clamp(24px, 3vw, 38px);
-  font-weight: 700;
-  color: var(--text-primary);
-  line-height: 1.1;
 }
-.site-stat__label {
-  font-size: 14px;
+:is(.owner-summary-grid, .health-system-grid) .site-stat__label {
+  font-size: 12px;
   color: var(--text-secondary);
-  line-height: 1.4;
-}
-.site-stat__hash {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 11px;
-  color: var(--accent);
-  opacity: 0.7;
-  letter-spacing: 0.04em;
-  margin-top: 4px;
 }
