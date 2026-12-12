@@ -24,7 +24,7 @@ type TopologyFeatureProperties = {
   [key: string]: string | number | boolean | null;
 };
 
-function hasCoordinates(node: TopologyMapNode): node is TopologyMapNode & { lat: number; lon: number } {
+export function hasCoordinates(node: TopologyMapNode): node is TopologyMapNode & { lat: number; lon: number } {
   const { lat, lon } = node;
   return lat != null && lon != null
     && Number.isFinite(lat) && Number.isFinite(lon)

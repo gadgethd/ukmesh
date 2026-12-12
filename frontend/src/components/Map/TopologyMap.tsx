@@ -3,6 +3,7 @@ import * as maplibregl from './maplibre.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
 import { DEFAULT_CENTER } from './mapConfig.js';
 import {
+  hasCoordinates,
   buildTopologyLinksGeoJSON,
   buildTopologyNodesGeoJSON,
   type TopologyMapLink,
@@ -14,9 +15,10 @@ const TOPOLOGY_LINK_LAYER = 'topology-links';
 const TOPOLOGY_NODE_HIT_LAYER = 'topology-node-hit';
 const TOPOLOGY_NODE_HALO_LAYER = 'topology-node-halo';
 const TOPOLOGY_NODE_LAYER = 'topology-node';
-const TOPOLOGY_INITIAL_VIEW = { lat: DEFAULT_CENTER[0], lon: -2.4, zoom: 6 } as const;
+const TOPOLOGY_INITIAL_VIEW = { lat: DEFAULT_CENTER[0], lon: -3, zoom: 5, minZoom: 3 } as const;
 
 type TopologyMapProps = {
+  region: string;
   nodes: readonly TopologyMapNode[];
   links: readonly TopologyMapLink[];
   selectedNodeId: string | null;
@@ -29,7 +31,7 @@ type TopologyMapProps = {
   onNodeSelect: (nodeId: string) => void;
 };
 
-type TopologyMapOverlayProps = Omit<TopologyMapProps, 'network' | 'observer' | 'privacyGeneration' | 'onNodeSelect'> & {
+type TopologyMapOverlayProps = Omit<TopologyMapProps, 'region' | 'network' | 'observer' | 'privacyGeneration' | 'onNodeSelect'> & {
   map: maplibregl.Map;
   onNodeSelect: (nodeId: string) => void;
 };
@@ -215,6 +217,7 @@ function TopologyMapOverlay({
 }
 
 export function TopologyMap({
+  region,
   nodes,
   links,
   selectedNodeId,
@@ -228,7 +231,28 @@ export function TopologyMap({
 }: TopologyMapProps): React.ReactElement {
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const handleMapReady = useCallback((nextMap: maplibregl.Map | null) => setMap(nextMap), []);
-  const positionedNodeCount = nodes.filter((node) => Number.isFinite(node.lat) && Number.isFinite(node.lon)).length;
+  const positionedNodeCount = nodes.filter(hasCoordinates).length;
+  useEffect(() => {
+    if (!map) return;
+    const selected = nodes.find(node => node.nodeId === selectedNodeId);
+    if (selected && hasCoordinates(selected)) {
+      map.jumpTo({ center: [selected.lon, selected.lat], zoom: Math.max(8, map.getZoom()) });
+      return;
+    }
+    const bounds = new maplibregl.LngLatBounds();
+    // The public feed includes overseas stations. Start on the UK until a region is chosen.
+    if (region === 'all') {
+      bounds.extend([-8.7, 49.8]);
+      bounds.extend([2, 60.9]);
+    } else {
+      for (const node of nodes) {
+        if (hasCoordinates(node)) bounds.extend([node.lon, node.lat]);
+      }
+    }
+    if (!bounds.isEmpty()) {
+      map.fitBounds(bounds, { padding: { top: 44, bottom: 56, left: 24, right: 24 }, maxZoom: 10, duration: 0 });
+    }
+  }, [map, nodes, region, selectedNodeId]);
 
   return (
     <div className="topology-page__map" aria-label="Geographic repeater topology map">

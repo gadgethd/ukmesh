@@ -2,11 +2,64 @@
 .site-prose { padding-block: clamp(20px, 3vw, 32px) 48px; overflow-wrap: anywhere; }
 /* Keep the notice below the viewport while the static article is loading. */
 .site-static-document[data-loading] { min-block-size: calc(100svh - var(--site-topbar)); }
-.site-static-document .site-prose {
-  columns: 32rem 3;
-  column-gap: clamp(24px, 3vw, 48px);
+/* Keep articles in reading order with a persistent topic index on larger screens. */
+.site-static-document {
+  --reading-gutter: max(var(--ukmesh-gutter), calc((100% - 1120px) / 2));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
 }
-.site-static-document .prose-section { break-inside: avoid-column; }
+:is(.document-body, .document-topics) { grid-area: 1 / 1; }
+.site-static-document .site-prose {
+  padding-inline: var(--reading-gutter) calc(var(--reading-gutter) + 296px);
+}
+.document-topics {
+  z-index: 1;
+  position: sticky;
+  top: calc(var(--site-topbar) + 24px);
+  margin: 32px var(--reading-gutter) 0 auto;
+  width: 248px;
+  display: grid;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: calc(100dvh - var(--site-topbar) - 48px);
+}
+.document-topics strong {
+  padding: 14px 16px;
+  font: 400 20px var(--font-mono);
+  background: var(--bg-panel-alt);
+}
+.document-topics a {
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  min-height: 44px;
+  font-size: 14px;
+  text-decoration: none;
+  color: var(--accent);
+  border-top: 1px solid var(--border);
+}
+.document-topics a:hover { background: var(--bg-hover); }
+.document-body h2:target { color: var(--accent); }
+.document-body .prose-section :is(p, li) { font-size: 16px; }
+@media (max-width: 950px) {
+  :is(.document-body, .document-topics) { grid-area: auto; }
+  .site-static-document .site-prose { padding-inline: 16px; }
+  .document-topics {
+    position: static;
+    width: auto;
+    margin: 16px 16px 0;
+    max-height: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    padding-inline: 12px;
+  }
+  .document-topics strong { display: none; }
+  .document-topics a { padding: 6px 0; border: 0; }
+}
 .contact-page__options, .install-page__workflows {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
@@ -115,9 +168,7 @@
 }
 
 @media (max-width: 460px) {
-  .prose-facts--3x2 {
-    grid-template-columns: 1fr;
-  }
+  .prose-fact { padding: 12px; }
 }
 
 /* ── Code blocks ───────────────────────────────────────────────────────── */
@@ -257,17 +308,6 @@
 }
 
 /* ── Open source banner ─────────────────────────────────────────────────── */
-.oss-banner {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 16px;
-}
-.oss-banner p { margin: 0; }
-
 /* ── Packet type cards ──────────────────────────────────────────────────── */
 
 .install-page__intro {
@@ -303,7 +343,7 @@
   overflow-wrap: anywhere;
 }
 .install-page__guides a:hover { background: var(--bg-hover); }
-.install-page__guides a span { color: var(--text-secondary); }
+.install-page__guides a span { color: var(--text-secondary); line-height: 1.45; }
 @container (max-width: 20rem) {
   .install-page__guides { grid-template-columns: minmax(0, 1fr); }
 }
@@ -369,3 +409,31 @@
 
 .setup-field .install-page__intro { padding-block: 12px 20px; border-bottom: 1px solid var(--border); }
 .setup-field :is(section, h3)[id], .owner-field [id] { scroll-margin-top: 114px; }
+
+.contact-page__options .prose-section {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 20px 20px;
+  background: var(--bg-panel);
+  margin: 0;
+  height: 100%;
+}
+.contact-page__options h2 {
+  margin-inline: -20px;
+  background: var(--bg-panel-alt);
+  padding: 14px 20px;
+  font: 400 21px var(--font-mono);
+}
+.contact-page__options dl { margin: 0; }
+.contact-page__options dl div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 44px;
+  gap: 4px 12px;
+}
+.contact-page__options dd { margin: 0; }
+.contact-page__options dt { color: var(--text-secondary); }
+.install-page__guides a strong { font: 400 19px var(--font-mono); }
+.install-page__guides a:hover strong { text-decoration: underline; }
