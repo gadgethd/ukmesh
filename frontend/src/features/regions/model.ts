@@ -25,6 +25,7 @@ export type RegionSummary = {
   firstSeen: string | null;
   lastSeen: string | null;
   members: RegionMember[];
+  footprint?: Coordinate[][][];
 };
 
 export type RegionRepeater = {
@@ -106,6 +107,10 @@ export function isRegionSummaryPayload(value: unknown): value is RegionSummaryPa
     && value.regions.every(region => record(region) && typeof region.name === 'string'
       && count(region.memberCount) && count(region.packetsTotal) && count(region.repeaterMemberCount)
       && ['single', 'probable', 'confirmed'].some(level => level === region.confidence)
+      && (region.footprint === undefined || (Array.isArray(region.footprint)
+        && region.footprint.every(polygon => Array.isArray(polygon) && polygon.length && polygon.every(ring =>
+          Array.isArray(ring) && ring.length >= 4 && ring.every(p => Array.isArray(p) && p.length === 2
+            && hasCoordinates({ lon: p[0], lat: p[1] }))))))
       && nullableText(region.firstSeen) && nullableText(region.lastSeen)
       && Array.isArray(region.members) && region.members.every(member => isNode(member)
         && (member.role === null || count(member.role)) && count(member.packets)
@@ -209,26 +214,15 @@ export function convexHull(points: ReadonlyArray<Coordinate>): Coordinate[] {
   return half(unique).concat(half(unique.reverse()));
 }
 
-// UK Mesh's approximate North East service area. Follow the east coast north
-// from just above York, the English side of the border, then the Pennines.
-// This is a geographic guide, independent of which relays heard a packet.
-const northEast: Coordinate[] = [
-  [-2.12, 54.04], [-0.18, 54.04], [-0.09, 54.12], [-0.23, 54.19],
-  [-0.37, 54.28], [-0.67, 54.5], [-1.15, 54.65], [-1.3, 54.78],
-  [-1.37, 55], [-1.57, 55.34], [-1.61, 55.5], [-1.8, 55.64],
-  [-2.02, 55.77], [-2.2, 55.66], [-2.18, 55.55], [-2.34, 55.46],
-  [-2.5, 55.33], [-2.65, 55.2], [-2.55, 54.95], [-2.4, 54.66],
-  [-2.27, 54.42], [-2.12, 54.04],
-];
-
-export function hasGeographicArea(region: RegionSummary): boolean {
-  return region.name.toLowerCase() === 'eng-ne';
+// Older snapshots have no footprint field. An explicit empty set on a new
+// snapshot means insufficient evidence and must never revive a stale hull.
+export function regionPolygons(region: RegionSummary): Coordinate[][][] {
+  if (region.footprint) return region.footprint;
+  const ring = regionRing(region);
+  return ring ? [[ring]] : [];
 }
 
-// Estimate one local core. Never join distant groups through a chain of relays.
-// The support radius grows slowly with evidence and stops at 75 km.
 export function regionRing(region: RegionSummary): Coordinate[] | null {
-  if (hasGeographicArea(region)) return northEast;
   if (region.packetsTotal < 10) return null;
   const located = region.members.filter(hasCoordinates).filter(m => !m.isBridge && m.packets >= 3);
   const repeaters = located.filter(m => m.role === 2);

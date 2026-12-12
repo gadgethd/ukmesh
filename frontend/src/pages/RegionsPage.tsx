@@ -15,7 +15,7 @@ import {
   confidenceFor,
   formatGeneratedAt,
   isEstablished,
-  hasGeographicArea,
+  regionPolygons,
   isRegionSummaryPayload,
   isRegionRepeatersPayload,
   isUnattributedPayload,
@@ -355,7 +355,7 @@ export const RegionsPage: React.FC = () => {
           <div className="regions-page__context">
             <details>
               <summary>How to read this map</summary>
-              <p>ENG NE shows the approximate North East area. Other shapes estimate local activity from 10+ packets and three non-bridge sites with 3+ packets each, within a radius of up to 75 km.</p>
+              <p>Shading estimates local activity from nearby relays. The strongest local evidence determines the shading. Shared relays carry less weight. Select an admin channel to see it separately.</p>
               <p>Green dots relayed scoped traffic. Red dots did not. Dashed areas group unnamed traffic.</p>
             </details>
             <span>Last {summary.windowDays ?? 92} days{generatedLabel ? ` · Updated ${generatedLabel}` : ''}</span>
@@ -431,9 +431,9 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
         members ({region.repeaterMemberCount} repeaters)
       </span>
       <p className="regions-page__note">
-        {hasGeographicArea(region)
-          ? 'Approximate area east of the Pennines from north of York to the Scottish border. Relays may lie outside it.'
-          : 'Members relayed at least 10% of scoped packets. Shared relays can cause overlap.'}
+        {regionPolygons(region).length
+          ? 'Estimated from relay activity. Dots can fall outside the shaded area.'
+          : 'Too little local evidence to estimate an area. Only observed relays are shown.'}
       </p>
       {mapUrl && <a className="site-btn site-btn--primary" href={liveMapLink(mapUrl, { region: region.name })}>Open region on Live Map</a>}
       {topMembers.length > 0 ? (
