@@ -3,9 +3,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 const land = JSON.parse(readFileSync(new URL('../frontend/public/basemap/uk-land.geojson', import.meta.url)));
 const west = -12, south = 49, dx = 0.05, dy = 0.03;
-const cities = JSON.parse(readFileSync(new URL('../frontend/public/basemap/uk-cities.geojson', import.meta.url)));
-const places = Object.fromEntries(cities.features.map(({properties, geometry}) =>
-  [properties.name.toLowerCase().replace(/[^a-z]/g, ''), geometry.coordinates]));
 const rows = [], ireland = [];
 for (let y = 0; south + y * dy < 62; y++) {
   const lat = south + (y + 0.5) * dy;
@@ -29,4 +26,4 @@ for (let y = 0; south + y * dy < 62; y++) {
   rows.push(row.sort((a, b) => a - b));
 }
 writeFileSync(new URL('../backend/src/regions/land.json', import.meta.url),
-  JSON.stringify({ west, south, dx, dy, rows, ireland, places }) + '\n');
+  JSON.stringify({ west, south, dx, dy, rows, ireland }) + '\n');

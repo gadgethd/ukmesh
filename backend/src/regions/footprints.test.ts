@@ -37,7 +37,8 @@ test('collinear and shared relays can support an area, without a hard-coded poly
   assert.ok(!inside(area, 54.9, -2.95));
   assert.deepEqual(areas.get('empty'), []);
   assert.deepEqual(regionFootprints([region('eng-ne', [])]).get('eng-ne'), []);
-  assert.deepEqual(regionFootprints([region('eng-ne', south)]).get('eng-ne'), []);
+  assert.deepEqual(regionFootprints([region('eng-ne', south)]).get('eng-ne'),
+    regionFootprints([region('new', south)]).get('new'));
 });
 
 test('a new scope moves with its evidence and cannot span a distant outlier', () => {
@@ -69,4 +70,9 @@ test('sparse, duplicate, low-traffic and invalid locations cannot inflate the ma
   }
   const small = regionFootprints([region('new', north, 10)]).get('new')!;
   assert.ok(!inside(small, 54.2, -1.45));
+});
+
+test('nearby radios across grid boundaries cannot corroborate their own site', () => {
+  const sites = [[54.009,-1.501],[54.011,-1.499],[54.009,-1.499],[54.011,-1.501],[55.1,-1.7]];
+  assert.deepEqual(regionFootprints([region('local', sites)]).get('local'), []);
 });

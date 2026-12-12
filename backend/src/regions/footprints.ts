@@ -15,64 +15,44 @@ for (const [i, mask] of [rows, grid.ireland].entries()) {
   }
 }
 
-// A place name is a weak geographic prior, never a boundary. Coarse public
-// basemap landmarks suppress distant relays of the same traffic. Unknown
-// names use the same estimator without a prior. No site means no area.
-const places: Record<string, number[]> = grid.places;
-const landmarks: Record<string, string> = {
-  sco: 'glasgow edinburgh perth aberdeen inverness',
-  ioi: 'belfast dublin galway limerick cork waterford',
-  wls: 'cardiff swansea', wales: 'cardiff swansea', hig: 'inverness', gla: 'glasgow', edi: 'edinburgh',
-  fif: 'dundee edinburgh', tay: 'perth dundee', inv: 'inverness', iom: 'douglas',
-  ne: 'newcastle middlesbrough', northeast: 'newcastle middlesbrough',
-  nw: 'manchester liverpool', northwest: 'manchester liverpool',
-  yorkshire: 'leeds york sheffield kingstonuponhull', yh: 'leeds york sheffield kingstonuponhull',
-  tees: 'middlesbrough', tyne: 'newcastle', tyneside: 'newcastle', ncl: 'newcastle',
-  cum: 'carlisle', oxf: 'oxford', cam: 'cambridge', hull: 'kingstonuponhull',
-  mids: 'birmingham nottingham', midlands: 'birmingham nottingham',
-  eastanglia: 'norwich ipswich cambridge', southwest: 'exeter plymouth bristol',
-  southeast: 'london brighton dover', southcoast: 'portsmouth bournemouth brighton',
-};
-
-function locationWeight(name: string) {
-  const key = name.toLowerCase().replace(/-admin$/, '').replace(/^eng-/, '').replace(/-/g, '');
-  const refs = (Object.hasOwn(landmarks, key) ? landmarks[key] : key).split(' ')
-    .filter(place => Object.hasOwn(places, place)).map(place => places[place]);
-  const scale = key === 'wls' || key === 'wales' ? 185 : refs.length >= 4 ? 125 : refs.length > 1 || key === 'hig' ? 95 : 50;
-  return (lon: number, lat: number) => {
-    if (!refs.length) return 1;
-    const dist = Math.min(...refs.map(([x, y]) => Math.hypot((lon - x) * 64, (lat - y) * 111)));
-    return Math.max(0, 1 - (dist / scale) ** 2);
-  };
-}
-
 // Collapse co-located keys. A bridge is still evidence, but a relay dedicated
 // to a scope is more informative than a site repeating dozens of scopes.
-function sitesFor(region: RegionSummaryDto): Site[] {
+function sitesFor(region: RegionSummaryDto, traffic: Map<string, number>): Site[] {
   const sites = new Map<number, Site>();
-  const relevance = locationWeight(region.name);
-  for (const { role, lat, lon, packets, isBridge } of region.members) {
+  for (const { nodeId, role, lat, lon, packets, isBridge } of region.members) {
     if (role !== 2 || lat === null || lon === null || !Number.isFinite(lat) || !Number.isFinite(lon) || packets < 3) continue;
     const x = Math.floor((lon - west) / dx), y = Math.floor((lat - south) / dy);
     if (x < 0 || x >= width || y < 0 || y >= rows.length) continue;
     const key = y * width + x;
-    const weight = relevance(lon, lat) * Math.sqrt(Math.min(1, packets / region.packetsTotal)) * (isBridge ? 0.65 : 1);
+    // A small number of forwarded packets on a busy bridge gives little
+    // evidence of local activity. Taper its influence below a 1% share.
+    const share = packets / (traffic.get(nodeId) || packets);
+    const bridgeWeight = isBridge ? 0.65 * Math.min(1, share * 100) : 1;
+    const weight = Math.sqrt(Math.min(1, packets / region.packetsTotal)) * bridgeWeight;
     if (weight < 0.05) continue;
     const prior = sites.get(key);
     if (!prior || weight > prior.weight) sites.set(key, { lat, lon, weight });
   }
-  return [...sites.values()];
+  // A pair of nearby radios can straddle a grid boundary. Keep the
+  // strongest observation so a single site cannot corroborate itself.
+  const distinct: Site[] = [];
+  for (const site of [...sites.values()].sort((a, b) => b.weight - a.weight || a.lat - b.lat || a.lon - b.lon)) {
+    const kmPerDegree = 111.32 * Math.cos(site.lat * Math.PI / 180);
+    if (!distinct.some(other => Math.hypot((other.lon - site.lon) * kmPerDegree, (other.lat - site.lat) * 111.32) < 2.5)) {
+      distinct.push(site);
+    }
+  }
+  return distinct;
 }
 
 // Each cell needs nearby corroboration. The three strongest contributions
 // bound the influence of dense cities and avoid rewarding duplicate receivers.
-function scoreSites(sites: Site[], radius: number, scores: Float32Array, owners: Uint16Array, id: number, network: string) {
+function scoreSites(sites: Site[], radius: number, scores: Float32Array, owners: Uint16Array, id: number) {
   const best = new Float32Array(size), second = new Float32Array(size), third = new Float32Array(size);
   const touched: number[] = [];
-  const ireland = /^(ioi|ireland)(-admin)?$/i.test(network);
   for (const site of sites) {
     const cx = (site.lon - west) / dx - 0.5, cy = (site.lat - south) / dy - 0.5;
-    const island = ireland ? 2 : land[Math.round(cy) * width + Math.round(cx)];
+    const island = land[Math.round(cy) * width + Math.round(cx)];
     const rx = radius / (111.32 * dx * Math.cos(site.lat * Math.PI / 180));
     const ry = radius / (111.32 * dy);
     for (let y = Math.max(0, Math.ceil(cy - ry)); y <= Math.min(rows.length - 1, cy + ry); y++) {
@@ -152,14 +132,14 @@ function polygons(cells: number[], owners: Uint16Array, id: number): Footprint {
   return result;
 }
 
-function allocate(candidates: RegionSummaryDto[]): Map<string, Footprint> {
+function allocate(candidates: RegionSummaryDto[], traffic: Map<string, number>): Map<string, Footprint> {
   const scores = new Float32Array(size), owners = new Uint16Array(size);
   for (const [index, region] of candidates.entries()) {
-    const sites = sitesFor(region);
+    const sites = sitesFor(region, traffic);
     if (sites.length < 3) continue;
     // About 19 km at four packets, 40 km at 100, capped for busy scopes.
     const radius = Math.min(75, 10 + 15 * Math.log10(region.packetsTotal));
-    scoreSites(sites, radius, scores, owners, index + 1, region.name);
+    scoreSites(sites, radius, scores, owners, index + 1);
   }
   const cells = candidates.map(() => [] as number[]);
   for (let key = 0; key < size; key++) if (owners[key]) cells[owners[key] - 1].push(key);
@@ -171,9 +151,16 @@ export function regionFootprints(regions: RegionSummaryDto[]): Map<string, Footp
     .sort((a, b) => b.packetsTotal - a.packetsTotal || a.name.localeCompare(b.name));
   // Separate administrative channels are visible on selection. They should
   // never displace the regular service areas in the overview.
-  const result = allocate(eligible.filter(region => !region.name.endsWith('-admin')));
+  const traffic = new Map<string, number>();
   for (const region of eligible) {
-    if (region.name.endsWith('-admin')) result.set(region.name, allocate([region]).get(region.name)!);
+    if (region.name.endsWith('-admin')) continue;
+    for (const { nodeId, packets } of region.members) {
+      traffic.set(nodeId, (traffic.get(nodeId) ?? 0) + packets);
+    }
+  }
+  const result = allocate(eligible.filter(region => !region.name.endsWith('-admin')), traffic);
+  for (const region of eligible) {
+    if (region.name.endsWith('-admin')) result.set(region.name, allocate([region], traffic).get(region.name)!);
   }
   return result;
 }
