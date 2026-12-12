@@ -13,7 +13,7 @@ isolatedFixtureTest('known routes keep their page titles and canonical URLs', as
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.goto('/docs/');
   await expect(page).toHaveTitle('Docs — UK Mesh Network');
-  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://ukmesh.com/docs');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://www.ukmesh.com/docs');
   await page.goto('/missing-page');
   await expect(page).toHaveTitle('Page not found — UK Mesh Network');
   await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
@@ -234,7 +234,7 @@ test('local exploration keeps a former-name search, map link and partial repeate
     return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? [] });
   });
   await installPublicPolicy(page);
-  await page.route('https://app.ukmesh.com/**', route => route.fulfill({ body: '<title>Live Map</title>' }));
+  await page.route('https://www.ukmesh.com/live-map**', route => route.fulfill({ body: '<title>Live Map</title>' }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Find a repeater', exact: true }).click();
   const input = page.getByRole('combobox', { name: 'Find a repeater' });
@@ -458,7 +458,7 @@ test('phone layouts give primary content the full available width', async ({ pag
   expect(await homeGrid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 
-  await page.goto('/feed');
+  await page.goto('/feed/packets');
   const channelsBox = await page.locator('.uk-feed-channels').boundingBox();
   const chatBox = await page.locator('.uk-feed-chat').boundingBox();
   expect(channelsBox?.height ?? 200).toBeLessThan(64);
@@ -627,7 +627,7 @@ test('feed page text meets WCAG AA colour contrast', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', (route) => route.fulfill({ json: {} }));
 
-  await page.goto('/feed');
+  await page.goto('/feed/packets');
   await expect(page.locator('.uk-feed-channels')).toBeVisible();
 
   const contrast = await new AxeBuilder({ page })
@@ -914,3 +914,24 @@ test('Spam Watch retains incident reports when WebGL is unavailable', async ({ p
   await card.getByRole('button', { name: /Estimated origin/ }).click();
   await expect(card.getByText('The origin map is unavailable on this device.')).toBeVisible();
 });
+
+for (const width of [375, 1440]) {
+  test(`production tools stay on the website at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const legacy: string[] = [];
+    page.on('request', request => {
+      if (new URL(request.url()).hostname === 'app.ukmesh.com') legacy.push(request.url());
+    });
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.route('**/tools/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Tool</title>' }));
+    await page.goto('/live-map?map=53,-2,10');
+    await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/corescope/#/live?embed=1&theme=dark&lat=53&lon=-2&zoom=10');
+    await page.goto('/feed');
+    await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/beacon/channels.html');
+    await page.goto('/feed/packets');
+    await expect(page.locator('.uk-feed-channels')).toBeAttached();
+    await page.goto('/health-check');
+    await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/health-check/app');
+    expect(legacy).toEqual([]);
+  });
+}

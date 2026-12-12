@@ -19,12 +19,13 @@ test('redirects never enter the sitemap', () => {
   }
 });
 
-test('the packets route remains available without adding a duplicate sitemap entry', () => {
+test('channels and packets have distinct content and sitemap entries', () => {
   const feed = PUBLIC_ROUTES.find((route) => route.path === '/feed');
   const packets = PUBLIC_ROUTES.find((route) => route.path === '/feed/packets');
   assert.equal(feed?.component, 'feed');
   assert.equal(packets?.component, 'feed');
-  assert.equal(packets?.title, feed.title);
-  assert.equal(packets?.description, feed.description);
-  assert.equal(packets?.sitemap, false);
+  assert.notEqual(packets?.title, feed.title);
+  assert.notEqual(packets?.description, feed.description);
+  assert.equal(packets?.sitemap, true);
+  assert.equal(feed.sitemap, true);
 });

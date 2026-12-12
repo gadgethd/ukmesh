@@ -6,6 +6,8 @@ COPY tsconfig*.json vite.config.ts index.html channels.html ukmesh-feed.html ./
 COPY public/ public/
 COPY src/ src/
 ENV VITE_API_BASE=/api/v1 BEACON_DEV_ENV_DIR=/tmp/empty-env
+# The parent UKMesh page provides navigation. Keep Beacon's privacy-aware channel panel.
+RUN sed -i '/<header className="ukmesh-feed-header">/,/<\/header>/d; /<nav className="ukmesh-feed-views"/,/<\/nav>/d' src/ukmesh-feed/Feed.tsx
 RUN node node_modules/typescript/bin/tsc -b \
     && node node_modules/vite/bin/vite.js build --mode companion --outDir /out \
     && node node_modules/vite/bin/vite.js build --mode ukmesh-feed --outDir /feed

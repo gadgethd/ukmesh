@@ -142,7 +142,7 @@ for (const width of [390, 1280]) {
       }
       Object.defineProperty(window, 'WebSocket', { value: FixtureWebSocket, configurable: true });
     });
-    await page.goto('/feed');
+    await page.goto('/feed/packets');
     const list = page.locator('.uk-feed-packets-list');
     // Initial code loading and runtime-config bootstrap can be cold in the
     // full matrix. Keep the geometry checks on their normal assertion budget.
@@ -262,7 +262,7 @@ for (const width of [320, 412]) {
   test(`the first WebSocket snapshot leaves the mobile Feed layout in place at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 823 });
     await installQuietFeed(page, true);
-    await page.goto('/feed');
+    await page.goto('/feed/packets');
     const stats = page.locator('.uk-feed-stats');
     await expect(stats.getByRole('status')).toHaveText('Connected · quiet', { timeout: 15_000 });
     await page.evaluate(async () => { await document.fonts.ready; });
@@ -292,7 +292,7 @@ test('feed clocks leave packet timestamps untouched and suspend while hidden', a
   await page.clock.install();
   const scripts: string[] = [];
   page.on('request', request => { if (request.resourceType() === 'script') scripts.push(request.url()); });
-  await page.goto('/feed');
+  await page.goto('/feed/packets');
   await expect(page.locator('.uk-feed-packet-row').first()).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
   await page.clock.fastForward(2000);
@@ -319,7 +319,7 @@ test('clearing packet filters preserves the chosen region and selection loads it
     return route.fulfill({ json: { packetHash: 'A'.repeat(63) + '0', observerCount: 0, paths: [] } });
   });
   page.on('request', request => { if (request.resourceType() === 'script') scripts.push(request.url()); });
-  await page.goto('/feed');
+  await page.goto('/feed/packets');
   await expect(page.locator('.uk-feed-packet-row').first()).toBeVisible();
   await page.getByRole('button', { name: 'ABC', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Search packets', exact: true }).fill('no matching packet');
@@ -363,7 +363,7 @@ test('packet details stay readable when WebGL is unavailable and map initializat
       return Reflect.apply(getContext, this, [type, ...args]);
     } as typeof getContext;
   });
-  await page.goto('/feed');
+  await page.goto('/feed/packets');
   await page.locator('.uk-feed-packet-row').first().click();
   const retry = page.getByRole('button', { name: 'Retry map' });
   await expect(retry).toBeVisible();
@@ -388,7 +388,7 @@ for (const failure of [false, true]) {
       else { await gate; await route.continue(); }
     });
     try {
-      await page.goto('/feed');
+      await page.goto('/feed/packets');
       await page.locator('.uk-feed-packet-row').first().click();
       const trigger = page.getByRole('button', { name: 'Packet details', exact: true });
       await trigger.click();

@@ -76,7 +76,7 @@ jobs:
             context: .
             file: Dockerfile.website
             build_args: |
-              VITE_APP_HOSTNAME=app.ukmesh.com
+              VITE_APP_HOSTNAME=www.ukmesh.com
               VITE_SITE=ukmesh
           - component: website-dev
             image: meshcore-website-dev

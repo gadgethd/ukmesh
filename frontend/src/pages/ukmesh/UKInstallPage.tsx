@@ -155,7 +155,7 @@ export const UKInstallPage: React.FC = () => {
             </p>
             <p>
               Check the{' '}
-              <a href="https://app.ukmesh.com">live map</a>{' '}
+              <a href="/live-map">live map</a>{' '}
               to see if your node appears. You can ask for help on the MeshCore Discord.
             </p>
             <a

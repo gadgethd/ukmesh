@@ -96,7 +96,7 @@ async function expectNoViewportOverflow(page: Page) {
 
 const routedViews = [
   ['UK home', `${publicOrigin}/`],
-  ['UK feed', `${publicOrigin}/feed`],
+  ['UK feed', `${publicOrigin}/feed/packets`],
   ['UK packets', `${publicOrigin}/feed/packets`],
   ['UK repeaters', `${publicOrigin}/repeater`],
   ['UK companions', `${publicOrigin}/companion`],
@@ -175,7 +175,7 @@ test('phone home and feed give primary content the full available width', async 
   )).toBe(1);
   await expectNoViewportOverflow(page);
 
-  await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
+  await page.goto(`${publicOrigin}/feed/packets`, { waitUntil: 'networkidle' });
   const channelsBox = await page.locator('.uk-feed-channels').boundingBox();
   const chatBox = await page.locator('.uk-feed-chat').boundingBox();
   expect(channelsBox?.height ?? PHONE.height).toBeLessThan(64);
@@ -195,7 +195,7 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
   )).toBe(1);
   expect((await page.getByRole('region', { name: 'Live network stats' }).boundingBox())?.width ?? 0).toBeGreaterThan(715);
 
-  await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
+  await page.goto(`${publicOrigin}/feed/packets`, { waitUntil: 'networkidle' });
   expect((await page.locator('.uk-feed-chat').boundingBox())?.width ?? 0).toBeGreaterThan(740);
   await expect(page.locator('.uk-feed-map')).toBeHidden();
   await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
@@ -331,7 +331,7 @@ test('repeater search results stay bounded and scroll inside the menu', async ({
 
 test('repeater-tree modal remains centred and fully reachable at every target width', async ({ page }) => {
   await installApiFixtures(page);
-  await page.goto(`${publicOrigin}/feed`, { waitUntil: 'networkidle' });
+  await page.goto(`${publicOrigin}/feed/packets`, { waitUntil: 'networkidle' });
 
   await page.evaluate(() => {
     const overlay = document.createElement('div');

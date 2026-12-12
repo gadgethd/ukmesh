@@ -44,15 +44,15 @@ function localLinks() {
 }
 
 const devLinks = localLinks();
-const devHttpsTools: SiteConfig['embeddedTools'] = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
-  ? {
-      mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
-      fullMapUrl: '/tools/corescope/#/live',
-      feedUrl: '/tools/beacon/channels.html',
-      fullFeedUrl: '/tools/beacon/',
-      packetFeedUrl: '/tools/beacon/packets.html',
-    }
-  : undefined;
+const mountedTools = {
+  mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
+  fullMapUrl: '/tools/corescope/#/live',
+  feedUrl: '/tools/beacon/channels.html',
+  fullFeedUrl: '/tools/beacon/',
+};
+// The public Beacon projection serves channels only. UKMesh serves its own packet feed.
+const devHttpsTools = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
+  ? { ...mountedTools, packetFeedUrl: '/tools/beacon/packets.html' } : undefined;
 
 function envValue(key: keyof ImportMetaEnv, fallback: string): string {
   const value = String(import.meta.env[key] ?? '').trim();
@@ -77,9 +77,10 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     footerName: 'UK Mesh Network',
     network: 'ukmesh',
     networkFilter: 'ukmesh',
-    appUrl: 'https://app.ukmesh.com',
-    appHomeUrl: 'https://ukmesh.com',
-    mapHomeUrl: 'https://app.ukmesh.com',
+    appUrl: 'https://www.ukmesh.com/live-map',
+    embeddedTools: mountedTools,
+    appHomeUrl: 'https://www.ukmesh.com',
+    mapHomeUrl: 'https://www.ukmesh.com/live-map',
     ...mqttEnrollmentDefaults,
     ...devLinks,
   },

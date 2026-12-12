@@ -1,5 +1,5 @@
 /**
- * Client-side error capture for BOTH domains (app.ukmesh.com + ukmesh.com).
+ * Client-side error capture for the unified UKMesh website.
  * Installed once from main.tsx before render. GDPR-minimal: sends kind,
  * truncated message/stack, page PATHNAME only (no query strings), userAgent.
  * No raw IP, no user identifiers, no cookies, no localStorage.

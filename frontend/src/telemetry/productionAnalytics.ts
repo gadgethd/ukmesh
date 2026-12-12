@@ -1,6 +1,6 @@
 import { isTelemetryDisabled } from './clientErrors.js';
 
-const PRODUCTION_HOSTS = ['ukmesh.com', 'www.ukmesh.com', 'app.ukmesh.com'];
+const PRODUCTION_HOSTS = ['ukmesh.com', 'www.ukmesh.com'];
 const WEBSITE_ID = '8f076103-e8d0-4642-88a7-9eb8bbd58f35';
 
 export function installProductionAnalytics(): void {

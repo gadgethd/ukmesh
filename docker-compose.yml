@@ -664,7 +664,7 @@ services:
       dockerfile: Dockerfile.website
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-local}
-        VITE_APP_HOSTNAME: app.ukmesh.com
+        VITE_APP_HOSTNAME: www.ukmesh.com
         VITE_BUILD_TARGET: public-website
         VITE_SITE: ukmesh
         VITE_HOPREACH_ENABLED: ${VITE_HOPREACH_ENABLED:-false}
@@ -922,8 +922,6 @@ services:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
       anubis-website-ukmesh:
-        condition: service_started
-      anubis-app-ukmesh:
         condition: service_started
       anubis-health-check:
         condition: service_started
