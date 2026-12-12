@@ -182,7 +182,7 @@ export const OwnerPortalPage: React.FC = () => {
                   <summary>Inactive repeaters ({inactive.length})</summary>
                   <div className="owner-node-identities">{inactive.map(card)}</div>
                 </details>}
-                {other.length > 0 && <details>
+                {other.length > 0 && <details open={other.some(node => node.pending)}>
                   <summary>Other devices and pending keys ({other.length})</summary>
                   <div className="owner-node-identities">{other.map(card)}</div>
                 </details>}
