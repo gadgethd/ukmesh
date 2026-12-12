@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isValidMapCoord } from '../../utils/pathing.js';
 import {
+  activeRepeater, defaultOwnerNode, type OwnerNode,
   cleanPacketBody,
   formatDurationMs,
   formatEpochSeconds,
@@ -101,4 +102,19 @@ test('owner session guards accept an optional MQTT hint and reject malformed dia
   for (const mqttDiagnostic of [{ ...diagnostic, message: {} }, { ...diagnostic, observedAt: 'invalid' }, { ...diagnostic, code: 'other' }]) {
     assert.equal(isOwnerSessionResponse({ ...response, dashboard: { nodes: [], mqttDiagnostic } }), false);
   }
+});
+
+test('active repeaters include the 14-day boundary and exclude pending or invalid reports', () => {
+  const now = Date.now();
+  const node: OwnerNode = { role: 2, node_id: 'A', canonicalId: 'A', members: ['A'], name: null,
+    last_seen: new Date(now - 14 * 86400000).toISOString(), network: 'ukmesh', advert_count: 1,
+    lat: null, lon: null, iata: null };
+  assert.ok(activeRepeater(node, now));
+  assert.equal(activeRepeater(node, now + 1), false);
+  assert.equal(activeRepeater({ ...node, pending: true }, now), false);
+  assert.equal(activeRepeater({ ...node, role: 1 }, now), false);
+  assert.equal(activeRepeater({ ...node, last_seen: null }, now), false);
+  assert.equal(activeRepeater({ ...node, last_seen: 'unknown' }, now), false);
+  const fresh = { ...node, last_seen: new Date(now).toISOString() };
+  assert.equal(defaultOwnerNode([{ ...node, pending: true }, fresh]), fresh);
 });

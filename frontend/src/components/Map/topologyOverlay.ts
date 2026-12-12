@@ -72,8 +72,8 @@ export function buildTopologyLinksGeoJSON(
           strong_observations: Number(link.strongObservations) || 0,
           color: linkColor(link, selected),
           width: Math.min(5.5, 0.9 + strength * 3.2),
-          opacity: selected ? 0.96 : 0.34 + strength * 0.42,
-          halo_opacity: selected ? 0.24 : 0.08 + strength * 0.08,
+          opacity: selected ? 0.96 : selectedNodeId ? 0.08 : 0.34 + strength * 0.42,
+          halo_opacity: selected ? 0.24 : selectedNodeId ? 0 : 0.08 + strength * 0.08,
         },
       };
     }),

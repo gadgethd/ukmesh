@@ -353,7 +353,7 @@ export const RegionsPage: React.FC = () => {
           <div className="regions-page__context">
             <details>
               <summary>How to read this map</summary>
-              <p>Choose a region to see its relay members. Shading connects the outermost members that relayed at least 10% of the traffic. It excludes bridges and needs three distinct, non-collinear positions.</p>
+              <p>Choose a region to see its relay members. Shading estimates the busiest local group. It needs 10 packets and three distinct, non-collinear relay positions with at least three packets each. The radius grows with traffic up to 75 km. Bridges are excluded.</p>
               <p>Green dots show scoped traffic. Solid dots indicate stronger evidence. Red dots have no observed scoped relay. Dashed areas group traffic without a matching public name.</p>
             </details>
             <span>Last {summary.windowDays ?? 92} days{generatedLabel ? ` · Updated ${generatedLabel}` : ''}</span>
@@ -462,9 +462,8 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
         <span>No significant relay members — no repeater relayed at least 10% of this region's traffic, or its relay hops could not be attributed.</span>
       )}
       <p className="regions-page__note">
-        Members are repeaters relaying at least 10% of this region's scoped packets; shapes are the
-        convex hull of their positions, excluding universal bridge repeaters that relay many regions —
-        an approximation of the region's active footprint.
+        Members relayed at least 10% of scoped packets. Distant relays can appear outside
+        the shaded core. Shared relays can cause overlap.
       </p>
       <button type="button" className="regions-page__clear" onClick={onClear}>Clear selection</button>
     </div>

@@ -161,3 +161,28 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 @media (max-width: 1119px) {
   .site-tool-frame { block-size: max(23rem, calc(100dvh - var(--site-topbar) - 1px)); }
 }
+
+/* Shared by owner telemetry and network statistics. */
+:is(.owner-summary-grid, .health-system-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+:is(.owner-summary-grid, .health-system-grid) .site-stat {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+:is(.owner-summary-grid, .health-system-grid) .site-stat__value {
+  font: 700 1.25rem/1.25 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+:is(.owner-summary-grid, .health-system-grid) .site-stat__label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
