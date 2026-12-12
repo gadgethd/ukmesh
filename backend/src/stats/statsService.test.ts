@@ -1,22 +1,135 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CHART_SNAPSHOT_SCHEMA_VERSION } from './chartSnapshot.js';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import { createStatsService } from './statsService.js';
+import { computeRegionHealth, createStatsService } from './statsService.js';
 import type { StatsRepository } from './statsRepository.js';
+
+const NOW = Date.parse('2026-07-11T16:00:00Z');
+
+test('region health rewards fresh traffic and observer redundancy', () => {
+  assert.deepEqual(computeRegionHealth({
+    activeObservers: 3,
+    observers: 4,
+    packets24h: 10_000,
+    lastPacketAt: '2026-07-11T15:59:00Z',
+  }, NOW), {
+    score: 100,
+    status: 'healthy',
+    factors: { freshness: 100, observerAvailability: 100, traffic: 100, observerDiversity: 100 },
+  });
+});
+
+test('region health identifies stale regions without active observers', () => {
+  const result = computeRegionHealth({ activeObservers: 0, observers: 1, packets24h: 10, lastPacketAt: '2026-07-11T12:00:00Z' }, NOW);
+  assert.equal(result.status, 'poor');
+  assert.ok(result.score < 30);
+  assert.equal(result.factors.freshness, 0);
+});
 
 function emptyChartsData() {
   const result = { rows: [] };
   return {
     phResult: result, pdResult: result, rhResult: result, rdResult: result,
     ptResult: result, hdResult: result, pcResult: result, sumResult: { rows: [{}] },
-    pathHashWidthsResult: result,
+    orSummaryResult: result, orSeriesResult: result, pathHashWidthsResult: result,
     multibyteSummaryResult: result, observerDiversityResult: result, signalSummaryResult: result,
     routeTypesResult: result, transportCodesResult: result, pathDecodeTrendResult: result,
   };
 }
 
+test('runtime warmup schedules summaries only and stops on close', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: NOW });
+  let firstCalls = 0, secondCalls = 0;
+  let chartCalls = 0;
+  const makeService = (read: () => void) => createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    repository: { loadChartSnapshot: async () => { chartCalls++; return null; }, fetchStatsSummary: async () => {
+      read();
+      const empty = { rows: [] };
+      return { mqttCount: empty, packetCount: empty, staleCount: empty, mapNodeCount: empty,
+        totalNodeCount: empty, longestHopCount: empty, nodesDayCount: empty, internationalCount: empty };
+    } } as unknown as StatsRepository,
+    getPublicVisibilityGeneration: async () => 1, maskDecodedPathNodes: () => [],
+  });
+  const first = makeService(() => { firstCalls++; });
+  const second = makeService(() => { secondCalls++; });
+  t.after(first.close); t.after(second.close);
+  first.startSummaryWarmup(); first.startSummaryWarmup();
+  second.startSummaryWarmup();
+  first.close();
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(firstCalls, 0);
+  assert.equal(secondCalls, 2);
+  t.mock.timers.tick(31 * 60_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.ok(secondCalls > 2);
+  assert.equal(chartCalls, 0);
+  const beforeClose = secondCalls;
+  second.close(); second.startSummaryWarmup();
+  t.mock.timers.tick(120_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(secondCalls, beforeClose);
+});
+
+test('recently requested charts rebuild as soon as the new visibility generation is ready', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: NOW });
+  let generation = 1;
+  let settled = true;
+  let generationReads = 0;
+  const rebuilt: number[] = [];
+  const stored = { snapshot: { status: 'complete', scope: 'ukmesh', visibilityGeneration: 1,
+    generatedAt: new Date(NOW).toISOString() } };
+  const chartsCache = new Map([['ukmesh:v1', { ts: NOW, data: stored }]]);
+  const service = createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache, chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    getPublicVisibilityGeneration: async () => {
+      generationReads++;
+      if (!settled) throw new Error('PUBLIC_VISIBILITY_GENERATION_UNAVAILABLE');
+      return generation;
+    },
+    repository: {
+      loadChartSnapshot: async () => null,
+      saveChartSnapshot: async () => true,
+      fetchChartsData: async (_network: string, _observer: string, current: number) => {
+        rebuilt.push(current);
+        return emptyChartsData();
+      },
+      fetchChannelTraffic: async () => ({ rows: [] }),
+    } as unknown as StatsRepository,
+    maskDecodedPathNodes: () => [],
+  });
+  t.after(service.close);
+  service.startSummaryWarmup();
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), stored);
+  generation = 2;
+  settled = false;
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(rebuilt, []);
+
+  settled = true;
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(rebuilt, [2]);
+  assert.ok(chartsCache.has('ukmesh:v2'));
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), chartsCache.get('ukmesh:v2')?.data);
+  t.mock.timers.tick(5_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(rebuilt, [2]);
+
+  const readsBeforeClose = generationReads;
+  service.close();
+  t.mock.timers.tick(5_000);
+  assert.equal(generationReads, readsBeforeClose);
+});
+
 test('completed canonical charts are reused while observer-scoped charts are never persisted', async () => {
   let chartCalls = 0;
+  let regionSummaryCalls = 0;
   let snapshotLoads = 0;
   let snapshotSaves = 0;
   let admittedChartRefreshes = 0;
@@ -34,6 +147,10 @@ test('completed canonical charts are reused while observer-scoped charts are nev
       return emptyChartsData();
     },
     fetchChannelTraffic: async () => ({ rows: [] }),
+    fetchObserverRegionSummary: async () => {
+      regionSummaryCalls += 1;
+      return { rows: [] };
+    },
   } as unknown as StatsRepository;
   const chartsCache = new Map<string, { ts: number; data: unknown }>();
   const service = createStatsService({
@@ -55,8 +172,9 @@ test('completed canonical charts are reused while observer-scoped charts are nev
   await service.getCharts('ukmesh', undefined);
   await service.getCharts('ukmesh', undefined);
   assert.equal(chartCalls, 1);
+  assert.equal(regionSummaryCalls, 0);
   assert.equal(chartsCache.size, 1);
-  assert.equal(snapshotLoads, 1);
+  assert.equal(snapshotLoads, 2);
   assert.equal(snapshotSaves, 1);
   assert.equal(admittedChartRefreshes, 1);
 
@@ -64,7 +182,7 @@ test('completed canonical charts are reused while observer-scoped charts are nev
   await service.getCharts('ukmesh', 'A'.repeat(64));
   assert.equal(chartCalls, 3);
   assert.equal(chartsCache.size, 1);
-  assert.equal(snapshotLoads, 1);
+  assert.equal(snapshotLoads, 2);
   assert.equal(snapshotSaves, 1);
   assert.equal(admittedChartRefreshes, 1);
 });
@@ -86,7 +204,7 @@ test('a fresh durable chart snapshot serves a cold process without analytical qu
   const repository = {
     loadChartSnapshot: async () => ({
       scope_key: 'ukmesh',
-      schema_version: 2,
+      schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
       visibility_generation: '1',
       generated_at: generatedAt,
       payload: durable,
@@ -118,6 +236,60 @@ test('a fresh durable chart snapshot serves a cold process without analytical qu
   assert.equal(saves, 0);
 });
 
+test('cold chart readers use the current durable result published by another process during admission', async () => {
+  let admitted = false;
+  const generatedAt = new Date().toISOString();
+  const payload = { snapshot: { status: 'complete', scope: 'ukmesh', visibilityGeneration: 4, generatedAt } };
+  const service = createStatsService({ statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    getPublicVisibilityGeneration: async () => 4, maskDecodedPathNodes: () => [],
+    runHeavyWork: async (_workload, task) => { admitted = true; return task(); },
+    repository: {
+      loadChartSnapshot: async () => admitted ? { scope_key: 'ukmesh', visibility_generation: 4,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: generatedAt, payload } : null,
+      fetchChartsData: async () => assert.fail('an identical complete snapshot was just published'),
+    } as unknown as StatsRepository,
+  });
+  try { assert.deepEqual(await service.getCharts('ukmesh', undefined), payload); }
+  finally { service.close(); }
+});
+
+test('release preparation verifies the durable public snapshot before declaring readiness', async () => {
+  let saved: Awaited<ReturnType<StatsRepository['loadChartSnapshot']>> = null;
+  let writes = 0;
+  let persist = true;
+  const repository = {
+    loadChartSnapshot: async () => saved,
+    fetchChartsData: async () => emptyChartsData(),
+    fetchChannelTraffic: async () => ({ rows: [] }),
+    saveChartSnapshot: async (scope: string, payload: { snapshot: { generatedAt: string } }, generation: number) => {
+      writes++;
+      if (persist) saved = { scope_key: scope, payload, visibility_generation: generation,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: payload.snapshot.generatedAt };
+      return true;
+    },
+  } as unknown as StatsRepository;
+  const service = createStatsService({ statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(),
+    repository, getPublicVisibilityGeneration: async () => 3, maskDecodedPathNodes: () => [] });
+  try {
+    await service.prepareChartSnapshot('ukmesh');
+    await service.prepareChartSnapshot('ukmesh');
+    assert.equal(writes, 1);
+    const ready = saved as NonNullable<Awaited<ReturnType<StatsRepository['loadChartSnapshot']>>>;
+    const agedAt = new Date(Date.now() - 45_000).toISOString();
+    saved = { ...ready, generated_at: agedAt,
+      payload: { ...(ready.payload as object), snapshot: { ...(ready.payload as { snapshot: object }).snapshot, generatedAt: agedAt } } };
+    await service.prepareChartSnapshot('ukmesh');
+    assert.equal(writes, 1);
+    await service.prepareChartSnapshot('ukmesh', 30_000);
+    assert.equal(writes, 2);
+    saved = null;
+    persist = false;
+    await assert.rejects(service.prepareChartSnapshot('ukmesh'), /current durable chart snapshot is unavailable/);
+  } finally { service.close(); }
+});
+
 test('live observer presence is independent of historical charts and fenced by scope and privacy generation', async () => {
   let generation = 1;
   let calls = 0;
@@ -130,6 +302,7 @@ test('live observer presence is independent of historical charts and fenced by s
     chartsCache: new Map(), chartsCacheTtlMs: 60_000, chartsInflight: new Map(), repository,
     getPublicVisibilityGeneration: async () => generation, maskDecodedPathNodes: () => [] });
   const first = await service.getLiveObserverRegions('ukmesh', undefined) as any;
+  assert.equal(first.visibilityGeneration, 1);
   assert.equal(first.regions[0].activeObservers, 2);
   assert.equal(first.regions[0].lastPacketAt, '2026-11-01T20:00:00.123Z', 'public timestamps follow RFC 3339 across browsers');
   assert.equal(await service.getLiveObserverRegions('ukmesh', undefined), first);
@@ -139,11 +312,13 @@ test('live observer presence is independent of historical charts and fenced by s
   const isolated = await service.getLiveObserverRegions('test', undefined) as any;
   assert.equal(isolated.regions[0].iata, 'TST');
   generation++;
-  assert.notEqual(await service.getLiveObserverRegions('ukmesh', undefined), first);
+  const next = await service.getLiveObserverRegions('ukmesh', undefined) as any;
+  assert.equal(next.visibilityGeneration, 2);
+  assert.notEqual(next, first);
   assert.equal(calls, 4);
 });
 
-test('a complete older-generation snapshot is served while one scope refresh runs', async () => {
+test('concurrent callers wait for one current snapshot after a visibility change', async () => {
   const generatedAt = new Date(Date.now() - 60_000).toISOString();
   const oldPayload = {
     snapshot: {
@@ -162,7 +337,7 @@ test('a complete older-generation snapshot is served while one scope refresh run
   const repository = {
     loadChartSnapshot: async () => ({
       scope_key: 'ukmesh',
-      schema_version: 2,
+      schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
       visibility_generation: '1',
       generated_at: generatedAt,
       payload: oldPayload,
@@ -186,19 +361,24 @@ test('a complete older-generation snapshot is served while one scope refresh run
     maskDecodedPathNodes: () => [],
   });
 
-  const first = await service.getCharts('ukmesh', undefined) as {
-    snapshot: { visibilityGeneration: number };
-    marker?: string;
-  };
-  const second = await service.getCharts('ukmesh', undefined) as typeof first;
+  const first = service.getCharts('ukmesh', undefined);
+  const second = service.getCharts('ukmesh', undefined);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(chartCalls, 1);
-  assert.equal(first.snapshot.visibilityGeneration, 1);
-  assert.equal(first.marker, 'old-generation');
-  assert.deepEqual(second, first);
   resolveRefresh(emptyChartsData());
+  const [left, right] = await Promise.all([first, second]) as Array<{
+    snapshot: { visibilityGeneration: number }; marker?: string;
+  }>;
+  assert.equal(left?.snapshot.visibilityGeneration, 2);
+  assert.equal(left?.marker, undefined);
+  assert.strictEqual(left, right);
 });
 
-test('a detached chart refresh reports its actual failure while retaining the old snapshot', async () => {
+test('a detached chart refresh reports its actual failure while retaining the old snapshot', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let generation = 1;
+  let attempts = 0;
   const generatedAt = new Date(Date.now() - 60_000).toISOString();
   const warnings: unknown[][] = [];
   const originalWarn = console.warn;
@@ -207,25 +387,25 @@ test('a detached chart refresh reports its actual failure while retaining the ol
     const repository = {
       loadChartSnapshot: async () => ({
         scope_key: 'ukmesh',
-        schema_version: 2,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
         visibility_generation: '1',
         generated_at: generatedAt,
         payload: {
           snapshot: { status: 'complete', generatedAt, scope: 'ukmesh', visibilityGeneration: 1 },
         },
       }),
-      fetchChartsData: async () => { throw new Error('captured database failure'); },
+      fetchChartsData: async () => { attempts++; throw new Error('captured database failure'); },
       fetchChannelTraffic: async () => ({ rows: [] }),
     } as unknown as StatsRepository;
     const service = createStatsService({
       statsCache: new Map(),
       statsCacheTtlMs: 60_000,
       chartsCache: new Map(),
-      chartsCacheTtlMs: 30 * 60_000,
+      chartsCacheTtlMs: 1_000,
       chartsSnapshotStaleTtlMs: 6 * 60 * 60_000,
       chartsInflight: new Map(),
       repository,
-      getPublicVisibilityGeneration: async () => 2,
+      getPublicVisibilityGeneration: async () => generation,
       maskDecodedPathNodes: () => [],
     });
 
@@ -235,6 +415,21 @@ test('a detached chart refresh reports its actual failure while retaining the ol
     assert.equal(served.snapshot.visibilityGeneration, 1);
     await new Promise((resolve) => setImmediate(resolve));
     assert.ok(warnings.some((args) => args.join(' ').includes('captured database failure')));
+    for (const interval of [60_000, 120_000, 240_000, 300_000, 300_000]) {
+      const previous = attempts;
+      now += interval - 1;
+      await service.getCharts('ukmesh', undefined);
+      assert.equal(attempts, previous);
+      now++;
+      await service.getCharts('ukmesh', undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(attempts, previous + 1);
+    }
+    generation++;
+    const previous = attempts;
+    await assert.rejects(service.getCharts('ukmesh', undefined), /captured database failure/);
+    assert.equal(attempts, previous + 1);
+    service.close();
   } finally {
     console.warn = originalWarn;
   }
@@ -285,7 +480,7 @@ test('expired persisted canonical charts are served while one refresh runs in th
   const repository = {
     loadChartSnapshot: async () => ({
       scope_key: 'ukmesh',
-      schema_version: 2,
+      schema_version: CHART_SNAPSHOT_SCHEMA_VERSION,
       visibility_generation: '1',
       generated_at: generatedAt,
       payload: stale,
@@ -303,6 +498,9 @@ test('expired persisted canonical charts are served while one refresh runs in th
     ttlMs: 60_000,
   });
   const chartsInflight = new Map<string, Promise<unknown>>();
+  let admissions = 0;
+  let grant!: () => void;
+  const regionCheckpoint = new Promise<void>(resolve => { grant = resolve; });
   const service = createStatsService({
     statsCache: new Map(),
     statsCacheTtlMs: 60_000,
@@ -310,6 +508,11 @@ test('expired persisted canonical charts are served while one refresh runs in th
     chartsCacheTtlMs: 1_000,
     chartsSnapshotStaleTtlMs: 6 * 60 * 60_000,
     chartsInflight,
+    runHeavyWork: async (_name, task) => {
+      admissions++;
+      await regionCheckpoint;
+      return task();
+    },
     repository,
     getPublicVisibilityGeneration: async () => 1,
     maskDecodedPathNodes: () => [],
@@ -317,12 +520,46 @@ test('expired persisted canonical charts are served while one refresh runs in th
 
   assert.equal(await service.getCharts('ukmesh', undefined), stale);
   assert.equal(await service.getCharts('ukmesh', undefined), stale);
+  assert.equal(admissions, 1);
+  assert.equal(chartCalls, 0, 'both callers receive cached data while the same refresh waits');
+  grant();
+  await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(chartCalls, 1);
 
   resolveRefresh(emptyChartsData());
   await chartsInflight.get('ukmesh');
   assert.notEqual(chartsCache.get('ukmesh:v1')?.data, stale);
   chartsCache.shutdown();
+});
+
+test('an expired chart refresh reuses a peer publication made before the region handoff', async () => {
+  const prior = new Date(Date.now() - 120_000).toISOString();
+  const current = new Date().toISOString();
+  const payload = (generatedAt: string) => ({
+    snapshot: { status: 'complete', scope: 'ukmesh', visibilityGeneration: 4, generatedAt },
+  });
+  const chartsInflight = new Map<string, Promise<unknown>>();
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let published = prior;
+  const service = createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000, chartsCache: new Map(), chartsCacheTtlMs: 60_000,
+    chartsInflight, getPublicVisibilityGeneration: async () => 4, maskDecodedPathNodes: () => [],
+    runHeavyWork: async (_name, task) => { await waiting; return task(); },
+    repository: {
+      loadChartSnapshot: async () => ({ scope_key: 'ukmesh', visibility_generation: 4,
+        schema_version: CHART_SNAPSHOT_SCHEMA_VERSION, generated_at: published, payload: payload(published) }),
+      fetchChartsData: async () => { throw new Error('redundant rebuild'); },
+    } as unknown as StatsRepository,
+  });
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), payload(prior));
+  const queued = chartsInflight.get('ukmesh');
+  assert.ok(queued);
+  published = current;
+  release();
+  assert.deepEqual(await queued, payload(current));
+  assert.deepEqual(await service.getCharts('ukmesh', undefined), payload(current));
+  service.close();
 });
 
 test('startup chart work waits for the lightweight summary warmup', async () => {
@@ -360,7 +597,7 @@ test('startup chart work waits for the lightweight summary warmup', async () => 
   }) as typeof setTimeout;
   globalThis.setInterval = (() => ({ unref() {} } as unknown as NodeJS.Timeout)) as typeof setInterval;
   try {
-    service.startChartsWarmup();
+    service.startSummaryWarmup();
     const charts = service.getCharts('ukmesh', undefined);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(chartCalls, 0);
@@ -501,4 +738,67 @@ test('observer activity cache is fenced by privacy generation, including in-flig
   changeDuringRead = true;
   generation = 3;
   await assert.rejects(service.getObserverActivity('ukmesh'), /privacy generation changed/);
+});
+
+
+test('a queued chart refresh resolves generation after admission and publishes only its actual key', async t => {
+  let generation = 1;
+  let admit!: () => void;
+  let queued!: () => void;
+  const gate = new Promise<void>(resolve => { admit = resolve; });
+  const enqueued = new Promise<void>(resolve => { queued = resolve; });
+  const computed: number[] = [];
+  const published: number[] = [];
+  let admissions = 0;
+  const chartsCache = new Map<string, { ts: number; data: unknown }>();
+  const chartsInflight = new Map<string, Promise<unknown>>();
+  const service = createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000,
+    chartsCache, chartsCacheTtlMs: 60_000, chartsInflight,
+    repository: {
+      loadChartSnapshot: async () => null,
+      fetchChartsData: async (_network: unknown, _observer: unknown, actualGeneration: number) => {
+        computed.push(actualGeneration);
+        return emptyChartsData();
+      },
+      fetchChannelTraffic: async () => ({ rows: [] }),
+      saveChartSnapshot: async (_scope: unknown, payload: { snapshot: { visibilityGeneration: number } }, actualGeneration: number) => {
+        assert.equal(payload.snapshot.visibilityGeneration, actualGeneration);
+        published.push(actualGeneration);
+        return actualGeneration === generation;
+      },
+    } as unknown as StatsRepository,
+    getPublicVisibilityGeneration: async () => generation,
+    maskDecodedPathNodes: () => [],
+    runHeavyWork: async (workload, task) => {
+      assert.equal(workload, 'chart-refresh:ukmesh');
+      admissions++;
+      queued();
+      await gate;
+      return task();
+    },
+  });
+  t.after(service.close);
+  const first = service.getCharts('ukmesh', undefined, 1);
+  let second: Promise<unknown> | undefined;
+  try {
+    await enqueued;
+    generation = 2; // Another admitted owner completed privacy preparation.
+    second = service.getCharts('ukmesh', undefined, 2);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(computed, [], 'queued work must not rebuild either generation');
+    assert.deepEqual(published, []);
+    assert.equal(admissions, 1, 'one scope must retain a single in-flight refresh across generations');
+    assert.equal(chartsInflight.size, 1);
+    admit();
+    const [left, right] = await Promise.all([first, second]);
+    assert.strictEqual(left, right);
+    assert.deepEqual(computed, [2], 'the obsolete pre-admission generation must never reach fact reconstruction');
+    assert.deepEqual(published, [2]);
+    assert.deepEqual([...chartsCache.keys()], ['ukmesh:v2']);
+    assert.equal(chartsInflight.size, 0);
+  } finally {
+    admit();
+    await Promise.allSettled([first, ...(second ? [second] : [])]);
+  }
 });

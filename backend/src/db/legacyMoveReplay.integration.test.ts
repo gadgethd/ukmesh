@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import pg from 'pg';
+import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
 import {
   BASE_SCHEMA_BOOTSTRAP_APPROVAL,
   BASE_SCHEMA_BOOTSTRAP_ENV,
@@ -24,10 +25,7 @@ const roleBootstrap = [
   readFileSync(new URL('../../../scripts/bootstrap-reader-roles.sql', import.meta.url), 'utf8'),
 ];
 const allMigrations = loadMigrationFiles();
-// Derive the head from the directory so adding a migration never needs a
-// matching edit here.
-const HEAD = allMigrations.at(-1)?.name;
-if (!HEAD) throw new Error('no migrations found');
+assert.ok(allMigrations.length > 0, 'shipped migrations must be present');
 // Everything before 078 is unaffected by this change; splitting the band there
 // lets the second test insert the legacy relations at the point they would have
 // existed on a live database.
@@ -77,26 +75,17 @@ GRANT SELECT ON public.last_hop_snr_daily TO ukmesh_planner_reader;
 
 interface Harness {
   pool: pg.Pool;
-  database: string;
-  admin: pg.Pool;
+  fixture: Awaited<ReturnType<typeof createDisposableDatabase>>;
 }
 
 async function withDatabase(
-  t: { after: (fn: () => Promise<void>) => void },
+  t: Pick<TestContext, 'after'>,
   label: string,
 ): Promise<Harness> {
-  const admin = new pg.Pool({ connectionString: endpoint, max: 2 });
-  const database = `${label}_${process.pid}_${Date.now()}`.toLowerCase();
-  await admin.query(`CREATE DATABASE ${database}`);
-  const url = new URL(endpoint!);
-  url.pathname = `/${database}`;
-  const pool = new pg.Pool({ connectionString: url.toString(), max: 2 });
-  t.after(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-    await admin.end();
-  });
-  return { pool, database, admin };
+  const fixture = await createDisposableDatabase(t, endpoint!, label);
+  const pool = new pg.Pool({ connectionString: fixture.url, max: 2 });
+  fixture.addCleanup(() => pool.end());
+  return { pool, fixture };
 }
 
 /** The CI init hook: shipped base schema, then the shipped operator role scripts. */
@@ -105,18 +94,48 @@ async function seedFreshVolume(harness: Harness): Promise<void> {
   for (const script of roleBootstrap) await harness.pool.query(script);
 }
 
-test(`a fresh base-schema database replays the whole band to head ${HEAD}`, {
+async function assertMaintenanceAuthority(pool: pg.Pool): Promise<void> {
+  const { rows } = await pool.query(`
+    SELECT p.prosecdef AS security_definer, p.proconfig AS settings,
+           pg_get_userbyid(p.proowner) = current_user AS migration_owned,
+           has_function_privilege('meshcore_worker', p.oid, 'EXECUTE') AS worker_execute,
+           has_function_privilege('meshcore_api', p.oid, 'EXECUTE') AS api_execute,
+           has_function_privilege('meshcore_ingest', p.oid, 'EXECUTE') AS ingest_execute,
+           NOT EXISTS (
+             SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+             WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+           ) AS public_execute_revoked
+    FROM pg_proc p
+    WHERE p.oid = 'ops.prune_expired_hypertable(regclass,interval)'::regprocedure
+  `);
+  assert.deepEqual(rows, [{
+    security_definer: true, settings: ['search_path=pg_catalog'], migration_owned: true,
+    worker_execute: true, api_execute: false, ingest_execute: false, public_execute_revoked: true,
+  }]);
+}
+
+async function assertCompleteLedger(pool: pg.Pool): Promise<void> {
+  const { rows } = await pool.query<{ name: string; checksum_sha256: string }>(
+    'SELECT name, checksum_sha256 FROM public.schema_migrations',
+  );
+  assert.equal(rows.length, allMigrations.length);
+  assert.deepEqual(
+    new Map(rows.map(({ name, checksum_sha256 }) => [name, checksum_sha256])),
+    new Map(allMigrations.map(({ name, checksumSha256 }) => [name, checksumSha256])),
+  );
+}
+
+test('a fresh base-schema database replays every shipped migration', {
   skip: endpoint ? false : 'owned PostgreSQL required',
   timeout: 300000,
 }, async (t) => {
   assert.ok(['localhost', '127.0.0.1'].includes(new URL(endpoint!).hostname));
   const savedApproval = process.env[BASE_SCHEMA_BOOTSTRAP_ENV];
-  t.after(() => {
+  const harness = await withDatabase(t, 'fresh_replay');
+  harness.fixture.addCleanup(() => {
     if (savedApproval === undefined) delete process.env[BASE_SCHEMA_BOOTSTRAP_ENV];
     else process.env[BASE_SCHEMA_BOOTSTRAP_ENV] = savedApproval;
   });
-
-  const harness = await withDatabase(t, 'fresh_replay');
   await seedFreshVolume(harness);
 
   process.env[BASE_SCHEMA_BOOTSTRAP_ENV] = BASE_SCHEMA_BOOTSTRAP_APPROVAL;
@@ -125,12 +144,16 @@ test(`a fresh base-schema database replays the whole band to head ${HEAD}`, {
   // Every shipped migration is either executed or explicitly superseded; the
   // band may not stop early on a missing legacy relation.
   assert.equal(applied.length, allMigrations.length);
-  const ledger = await harness.pool.query<{ name: string; execution_mode: string }>(
-    'SELECT name, execution_mode FROM public.schema_migrations ORDER BY name',
-  );
-  assert.equal(ledger.rows.length, allMigrations.length);
-  assert.equal(ledger.rows.at(-1)?.name, HEAD);
-  assert.equal(Math.max(...ledger.rows.map((row) => Number(row.name.slice(0, 3)))), Number(HEAD.slice(0, 3)));
+  await assertCompleteLedger(harness.pool);
+  await assertMaintenanceAuthority(harness.pool);
+  const snapshotColumns = await harness.pool.query<{ table_schema: string; table_name: string; column_name: string }>(`
+    SELECT table_schema, table_name, column_name FROM information_schema.columns
+    WHERE (table_schema, table_name) IN (('core', 'region_scope_run'), ('analytics', 'spam_message_incidents'))
+      AND column_name = 'visibility_generation' ORDER BY table_schema, table_name
+  `);
+  assert.deepEqual(snapshotColumns.rows.map(row => `${row.table_schema}.${row.table_name}.${row.column_name}`), [
+    'analytics.spam_message_incidents.visibility_generation', 'core.region_scope_run.visibility_generation',
+  ]);
 
   // Nothing is invented to satisfy a move, and the export schema 087 needs is
   // created rather than assumed.
@@ -163,12 +186,11 @@ test('the guarded moves still move the legacy relations and carry their grants',
 }, async (t) => {
   assert.ok(['localhost', '127.0.0.1'].includes(new URL(endpoint!).hostname));
   const savedApproval = process.env[BASE_SCHEMA_BOOTSTRAP_ENV];
-  t.after(() => {
+  const harness = await withDatabase(t, 'legacy_moves');
+  harness.fixture.addCleanup(() => {
     if (savedApproval === undefined) delete process.env[BASE_SCHEMA_BOOTSTRAP_ENV];
     else process.env[BASE_SCHEMA_BOOTSTRAP_ENV] = savedApproval;
   });
-
-  const harness = await withDatabase(t, 'legacy_moves');
   await seedFreshVolume(harness);
 
   process.env[BASE_SCHEMA_BOOTSTRAP_ENV] = BASE_SCHEMA_BOOTSTRAP_APPROVAL;
@@ -179,25 +201,32 @@ test('the guarded moves still move the legacy relations and carry their grants',
   // sees them as drift.
   await harness.pool.query(legacyRelations);
   // An operator-provisioned export schema must survive 087 untouched.
+  const plannerOwner = `planner_${harness.fixture.name}`;
+  const roleAdmin = new pg.Client({ connectionString: endpoint });
+  let plannerRoleCreated = false;
+  t.after(async () => {
+    try {
+      // The schema depends on its role. Dispose its database first, regardless
+      // of test-hook order; the shared fixture's disposal is idempotent.
+      await harness.fixture.dispose();
+      if (plannerRoleCreated) await roleAdmin.query(`DROP ROLE "${plannerOwner}"`);
+    } finally {
+      await roleAdmin.end();
+    }
+  });
+  await roleAdmin.connect();
+  await roleAdmin.query(`CREATE ROLE "${plannerOwner}" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`);
+  plannerRoleCreated = true;
   await harness.pool.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'legacy_planner_owner') THEN
-        CREATE ROLE legacy_planner_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
-      END IF;
-    END
-    $$;
-    CREATE SCHEMA IF NOT EXISTS planner_export AUTHORIZATION legacy_planner_owner;
+    CREATE SCHEMA IF NOT EXISTS planner_export AUTHORIZATION "${plannerOwner}";
     GRANT USAGE ON SCHEMA planner_export TO ukmesh_planner_reader;
   `);
 
   const applied = await runMigrations(harness.pool, allMigrations);
   assert.equal(applied.length, allMigrations.length - firstBlock.length);
 
-  const ledger = await harness.pool.query<{ name: string }>(
-    'SELECT name FROM public.schema_migrations ORDER BY name',
-  );
-  assert.equal(ledger.rows.at(-1)?.name, HEAD);
+  await assertCompleteLedger(harness.pool);
+  await assertMaintenanceAuthority(harness.pool);
 
   // Every guarded move actually ran: no public.* source names remain, and each
   // relation is in its intended schema.
@@ -266,7 +295,7 @@ test('the guarded moves still move the legacy relations and carry their grants',
     SELECT pg_get_userbyid(nspowner) AS owner, array_to_string(nspacl, ' ') AS acl
       FROM pg_namespace WHERE nspname = 'planner_export'
   `);
-  assert.equal(exportSchema.rows[0]?.owner, 'legacy_planner_owner');
+  assert.equal(exportSchema.rows[0]?.owner, plannerOwner);
   assert.match(exportSchema.rows[0]?.acl ?? '', /ukmesh_planner_reader=U\//);
 });
 

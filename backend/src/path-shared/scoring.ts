@@ -1,11 +1,10 @@
 /**
- * Shared scoring weights and prior key-formats for the path resolvers.
+ * Shared scoring weights for the path resolvers.
  *
  * All production path surfaces use the shared decoder and count-based
  * multibyte priors, observer anchors, geographic and terrain evidence.
  *
  * This module is the single source of truth for:
- *   - the prior key formats (must match how `path-learning/rebuild.ts` stores them);
  *   - the relative scoring weights used by the Viterbi decoder.
  *
  * Evidence providers should import this table rather than duplicating weights.
@@ -13,20 +12,6 @@
 
 /** Generous but realistic upper bound for a single LoRa hop, in km. */
 export const MAX_HOP_KM = 150;
-
-/**
- * Directed transition / edge key: source-side node → receiver-side node.
- * `rebuild.ts` stores priors with from = node closer to the source and
- * to = node closer to the receiver (fullNodes = [src, relay0..relayN, rx]).
- */
-export function transitionKey(fromNodeId: string, toNodeId: string): string {
-  return `${fromNodeId}|${toNodeId}`;
-}
-
-/** Directed 2-gram motif key, matching rebuild.ts `${from}>${to}`. */
-export function motif2Key(fromNodeId: string, toNodeId: string): string {
-  return `${fromNodeId}>${toNodeId}`;
-}
 
 /**
  * Weights consumed by the shared Viterbi decoder. Evidence providers may pass
@@ -74,9 +59,6 @@ export const SCORE: PathScoreWeights = {
 
 /** ML score at/above this is treated as strong (dominant) evidence. */
 export const ML_DOMINANT_THRESHOLD = 0.85;
-
-/** Lowest ML prefix score loaded as candidate evidence. */
-export const ML_SCORE_LOAD_THRESHOLD = 0.80;
 
 /** Distance-decay constant (km) for the transition distance-shaping term. */
 export const DIST_DECAY_KM = 40;

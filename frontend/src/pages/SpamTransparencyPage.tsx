@@ -1,3 +1,4 @@
+import { SitePageHeader } from './shared/SitePageHeader.js';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from '../components/Map/maplibre.js';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -5,7 +6,7 @@ import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { MAP_STYLE } from '../components/Map/mapConfig.js';
 import './spam-page.css';
 import { useWatchlist } from '../hooks/useWatchlist.js';
-import { buildZonesGeoJSON, circlePolygon, groupSpamOrigins, type SpamOriginGroup } from './spamMapModel.js';
+import { buildZonesGeoJSON, circlePolygon, groupSpamOrigins, type SpamOriginGroup } from '../features/spam/mapModel.js';
 
 // ---------------------------------------------------------------------------
 // Spam Watch — message-spam dashboard.
@@ -16,76 +17,18 @@ import { buildZonesGeoJSON, circlePolygon, groupSpamOrigins, type SpamOriginGrou
 // origins are coarse heat zones — never exact identities or locations.
 // ---------------------------------------------------------------------------
 
-type OriginLevel = 'high' | 'medium' | 'low' | 'insufficient';
-
-interface PublicOrigin {
-  region: string;
-  confidence: number;
-  level: OriginLevel;
-  zone: { lat: number; lon: number; radiusKm: number } | null;
-  observerCount: number;
-  reasons: string[];
-}
-
-interface PublicIncident {
-  id: string;
-  status: 'active' | 'closed';
-  network: string;
-  firstSeen: string;
-  lastSeen: string;
-  messageCount: number;
-  observerCount: number;
-  channels: string[];
-  similarUsernames: string[];
-  usernameVariants: number;
-  sampleMessage: string;
-  spamMarker: boolean;
-  confidence: number;
-  reasons: string[];
-  origin: PublicOrigin;
-}
-
-interface TimelineEntry {
-  observedAt: string;
-  channel: string;
-  observerCount: number;
-  minHopCount: number | null;
-  bestRssi: number | null;
-  bestSnr: number | null;
-}
-
-interface IncidentDetail extends PublicIncident {
-  timeline: TimelineEntry[];
-}
-
-interface StatusResp {
-  ongoing: boolean;
-  activeIncidents: number;
-  totalIncidents: number;
-  messagesLast24h: number;
-  observersInvolved: number;
-  lastIncidentAt: string | null;
-  updatedAt: string;
-}
-
-interface IncidentsResp {
-  filters: { status: string; minConfidence: number; limit: number; offset: number };
-  returned: number;
-  incidents: PublicIncident[];
-}
+import { isIncidentDetail, isIncidentsResp, isStatusResp, type IncidentDetail, type OriginLevel, type PublicIncident, type StatusResp } from '../features/spam/payload.js';
+import { fetchJson } from '../utils/api.js';
+import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
+import { timeAgo as relativeTime } from '../utils/time.js';
+
 function timeAgo(ts: string | null): string {
-  if (!ts) return 'never';
-  const diff = Math.max(0, Date.now() - Date.parse(ts));
-  const sec = Math.floor(diff / 1000);
-  if (sec < 60) return `${sec}s ago`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
-  return `${Math.floor(sec / 86400)}d ago`;
+  return relativeTime(ts, { empty: 'never' });
 }
 
 function fmtDateTime(ts: string): string {
@@ -134,6 +77,15 @@ function fitOriginGroups(map: maplibregl.Map, groups: SpamOriginGroup[]): void {
 // Lazily mounted (only when the user opens it) and fitted to the zone.
 // ---------------------------------------------------------------------------
 
+function createOriginMap(options: maplibregl.MapOptions): maplibregl.Map | null {
+  try {
+    return new maplibregl.Map(options);
+  } catch {
+    // A browser or graphics policy can prevent creation of a WebGL context.
+    return null;
+  }
+}
+
 const OriginMiniMap = memo(function OriginMiniMap({
   zone,
   active,
@@ -142,6 +94,7 @@ const OriginMiniMap = memo(function OriginMiniMap({
   active: boolean;
 }) {
   const el = useRef<HTMLDivElement | null>(null);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
   const mapRef = useRef<maplibregl.Map | null>(null);
 
   useEffect(() => {
@@ -155,12 +108,14 @@ const OriginMiniMap = memo(function OriginMiniMap({
     ];
     const color = active ? ZONE_ACTIVE : ZONE_CLOSED;
 
-    const map = new maplibregl.Map({
+    const map = createOriginMap({
       container: el.current,
       style: MAP_STYLE,
       bounds,
       fitBoundsOptions: { padding: 40, maxZoom: 10 },
     });
+    setMapUnavailable(!map);
+    if (!map) return;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', () => {
       map.addSource('zone', {
@@ -198,7 +153,8 @@ const OriginMiniMap = memo(function OriginMiniMap({
 
   return (
     <div className="sm-origin-map">
-      <div ref={el} className="sm-origin-map__canvas" />
+      <div ref={el} className="sm-origin-map__canvas" hidden={mapUnavailable} />
+      {mapUnavailable && <p role="status">The origin map is unavailable on this device.</p>}
       <div className="sm-origin-map__note">
         Shaded area ≈ {zone.radiusKm} km confidence radius — broad estimate, not a precise location.
       </div>
@@ -235,12 +191,11 @@ const IncidentCard = memo(function IncidentCard({
       const controller = new AbortController();
       detailController.current = controller;
       setLoadingDetail(true);
-      fetch(`/api/spam/messages/incidents/${incident.id}`, {
+      fetchJson(`/api/spam/messages/incidents/${encodeURIComponent(incident.id)}`, {
         cache: 'no-store',
         signal: controller.signal,
-      })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-        .then((d: IncidentDetail) => {
+      }, { maxBytes: 4 * 1024 * 1024, validate: isIncidentDetail })
+        .then((d) => {
           if (!controller.signal.aborted) setDetail(d);
         })
         .catch(() => {
@@ -394,6 +349,7 @@ function IncidentList({
 // ---------------------------------------------------------------------------
 
 export function SpamPage() {
+  const { privacyGeneration } = useRuntimeFeatures();
   const [status, setStatus] = useState<StatusResp | null>(null);
   const [incidents, setIncidents] = useState<PublicIncident[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -422,26 +378,17 @@ export function SpamPage() {
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
+    setStatus(null);
     setIncidents(null);
     const conf = showLow ? '?minConfidence=0' : '';
     const incConf = showLow ? '&minConfidence=0' : '';
     Promise.all([
-      fetch(`/api/spam/messages/status${conf}`, {
-        cache: 'no-store',
-        signal: controller.signal,
-      }).then((response) => {
-        if (!response.ok) throw new Error(`status:${response.status}`);
-        return response.json() as Promise<StatusResp>;
-      }),
-      fetch(`/api/spam/messages/incidents?limit=200${incConf}`, {
-        cache: 'no-store',
-        signal: controller.signal,
-      }).then(
-        (response) => {
-          if (!response.ok) throw new Error(`incidents:${response.status}`);
-          return response.json() as Promise<IncidentsResp>;
-        },
-      ),
+      fetchJson(`/api/spam/messages/status${conf}`, {
+        cache: 'no-store', signal: controller.signal,
+      }, { maxBytes: 128 * 1024, validate: isStatusResp }),
+      fetchJson(`/api/spam/messages/incidents?limit=200${incConf}`, {
+        cache: 'no-store', signal: controller.signal,
+      }, { maxBytes: 4 * 1024 * 1024, validate: isIncidentsResp }),
     ])
       .then(([s, inc]) => {
         if (controller.signal.aborted) return;
@@ -456,23 +403,27 @@ export function SpamPage() {
         }
       });
     return () => controller.abort();
-  }, [retryVersion, showLow]);
+  }, [retryVersion, showLow, privacyGeneration]);
 
   const active = useMemo(() => (incidents ?? []).filter((i) => i.status === 'active'), [incidents]);
   const historical = useMemo(() => (incidents ?? []).filter((i) => i.status === 'closed'), [incidents]);
   const zones = useMemo(() => groupSpamOrigins(incidents ?? []), [incidents]);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
+  const hasZones = zones.length > 0;
   const mappedIncidentCount = zones.reduce((count, group) => count + group.incidentIds.length, 0);
   zonesRef.current = zones;
 
   // Initialise the coarse heat-zone map once.
   useEffect(() => {
-    if (!mapEl.current || mapRef.current) return;
-    const map = new maplibregl.Map({
+    if (!hasZones || !mapEl.current || mapRef.current) return;
+    const map = createOriginMap({
       container: mapEl.current,
       style: MAP_STYLE,
       center: [-2.5, 54.0],
       zoom: 4.6,
     });
+    setMapUnavailable(!map);
+    if (!map) return;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', () => {
       map.addSource('zones', { type: 'geojson', data: EMPTY_FC });
@@ -529,7 +480,7 @@ export function SpamPage() {
       mapReady.current = false;
       zonesFitted.current = false;
     };
-  }, []);
+  }, [hasZones]);
 
   // Push zone updates to the map.
   useEffect(() => {
@@ -543,21 +494,19 @@ export function SpamPage() {
   }, [zones]);
 
   return (
-    <div className="sm-page">
-      <header className="sm-header">
-        <span className="sm-kicker">Network Integrity · Abuse Mitigation</span>
-        <h1>Spam Watch</h1>
+    <div className="site-content sm-page">
+      <SitePageHeader title="Spam Watch" subtitle="Analysis" />
+      <div className="site-page-intro">
         <p className="sm-sub">
-          Suspected message-spam on the UK mesh — repeated near-duplicate messages and rotating sender
-          names, grouped into incidents. All output is sanitized: no exact identities or locations are shown.
-          Clusters are <em>suspected</em> patterns, not accusations.
+          Suspected spam incidents on the UK mesh. Incidents group similar messages and rotating sender names.
+          Details show broad areas and omit exact identities and locations.
         </p>
-      </header>
+      </div>
 
       {error && (
         <div className="sm-error" role="alert">
-          {error}{' '}
-          <button type="button" onClick={() => setRetryVersion((value) => value + 1)}>
+          <p>{error}</p>
+          <button type="button" className="site-btn site-btn--ghost" onClick={() => setRetryVersion((value) => value + 1)}>
             Retry
           </button>
         </div>
@@ -600,7 +549,8 @@ export function SpamPage() {
                 ? 'No coarse origin zones are available for this result.'
                 : `${mappedIncidentCount} incident${mappedIncidentCount === 1 ? '' : 's'} grouped into ${zones.length} suspected source area${zones.length === 1 ? '' : 's'} — broad estimates only.`}
         </div>
-        <div ref={mapEl} className="sm-map" />
+        {hasZones && <div ref={mapEl} className="sm-map" hidden={mapUnavailable} />}
+        {hasZones && mapUnavailable && <p role="status">The origin map is unavailable on this device. Incident reports are listed below.</p>}
         {zones.length > 0 && (
           <p className="sm-muted">
             Similar origin estimates share one circle; labels show incident counts. Red means at least one
@@ -609,7 +559,7 @@ export function SpamPage() {
         )}
       </section>
 
-      {incidents && (
+      {!error && incidents && (
         <>
           <section className="sm-section">
             <h2>Ongoing incidents {active.length > 0 && <span className="sm-count">{active.length}</span>}</h2>

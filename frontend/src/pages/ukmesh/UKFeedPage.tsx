@@ -1,70 +1,64 @@
-import React, { useMemo, useCallback, useEffect, useState, useRef } from 'react';
+import { SitePageHeader } from '../shared/SitePageHeader.js';
+import { POLLING } from '../../config/polling.js';
+import React, { useMemo, useEffect, useLayoutEffect, useState, useRef } from 'react';
 import './feed-page.css';
 import { getCurrentSite } from '../../config/site.js';
 import { useWebSocket } from '../../hooks/useWebSocket.js';
+import { useRealtimeScopeSession } from '../../hooks/useRealtimeScopeSession.js';
+import { scopeKey as publicScopeKey } from '../../utils/scope.js';
 import {
   nodeStore,
   useMessages,
-  useNodes,
+  useNodeMap,
+  usePackets,
 } from '../../hooks/useNodes.js';
-import { mapMessageRows, type RecentPacketRow } from '../../hooks/packetFeed.js';
+import { mapMessageRows, type RecentPacketRow } from '../../features/packets/liveFeed.js';
 import { useAppMessageHandler } from '../../hooks/useAppMessageHandler.js';
 import { useMessageTags } from '../../hooks/useMessageTags.js';
-import { messageTagKind, messageTagTitle } from '../../hooks/packetFeed.js';
 import {
-  ApiResponseError,
   fetchJson,
   uncachedEndpoint,
   withScopeParams,
 } from '../../utils/api.js';
 import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
-import type { LazyPathResult } from './PacketDetailPanel.js';
-import { FeedMapPanel } from './FeedPathViews.js';
+import { useMediaQuery } from '../../hooks/useMediaQuery.js';
+import { FeedPacketRows } from './FeedPacketRows.js';
+import { FeedLiveStatus } from './FeedLiveStatus.js';
+import { LoadingIndicator } from '../../components/LoadingIndicator.js';
+import { FeedMapPanel, SelectedPacketSummary } from './FeedPathViews.js';
 import { FeedDialogs } from './FeedDialogs.js';
+import { PACKET_TYPE_LABELS } from '../../config/packetTypes.js';
+import { useFeedPathSelection } from '../../hooks/useFeedPathSelection.js';
 import {
   MESSAGE_SCOPE_CHANNELS,
-  FEED_PATH_MAX_CONCURRENCY,
-  LAZY_SETTLE_MS,
   MAX_PACKETS,
-  PATH_REQUEST_TIMEOUT_MS,
-  TYPE_LABELS,
   aggregatedPacketToFeedPacket,
-  feedPathCache,
-  feedPathCacheKey,
   mergeFeedPacketObservations,
-  formatFeedTimestamp,
   packetMatchesMessageScope,
   packetObserverIatas,
   packetObserverIds,
   packetSummary,
-  splitMeshosSummary,
-  timeAgo,
   type FeedPacket,
   type MessageScope,
-} from './feedModel.js';
+} from '../../features/packets/feedModel.js';
 import {
-  feedConnectionDot,
-  feedConnectionLabel,
-  feedConnectionStatus,
-  initialPathTreeStatus,
+  parseFeedRegions,
   validatedRegionSelection,
-  type PathTreeStatus,
-} from './feedState.js';
+} from '../../features/packets/feedState.js';
 
-export type { FeedPacket } from './feedModel.js';
-export { FEED_PATH_MAX_CONCURRENCY } from './feedModel.js';
 export const UKFeedPage: React.FC = () => {
   const site = getCurrentSite();
   const { privacyGeneration } = useRuntimeFeatures();
   const scope = useMemo(() => ({ network: site.networkFilter, observer: site.observerId }), [site.networkFilter, site.observerId]);
-  const scopeKey = `${scope.network ?? 'all'}|${scope.observer ?? 'all'}|privacy-${privacyGeneration}`;
-  const scopeEpochRef = useRef<{ key: string; epoch: number } | null>(null);
-  if (scopeEpochRef.current?.key !== scopeKey) {
-    scopeEpochRef.current = { key: scopeKey, epoch: nodeStore.reset(scopeKey) };
-  }
-  const scopeEpoch = scopeEpochRef.current.epoch;
-  const [selectedIata, setSelectedIata] = useState<string>(() => localStorage.getItem('uk-feed-iata') ?? 'all');
+  const scopeKey = publicScopeKey({ ...scope, privacyGeneration });
+  const session = useRealtimeScopeSession({ ...scope, privacyGeneration });
+  const scopeEpoch = session.nodeEpoch;
+  const [selectedIata, setSelectedIata] = useState<string>(() => {
+    const requested = new URLSearchParams(window.location.search).get('region')?.trim().toUpperCase();
+    if (requested && /^[A-Z0-9]{2,8}$/.test(requested)) return requested;
+    return localStorage.getItem('uk-feed-iata') ?? 'all';
+  });
   const [selectedMessageScope, setSelectedMessageScope] = useState<MessageScope>(() => {
     const stored = localStorage.getItem('uk-feed-message-scope');
     return stored === 'all' || (stored !== null && (MESSAGE_SCOPE_CHANNELS as readonly string[]).includes(stored))
@@ -72,33 +66,30 @@ export const UKFeedPage: React.FC = () => {
       : 'all';
   });
   const [messagesOnly, setMessagesOnly] = useState<boolean>(() => localStorage.getItem('uk-feed-messages-only') === '1');
-  const [regionOptions, setRegionOptions] = useState<string[]>([]);
-  const [regionOptionsStatus, setRegionOptionsStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [regions, setRegions] = useState<{ scopeKey: string; options: string[]; status: 'ready' | 'failed' } | null>(null);
+  const scopedRegions = regions?.scopeKey === scopeKey ? regions : null;
+  const regionOptionsStatus = scopedRegions?.status ?? 'loading';
   const [selectedPacketHash, setSelectedPacketHash] = useState<string | null>(null);
-  const selectedPacketHashRef = useRef<string | null>(selectedPacketHash);
-  const selectedPacketRef = useRef<FeedPacket | null>(null);
-  const [pathTreeOpen, setPathTreeOpen] = useState(false);
-  const [pathTreeStatus, setPathTreeStatus] = useState<PathTreeStatus>('idle');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedPacketType, setSelectedPacketType] = useState<string | null>(() => {
     const requested = new URLSearchParams(window.location.search).get('type')?.trim().toLowerCase();
     return requested && (/^(?:[0-9]{1,3}|unknown)$/.test(requested)) ? requested : null;
   });
-  const [now, setNow] = useState(() => Date.now());
-  const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
-  const [listScrollTop, setListScrollTop] = useState(0);
+  const compact = useMediaQuery('(max-width: 860px)');
   const [detailOpen, setDetailOpen] = useState(false);
-  const [historicalMessages, setHistoricalMessages] = useState<FeedPacket[]>([]);
-  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const packetListRef = useRef<HTMLDivElement>(null);
+  const historyKey = JSON.stringify([scopeKey, scopeEpoch, selectedMessageScope]);
+  const [history, setHistory] = useState<{ key: string; rows: FeedPacket[]; status: 'loading' | 'ready' | 'error'; error: string | null } | null>(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const historicalMessages = session.ready && history?.key === historyKey ? history.rows : [];
+  const historyStatus = session.ready && history?.key === historyKey ? history.status : selectedMessageScope === 'all' ? 'idle' : 'loading';
+  const historyError = history?.key === historyKey ? history.error : null;
   const historyRequestRef = useRef<AbortController | null>(null);
 
-  const {
-    nodes: nodeMap,
-    packets: packetsList,
-  } = useNodes();
+  const nodeMap = useNodeMap();
+  const packetsList = usePackets();
   const messagesList = useMessages();
+
+  useLayoutEffect(() => { setSelectedPacketHash(null); setDetailOpen(false); }, [scopeKey, scopeEpoch]);
 
   const handleWSMessage = useAppMessageHandler({
     epoch: scopeEpoch,
@@ -108,32 +99,24 @@ export const UKFeedPage: React.FC = () => {
     handleNodeUpdateBatch: (data) => nodeStore.handleNodeUpdateBatch(data, scopeEpoch),
     handleNodeUpsert: (data) => nodeStore.handleNodeUpsert(data, scopeEpoch),
     handleNodeUpsertBatch: (data) => nodeStore.handleNodeUpsertBatch(data, scopeEpoch),
-    applyInitialViablePairs: () => {},
-    applyInitialViableLinks: () => {},
-    applyLinkUpdate: () => {},
-    applyLinkUpdateBatch: () => {},
   });
 
-  const wsConnection = useWebSocket(handleWSMessage, scope, scopeEpoch);
+  const wsConnection = useWebSocket(handleWSMessage, scope, scopeEpoch, session.ready);
 
   // Live tag enrichment: tags land ~2s after a packet, so patch rows by hash.
-  useMessageTags(scope, scopeKey);
+  useMessageTags(scope, scopeKey, session.ready);
 
   useEffect(() => {
     historyRequestRef.current?.abort();
     historyRequestRef.current = null;
-    if (selectedMessageScope === 'all') {
-      setHistoricalMessages([]);
-      setHistoryStatus('idle');
-      setHistoryError(null);
+    if (!session.ready || selectedMessageScope === 'all') {
+      setHistory(null);
       return;
     }
 
     const controller = new AbortController();
     historyRequestRef.current = controller;
-    setHistoricalMessages([]);
-    setHistoryStatus('loading');
-    setHistoryError(null);
+    setHistory(previous => ({ key: historyKey, rows: previous?.key === historyKey ? previous.rows : [], status: 'loading', error: null }));
     const endpoint = withScopeParams(
       `/api/feed/messages?channel=${encodeURIComponent(selectedMessageScope)}&limit=50`,
       scope,
@@ -144,75 +127,43 @@ export const UKFeedPage: React.FC = () => {
       { timeoutMs: 45_000, maxBytes: 4 * 1024 * 1024 },
     ).then((rows) => {
       if (controller.signal.aborted || historyRequestRef.current !== controller) return;
-      setHistoricalMessages(mapMessageRows(rows).map(aggregatedPacketToFeedPacket));
-      setHistoryStatus('ready');
+      setHistory({ key: historyKey, rows: mapMessageRows(rows).map(aggregatedPacketToFeedPacket), status: 'ready', error: null });
     }).catch((error: unknown) => {
       if (controller.signal.aborted || historyRequestRef.current !== controller) return;
-      setHistoryStatus('error');
-      setHistoryError(error instanceof Error ? error.message : 'History unavailable');
+      setHistory(previous => ({ key: historyKey, rows: previous?.key === historyKey ? previous.rows : [], status: 'error', error: error instanceof Error ? error.message : 'History unavailable' }));
     });
 
     return () => {
       controller.abort();
       if (historyRequestRef.current === controller) historyRequestRef.current = null;
     };
-  }, [scope, scopeKey, selectedMessageScope]);
+  }, [scope, historyKey, selectedMessageScope, session.ready, historyAttempt]);
 
-  // Persist filters
   useEffect(() => { localStorage.setItem('uk-feed-iata', selectedIata); }, [selectedIata]);
   useEffect(() => { localStorage.setItem('uk-feed-message-scope', selectedMessageScope); }, [selectedMessageScope]);
   useEffect(() => { localStorage.setItem('uk-feed-messages-only', messagesOnly ? '1' : '0'); }, [messagesOnly]);
 
-  // Clock tick for live connection indicator and stats
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 5000);
-    return () => window.clearInterval(timer);
-  }, []);
 
-  useEffect(() => {
-    const handleResize = () => setViewportHeight(window.innerHeight);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
-  // Selected-packet path cache. Requests are demand-driven and scope-fenced.
-  const [, setLazyCacheVersion] = useState(0);
-  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pathRequestControllersRef = useRef<Map<string, AbortController>>(new Map());
-  const fetchSelectedLazyPathRef = useRef<(packet: FeedPacket, skipSettle?: boolean) => Promise<void>>(
-    async () => {},
-  );
-
-  useEffect(() => {
-    setRegionOptionsStatus('loading');
-    setRegionOptions([]);
-  }, [scopeKey]);
 
   useVisibilityPoll(async (signal) => {
-    const json = await fetchJson<{
-      regions?: Array<{ iata?: string | null }>;
-    }>(
-      uncachedEndpoint(withScopeParams('/api/stats/observers/live', scope)),
-      { cache: 'no-store', signal },
-      { timeoutMs: PATH_REQUEST_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 },
+    const payload = await fetchJson<unknown>(
+      withScopeParams('/api/feed/regions', scope),
+      { cache: 'no-cache', signal },
+      { timeoutMs: POLLING.ordinaryTimeout, maxBytes: 4 * 1024 * 1024 },
     );
     if (signal.aborted) return;
-    const values = (json.regions ?? [])
-      .map((region) => String(region.iata ?? '').trim().toUpperCase())
-      .filter((iata) => /^[A-Z0-9]{2,8}$/.test(iata));
-    // Regions with no traffic in the live window drop out of the feed payload,
-    // so keep every IATA seen for this scope rather than shrinking the filter.
-    setRegionOptions((previous) => Array.from(new Set([...previous, ...values]))
-      .sort((a, b) => a.localeCompare(b)));
-    setRegionOptionsStatus('ready');
+    const options = parseFeedRegions(payload, { ...scope, privacyGeneration });
+    if (!options) throw new Error('Observer regions no longer match the feed scope');
+    setRegions({ scopeKey, options, status: 'ready' });
   }, {
+    enabled: privacyGeneration > 0,
     scopeKey: `feed-regions:${scopeKey}`,
-    intervalMs: 60_000,
-    timeoutMs: PATH_REQUEST_TIMEOUT_MS,
-    onError: () => setRegionOptionsStatus('failed'),
+    intervalMs: POLLING.feedRegions,
+    timeoutMs: POLLING.ordinaryTimeout,
+    onError: () => setRegions(previous => ({ scopeKey, status: 'failed',
+      options: previous?.scopeKey === scopeKey ? previous.options : [] })),
   });
 
-  // Convert live packets to FeedPacket format for display
   const packets: FeedPacket[] = useMemo(() => {
     return packetsList.slice(0, MAX_PACKETS).map(aggregatedPacketToFeedPacket);
   }, [packetsList]);
@@ -254,13 +205,13 @@ export const UKFeedPage: React.FC = () => {
   }, [historicalMessages, retainedMessagePackets, selectedMessageScope]);
 
   const availableIatas = useMemo(() => {
-    const values = new Set(regionOptions);
+    const values = new Set(scopedRegions?.options);
     for (const packet of packets) {
       for (const iata of packetObserverIatas(packet, nodeMap)) values.add(iata);
     }
     if (regionOptionsStatus !== 'ready' && selectedIata !== 'all') values.add(selectedIata);
     return Array.from(values).sort((a, b) => a.localeCompare(b));
-  }, [nodeMap, packets, regionOptions, regionOptionsStatus, selectedIata]);
+  }, [nodeMap, packets, scopedRegions, regionOptionsStatus, selectedIata]);
 
   useEffect(() => {
     const validated = validatedRegionSelection(
@@ -318,25 +269,10 @@ export const UKFeedPage: React.FC = () => {
   }, [filteredPackets, nodeMap, selectedIata]);
 
   const latestPacket = filteredPackets[0] ?? null;
-  const globalLatestPacket = packets[0] ?? null; // unfiltered, for connection status
   const recentPackets = useMemo(() => {
     return filteredPackets.slice(0, MAX_PACKETS);
   }, [filteredPackets]);
-  const virtualRows = useMemo(() => {
-    // Rows are natural-height; tagged rows add one ~18px chips line under the
-    // meta section. Keep the estimate aligned with the taller (tagged) case so
-    // spacers never underestimate and rows cannot overlap (2026-09-17).
-    const rowHeight = 76;
-    const visibleHeight = Math.max(320, viewportHeight - 200);
-    const start = Math.max(0, Math.floor(listScrollTop / rowHeight) - 5);
-    const end = Math.min(recentPackets.length, start + Math.ceil(visibleHeight / rowHeight) + 10);
-    return {
-      rows: recentPackets.slice(start, end),
-      start,
-      top: start * rowHeight,
-      bottom: Math.max(0, (recentPackets.length - end) * rowHeight),
-    };
-  }, [listScrollTop, recentPackets, viewportHeight]);
+
 
   // Always derive selectedPacket from the live list so new MQTT observers are picked up
   const selectedPacket = useMemo(
@@ -347,184 +283,20 @@ export const UKFeedPage: React.FC = () => {
       : null,
     [selectedPacketHash, packets, retainedMessagePackets],
   );
-  const selectedPathCacheKey = selectedPacket
-    ? feedPathCacheKey(selectedPacket)
-    : null;
-  const selectedLazyPath = selectedPathCacheKey
-    ? (feedPathCache.get(scopeKey, selectedPathCacheKey) ?? null)
-    : null;
-  const selectedPathRequestKey = selectedPathCacheKey
-    ? `${scopeKey}:${selectedPathCacheKey}`
-    : null;
-  selectedPacketRef.current = selectedPacket;
+  const { selectedLazyPath, pathTreeStatus, pathTreeOpen, setPathTreeOpen,
+    fetchSelectedLazyPath, openPathTree } = useFeedPathSelection({ ...scope, privacyGeneration }, scopeEpoch, selectedPacket);
 
-  useEffect(() => {
-    selectedPacketHashRef.current = selectedPacketHash;
-    setPathTreeOpen(false);
-    if (settleTimerRef.current !== null) {
-      clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-    }
-    for (const [key, controller] of pathRequestControllersRef.current) {
-      if (key !== selectedPathRequestKey) {
-        controller.abort();
-        pathRequestControllersRef.current.delete(key);
-      }
-    }
-    setPathTreeStatus('idle');
-  }, [selectedPacketHash, selectedPathRequestKey]);
-
-  useEffect(() => {
-    if (!selectedPacket) {
-      setPathTreeStatus('idle');
-    } else {
-      const next = initialPathTreeStatus(
-        Boolean(selectedPacket.path_hashes?.length),
-        selectedLazyPath !== null,
-      );
-      if (next !== 'idle') setPathTreeStatus(next);
-    }
-  }, [selectedLazyPath, selectedPacket]);
-
-  useEffect(() => {
-    feedPathCache.invalidateScope(scopeKey);
-    setLazyCacheVersion((version) => version + 1);
-    return () => {
-      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
-      for (const controller of pathRequestControllersRef.current.values()) controller.abort();
-      pathRequestControllersRef.current.clear();
-      feedPathCache.invalidateScope(scopeKey);
-    };
-  }, [scopeKey]);
-
-  const fetchSelectedLazyPath = useCallback(async (
-    packet: FeedPacket,
-    skipSettle = false,
-  ) => {
-    const hash = packet.packet_hash;
-    const pathKey = feedPathCacheKey(packet);
-    const requestKey = `${scopeKey}:${pathKey}`;
-    const setStatusForSelected = (status: PathTreeStatus) => {
-      if (selectedPacketHashRef.current === hash) setPathTreeStatus(status);
-    };
-
-    if (!packet.path_hashes?.length) {
-      setStatusForSelected('unavailable');
-      return;
-    }
-
-    if (feedPathCache.peek(scopeKey, pathKey)) {
-      setStatusForSelected('ready');
-      return;
-    }
-
-    if (!skipSettle) {
-      const packetAgeMs = Math.max(0, Date.now() - Date.parse(packet.time));
-      const remainingMs = Math.max(0, LAZY_SETTLE_MS - packetAgeMs);
-      if (remainingMs > 0) {
-        setStatusForSelected('settling');
-        if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = setTimeout(() => {
-          settleTimerRef.current = null;
-          const current = selectedPacketRef.current;
-          if (current?.packet_hash === hash) {
-            void fetchSelectedLazyPathRef.current(current, true);
-          }
-        }, remainingMs);
-        return;
-      }
-    }
-
-    if (pathRequestControllersRef.current.has(requestKey)) {
-      setStatusForSelected('loading');
-      return;
-    }
-
-    while (pathRequestControllersRef.current.size >= FEED_PATH_MAX_CONCURRENCY) {
-      const oldest = pathRequestControllersRef.current.entries().next().value as
-        | [string, AbortController]
-        | undefined;
-      if (!oldest) break;
-      oldest[1].abort();
-      pathRequestControllersRef.current.delete(oldest[0]);
-    }
-    const controller = new AbortController();
-    pathRequestControllersRef.current.set(requestKey, controller);
-    setStatusForSelected('loading');
-
-    try {
-      const result = await fetchJson<LazyPathResult>(
-        withScopeParams(`/api/path-lazy/resolve?hash=${encodeURIComponent(hash)}`, scope),
-        { cache: 'no-store', signal: controller.signal },
-        { timeoutMs: PATH_REQUEST_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 },
-      );
-      if (controller.signal.aborted || scopeEpochRef.current?.epoch !== scopeEpoch) return;
-      feedPathCache.set(scopeKey, pathKey, result);
-      setLazyCacheVersion((version) => version + 1);
-      setStatusForSelected('ready');
-    } catch (error) {
-      if (error instanceof ApiResponseError && error.status === 404) {
-        setStatusForSelected('unavailable');
-        return;
-      }
-      if (!controller.signal.aborted && (error as DOMException).name !== 'AbortError') {
-        setStatusForSelected('error');
-      }
-    } finally {
-      if (pathRequestControllersRef.current.get(requestKey) === controller) {
-        pathRequestControllersRef.current.delete(requestKey);
-      }
-    }
-  }, [scope, scopeEpoch, scopeKey]);
-  fetchSelectedLazyPathRef.current = fetchSelectedLazyPath;
-
-  const openPathTree = useCallback(() => {
-    if (!selectedPacket) return;
-    selectedPacketHashRef.current = selectedPacket.packet_hash;
-    setPathTreeOpen(true);
-    void fetchSelectedLazyPath(selectedPacket);
-  }, [fetchSelectedLazyPath, selectedPacket]);
-
-  const connStatus = feedConnectionStatus(
-    wsConnection.readyState,
-    wsConnection.lastMessageAt,
-    globalLatestPacket !== null,
-    now,
-  );
-  const connDot = feedConnectionDot(connStatus);
-  const connLabel = feedConnectionLabel(connStatus);
-
-  // Network activity stats (rolling window over cached packets)
-  const networkStats = useMemo(() => {
-    const cutoff1min = now - 60_000;
-    const cutoff5min = now - 300_000;
-    let packetsLastMin = 0;
-    const activeSenders = new Set<string>();
-    const typeCounts: Record<number, number> = {};
-    for (const p of packets) {
-      const ts = Date.parse(p.time);
-      if (ts >= cutoff1min) {
-        packetsLastMin++;
-        if (p.packet_type != null) typeCounts[p.packet_type] = (typeCounts[p.packet_type] ?? 0) + 1;
-      }
-      if (ts >= cutoff5min && p.src_node_id) activeSenders.add(p.src_node_id);
-    }
-    const topTypes = (Object.entries(typeCounts) as [string, number][])
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 5)
-      .map(([type, count]) => ({ type: Number(type), label: TYPE_LABELS[Number(type)] ?? `T${type}`, count }));
-    return { packetsLastMin, activeSenderCount: activeSenders.size, topTypes };
-  }, [packets, now]);
 
   return (
     <>
+      <SitePageHeader title="Packet Feed" subtitle="Live" />
 
       <div className={`uk-feed-layout${selectedPacketHash ? ' uk-feed-layout--has-selection' : ''}`}>
 
         {/* ── Channels sidebar ───────────────────────────────────────── */}
-        <nav className="uk-feed-channels">
+        <nav className="uk-feed-channels" aria-label="Packet filters">
           <div className="uk-feed-channels__header">Channels</div>
-                    <button
+          <button
             type="button"
             className={`uk-feed-channel-item${selectedMessageScope === 'all' ? ' uk-feed-channel-item--active' : ''}`}
             onClick={() => setSelectedMessageScope('all')}
@@ -543,7 +315,7 @@ export const UKFeedPage: React.FC = () => {
           ))}
 
           <div className="uk-feed-channels__divider" />
-          <div className="uk-feed-channels__header">Regions</div>
+          <div className="uk-feed-channels__header">Observer areas</div>
           <button
             type="button"
             className={`uk-feed-channel-item${selectedIata === 'all' ? ' uk-feed-channel-item--active' : ''}`}
@@ -569,32 +341,9 @@ export const UKFeedPage: React.FC = () => {
               checked={messagesOnly}
               onChange={(e) => setMessagesOnly(e.target.checked)}
             />
-            Msgs only
+            Messages only
           </label>
         </nav>
-
-        {/* ── Mobile stats bar (hidden on desktop) ──────────────────── */}
-        <div className="uk-feed-mobile-stats">
-          <div className="uk-feed-stats__row">
-            <span className={`uk-feed-live-dot uk-feed-live-dot--${connDot}`} />
-            <span className="uk-feed-stats__label">
-              {connLabel}
-            </span>
-            <span className="uk-feed-stats__sep">·</span>
-            <span className="uk-feed-stats__label">{activeObserverCount} observer{activeObserverCount !== 1 ? 's' : ''}</span>
-            <span className="uk-feed-stats__sep">·</span>
-            <span className="uk-feed-stats__label">{networkStats.packetsLastMin} pkt/min</span>
-            <span className="uk-feed-stats__sep">·</span>
-            <span className="uk-feed-stats__label">last: {timeAgo(globalLatestPacket?.time)}</span>
-          </div>
-          {networkStats.topTypes.length > 0 && (
-            <div className="uk-feed-type-tags">
-              {networkStats.topTypes.map(({ label, count, type }) => (
-                <span key={type} className="uk-feed-type-tag">{label} <strong>{count}</strong></span>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* ── Chat (packet list) ─────────────────────────────────────── */}
         <div className="uk-feed-chat">
@@ -618,84 +367,38 @@ export const UKFeedPage: React.FC = () => {
                   window.history.replaceState(null, '', url);
                 }}
               >
-                Type {TYPE_LABELS[Number(selectedPacketType)] ?? selectedPacketType} ×
+                Type {PACKET_TYPE_LABELS[Number(selectedPacketType)] ?? selectedPacketType} ×
               </button>
             )}
             {selectedMessageScope !== 'all' && (
-              <span className={`uk-feed-history-status uk-feed-history-status--${historyStatus}`} aria-live="polite">
+              <span className={`uk-feed-history-status uk-feed-history-status--${historyStatus}`} role={historyStatus === 'error' ? 'alert' : 'status'}>
                 {historyStatus === 'loading'
                   ? `Loading ${selectedMessageScope} history…`
                   : historyStatus === 'error'
-                    ? (historyError ?? 'History unavailable')
+                    ? `${historyError ?? 'History unavailable'}.${historicalMessages.length ? ' Showing the last received history.' : ''}`
                     : `${selectedMessageScope} history · ${selectedChannelMessages.length} messages`}
+                {historyStatus === 'error' && <button type="button" className="site-btn site-btn--ghost" onClick={() => setHistoryAttempt(value => value + 1)}>Retry history</button>}
               </span>
             )}
           </div>
-          <div
-            className="uk-feed-packets-list"
-            ref={packetListRef}
-            onScroll={(event) => setListScrollTop(event.currentTarget.scrollTop)}
-          >
-            {recentPackets.length > 0 ? <>
-              <div aria-hidden="true" style={{ height: virtualRows.top }} />
-              {virtualRows.rows.map((packet, virtualIndex) => {
-              const iatas = packetObserverIatas(packet, nodeMap);
-              const observerDisplay = iatas.length === 0 ? 'unknown' : iatas.join(' · ');
-              const isSelected = selectedPacketHash === packet.packet_hash;
-              const summary = splitMeshosSummary(packetSummary(packet, nodeMap));
-              return (
-                <React.Fragment key={`${packet.packet_hash}-${packet.time}-${virtualRows.start + virtualIndex}`}>
-                  <article
-                    className={`uk-feed-packet-row${isSelected ? ' uk-feed-packet-row--selected' : ''}${summary.meshosSigned ? ' uk-feed-packet-row--meshos' : ''}`}
-                    title={summary.meshosSigned ? 'MeshOS Signing Key, waste of airtime' : undefined}
-                    onClick={() => setSelectedPacketHash(isSelected ? null : packet.packet_hash)}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    aria-label={`${isSelected ? 'Collapse' : 'Open'} packet ${packet.packet_hash}`}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') return;
-                      event.preventDefault();
-                      setSelectedPacketHash(isSelected ? null : packet.packet_hash);
-                    }}
-                  >
-                    <div className="uk-feed-packet-row__meta">
-                      <span>{formatFeedTimestamp(packet.time)}</span>
-                      <span>{packet.packet_type != null ? (TYPE_LABELS[packet.packet_type] ?? `T${packet.packet_type}`) : '—'}</span>
-                      <span className="uk-feed-packet-row__hops">{packet.hop_count != null ? `${packet.hop_count} hop${packet.hop_count !== 1 ? 's' : ''}` : '—'}</span>
-                      <span className="uk-feed-packet-row__hash dev-status-mono">{packet.packet_hash}</span>
-                      <span className="uk-feed-packet-row__observer">{observerDisplay}</span>
-                    </div>
-                    {messageTagKind(packet) && (
-                      <div className="uk-feed-packet-row__tags">
-                        <span className="msg-tag-chip" title={messageTagTitle(packet)}>
-                          {messageTagKind(packet)}
-                        </span>
-                      </div>
-                    )}
-                    <p className="uk-feed-packet-row__summary">
-                      {summary.text}
-                      {summary.meshosSigned && (
-                        <span
-                          className="uk-feed-packet-row__meshos-badge"
-                          title="MeshOS Signing Key, waste of airtime"
-                        >
-                          MeshOS signing · waste of airtime
-                        </span>
-                      )}
-                    </p>
-                  </article>
-                </React.Fragment>
-              );
-            })}
-              <div aria-hidden="true" style={{ height: virtualRows.bottom }} />
-            </> : (
-              <p className="dev-status-empty">No public packets have arrived yet.</p>
-            )}
-          </div>
-          {/* Selected details live outside the fixed-height virtual rows. This
-              keeps expansion height from corrupting spacer calculations. */}
-          {selectedPacket && (
+          <FeedPacketRows key={scopeKey} packets={recentPackets} nodes={nodeMap}
+            selectedHash={selectedPacketHash} select={setSelectedPacketHash}
+            empty={<div className="dev-status-empty" role="status">
+              {!session.ready || wsConnection.readyState === 'connecting'
+                ? <LoadingIndicator label="Connecting to live feed..." variant="inline" />
+                : wsConnection.readyState === 'disconnected' && packets.length === 0
+                  ? <><p>The feed is offline. Reconnection will retry automatically.</p><button type="button" className="site-btn site-btn--ghost" onClick={() => window.location.reload()}>Reload feed</button></>
+                  : packets.length || retainedMessagePackets.length
+                    ? <><p>No packets match the current filters{selectedIata !== 'all' ? ` in ${selectedIata}` : ''}.</p>
+                      {(searchQuery || selectedPacketType || messagesOnly || selectedMessageScope !== 'all') && <button type="button" className="site-btn site-btn--ghost" onClick={() => {
+                        setSearchQuery(''); setSelectedPacketType(null); setMessagesOnly(false); setSelectedMessageScope('all');
+                        const url = new URL(window.location.href); url.searchParams.delete('type'); window.history.replaceState(null, '', url);
+                      }}>Clear filters</button>}</>
+                    : <p>No public packets have arrived for this scope yet.</p>}
+            </div>} />
+          {/* Selected details stay outside the measured list so expanding a
+              path does not change packet-row scroll anchors. */}
+          {selectedPacket && compact && (
             <section className="uk-feed-mobile-selection" aria-label="Selected packet summary">
               <div className="uk-feed-inline-map">
                 <FeedMapPanel
@@ -706,32 +409,8 @@ export const UKFeedPage: React.FC = () => {
                   isLoading={pathTreeStatus === 'settling' || pathTreeStatus === 'loading'}
                 />
               </div>
-              <div className="uk-feed-mobile-detail">
-                <div className="uk-feed-stats__selected-meta">
-                  <code className="feed-detail__hash">{selectedPacket.packet_hash}</code>
-                  <span className="feed-detail__badge">
-                    {selectedPacket.packet_type != null
-                      ? (TYPE_LABELS[selectedPacket.packet_type] ?? `T${selectedPacket.packet_type}`)
-                      : '—'}
-                  </span>
-                  {selectedPacket.hop_count != null && (
-                    <span className="feed-detail__badge feed-detail__badge--muted">
-                      {selectedPacket.hop_count} hop{selectedPacket.hop_count !== 1 ? 's' : ''}
-                    </span>
-                  )}
-                  {messageTagKind(selectedPacket) && (
-                    <span className="msg-tag-chip" title={messageTagTitle(selectedPacket)}>
-                      {messageTagKind(selectedPacket)}
-                    </span>
-                  )}
-                </div>
-                <p className="uk-feed-stats__selected-summary">{splitMeshosSummary(packetSummary(selectedPacket, nodeMap)).text}</p>
-                <div className="uk-feed-stats__actions">
-                  <button type="button" className="uk-feed-stats__tree-toggle" onClick={openPathTree}>
-                    Repeater tree
-                  </button>
-                </div>
-              </div>
+              <SelectedPacketSummary packet={selectedPacket} nodeMap={nodeMap}
+                clear={() => setSelectedPacketHash(null)} openPath={openPathTree} openDetails={() => setDetailOpen(true)} className="uk-feed-mobile-detail" />
             </section>
           )}
         </div>
@@ -743,76 +422,25 @@ export const UKFeedPage: React.FC = () => {
           <div className="uk-feed-map">
             <FeedMapPanel
               key={selectedPacket?.packet_hash ?? 'none'}
-              packet={selectedPacket}
+              packet={compact ? null : selectedPacket}
               nodeMap={nodeMap}
               cachedLazyPath={selectedLazyPath}
               isLoading={pathTreeStatus === 'settling' || pathTreeStatus === 'loading'}
             />
           </div>
 
-          {/* Stats panel */}
-          <div className="uk-feed-stats">
-            <div className="uk-feed-stats__row">
-              <span className={`uk-feed-live-dot uk-feed-live-dot--${connDot}`} />
-              <span className="uk-feed-stats__label">
-                {connLabel}
-              </span>
-              <span className="uk-feed-stats__sep">·</span>
-              <span className="uk-feed-stats__label">{activeObserverCount} observer{activeObserverCount !== 1 ? 's' : ''}</span>
-              <span className="uk-feed-stats__sep">·</span>
-              <span className="uk-feed-stats__label">{networkStats.packetsLastMin} pkt/min</span>
-              <span className="uk-feed-stats__sep">·</span>
-              <span className="uk-feed-stats__label">last: {timeAgo(globalLatestPacket?.time)}</span>
-            </div>
-            {networkStats.topTypes.length > 0 && (
-              <div className="uk-feed-type-tags">
-                {networkStats.topTypes.map(({ label, count, type }) => (
-                  <span key={type} className="uk-feed-type-tag">{label} <strong>{count}</strong></span>
-                ))}
-              </div>
-            )}
-            {selectedPacket && (
-              <div className="uk-feed-stats__selected">
-                <div className="uk-feed-stats__selected-meta">
-                  <code className="feed-detail__hash">{selectedPacket.packet_hash}</code>
-                  <span className="feed-detail__badge">
-                    {selectedPacket.packet_type != null ? (TYPE_LABELS[selectedPacket.packet_type] ?? `T${selectedPacket.packet_type}`) : '—'}
-                  </span>
-                  {selectedPacket.hop_count != null && (
-                    <span className="feed-detail__badge feed-detail__badge--muted">
-                      {selectedPacket.hop_count} hop{selectedPacket.hop_count !== 1 ? 's' : ''}
-                    </span>
-                  )}
-                  {messageTagKind(selectedPacket) && (
-                    <span className="msg-tag-chip" title={messageTagTitle(selectedPacket)}>
-                      {messageTagKind(selectedPacket)}
-                    </span>
-                  )}
-                  <button type="button" className="uk-feed-stats__close" onClick={() => setSelectedPacketHash(null)} aria-label="Clear selected packet">✕</button>
-                </div>
-                <p className="uk-feed-stats__selected-summary">{splitMeshosSummary(packetSummary(selectedPacket, nodeMap)).text}</p>
-                <div className="uk-feed-stats__actions">
-                  <button
-                    type="button"
-                    className="uk-feed-stats__tree-toggle"
-                    onClick={openPathTree}
-                  >
-                    Repeater tree
-                  </button>
-                  <button type="button" className="uk-feed-stats__tree-toggle" onClick={() => setDetailOpen(true)}>
-                    Packet details
-                  </button>
-                </div>
-              </div>
-            )}
+          {/* Status owns its clock; packet rows do not subscribe to it. */}
+          <FeedLiveStatus packets={packets} connection={wsConnection} observerCount={activeObserverCount}>
+            {selectedPacket && <SelectedPacketSummary packet={selectedPacket} nodeMap={nodeMap}
+                clear={() => setSelectedPacketHash(null)} openPath={openPathTree} openDetails={() => setDetailOpen(true)} />}
             {latestPacket && !selectedPacket && (
               <p className="uk-feed-stats__latest">Latest: {packetSummary(latestPacket, nodeMap)}</p>
             )}
-          </div>
+          </FeedLiveStatus>
         </div>
 
       </div>
-      <FeedDialogs
+      {selectedPacket && (pathTreeOpen || detailOpen) && <FeedDialogs
         scopeKey={scopeKey}
         packet={selectedPacket}
         nodeMap={nodeMap}
@@ -827,7 +455,7 @@ export const UKFeedPage: React.FC = () => {
         onRetryPath={() => {
           if (selectedPacket) void fetchSelectedLazyPath(selectedPacket, true);
         }}
-      />
+      />}
     </>
   );
 };

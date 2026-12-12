@@ -115,6 +115,14 @@
         <button id="plan-save" title="Save">Save</button>
         <button id="plan-delete" title="Delete this plan">Delete</button>
       </div>
+      <dialog id="plan-delete-dialog" aria-labelledby="plan-delete-label">
+        <form method="dialog">
+          <h3 id="plan-delete-label">Delete this local plan?</h3>
+          <p id="plan-delete-name"></p>
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="delete">Delete plan</button>
+        </form>
+      </dialog>
       <!-- Share promoted above the file-interchange row (PLAN-05 in the
            UX review): it's the one action a basic user actually wants —
            "send this to a friend" — and used to carry equal visual weight
@@ -122,7 +130,7 @@
            IDs unchanged, so every existing click handler still targets the
            same element; only the markup/styling around them moved. -->
       <button id="plan-share" class="plan-full-width-btn plan-promoted-btn">🔗 Share link</button>
-      <div id="plan-share-result" class="hidden"></div>
+      <div id="plan-share-result" class="hidden" aria-live="polite"></div>
       <div class="plan-row plan-secondary-row">
         <button id="plan-export">Export .json</button>
         <button id="plan-import-btn">Import .json</button>

@@ -1,39 +1,14 @@
+import { publicJson } from '../../http/publicJson.js';
 import type { Router } from 'express';
 import { resolvePublicNetworkScope } from '../../http/requestScope.js';
-import { createStatsRepository } from '../../stats/statsRepository.js';
+import { createPublicStatsRepository } from '../../stats/statsRepository.js';
 import { createStatsService, StatsWorkOverloadedError } from '../../stats/statsService.js';
-import type { NetworkFilters } from '../utils/networkFilters.js';
+import type { NetworkFilters } from '../../platform/query/networkFilters.js';
 import { normalizeObserverQuery } from '../utils/observer.js';
-import type { QueryResultRow } from 'pg';
-import { createDeferredOnce } from '../../lifecycle/deferredOnce.js';
+import type { DatabaseQueryFn } from '../../db/contracts.js';
+import { parseChartSections, projectChartSections } from '../../stats/chartSections.js';
 
-const chartsWarmup = createDeferredOnce('stats chart warmup');
-
-export function startRegisteredStatsWarmup(): boolean {
-  return chartsWarmup.start();
-}
-
-type QueryFn = <T extends QueryResultRow = QueryResultRow>(
-  text: string,
-  params?: unknown[],
-) => Promise<{ rows: T[] }>;
-
-type MaskDecodedPathNodesFn = (
-  rawNodes: Array<{
-    ord: number;
-    node_id: string | null;
-    name: string | null;
-    lat: number | null;
-    lon: number | null;
-    last_seen?: string | null;
-  }> | null | undefined,
-) => Array<{
-  ord: number;
-  node_id: string | null;
-  name: string | null;
-  lat: number | null;
-  lon: number | null;
-}>;
+import type { MaskDecodedPathNodesFn } from '../../stats/maskDecodedPathNodes.js';
 
 type StatsRouteDeps = {
   statsCache: Map<string, { ts: number; data: unknown }>;
@@ -45,24 +20,26 @@ type StatsRouteDeps = {
   expensiveLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
   statsChartsLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
   networkFilters: (network?: string, observer?: string, opts?: { includePrivacy?: boolean }) => NetworkFilters;
-  query: QueryFn;
-  analyticsQuery: QueryFn;
+  query: DatabaseQueryFn;
+  analyticsQuery: DatabaseQueryFn;
+  analyticsBackfillQuery?: DatabaseQueryFn;
   getPublicVisibilityGeneration: () => Promise<number>;
   maskDecodedPathNodes: MaskDecodedPathNodesFn;
   runHeavyWork: <T>(workload: string, task: () => Promise<T>) => Promise<T>;
 };
 
-export function registerStatsRoutes(router: Router, deps: StatsRouteDeps): void {
-  const repository = createStatsRepository({
+export function createPublicStatsService(deps: Omit<StatsRouteDeps, 'expensiveLimiter' | 'statsChartsLimiter'>) {
+  const repository = createPublicStatsRepository({
     networkFilters: deps.networkFilters,
     query: deps.query,
   });
-  const chartRepository = createStatsRepository({
+  const chartRepository = createPublicStatsRepository({
     networkFilters: deps.networkFilters,
     query: deps.analyticsQuery,
+    backfillQuery: deps.analyticsBackfillQuery,
   });
 
-  const service = createStatsService({
+  return createStatsService({
     statsCache: deps.statsCache,
     statsCacheTtlMs: deps.statsCacheTtlMs,
     chartsCache: deps.chartsCache,
@@ -78,8 +55,10 @@ export function registerStatsRoutes(router: Router, deps: StatsRouteDeps): void 
     maskDecodedPathNodes: deps.maskDecodedPathNodes,
     runHeavyWork: deps.runHeavyWork,
   });
+}
 
-  chartsWarmup.register(service.startChartsWarmup);
+export function registerStatsRoutes(router: Router, deps: StatsRouteDeps) {
+  const service = createPublicStatsService(deps);
 
   router.get('/stats/observers/live', async (req, res) => {
     try {
@@ -97,7 +76,7 @@ export function registerStatsRoutes(router: Router, deps: StatsRouteDeps): void 
     try {
       const network = resolvePublicNetworkScope(req.query['network'], req.headers);
       const observer = normalizeObserverQuery(req.query['observer']);
-      res.json(await service.getStatsSummary(network, observer));
+      await publicJson(res, deps.getPublicVisibilityGeneration, generation => service.getStatsSummary(network, observer, generation));
     } catch (err) {
       if (err instanceof StatsWorkOverloadedError) {
         res.status(503).json({ error: 'Statistics are busy', retryable: true });
@@ -109,10 +88,17 @@ export function registerStatsRoutes(router: Router, deps: StatsRouteDeps): void 
   });
 
   router.get('/stats/charts', deps.statsChartsLimiter, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    let sections;
+    try { sections = parseChartSections(req.query['sections']); }
+    catch { res.status(400).json({ error: 'sections must select unique overview,traffic,observers,paths,signal values' }); return; }
     try {
       const network = resolvePublicNetworkScope(req.query['network'], req.headers);
       const observer = normalizeObserverQuery(req.query['observer']);
-      res.json(await service.getCharts(network, observer));
+      await publicJson(res, deps.getPublicVisibilityGeneration, async generation => projectChartSections(
+        await service.getCharts(network, observer, generation), sections,
+        { network: network ?? 'ukmesh', observer: observer ?? null }, generation,
+      ));
     } catch (err) {
       if (err instanceof StatsWorkOverloadedError) {
         res.status(503).json({ error: 'Statistics are busy', retryable: true });
@@ -126,10 +112,11 @@ export function registerStatsRoutes(router: Router, deps: StatsRouteDeps): void 
   router.get('/observer-activity', deps.expensiveLimiter, async (req, res) => {
     try {
       const network = resolvePublicNetworkScope(req.query['network'], req.headers);
-      res.json(await service.getObserverActivity(network));
+      await publicJson(res, deps.getPublicVisibilityGeneration, generation => service.getObserverActivity(network, generation));
     } catch (err) {
       console.error('[api] GET /observer-activity', (err as Error).message);
       res.status(500).json({ error: 'Internal server error' });
     }
   });
+  return service;
 }

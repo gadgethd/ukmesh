@@ -1,3 +1,4 @@
+import { PATH_CACHE_POLICIES } from './cachePolicies.js';
 /**
  * Short-lived in-process cache for path-beta resolve results.
  * Entries are kept until a new MQTT observation arrives for that packet hash,
@@ -10,63 +11,90 @@
 
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
 
-const RESOLVE_CACHE_TTL_MS = 10 * 60 * 1000;
+const RESOLVE_CACHE_TTL_MS = PATH_CACHE_POLICIES.resolutionCache.ttlMs;
 const cache = new BoundedTtlMap<string, {
   data: unknown;
   packetHash: string;
-  invalidationVersion: number;
-}>({
-  name: 'path_resolution',
-  maxEntries: 4_096,
-  maxWeight: 64 * 1024 * 1024,
-  ttlMs: RESOLVE_CACHE_TTL_MS,
+  token: symbol;
+}>(PATH_CACHE_POLICIES.resolutionCache, { ttlMs: RESOLVE_CACHE_TTL_MS });
+const packetTokens = new BoundedTtlMap<string, symbol>(PATH_CACHE_POLICIES.invalidationVersions, {
+  weightOf: (hash) => Buffer.byteLength(hash),
 });
-const invalidationVersions = new BoundedTtlMap<string, number>({
-  name: 'path_invalidation',
-  maxEntries: 50_000,
-  maxWeight: 4 * 1024 * 1024,
-  ttlMs: 60 * 60_000,
-});
+
+/** Capture the packet state before starting a resolve. Eviction also invalidates the token. */
+export function captureResolveToken(packetHash: string): symbol {
+  const existing = packetTokens.get(packetHash);
+  if (existing !== undefined) return existing;
+  const token = Symbol();
+  packetTokens.set(packetHash, token);
+  return token;
+}
 
 function packetHashFromKey(key: string): string {
   return key.split('|')[1]?.trim() ?? '';
 }
 
+/** Last visibility generation observed by the API read path. Background
+ *  warmers have no repository dependency of their own, so they build keys from
+ *  this value; if no API read has happened yet their entries are simply never
+ *  served, which is safe. */
+let observedVisibilityGeneration = 1;
+
+export function noteVisibilityGeneration(generation: number): void {
+  if (Number.isSafeInteger(generation) && generation > 0) {
+    observedVisibilityGeneration = generation;
+  }
+}
+
+/** The one cache-key format for every reader and writer.
+ *
+ * Keys embed the public-visibility generation so a privacy rematerialization
+ * cannot serve a result computed under the previous policy. */
+export function resolveCacheKey(
+  kind: 'single' | 'multi',
+  packetHash: string,
+  network: string,
+  visibilityGeneration: number = observedVisibilityGeneration,
+  observer?: string | null,
+): string {
+  const prefix = kind === 'single' ? 'r' : 'm';
+  const scope = observer ? `${observer}|` : '';
+  return `${prefix}|${packetHash}|${network}|${scope}v${visibilityGeneration}`;
+}
+
 export function getResolveCache(key: string): unknown | undefined {
   const entry = cache.get(key);
   if (!entry) return undefined;
-  if (
-    entry.invalidationVersion
-    !== (invalidationVersions.get(entry.packetHash) ?? 0)
-  ) {
+  if (packetTokens.get(entry.packetHash) !== entry.token) {
     cache.delete(key);
     return undefined;
   }
   return entry.data;
 }
 
-export function setResolveCache(key: string, result: unknown): void {
+export function setResolveCache(key: string, result: unknown, startedWith?: symbol): void {
   const packetHash = packetHashFromKey(key);
   if (!packetHash) return;
-  cache.set(key, {
-    data: result,
-    packetHash,
-    invalidationVersion: invalidationVersions.get(packetHash) ?? 0,
-  });
+  const token = startedWith ?? captureResolveToken(packetHash);
+  if (startedWith !== undefined && packetTokens.get(packetHash) !== token) return;
+  cache.set(key, { data: result, packetHash, token });
 }
 
 /** Invalidate all cached results for a given packet hash (all networks/observers). */
 export function invalidateResolveCache(packetHash: string): void {
-  invalidationVersions.set(
-    packetHash,
-    (invalidationVersions.get(packetHash) ?? 0) + 1,
-  );
+  packetTokens.delete(packetHash);
+}
+
+/** The Redis subscription had a gap, so any result could have missed an invalidation. */
+export function clearResolvedPaths(): void {
+  cache.clear();
+  packetTokens.clear();
 }
 
 export function resolveCacheMetrics() {
   return {
     results: cache.metrics(),
-    invalidations: invalidationVersions.metrics(),
+    invalidations: packetTokens.metrics(),
     sticky: stickyNodeCache.metrics(),
     held: heldPathCache.metrics(),
   };
@@ -79,13 +107,7 @@ export type HeldPathEntry = {
 };
 
 const HELD_PATH_TTL_MS = 30 * 60 * 1000;
-const heldPathCache = new BoundedTtlMap<string, HeldPathEntry>({
-  name: 'path_held_paths',
-  maxEntries: 2_048,
-  maxWeight: 16 * 1024 * 1024,
-  ttlMs: HELD_PATH_TTL_MS,
-  weightOf: (key, value) => key.length * 2 + value.path.length * 128,
-});
+const heldPathCache = new BoundedTtlMap<string, HeldPathEntry>(PATH_CACHE_POLICIES.heldPathCache, { ttlMs: HELD_PATH_TTL_MS, weightOf: (key, value) => key.length * 2 + value.path.length * 128 });
 
 export function getHeldPath(packetHash: string, network: string): HeldPathEntry | undefined {
   const entry = heldPathCache.get(`${packetHash}|${network}`);
@@ -112,13 +134,7 @@ export function setHeldPath(
  */
 const STICKY_NODE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 type StickyEntry = { hashToNodeId: Map<string, string>; updatedAt: number };
-const stickyNodeCache = new BoundedTtlMap<string, StickyEntry>({
-  name: 'path_sticky_nodes',
-  maxEntries: 2_048,
-  maxWeight: 16 * 1024 * 1024,
-  ttlMs: STICKY_NODE_TTL_MS,
-  weightOf: (key, value) => key.length * 2 + value.hashToNodeId.size * 256,
-});
+const stickyNodeCache = new BoundedTtlMap<string, StickyEntry>(PATH_CACHE_POLICIES.stickyNodeCache, { ttlMs: STICKY_NODE_TTL_MS, weightOf: (key, value) => key.length * 2 + value.hashToNodeId.size * 256 });
 const STICKY_NODES_PER_PACKET_MAX = 64;
 
 export function getStickyNodeMap(

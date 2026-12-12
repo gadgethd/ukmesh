@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -124,6 +125,27 @@ func nodeCoverageFresh(entry *nodeCoverageMeta, node corescope.Node, cfg appConf
 		entry.PositionStatus == classifyStatus(node.LastHeard, cfg)
 }
 
+func nodeArtifactAuthorised(entry *nodeCoverageMeta, key string, generation int64) bool {
+	if generation <= 0 {
+		return true
+	}
+	if entry == nil || entry.Standard == nil {
+		return false
+	}
+	proof := entry.Standard.PublicRFNode
+	if proof == nil || proof.VisibilityGeneration <= 0 || proof.VisibilityGeneration > generation ||
+		proof.Key != key || proof.DatasetID != entry.DatasetID ||
+		proof.Lat != entry.Lat || proof.Lon != entry.Lon {
+		return false
+	}
+	for _, tile := range entry.Standard.Tiles {
+		if tile.PublicRFProof == nil || tile.PublicRFProof.VisibilityGeneration != proof.VisibilityGeneration {
+			return false
+		}
+	}
+	return true
+}
+
 func pruneNodeCoverage(index map[string]*nodeCoverageMeta, preserve string, now time.Time) {
 	cutoff := now.Add(-nodeCoverageRetention)
 	for key, entry := range index {
@@ -162,7 +184,13 @@ func pruneNodeCoverage(index map[string]*nodeCoverageMeta, preserve string, now 
 func cleanupUnreferencedNodeDatasets(outputDir string, index map[string]*nodeCoverageMeta) {
 	referenced := make(map[string]bool)
 	for _, entry := range index {
-		if entry == nil || entry.Standard == nil {
+		if entry == nil {
+			continue
+		}
+		if entry.State == "computing" {
+			referenced[entry.DatasetID] = true
+		}
+		if entry.Standard == nil {
 			continue
 		}
 		for _, tile := range entry.Standard.Tiles {
@@ -197,8 +225,12 @@ func nodeTilesExist(outputDir string, entry *nodeCoverageMeta) bool {
 		if !strings.HasPrefix(image, prefix) || strings.Contains(image, "..") {
 			return false
 		}
-		info, err := os.Stat(filepath.Join(outputDir, filepath.FromSlash(image)))
-		if err != nil || info.Size() == 0 {
+		path := filepath.Join(outputDir, filepath.FromSlash(image))
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+		if proof := entry.Standard.PublicRFNode; proof != nil && !tile.PublicRFProof.Matches(path, proof.VisibilityGeneration) {
 			return false
 		}
 	}
@@ -232,6 +264,7 @@ func recordNodeUnavailable(cfg appConfig, publicKey string, node *corescope.Node
 		}
 	}
 	entry.State = "failed"
+	entry.WaitingForGPU = false
 	entry.Failure = message
 	entry.UpdatedAt = now.Format(time.RFC3339)
 	entry.FreshUntil = now.Format(time.RFC3339)
@@ -240,6 +273,9 @@ func recordNodeUnavailable(cfg appConfig, publicKey string, node *corescope.Node
 
 func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) {
 	result.PublicKey = publicKey
+	if !readPreviousMeta(cfg.outputDir).matchesProjectionNetwork(cfg.publicNetwork) {
+		return result, fmt.Errorf("publish coverage on the selected network before generating a repeater archive")
+	}
 	now := time.Now().UTC()
 	httpClient := &http.Client{Timeout: cfg.timeout}
 	boundaryCacheDir := filepath.Join(cfg.demCacheDir, "boundary")
@@ -247,7 +283,9 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 	if err != nil {
 		return result, err
 	}
-	nodes, err := corescope.NewClient(cfg.apiURL, httpClient).FetchRepeaters(context.Background())
+	client := corescope.NewClient(cfg.apiURL, httpClient)
+	client.PublicNetwork = cfg.publicNetwork
+	nodes, visibilityGeneration, err := client.FetchRepeaterInputs(context.Background())
 	if err != nil {
 		return result, err
 	}
@@ -284,8 +322,12 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 		return result, err
 	}
 	if positionStatus == "silent" {
-		if existing := index[publicKey]; existing != nil {
+		if existing := index[publicKey]; existing != nil && (existing.State != "computing" || existing.Standard != nil) {
 			existing.PositionStatus = "silent"
+			if existing.State == "computing" {
+				existing.State = "available"
+			}
+			existing.WaitingForGPU = false
 			existing.FreshUntil = now.Format(time.RFC3339)
 			existing.UpdatedAt = now.Format(time.RFC3339)
 			_ = writeNodeCoverageIndex(cfg.outputDir, index)
@@ -296,7 +338,8 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 		return result, nil
 	}
 
-	if existing := index[publicKey]; nodeCoverageFresh(existing, *node, cfg, now) && nodeTilesExist(cfg.outputDir, existing) {
+	if existing := index[publicKey]; nodeCoverageFresh(existing, *node, cfg, now) && nodeArtifactAuthorised(existing, publicKey, visibilityGeneration) &&
+		nodeTilesExist(cfg.outputDir, existing) {
 		result.State, result.DatasetID, result.Cached = "available", existing.DatasetID, true
 		return result, nil
 	}
@@ -318,6 +361,11 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 	}
 	if previous != nil {
 		entry.Standard = previous.Standard
+		entry.FreshUntil = previous.FreshUntil
+		if previous.State == "computing" && previous.DatasetID == datasetID {
+			entry.RequestedAt = previous.RequestedAt
+			entry.CompletedTiles, entry.TotalTiles = previous.CompletedTiles, previous.TotalTiles
+		}
 	}
 	index[publicKey] = entry
 	pruneNodeCoverage(index, publicKey, now)
@@ -329,11 +377,21 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 		if err == nil {
 			return
 		}
-		entry.State, entry.Failure, entry.UpdatedAt = "failed", err.Error(), time.Now().UTC().Format(time.RFC3339)
+		entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		entry.WaitingForGPU = errors.Is(err, compute.ErrRemoteParked)
+		if entry.WaitingForGPU {
+			result.State, result.Message = "parked", "Waiting for the remote GPU worker."
+		} else {
+			entry.State, entry.Failure = "failed", err.Error()
+			result.State, result.Message = "failed", err.Error()
+		}
 		_ = writeNodeCoverageIndex(cfg.outputDir, index)
-		result.State, result.Message = "failed", err.Error()
 	}()
 
+	engine := cfg.coverageEngine()
+	if err := engine.RequireWorker(); err != nil {
+		return result, err
+	}
 	rangeKm := propagation.LinkBudgetMaxRangeKm(cfg.propagation)
 	point := coverage.Point{Lat: *node.Lat, Lon: *node.Lon}
 	bounds, ok := coverage.RasterBounds([]coverage.Point{point}, rangeKm)
@@ -345,19 +403,13 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 		return result, err
 	}
 	site := propagation.Site{Lat: point.Lat, Lon: point.Lon, GroundM: grounds[0], TxHeightM: grounds[0] + cfg.propagation.AntennaHeightM}
-	engine := compute.New()
-	engine.Setup(cfg.gpuMode)
-	engine.SetRemote(cfg.gpuBrokerAddr, cfg.demTileURLBase)
-	engine.SetRemotePolicy(cfg.gpuRequireGPU, cfg.gpuMaxWait)
-	if cfg.coveragePrecisionChunkBudgetMB > 0 {
-		engine.SetChunkBudgetBytes(float64(cfg.coveragePrecisionChunkBudgetMB) * 1_000_000)
-	}
 	tiles, err := coverage.RasterProgressiveChunked(
 		engine, bounds, cfg.demZoom, cfg.demCacheDir, cfg.demTileURLBase, httpClient,
 		[]propagation.Site{site}, cfg.coverageImageWidth, 1, cfg.propagation, cfg.coverageMaxAlpha,
 		coverage.ProgressiveOptions{
 			OutputDir: cfg.outputDir, Namespace: nodeCoverageNamespace, Tier: datasetID,
 			RunID: entry.RunID, Identity: publicKey, TileSize: cfg.coveragePublicationTileSize,
+			VisibilityGeneration: visibilityGeneration,
 			OnTile: func(completed, total int, _ []coverage.Tile) error {
 				entry.CompletedTiles, entry.TotalTiles = completed, total
 				entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -370,6 +422,11 @@ func runNode(cfg appConfig, publicKey string) (result nodeRunResult, err error) 
 	}
 	note := fmt.Sprintf("Standard-tier coverage from this repeater alone (%s position); not its contribution to the merged best-server network raster.", positionStatus)
 	standard := buildCoverageMeta(tiles, rangeKm, cfg, note)
+	if visibilityGeneration > 0 {
+		standard.PublicRFNode = &publicRFNode{
+			Key: publicKey, DatasetID: datasetID, Lat: point.Lat, Lon: point.Lon, VisibilityGeneration: visibilityGeneration,
+		}
+	}
 	finished := time.Now().UTC()
 	entry.Standard = &standard
 	entry.State, entry.Failure = "available", ""

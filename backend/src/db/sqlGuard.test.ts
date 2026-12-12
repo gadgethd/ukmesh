@@ -10,18 +10,39 @@ const DML_TARGET = /\b(?:FROM|JOIN|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?!ROW\
 function unqualifiedTargets(sql: string): string[] {
   const body = sql
     .replace(/--[^\n]*/g, '')
-    .replace(/'([^']|'')*'/g, "''");
+    .replace(/'([^']|'')*'/g, "''")
+    // DISTINCT FROM compares two values, including NULLs.
+    .replace(/\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b/gi, ' = ')
+    // EXTRACT's FROM separates its field and value; it introduces no relation.
+    .replace(/\bEXTRACT\s*\(\s*[a-z_]+\s+FROM\b/gi, 'EXTRACT(');
   const ctes = new Set(
     [...body.matchAll(/(?:\bWITH\b|,)\s*([a-z_][a-z0-9_]*)\s+AS\s+(?:MATERIALIZED\s+)?\(/gi)].map((match) => match[1]),
   );
+  // A statement trigger exposes its transition rows as a local relation.
+  const transitionTables = new Set([...body.matchAll(/\b(?:OLD|NEW)\s+TABLE\s+(?:AS\s+)?([a-z_][a-z0-9_]*)/gi)]
+    .map(match => match[1]?.toLowerCase()));
   const found: string[] = [];
   for (const match of body.matchAll(DML_TARGET)) {
     const target = match[1];
-    if (!target || TARGET_QUALIFIER.test(target) || ctes.has(target)) continue;
+    if (!target || TARGET_QUALIFIER.test(target) || ctes.has(target) || transitionTables.has(target.toLowerCase())) continue;
     found.push(target);
   }
   return found;
 }
+
+test('SQL qualification guard distinguishes extraction values from relation targets', () => {
+  assert.deepEqual(unqualifiedTargets('SELECT EXTRACT(year FROM retention), EXTRACT(month FROM retention) FROM ops.policy'), []);
+  assert.deepEqual(unqualifiedTargets('SELECT EXTRACT(year FROM retention) FROM policy JOIN other ON true'), ['policy', 'other']);
+});
+
+test('SQL qualification guard distinguishes comparisons from relation targets', () => {
+  assert.deepEqual(unqualifiedTargets('SELECT a IS DISTINCT FROM b, x IS NOT DISTINCT FROM y FROM core.nodes'), []);
+  assert.deepEqual(unqualifiedTargets('SELECT a IS DISTINCT FROM b FROM policy'), ['policy']);
+});
+
+test('SQL qualification guard recognizes declared trigger transition rows', () => {
+  assert.deepEqual(unqualifiedTargets('REFERENCING OLD TABLE AS removed_rows; SELECT a FROM removed_rows JOIN actual_table ON true'), ['actual_table']);
+});
 
 test('new migrations after 071 use qualified target tables', () => {
   const migrations = loadMigrationFiles()

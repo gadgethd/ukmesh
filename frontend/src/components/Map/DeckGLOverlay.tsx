@@ -5,24 +5,25 @@
  * directly into the MapLibre map. No separate WebGL canvas or viewport sync
  * needed — deck.gl automatically follows the MapLibre viewport.
  */
-import React, { useEffect, useRef, useMemo } from 'react';
+import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { ArcLayer, LineLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { HeatmapLayer } from '@deck.gl/aggregation-layers';
 import type { Layer } from '@deck.gl/core';
 import * as maplibregl from 'maplibre-gl';
-import { PACKET_ARC_TTL_MS, type PacketArc } from '../../hooks/useNodes.js';
+import { PACKET_ARC_TTL_MS, type PacketArc } from '../../types/domain.js';
 import type { HiddenMaskGeometry } from '../../utils/pathing.js';
 import { maskPoint } from '../../utils/pathing.js';
-import type { ClashPathLine, CustomLosPoint, CustomLosSegment, LosProfile } from './types.js';
-import { TERRAIN_CONFIG } from './mapConfig.js';
+import type { ClashPathLine, LosProfile } from '../../features/map/model.js';
+import type { CustomLosPoint, CustomLosSegment } from '../../types/customLos.js';
+import { TERRAIN_CONFIG } from '../../config/terrain.js';
 import { ensureMapboxOverlayCompatibility } from './mapboxCompat.js';
 import {
   PATH_ARC_BLOOM_WIDTH,
   PATH_ARC_CORE_WIDTH,
   PATH_ARC_HEIGHT,
   packetPathColors,
-} from './pathArcStyle.js';
+} from '../../features/pathing/style.js';
 
 type HistorySegment = {
   positions: [[number, number], [number, number]];
@@ -120,8 +121,6 @@ function buildLayers(
 ): Layer[] {
   const now = Date.now();
   const layers: Layer[] = [];
-
-  // ── Arc trails ─────────────────────────────────────────────────────────────
   if (showArcs && arcs.length > 0) {
     const visible = arcs.filter((a) => now - a.ts < PACKET_ARC_TTL_MS);
     if (visible.length > 0) {
@@ -150,8 +149,6 @@ function buildLayers(
       );
     }
   }
-
-  // ── Packet history heat map ────────────────────────────────────────────────
   if (showPacketHistory && packetHistorySegments.length > 0) {
     const maxCount = packetHistorySegments.reduce((max, segment) => Math.max(max, segment.count), 0);
     const historyWithColors: HistorySegmentWithColor[] = packetHistorySegments.map((d) => {
@@ -225,8 +222,6 @@ function buildLayers(
       );
     }
   }
-
-  // ── Hex clash paths ───────────────────────────────────────────────────────
   if (clashPathLines.length > 0) {
     layers.push(
       new PathLayer<ClashPathLine>({
@@ -241,8 +236,6 @@ function buildLayers(
       }),
     );
   }
-
-  // ── LOS terrain profiles ───────────────────────────────────────────────────
   if (losProfiles && losProfiles.length > 0) {
     type LosEndpoint = { position: [number, number, number]; viable: boolean };
     const losEndpoints: LosEndpoint[] = losProfiles.flatMap((p) => [
@@ -287,8 +280,6 @@ function buildLayers(
       }),
     );
   }
-
-  // ── Custom LOS segments ────────────────────────────────────────────────────
   if (customLosSegments.length > 0) {
     layers.push(
       // Glow layer
@@ -313,8 +304,6 @@ function buildLayers(
       }),
     );
   }
-
-  // ── Custom LOS start marker (waiting for second point) ─────────────────────
   if (customLosStart) {
     const EXAG = TERRAIN_CONFIG.exaggeration;
     layers.push(
@@ -356,6 +345,9 @@ export const DeckGLOverlay: React.FC<Props> = ({
   customLosStart,
 }) => {
   const overlayRef = useRef<MapboxOverlay | null>(null);
+  const liveMapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef(false);
+  const [styleRevision, setStyleRevision] = useState(0);
   const explanationPopupRef = useRef<maplibregl.Popup | null>(null);
 
   const consistencySegments = useMemo<ConsistencySegment[]>(() => {
@@ -418,20 +410,47 @@ export const DeckGLOverlay: React.FC<Props> = ({
       .addTo(map);
   }, [betaConfidence, map, pathAlternatives, pathObserverCount, pathSummary]);
 
-  // Create/destroy the MapboxOverlay when the map instance changes
+  // Own an allocated device until its map is replaced or unmounted.
   useEffect(() => {
     if (!map) return;
-
-    ensureMapboxOverlayCompatibility(map);
-    const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
-    // MapboxOverlay implements IControl — addControl works with MapLibre GL
-    map.addControl(overlay as unknown as maplibregl.IControl);
-    overlayRef.current = overlay;
-
-    return () => {
+    liveMapRef.current = map;
+    styleReadyRef.current = Boolean(map.getStyle());
+    const lost = () => {
+      styleReadyRef.current = false;
       explanationPopupRef.current?.remove();
-      map.removeControl(overlay as unknown as maplibregl.IControl);
+      const overlay = overlayRef.current;
       overlayRef.current = null;
+      if (overlay) map.removeControl(overlay as unknown as maplibregl.IControl);
+    };
+    const loading = () => {
+      styleReadyRef.current = Boolean(map.getStyle());
+      if (!styleReadyRef.current) overlayRef.current?.setProps({ layers: [] });
+    };
+    const loaded = () => {
+      if (liveMapRef.current !== map) return;
+      styleReadyRef.current = true;
+      setStyleRevision(revision => revision + 1);
+    };
+    const release = (mapRemoved: boolean) => {
+      if (liveMapRef.current !== map) return;
+      liveMapRef.current = null;
+      styleReadyRef.current = false;
+      explanationPopupRef.current?.remove();
+      const overlay = overlayRef.current;
+      overlayRef.current = null;
+      if (overlay && !mapRemoved) map.removeControl(overlay as unknown as maplibregl.IControl);
+    };
+    const removed = () => release(true);
+    map.on('remove', removed);
+    map.on('webglcontextlost', lost);
+    map.on('styledataloading', loading);
+    map.on('style.load', loaded);
+    return () => {
+      map.off('remove', removed);
+      map.off('webglcontextlost', lost);
+      map.off('styledataloading', loading);
+      map.off('style.load', loaded);
+      release(false);
     };
   }, [map]);
 
@@ -457,14 +476,20 @@ export const DeckGLOverlay: React.FC<Props> = ({
       customLosSegments, customLosStart, consistencySegments, onPathSegmentClick, showHeatmap],
   );
 
-  // Push updated layers to the overlay imperatively
   useEffect(() => {
+    if (!map || liveMapRef.current !== map || !styleReadyRef.current) return;
+    // Empty overlays still run expensive GPU capability probes on creation.
+    // Allocate only for real content, then retain the device for later updates.
+    if (layers.length > 0 && !overlayRef.current) {
+      ensureMapboxOverlayCompatibility(map);
+      const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
+      map.addControl(overlay as unknown as maplibregl.IControl);
+      overlayRef.current = overlay;
+    }
     overlayRef.current?.setProps({ layers });
-  }, [layers]);
+  }, [map, layers, styleRevision]);
 
-  // No DOM output — everything is rendered inside the MapLibre canvas
   return null;
 };
 
-// Keep DeckViewState export for backward compat (no longer used by App)
 export type { Props as DeckGLOverlayProps };

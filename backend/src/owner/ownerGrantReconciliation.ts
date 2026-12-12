@@ -1,6 +1,4 @@
-// newuser writes the durable map and grant before replacing the backend. The
-// still-running container therefore needs enough time to observe a fresh row
-// without treating it as a removal from its older in-memory configuration.
+// Keep legacy config-backed grant transitions tolerant of a rolling update.
 export const OWNER_GRANT_REVOCATION_GRACE_MS = 120_000;
 
 export type ConfiguredOwnerGrant = {
@@ -57,7 +55,8 @@ export function planOperatorConfiguredOwnerGrantSync(
 
   for (const grant of desired) {
     const row = currentByKey.get(grantKey(grant));
-    if (row?.verificationMethod === 'operator-database' && !row.revokedAt) continue;
+    if (row && !row.revokedAt &&
+        (row.verificationMethod === 'operator-database' || row.verificationMethod === 'device-signature')) continue;
     if (row?.verificationMethod === 'operator-config'
       && !row.revokedAt
       && row.grantGeneration === generation) continue;

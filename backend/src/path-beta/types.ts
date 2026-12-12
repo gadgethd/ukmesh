@@ -1,4 +1,4 @@
-import type { ChampionPriors } from './championPriors.js';
+import type { ChampionPriors } from '../path-shared/priors.js';
 
 export type MeshNode = {
   node_id: string;
@@ -55,10 +55,11 @@ export type ObserverHopHint = {
 export type BetaResolveContext = {
   loadedAt: number;
   visibilityGeneration: number;
+  restrictToBritishIsles?: boolean;
   nodesById: Map<string, MeshNode>;
   /** Shared-decoder candidates with valid coordinates, prefiltered once per context refresh. */
   repeaterNodes: MeshNode[];
-  linkMetrics: Map<string, LinkMetrics>;
+  linkMetrics: Pick<ReadonlyMap<string, LinkMetrics>, 'get' | 'size'>;
   /** ML mapping from 1-byte path hash prefix to likely node IDs. */
   learningModel: PathLearningModel;
 };

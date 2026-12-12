@@ -1,10 +1,11 @@
+import { createSlowResolutionScheduler } from '../../path-beta/slowMode.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express, { Router, type RequestHandler } from 'express';
 import { apiErrorMiddleware } from '../errors.js';
-import { networkFilters } from '../utils/networkFilters.js';
+import { networkFilters } from '../../platform/query/networkFilters.js';
 import { createNodeRepository } from '../../repositories/nodes.js';
 import { registerMiscRoutes } from './misc.js';
 import { registerNodeRoutes } from './nodes.js';
@@ -45,6 +46,7 @@ test('region API validates before reads, scopes each node/packet path and preser
     packetDetailLimiter: limiter as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });
   registerPathingRoutes(router, {
+    slowMode: createSlowResolutionScheduler({ pool: { runBackground: async () => null }, record: async () => {} }),
     pathBetaLimiter: limiter as Parameters<typeof registerPathingRoutes>[1]['pathBetaLimiter'],
     pathLearningLimiter: limiter as Parameters<typeof registerPathingRoutes>[1]['pathLearningLimiter'],
     getResolveCache: () => undefined, setResolveCache: () => {},

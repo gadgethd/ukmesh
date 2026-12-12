@@ -9,7 +9,7 @@ import {
   type BetaSharedDecode,
 } from './sharedDecoder.js';
 import type { BetaResolveContext, MeshNode, PathPacket } from './types.js';
-import { buildChampionPriors } from './championPriors.js';
+import { buildChampionPriors } from '../path-shared/priors.js';
 
 const meshNode = (node_id: string, lat: number, lon: number, iata: string | null = null): MeshNode => ({
   node_id,
@@ -49,6 +49,19 @@ test('confirmed identities survive missing coordinates and terrain disagreement'
   assert.deepEqual([...result.hops.values()].map((hop) => hop.nodeId), ['AA0001', 'BB0002']);
   assert.equal(result.hops.get(0)?.lat, null);
   assert.equal(result.hops.get(0)?.lon, null);
+});
+
+test('UK scope cannot restore an out-of-area multibyte relay through confirmation or a held path', () => {
+  const relay = meshNode('AA0001', 49.753, 0.361);
+  const observer = entry('RX', ['AA0001']);
+  observer.rx = meshNode('RX', 50.9, 0.3);
+  const ctx = context([relay, observer.rx]);
+  const group = { canonicalHashes: observer.hops, members: [observer] };
+  assert.equal(decodeBetaCanonicalGroup(group, ctx).hops.get(0)?.nodeId, relay.node_id);
+  ctx.restrictToBritishIsles = true;
+  const result = decodeBetaCanonicalGroupWithHeldPath(group, ctx, [relay.node_id]);
+  assert.equal(result.held, false);
+  assert.equal(result.hops.get(0)?.nodeId, null);
 });
 
 test('later evidence can refine a held hop at the beginning of a long route', () => {

@@ -68,3 +68,18 @@ test('worker pool removes queued work and terminates active work on abort', asyn
     await pool.close();
   }
 });
+
+test('background work leaves an interactive worker available and finishes accepted jobs', async () => {
+  const pool = new WorkerPool(fixtureUrl, 2, 1, 1, 10_000);
+  try {
+    const first = pool.runBackground({value: 'first', delayMs: 50});
+    const second = pool.runBackground({value: 'second', delayMs: 1});
+    assert.equal(await pool.runBackground({value: 'excess'}), null);
+    assert.deepEqual(pool.snapshot(), {active: 1, interactiveQueued: 0, backgroundQueued: 1});
+    const interactive = pool.run({value: 'interactive', delayMs: 1});
+    assert.deepEqual(pool.snapshot(), {active: 2, interactiveQueued: 0, backgroundQueued: 1});
+    assert.deepEqual(await Promise.all([interactive, first, second]), ['interactive', 'first', 'second']);
+  } finally {
+    await pool.close();
+  }
+});

@@ -5,6 +5,7 @@ export const OPENFREEMAP_STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/pos
 
 export const DEFAULT_CENTER: [number, number] = [54.57, -1.23];
 export const DEFAULT_ZOOM = 11;
+export const MAP_INITIAL_LOAD_TIMEOUT_MS = 15_000;
 // Weekly adverts remain comfortably fresh; retain a second two-week window so
 // stale nodes are still visible as stale before the presence filter hides them.
 export const NODE_STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
@@ -12,15 +13,12 @@ export const NODE_HIDE_AFTER_MS = 28 * 24 * 60 * 60 * 1000;
 export const MAP_REFRESH_INTERVAL_MS = 250;
 export const MAP_ARC_REFRESH_INTERVAL_MS = 100;
 
-export const LINK_GREEN_THRESHOLD_DB = 121.5;
-export const LINK_AMBER_THRESHOLD_DB = 129.5;
+export { LINK_GREEN_THRESHOLD_DB, LINK_AMBER_THRESHOLD_DB } from '../../features/map/linkPolicy.js';
 
 export const EMPTY_FC: GeoJSON.FeatureCollection = {
   type: 'FeatureCollection',
   features: [],
 };
-
-export const TERRAIN_CONFIG = { source: 'terrain-dem', exaggeration: 3 };
 
 // Overlay colours are independent of the raster basemap palette. Every solid
 // marker and link colour meets the 3:1 non-text contrast threshold against its
@@ -99,4 +97,3 @@ export const TERRAIN_DEM_SOURCE: maplibregl.RasterDEMSourceSpecification = {
 };
 
 export const MAP_STYLE = OPENFREEMAP_STYLE_DARK;
-export const MAP_STYLE_LIGHT = OPENFREEMAP_STYLE_LIGHT;

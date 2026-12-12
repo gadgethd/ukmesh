@@ -1,135 +1,37 @@
+import { STATS_CACHE_POLICIES } from './cachePolicies.js';
 import type { StatsRepository } from './statsRepository.js';
-import { statsRecomputeDuration, statsRecomputeTotal } from '../metrics.js';
+import { readInitialVisibilityGeneration } from '../privacy/initialGeneration.js';
+import { statsRecomputeDuration, statsRecomputeTotal } from '../metrics/stats.js';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import {
-  CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS,
-  validateChartSnapshotPayload,
-} from './chartSnapshot.js';
+import { CHART_VISIBILITY_CHECK_MS, createChartService, type ChartServiceDeps } from './chartService.js';
+import { countryFromLatLon } from './regionHealth.js';
+import { MAX_UNIQUE_STATS_INFLIGHT, StatsWorkOverloadedError } from './statsWork.js';
 
-type MaskDecodedPathNodesFn = (
-  rawNodes: Array<{
-    ord: number;
-    node_id: string | null;
-    name: string | null;
-    lat: number | null;
-    lon: number | null;
-    last_seen?: string | null;
-  }> | null | undefined,
-) => Array<{
-  ord: number;
-  node_id: string | null;
-  name: string | null;
-  lat: number | null;
-  lon: number | null;
-}>;
+export { computeRegionHealth } from './regionHealth.js';
+export { StatsWorkOverloadedError } from './statsWork.js';
 
-type StatsServiceDeps = {
+type StatsServiceDeps = ChartServiceDeps & {
   statsCache: Map<string, { ts: number; data: unknown }>;
   statsCacheTtlMs: number;
-  chartsCache: Map<string, { ts: number; data: unknown }>;
-  chartsCacheTtlMs: number;
-  chartsSnapshotStaleTtlMs?: number;
-  chartsInflight: Map<string, Promise<unknown>>;
   repository: StatsRepository;
   getPublicVisibilityGeneration: () => Promise<number>;
-  maskDecodedPathNodes: MaskDecodedPathNodesFn;
-  runHeavyWork?: <T>(workload: string, task: () => Promise<T>) => Promise<T>;
 };
 
-const CHANNEL_TRAFFIC_CACHE_TTL_MS = 60 * 60_000;
-const MAX_UNIQUE_STATS_INFLIGHT = Math.min(
-  128,
-  Math.max(1, Number(process.env['STATS_UNIQUE_INFLIGHT_MAX'] ?? 32) || 32),
-);
-
-export class StatsWorkOverloadedError extends Error {
-  constructor() {
-    super('STATS_WORK_OVERLOADED');
-    this.name = 'StatsWorkOverloadedError';
-  }
-}
-
-type CachedChannelTraffic = Array<{
-  channel: string;
-  count: number;
-  pct: number;
-}>;
-
-function countryFromLatLon(lat: number, lon: number): string | null {
-  // Ordered smallest/most-specific first to reduce overlap ambiguity
-  if (lat >= 50.75 && lat <= 53.60 && lon >= 3.35 && lon <= 7.22) return 'Netherlands';
-  if (lat >= 49.50 && lat <= 51.51 && lon >= 2.54 && lon <= 6.41) return 'Belgium';
-  if (lat >= 47.27 && lat <= 55.07 && lon >= 5.87 && lon <= 15.04) return 'Germany';
-  if (lat >= 54.56 && lat <= 57.75 && lon >= 8.07 && lon <= 15.20) return 'Denmark';
-  if (lat >= 51.44 && lat <= 55.39 && lon >= -10.48 && lon <= -5.34) return 'Ireland';
-  if (lat >= 41.33 && lat <= 51.12 && lon >= -5.14 && lon <= 9.56) return 'France';
-  if (lat >= 35.92 && lat <= 43.79 && lon >= -9.30 && lon <= 4.29) return 'Spain';
-  if (lat >= 36.62 && lat <= 47.10 && lon >= 6.61 && lon <= 18.52) return 'Italy';
-  if (lat >= 55.34 && lat <= 69.06 && lon >= 11.12 && lon <= 24.17) return 'Sweden';
-  if (lat >= 57.98 && lat <= 71.19 && lon >= 4.50 && lon <= 31.10) return 'Norway';
-  if (lat >= 59.81 && lat <= 70.09 && lon >= 19.09 && lon <= 31.59) return 'Finland';
-  if (lat >= 46.37 && lat <= 54.84 && lon >= 14.12 && lon <= 24.15) return 'Poland';
-  return null;
-}
-
 export function createStatsService(deps: StatsServiceDeps) {
-  const {
-    statsCache,
-    statsCacheTtlMs,
-    chartsCache,
-    chartsCacheTtlMs,
-    chartsSnapshotStaleTtlMs = Math.max(chartsCacheTtlMs, 6 * 60 * 60_000),
-    chartsInflight,
-    repository,
-    getPublicVisibilityGeneration,
-    maskDecodedPathNodes,
-    runHeavyWork = async (_workload, task) => task(),
-  } = deps;
+  const { statsCache, statsCacheTtlMs, repository, getPublicVisibilityGeneration } = deps;
+  let activeObserverWork = 0;
+  const admitObserverWork = () => {
+    if (activeObserverWork >= MAX_UNIQUE_STATS_INFLIGHT) throw new StatsWorkOverloadedError();
+    activeObserverWork += 1;
+    return () => { activeObserverWork -= 1; };
+  };
+  const charts = createChartService(deps, admitObserverWork, () => initialStatsWarmup);
 
-  const PAYLOAD_LABELS: Record<number, string> = {
-    0: 'Request', 1: 'Response', 2: 'DM', 3: 'Ack',
-    4: 'Advert', 5: 'GroupText', 6: 'GroupData',
-    7: 'AnonReq', 8: 'Path', 9: 'Trace', 11: 'Control',
-  };
-  const ROUTE_LABELS: Record<string, { label: string; description: string }> = {
-    '0': {
-      label: 'Transport Flood',
-      description: 'Flood packet with region/scope transport codes',
-    },
-    '1': {
-      label: 'Flood',
-      description: 'Broadcast flood packet without transport codes',
-    },
-    '2': {
-      label: 'Direct',
-      description: 'Directed route packet without transport codes',
-    },
-    '3': {
-      label: 'Transport Direct',
-      description: 'Directed route packet with region/scope transport codes',
-    },
-    Unknown: {
-      label: 'Unknown',
-      description: 'Route type was not decoded from the raw packet',
-    },
-  };
-  const channelTrafficCache = new BoundedTtlMap<string, {
-    ts: number;
-    data: CachedChannelTraffic;
-  }>({
-    name: 'stats_channel',
-    maxEntries: 64,
-    maxWeight: 2 * 1024 * 1024,
-    ttlMs: CHANNEL_TRAFFIC_CACHE_TTL_MS,
-  });
-  const channelTrafficInflight = new Map<string, Promise<CachedChannelTraffic>>();
   // Coordination-only maps have a hard admission cap below and entries are
   // removed in both resolve and reject paths.
   const statsInflight = new Map<string, Promise<unknown>>();
-  const liveObserverCache = new BoundedTtlMap<string, { generatedAt: string; windowMinutes: number;
-    regions: Array<{ iata: string; activeObservers: number; lastPacketAt: string }> }>({
-    name: 'stats_observer_live', maxEntries: 64, maxWeight: 2 * 1024 * 1024, ttlMs: 60_000,
-  });
+  const liveObserverCache = new BoundedTtlMap<string, { generatedAt: string; windowMinutes: number; visibilityGeneration: number;
+    regions: Array<{ iata: string; activeObservers: number; lastPacketAt: string }> }>(STATS_CACHE_POLICIES.liveObserverCache);
   const liveObserverInflight = new Map<string, Promise<unknown>>();
 
   async function getLiveObserverRegions(network: string | undefined, observer: string | undefined): Promise<unknown> {
@@ -142,10 +44,10 @@ export function createStatsService(deps: StatsServiceDeps) {
     if (liveObserverInflight.size >= MAX_UNIQUE_STATS_INFLIGHT) throw new StatsWorkOverloadedError();
     const work = repository.fetchLiveObserverRegions(network, observer).then(async (result) => {
       if (await getPublicVisibilityGeneration() !== generation) throw new Error('observer visibility changed during refresh');
-      const data = { generatedAt: new Date().toISOString(), windowMinutes: 15,
+      const data = { generatedAt: new Date().toISOString(), windowMinutes: 15, visibilityGeneration: generation,
         regions: result.rows.map(row => ({ iata: row.iata,
           activeObservers: Number(row.active_observers), lastPacketAt: new Date(row.last_packet_at).toISOString() })) };
-      liveObserverCache.set(key, data);
+      if (!closed) liveObserverCache.set(key, data);
       return data;
     }).finally(() => { liveObserverInflight.delete(key); });
     liveObserverInflight.set(key, work);
@@ -157,457 +59,38 @@ export function createStatsService(deps: StatsServiceDeps) {
   const observerActivityCache = new BoundedTtlMap<string, {
     ts: number;
     data: unknown;
-  }>({
-    name: 'stats_observer',
-    maxEntries: 64,
-    maxWeight: 16 * 1024 * 1024,
-    ttlMs: Math.max(statsCacheTtlMs * 5, 5 * 60_000),
-  });
+  }>(STATS_CACHE_POLICIES.observerActivityCache, { ttlMs: Math.max(statsCacheTtlMs * 5, 5 * 60_000) });
   const observerActivityInflight = new Map<string, Promise<unknown>>();
-  const chartSnapshotLoads = new Map<
-    string,
-    Promise<{ ts: number; data: unknown } | undefined>
-  >();
+  let closed = false;
+  let warmupStarted = false;
+  const warmTimers = new Set<ReturnType<typeof setTimeout>>();
+  let settleInitialDelay: (() => void) | undefined;
   let initialStatsWarmup: Promise<void> | undefined;
-  let activeObserverWork = 0;
-
-  const fmtHour = (ts: Date | string) => {
-    // Machine-readable ISO for the client: axis labels are formatted in the
-    // viewer's local timezone (never format display strings server-side).
-    const d = new Date(ts);
-    return Number.isFinite(d.getTime()) ? d.toISOString() : String(ts);
-  };
-  const fmtHourMinute = (ts: Date | string) => {
-    const d = new Date(ts);
-    return Number.isFinite(d.getTime()) ? d.toISOString() : String(ts);
-  };
-  const fmtDay = (ts: Date | string) => {
-    const d = new Date(ts);
-    return Number.isFinite(d.getTime()) ? d.toISOString() : String(ts);
-  };
-  const decodeTransportCodes = (raw: unknown) => {
-    const hex = String(raw ?? '').trim().toUpperCase();
-    if (!/^[0-9A-F]{8}$/.test(hex)) {
-      return {
-        raw: hex || 'Unknown',
-        scopeCode: null,
-        scopeCodeHex: null,
-        returnCode: null,
-        returnCodeHex: null,
-      };
-    }
-    const scopeCode = Number.parseInt(`${hex.slice(2, 4)}${hex.slice(0, 2)}`, 16);
-    const returnCode = Number.parseInt(`${hex.slice(6, 8)}${hex.slice(4, 6)}`, 16);
-    return {
-      raw: hex,
-      scopeCode,
-      scopeCodeHex: `0x${scopeCode.toString(16).toUpperCase().padStart(4, '0')}`,
-      returnCode,
-      returnCodeHex: `0x${returnCode.toString(16).toUpperCase().padStart(4, '0')}`,
-    };
-  };
-
-  async function getChannelTraffic(
-    network: string | undefined,
-    observer: string | undefined,
-    visibilityGeneration: number,
-  ): Promise<CachedChannelTraffic> {
-    const key = `${network ?? 'all'}:${observer ?? ''}:v${visibilityGeneration}`;
-    const cached = observer ? undefined : channelTrafficCache.get(key);
-    if (cached && Date.now() - cached.ts < CHANNEL_TRAFFIC_CACHE_TTL_MS) return cached.data;
-    const existing = channelTrafficInflight.get(key);
-    if (existing) return existing;
-    if (channelTrafficInflight.size >= MAX_UNIQUE_STATS_INFLIGHT) {
-      throw new StatsWorkOverloadedError();
-    }
-    const tracked = repository.fetchChannelTraffic(network, observer)
-      .then((result) => {
-        const data = result.rows.map((r) => {
-          const count = Number(r.count ?? 0);
-          const total = Number(r.total_count ?? 0);
-          return {
-            channel: String(r.channel ?? 'Unknown'),
-            count,
-            pct: total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0,
-          };
-        });
-        if (!observer) channelTrafficCache.set(key, { ts: Date.now(), data });
-        return data;
-      })
-      .finally(() => {
-        if (channelTrafficInflight.get(key) === tracked) {
-          channelTrafficInflight.delete(key);
-        }
-      });
-    channelTrafficInflight.set(key, tracked);
-    return tracked;
-  }
-
-  async function computeChartsData(
-    network: string | undefined,
-    observer: string | undefined,
-    visibilityGeneration: number,
-  ): Promise<unknown> {
-    const {
-      phResult, pdResult, rhResult, rdResult,
-      ptResult, hdResult, pcResult, sumResult,
-      pathHashWidthsResult, multibyteSummaryResult, observerDiversityResult, signalSummaryResult,
-      routeTypesResult, transportCodesResult, pathDecodeTrendResult,
-    } = await repository.fetchChartsData(network, observer, visibilityGeneration);
-
-    const peakRow = phResult.rows.reduce(
-      (best: any, r: any) => (Number(r.count) > Number(best?.count ?? 0) ? r : best),
-      null,
-    );
-
-    const widthToBucket: Record<number, 'one_byte' | 'two_byte' | 'three_byte'> = { 2: 'one_byte', 4: 'two_byte', 6: 'three_byte' };
-    const pathHashStats = { one_byte: 0, two_byte: 0, three_byte: 0 };
-    for (const row of pathHashWidthsResult.rows) {
-      const width = Number(row.hash_hex_len ?? 0);
-      const bucket = widthToBucket[width];
-      if (!bucket) continue;
-      pathHashStats[bucket] += Number(row.hop_count ?? 0);
-    }
-
-    const multibyteRow = multibyteSummaryResult.rows[0];
-    const latestFullyDecodedNodes = maskDecodedPathNodes(multibyteRow?.latest_fully_decoded_nodes);
-    const longestFullyDecodedNodes = maskDecodedPathNodes(multibyteRow?.longest_fully_decoded_nodes);
-    const totalPackets24h = Number((sumResult.rows[0] as any).total_24h ?? 0);
-    const channelTrafficRows = await getChannelTraffic(
-      network,
-      observer,
-      visibilityGeneration,
-    );
-    const observerDiversityRow = observerDiversityResult.rows[0] as any;
-    const signalSummaryRow = signalSummaryResult.rows[0] as any;
-    const totalDiversityPackets = Number(observerDiversityRow?.total_packets ?? 0);
-    const singleObserverPackets = Number(observerDiversityRow?.single_observer_packets ?? 0);
-
-    return {
-      snapshot: {
-        status: 'complete',
-        generatedAt: new Date().toISOString(),
-        scope: network ?? 'ukmesh',
-        visibilityGeneration,
-      },
-      packetsPerHour: phResult.rows.map(r => ({ hour: fmtHourMinute((r as any).hour), count: Number((r as any).count) })),
-      packetsPerDay: pdResult.rows.map(r => ({ day: fmtDay((r as any).day), count: Number((r as any).count) })),
-      radiosPerHour: rhResult.rows.map(r => ({ hour: fmtHourMinute((r as any).hour), count: Number((r as any).count) })),
-      radiosPerDay: rdResult.rows.map(r => ({ day: fmtDay((r as any).day), count: Number((r as any).count) })),
-      packetTypes: ptResult.rows.map(r => ({ label: PAYLOAD_LABELS[Number((r as any).packet_type)] ?? `Type${(r as any).packet_type}`, count: Number((r as any).count) })),
-      hopDistribution: hdResult.rows.map(r => ({ hops: Number((r as any).hops), count: Number((r as any).count) })),
-      topChatters: [],
-      prefixCollisions: pcResult.rows.map(r => ({ prefix: String((r as any).prefix ?? '').toUpperCase(), repeats: Number((r as any).repeats) })),
-      channelTraffic: channelTrafficRows.map((row) => ({
-        ...row,
-        allPct: totalPackets24h > 0 ? Number(((row.count / totalPackets24h) * 100).toFixed(1)) : 0,
-      })),
-      pathHashes: {
-        last24hHops: pathHashStats,
-        multibytePackets24h: Number(multibyteRow?.multibyte_packets_24h ?? 0),
-        fullyDecodedMultibyte24h: Number(multibyteRow?.fully_decoded_multibyte_24h ?? 0),
-        latestMultibyteAt: multibyteRow?.latest_multibyte_at ?? null,
-        latestMultibyteHash: multibyteRow?.latest_multibyte_hash ?? null,
-        latestFullyDecodedAt: multibyteRow?.latest_fully_decoded_at ?? null,
-        latestFullyDecodedHash: multibyteRow?.latest_fully_decoded_hash ?? null,
-        latestFullyDecodedHops: Number(multibyteRow?.latest_fully_decoded_hops ?? 0) || null,
-        latestFullyDecodedPath: multibyteRow?.latest_fully_decoded_path ?? null,
-        latestFullyDecodedNodes,
-        longestFullyDecodedAt: multibyteRow?.longest_fully_decoded_at ?? null,
-        longestFullyDecodedHash: multibyteRow?.longest_fully_decoded_hash ?? null,
-        longestFullyDecodedHops: Number(multibyteRow?.longest_fully_decoded_hops ?? 0) || null,
-        longestFullyDecodedPath: multibyteRow?.longest_fully_decoded_path ?? null,
-        longestFullyDecodedNodes,
-      },
-      observerDiversity: {
-        averageObserversPerPacket: Number(Number(observerDiversityRow?.avg_observers ?? 0).toFixed(2)),
-        maxObserversPerPacket: Number(observerDiversityRow?.max_observers ?? 0),
-        totalPackets24h: totalDiversityPackets,
-        singleObserverPackets24h: singleObserverPackets,
-        singleObserverPct24h: totalDiversityPackets > 0
-          ? Number(((singleObserverPackets / totalDiversityPackets) * 100).toFixed(1))
-          : 0,
-      },
-      signalSummary: {
-        avgRssi: signalSummaryRow?.avg_rssi == null ? null : Number(Number(signalSummaryRow.avg_rssi).toFixed(1)),
-        medianRssi: signalSummaryRow?.median_rssi == null ? null : Number(Number(signalSummaryRow.median_rssi).toFixed(1)),
-        avgSnr: signalSummaryRow?.avg_snr == null ? null : Number(Number(signalSummaryRow.avg_snr).toFixed(1)),
-        medianSnr: signalSummaryRow?.median_snr == null ? null : Number(Number(signalSummaryRow.median_snr).toFixed(1)),
-        rssiSamples24h: Number(signalSummaryRow?.rssi_samples ?? 0),
-        snrSamples24h: Number(signalSummaryRow?.snr_samples ?? 0),
-      },
-      routeTypes: routeTypesResult.rows.map((r: any) => ({
-        label: ROUTE_LABELS[String(r.route_type ?? 'Unknown')]?.label ?? `Route ${r.route_type}`,
-        description: ROUTE_LABELS[String(r.route_type ?? 'Unknown')]?.description ?? 'Unrecognised route type',
-        routeType: r.route_type,
-        count: Number(r.count ?? 0),
-      })),
-      transportCodes: transportCodesResult.rows.map((r: any) => {
-        const decoded = decodeTransportCodes(r.transport_code);
-        const regionScope = r.region_scope == null ? null : String(r.region_scope);
-        return {
-          ...decoded,
-          regionScope,
-          label: regionScope
-            ? `${regionScope} scope`
-            : decoded.scopeCodeHex
-              ? `Scope ${decoded.scopeCodeHex}`
-              : decoded.raw,
-          description: decoded.returnCode && decoded.returnCode > 0
-            ? `Return/home ${decoded.returnCodeHex}`
-            : 'No return/home region code',
-          count: Number(r.count ?? 0),
-        };
-      }),
-      pathDecodeTrend: pathDecodeTrendResult.rows.map((r: any) => {
-        const multibyte = Number(r.multibyte_count ?? 0);
-        const fullyDecoded = Number(r.fully_decoded_count ?? 0);
-        return {
-          day: fmtDay(r.day),
-          multibyte,
-          fullyDecoded,
-          decodedPct: multibyte > 0 ? Number(((fullyDecoded / multibyte) * 100).toFixed(1)) : 0,
-        };
-      }),
-      summary: {
-        totalPackets24h,
-        totalPackets7d: Number((sumResult.rows[0] as any).total_7d),
-        uniqueRadios24h: Number((sumResult.rows[0] as any).unique_radios_24h),
-        peakHour: peakRow ? fmtHour((peakRow as any).hour) : null,
-        peakHourCount: peakRow ? Number((peakRow as any).count) : 0,
-      },
-    };
-  }
-
-  function getCachedCharts(key: string): { ts: number; data: unknown } | undefined {
-    const cached = chartsCache.get(key);
-    if (!cached) return undefined;
-    const ageMs = Date.now() - cached.ts;
-    if (
-      !Number.isFinite(cached.ts)
-      || ageMs < -CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS
-    ) {
-      chartsCache.delete(key);
-      return undefined;
-    }
-    return cached;
-  }
-
-  async function loadPersistedCharts(
-    scope: string,
-    key: string,
-    visibilityGeneration: number,
-  ): Promise<{ ts: number; data: unknown } | undefined> {
-    const existing = chartSnapshotLoads.get(key);
-    if (existing) return existing;
-    let load!: Promise<{ ts: number; data: unknown } | undefined>;
-    load = repository.loadChartSnapshot(scope, visibilityGeneration)
-      .then((row) => {
-        if (
-          !row
-          || row.scope_key !== scope
-        ) {
-          return undefined;
-        }
-        const validated = validateChartSnapshotPayload(
-          row.payload,
-          scope,
-          chartsSnapshotStaleTtlMs,
-          Date.now(),
-          undefined,
-          { allowExpired: true },
-        );
-        const storedGeneratedAtMs = new Date(row.generated_at).getTime();
-        if (
-          !validated
-          || !Number.isFinite(storedGeneratedAtMs)
-          || Math.abs(storedGeneratedAtMs - validated.generatedAtMs) > 1_000
-        ) {
-          console.warn(`[stats] ignored invalid persisted chart snapshot scope=${scope}`);
-          return undefined;
-        }
-        const cached = { ts: validated.generatedAtMs, data: validated.payload };
-        chartsCache.set(key, cached);
-        return cached;
-      })
-      .catch((error: unknown) => {
-        console.warn(
-          `[stats] persisted chart snapshot load failed scope=${scope}:`,
-          error instanceof Error ? error.message : 'unknown error',
-        );
-        return undefined;
-      })
-      .finally(() => {
-        if (chartSnapshotLoads.get(key) === load) chartSnapshotLoads.delete(key);
-      });
-    chartSnapshotLoads.set(key, load);
-    return load;
-  }
-
-  function beginCanonicalChartRefresh(
-    network: string | undefined,
-    scope: string,
-    key: string,
-    visibilityGeneration: number,
-  ): Promise<unknown> {
-    const existing = chartsInflight.get(scope);
-    if (existing) return existing;
-    if (chartsInflight.size >= MAX_UNIQUE_STATS_INFLIGHT) {
-      throw new StatsWorkOverloadedError();
-    }
-    const refreshStartedAt = Date.now();
-    console.log(`[stats] chart refresh started scope=${scope} visibilityGeneration=${visibilityGeneration}`);
-    let refresh!: Promise<unknown>;
-    refresh = (async () => {
-      if (initialStatsWarmup) {
-        await initialStatsWarmup.catch(() => {
-          // Chart refresh can still proceed if the lightweight warmup failed.
-        });
-      }
-      const data = await runHeavyWork(
-        `chart-refresh:${scope}`,
-        () => computeChartsData(network, undefined, visibilityGeneration),
-      );
-      const validated = validateChartSnapshotPayload(
-        data,
-        scope,
-        chartsSnapshotStaleTtlMs,
-        Date.now(),
-        visibilityGeneration,
-      );
-      if (!validated) {
-        throw new Error('computed chart snapshot failed completeness validation');
-      }
-      const published = await repository.saveChartSnapshot(
-        scope,
-        validated.payload,
-        visibilityGeneration,
-        chartsSnapshotStaleTtlMs,
-      ).catch((error: unknown) => {
-        // A transient persistence failure must not discard a newly completed
-        // in-memory response, but it is visible for operators and retried on
-        // the next successful refresh.
-        console.warn(
-          `[stats] chart snapshot persistence failed scope=${scope}:`,
-          error instanceof Error ? error.message : 'unknown error',
-        );
-        return false;
-      });
-      if (!published) {
-        throw new Error('chart snapshot privacy generation changed before publication');
-      }
-      chartsCache.set(key, { ts: validated.generatedAtMs, data: validated.payload });
-      console.log(
-        `[stats] chart refresh published scope=${scope} visibilityGeneration=${visibilityGeneration} durationMs=${Date.now() - refreshStartedAt}`,
-      );
-      return validated.payload;
-    })().catch((error: unknown) => {
-      console.warn(
-        `[stats] chart refresh failed scope=${scope} visibilityGeneration=${visibilityGeneration} durationMs=${Date.now() - refreshStartedAt}:`,
-        error instanceof Error ? error.message : 'unknown error',
-      );
-      throw error;
-    }).finally(() => {
-      if (chartsInflight.get(scope) === refresh) chartsInflight.delete(scope);
-    });
-    chartsInflight.set(scope, refresh);
-    return refresh;
-  }
-
-  async function getCharts(network: string | undefined, observer: string | undefined): Promise<unknown> {
-    if (observer) {
-      if (activeObserverWork >= MAX_UNIQUE_STATS_INFLIGHT) throw new StatsWorkOverloadedError();
-      activeObserverWork += 1;
-      try {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const visibilityGeneration = await getPublicVisibilityGeneration();
-          const data = await computeChartsData(network, observer, visibilityGeneration);
-          if (await getPublicVisibilityGeneration() === visibilityGeneration) return data;
-        }
-        throw new Error('chart privacy generation changed during observer computation');
-      } finally {
-        activeObserverWork -= 1;
-      }
-    }
-    const scope = `${network ?? 'ukmesh'}`;
-    const visibilityGeneration = await getPublicVisibilityGeneration();
-    const key = `${scope}:v${visibilityGeneration}`;
-    let cached = getCachedCharts(key);
-    if (!cached) {
-      // Durable complete snapshots are loaded before any analytical query. A
-      // cold process can therefore answer immediately and refresh in the
-      // background, while observer-scoped data never crosses this boundary.
-      cached = await loadPersistedCharts(scope, key, visibilityGeneration);
-    }
-    const cachedVisibilityGeneration = Number(
-      (cached?.data as { snapshot?: { visibilityGeneration?: unknown } } | undefined)
-        ?.snapshot?.visibilityGeneration,
-    );
-    if (
-      cached
-      && cachedVisibilityGeneration === visibilityGeneration
-      && Date.now() - cached.ts <= chartsCacheTtlMs
-    ) {
-      // The normal cadence governs regeneration. The longer durable lifetime
-      // permits an immediate stale response while one background refresh runs.
-      const refreshed = cached.data;
-      chartsCache.set(key, { ts: cached.ts, data: refreshed });
-      return refreshed;
-    }
-
-    let promise: Promise<unknown>;
-    try {
-      promise = beginCanonicalChartRefresh(
-        network,
-        scope,
-        key,
-        visibilityGeneration,
-      );
-    } catch (error) {
-      if (cached) return cached.data;
-      throw error;
-    }
-    if (cached) {
-      // Even an expired canonical snapshot is complete and privacy-filtered.
-      // Serve it while one refresh runs, and retain it if that refresh fails.
-      void promise.catch(() => { /* retain the last successful value */ });
-      return cached.data;
-    }
-    return promise;
-  }
-
-  function startChartsWarmup(): void {
+  function startSummaryWarmup(): void {
+    if (closed || warmupStarted) return;
+    warmupStarted = true;
     const warmupNetworks = (process.env['WARMUP_NETWORKS'] ?? 'ukmesh,test')
       .split(',').map((s: string) => s.trim()).filter(Boolean);
 
-    const warmCharts = async () => {
-      for (const net of warmupNetworks) {
-        await getCharts(net, undefined).catch(() => { /* best-effort */ });
-      }
-    };
-
     const warmStats = async () => {
       for (const net of warmupNetworks) {
+        if (closed) return;
         await getStatsSummary(net, undefined).catch(() => { /* best-effort */ });
       }
     };
 
-    const coldRegenDeferMs = Math.max(
-      0,
-      Math.min(15 * 60_000, Number(process.env['CHARTS_COLD_REGEN_DEFER_MS'] ?? 60_000) || 0),
-    );
-
-    // Populate the lightweight summary first, then defer the persisted-snapshot
-    // check. Fresh durable rows never regenerate; missing or genuinely stale
-    // rows can regenerate after WS initial-state has had time to warm.
     initialStatsWarmup = new Promise<void>((resolve) => {
-      setTimeout(resolve, 5_000);
+      settleInitialDelay = resolve;
+      const timer = setTimeout(() => { warmTimers.delete(timer); resolve(); }, 5_000);
+      timer.unref();
+      warmTimers.add(timer);
     }).then(warmStats);
-    void initialStatsWarmup.finally(() => {
-      setTimeout(() => void warmCharts(), coldRegenDeferMs).unref();
-    });
-    setInterval(warmStats, statsCacheTtlMs);
-    setInterval(warmCharts, Math.min(60_000, chartsCacheTtlMs));
+    const statsTimer = setInterval(() => void warmStats(), statsCacheTtlMs);
+    statsTimer.unref();
+    warmTimers.add(statsTimer);
+    const chartTimer = setInterval(() => void charts.refreshChartsAfterVisibilityChange(), CHART_VISIBILITY_CHECK_MS);
+    chartTimer.unref();
+    warmTimers.add(chartTimer);
   }
 
   async function computeStatsSummary(network: string | undefined, observer: string | undefined): Promise<unknown> {
@@ -646,23 +129,22 @@ export function createStatsService(deps: StatsServiceDeps) {
     };
   }
 
-  async function getStatsSummary(network: string | undefined, observer: string | undefined): Promise<unknown> {
+  async function getStatsSummary(network: string | undefined, observer: string | undefined, initialGeneration?: number): Promise<unknown> {
     if (observer) {
-      if (activeObserverWork >= MAX_UNIQUE_STATS_INFLIGHT) throw new StatsWorkOverloadedError();
-      activeObserverWork += 1;
+      const releaseObserverWork = admitObserverWork();
       try {
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          const visibilityGeneration = await getPublicVisibilityGeneration();
+          const visibilityGeneration = await readInitialVisibilityGeneration(getPublicVisibilityGeneration, attempt === 0 ? initialGeneration : undefined);
           const data = await computeStatsSummary(network, observer);
           if (await getPublicVisibilityGeneration() === visibilityGeneration) return data;
         }
         throw new Error('statistics privacy generation changed during observer computation');
       } finally {
-        activeObserverWork -= 1;
+        releaseObserverWork();
       }
     }
     const scope = `${network ?? 'ukmesh'}`;
-    const visibilityGeneration = await getPublicVisibilityGeneration();
+    const visibilityGeneration = await readInitialVisibilityGeneration(getPublicVisibilityGeneration, initialGeneration);
     const key = `${scope}:v${visibilityGeneration}`;
     const cached = statsCache.get(key);
     if (cached && Date.now() - cached.ts < statsCacheTtlMs) {
@@ -684,7 +166,7 @@ export function createStatsService(deps: StatsServiceDeps) {
       }
       stopTimer({ status: 'success' });
       statsRecomputeTotal.inc({ network: metricNetwork, status: 'success' });
-      statsCache.set(key, { ts: Date.now(), data });
+      if (!closed) statsCache.set(key, { ts: Date.now(), data });
       statsInflight.delete(key);
       return data;
     }).catch((err) => {
@@ -702,8 +184,8 @@ export function createStatsService(deps: StatsServiceDeps) {
     return promise;
   }
 
-  async function getObserverActivity(network: string | undefined): Promise<unknown> {
-    const generation = await getPublicVisibilityGeneration();
+  async function getObserverActivity(network: string | undefined, initialGeneration?: number): Promise<unknown> {
+    const generation = await readInitialVisibilityGeneration(getPublicVisibilityGeneration, initialGeneration);
     const key = `${network ?? 'ukmesh'}:v${generation}`;
     const cached = observerActivityCache.get(key);
     if (cached && Date.now() - cached.ts < statsCacheTtlMs) {
@@ -723,7 +205,7 @@ export function createStatsService(deps: StatsServiceDeps) {
           throw new Error('observer activity privacy generation changed before publication');
         }
         const data = result.rows.map((r) => ({ ...r, rx_24h: Number(r.rx_24h), tx_24h: Number(r.tx_24h) }));
-        observerActivityCache.set(key, { ts: Date.now(), data });
+        if (!closed) observerActivityCache.set(key, { ts: Date.now(), data });
         observerActivityInflight.delete(key);
         return data;
       })
@@ -741,8 +223,19 @@ export function createStatsService(deps: StatsServiceDeps) {
   }
 
   return {
-    startChartsWarmup,
-    getCharts,
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const timer of warmTimers) clearTimeout(timer);
+      warmTimers.clear();
+      charts.close();
+      settleInitialDelay?.();
+      for (const cache of [observerActivityCache, liveObserverCache]) { cache.shutdown(); cache.clear(); }
+      observerActivityInflight.clear(); liveObserverInflight.clear(); statsInflight.clear();
+    },
+    prepareChartSnapshot: charts.prepareChartSnapshot,
+    startSummaryWarmup,
+    getCharts: charts.getCharts,
     getStatsSummary,
     getObserverActivity,
     getLiveObserverRegions,

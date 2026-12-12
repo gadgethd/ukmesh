@@ -1,31 +1,42 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Fuse from 'fuse.js';
 import type * as maplibregl from 'maplibre-gl';
-import type { MeshNode } from '../../hooks/useNodes.js';
-import { useNodeMap } from '../../hooks/useNodes.js';
+import type { MeshNode } from '../../types/domain.js';
+import { useNodeMetadata } from '../../hooks/useNodes.js';
+import { PROHIBITED_NODE_MARKER, isProhibitedMapNode, isValidMapCoord } from '../../utils/pathing.js';
+import { scopeKey, type PublicScope } from '../../utils/scope.js';
+import { FOCUS_SEARCH_EVENT } from '../../utils/appEvents.js';
 import { useNodeNameSearch } from '../../hooks/useNodeNameSearch.js';
-import { isValidMapCoord } from '../../utils/pathing.js';
 import { useWatchlist } from '../../hooks/useWatchlist.js';
 import { Combobox, type ComboboxOption } from '../ui/Combobox.js';
+import { nearestRepeaters } from '../../utils/exploreLinks.js';
 
 interface NodeSearchProps {
   map: maplibregl.Map | null;
+  scope: PublicScope;
   onNodeSelect?: (nodeId: string) => void;
 }
 
-export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => {
-  const nodes = useNodeMap();
+export const NodeSearch: React.FC<NodeSearchProps> = ({ map, scope, onNodeSelect }) => {
+  const nodes = useNodeMetadata();
   const restoredQuery = new URLSearchParams(window.location.search).get('search')?.trim() ?? '';
   const [query, setQuery] = useState(restoredQuery);
-  const nameMatches = useNodeNameSearch(query);
+  const nameMatches = useNodeNameSearch(query, scope);
   const [open, setOpen] = useState(Boolean(restoredQuery));
   const inputRef = useRef<HTMLInputElement>(null);
   const watchlist = useWatchlist();
-  const [nearbyNodes, setNearbyNodes] = useState<MeshNode[] | null>(null);
+  const nearbyScope = scopeKey(scope);
+  const [nearby, setNearby] = useState<{ scope: string; nodes: MeshNode[] } | null>(null);
+  const nearbyNodes = nearby?.scope === nearbyScope ? nearby.nodes : null;
+  const locationRequest = useRef(0);
   const [geoStatus, setGeoStatus] = useState<string | null>(null);
+  useEffect(() => {
+    setGeoStatus(null);
+    return () => { locationRequest.current += 1; };
+  }, [nearbyScope]);
 
   const searchableNodes = useMemo(() => Array.from(nodes.values()).filter(
-    (node) => isValidMapCoord(node.lat, node.lon) && !node.name?.includes('🚫'),
+    (node) => isValidMapCoord(node.lat, node.lon) && !node.name?.includes(PROHIBITED_NODE_MARKER),
   ), [nodes]);
   const fuse = useMemo(() => new Fuse(searchableNodes, {
     keys: [
@@ -49,7 +60,8 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
       || node.public_key?.toLowerCase().startsWith(q),
     );
     const fuzzyMatches = fuse.search(q).map((result) => result.item);
-    const matches = new Map(nameMatches.map((node) => [node.node_id, node]));
+    const matches = new Map(nameMatches.filter(node => isValidMapCoord(node.lat, node.lon)
+      && !isProhibitedMapNode(node)).map((node) => [node.node_id, node]));
     for (const node of [...prefixMatches, ...fuzzyMatches]) {
       if (!matches.has(node.node_id)) matches.set(node.node_id, node);
     }
@@ -62,8 +74,8 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
       inputRef.current?.focus();
       setOpen(true);
     };
-    window.addEventListener('meshcore:focus-search', focusSearch);
-    return () => window.removeEventListener('meshcore:focus-search', focusSearch);
+    window.addEventListener(FOCUS_SEARCH_EVENT, focusSearch);
+    return () => window.removeEventListener(FOCUS_SEARCH_EVENT, focusSearch);
   }, []);
 
   useEffect(() => {
@@ -73,6 +85,7 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
   }, [restoredQuery]);
 
   const findNearby = () => {
+    const request = ++locationRequest.current;
     if (!navigator.geolocation) {
       setGeoStatus('Location is not supported by this browser.');
       setOpen(true);
@@ -82,25 +95,17 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
     setOpen(true);
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        const distanceKm = (node: MeshNode) => {
-          const lat1 = coords.latitude * Math.PI / 180;
-          const lat2 = node.lat! * Math.PI / 180;
-          const dLat = lat2 - lat1;
-          const dLon = (node.lon! - coords.longitude) * Math.PI / 180;
-          const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-          return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        };
-        const nearest = searchableNodes
-          .filter((node) => node.role === undefined || node.role === 2)
-          .sort((a, b) => distanceKm(a) - distanceKm(b))
-          .slice(0, 6);
-        setNearbyNodes(nearest);
+        if (request !== locationRequest.current) return;
+        const nearest = nearestRepeaters(searchableNodes, coords, 6);
+        setNearby({ scope: nearbyScope, nodes: nearest });
         setGeoStatus(nearest.length ? 'Nearest repeaters' : 'No nearby repeaters found.');
-        map?.flyTo({ center: [coords.longitude, coords.latitude], zoom: 11 });
       },
-      (error) => setGeoStatus(error.code === error.PERMISSION_DENIED
-        ? 'Location permission was denied.'
-        : 'Unable to determine your location.'),
+      (error) => {
+        if (request !== locationRequest.current) return;
+        setGeoStatus(error.code === error.PERMISSION_DENIED
+          ? 'Location access was denied. Search by name or observer code.'
+          : 'Could not get your location. Search by name or observer code.');
+      },
       { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 },
     );
   };
@@ -110,7 +115,8 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
     map?.flyTo({ center: [node.lon!, node.lat!], zoom: 15 });
     onNodeSelect?.(node.node_id);
     setQuery('');
-    setNearbyNodes(null);
+    locationRequest.current += 1;
+    setNearby(null);
     setGeoStatus(null);
     setOpen(false);
     const url = new URL(window.location.href);
@@ -139,7 +145,8 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
           value={query}
           onValueChange={(value) => {
             setQuery(value);
-            setNearbyNodes(null);
+            locationRequest.current += 1;
+            setNearby(null);
             setGeoStatus(null);
             setOpen(true);
           }}
@@ -148,7 +155,7 @@ export const NodeSearch: React.FC<NodeSearchProps> = ({ map, onNodeSelect }) => 
             if (node) select(node);
           }}
           options={options}
-          placeholder="Name, IATA or prefix…"
+          placeholder="Name, observer code or key prefix"
           isOpen={open && (results.length > 0 || Boolean(geoStatus) || Boolean(query.trim()))}
           onOpenChange={setOpen}
           inputRef={inputRef}

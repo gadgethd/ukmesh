@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { observerRegistrationWebhookDeliveriesTotal } from '../metrics.js';
+import { observerRegistrationWebhookDeliveriesTotal } from '../metrics/observerRegistration.js';
 import {
   notifyObserverRegistration,
   observerRegistrationPayload,

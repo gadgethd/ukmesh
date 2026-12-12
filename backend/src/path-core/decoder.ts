@@ -219,6 +219,7 @@ export function indexCandidatesByHash(
   candidates: readonly CandidateNodeEvidence[],
   bounds: GeographicBounds | null,
   includeUnpositioned = false,
+  restrictToBritishIsles = true,
 ): Map<string, CandidateNodeEvidence[]> {
   const result = new Map<string, CandidateNodeEvidence[]>();
   const hashesByByte = new Map<string, string[]>();
@@ -240,7 +241,7 @@ export function indexCandidatesByHash(
       // A multi-byte hash can collide with a repeater outside the mesh's service area
       // (continental Europe); resolving to one would attribute a hop to a node that
       // cannot possibly have relayed it, so the candidate is dropped instead.
-      if (!isInServiceArea(point.lat, point.lon)) continue;
+      if (restrictToBritishIsles && !isInServiceArea(point.lat, point.lon)) continue;
     }
     const upperNodeId = candidate.nodeId.toUpperCase();
     for (const hash of hashesByByte.get(upperNodeId.slice(0, 2)) ?? []) {

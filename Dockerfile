@@ -2,6 +2,7 @@
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-builder
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
+COPY frontend/vendor/*.tgz ./vendor/
 RUN npm ci
 COPY frontend/ ./
 ARG VITE_APP_HOSTNAME
@@ -15,13 +16,16 @@ FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6
 WORKDIR /build/backend
 COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --audit
+RUN apk add --no-cache gcc musl-dev openssl-dev
 COPY backend/ ./
-RUN npm run build
+RUN npm run build && sh native/build-region-mac.sh
 
 # Stage 3: Runtime
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runtime
 ARG SOURCE_REVISION=unknown
-LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
+ARG UKMESH_VERSION=2.0.0
+LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/gadgethd/ukmesh"
 WORKDIR /app
 

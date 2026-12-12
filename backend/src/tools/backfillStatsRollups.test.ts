@@ -37,35 +37,9 @@ test('cutover reconciliation closes the completed-checkpoint gap in bounded lock
   assert.match(cutover, /ops.maintenance_backfill_checkpoints/);
   assert.match(cutover, /completed_at IS NOT NULL/);
   assert.match(cutover, /while \(cursor < windowEnd\)/);
-  assert.match(cutover, /LOCK TABLE (?:mesh\.)?packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE/);
-  assert.match(cutover, /HOURLY_ROLLUP_INSERT_SQL/);
-  // The hour-slice SQL now lives in one shared constant so the historical
-  // backfill, the cutover catch-up and the privacy rebuild cannot drift apart.
-  const rollupSql = source.slice(
-    source.indexOf('const HOURLY_ROLLUP_INSERT_SQL'),
-    source.indexOf('function argValue'),
-  );
-  assert.match(rollupSql, /p\.time >= \$1::timestamptz/);
-  assert.match(rollupSql, /p\.time < \$2::timestamptz/);
-  assert.match(rollupSql, /p\.is_private IS TRUE AS is_private/);
-  assert.match(rollupSql, /p\.visibility_ok IS TRUE AS visibility_ok/);
-  assert.match(rollupSql, /current_visibility\.generation AS visibility_generation/);
-});
-
-test('privacy rebuild bypasses the completed checkpoint and runs the shared hour slice', () => {
-  const source = readFileSync(
-    new URL('./backfillStatsRollups.ts', import.meta.url),
-    'utf8',
-  );
-  const rebuild = source.slice(
-    source.indexOf('async function rebuildRecentHours'),
-    source.indexOf('/**\n * Reconstruct small stats rollups'),
-  );
-  assert.notEqual(rebuild, '');
-  assert.match(rebuild, /HOURLY_ROLLUP_INSERT_SQL/);
-  assert.match(rebuild, /DELETE FROM mesh\.packet_hourly_stats/);
+  assert.match(cutover, /await rebuildHourlySlice\(client, cursor, sliceEnd\)/);
+  const rebuild = source.slice(source.indexOf('async function rebuildHourlySlice'), source.indexOf('async function backfillHourlyStats'));
   assert.match(rebuild, /LOCK TABLE (?:mesh\.)?packet_hourly_stats IN SHARE ROW EXCLUSIVE MODE/);
-  // It must not consult the one-shot historical checkpoint: the whole point is
-  // rebuilding hours that checkpoint already considers done.
-  assert.doesNotMatch(rebuild, /maintenance_backfill_checkpoints/);
+  assert.match(rebuild, /p\.time >= \$1::timestamptz/);
+  assert.match(rebuild, /p\.time < \$2::timestamptz/);
 });

@@ -1,31 +1,23 @@
-import type { QueryResultRow } from 'pg';
-import {
-  packetBatchDedupeTotal,
-  packetBatchDuration,
-  packetBatchFlushTotal,
-  packetBatchQueueDepth,
-  packetBatchQueueWait,
-  packetBatchRetryTotal,
-  packetBatchSize,
-  packetBatchWriterContentionTotal,
-  privacyFilterTotal,
-} from '../metrics.js';
+import type { DatabaseQueryFn } from './contracts.js';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import { packetWriteStatement } from './preparedStatements.js';
+import { boundedEnvInteger } from '../platform/config/boundedNumber.js';
+import { packetBatchDedupeTotal, packetBatchDuration, packetBatchFlushTotal, packetBatchQueueDepth, packetBatchQueueWait, packetBatchRetryTotal, packetBatchSize, packetBatchWriterContentionTotal } from '../metrics/ingest.js';
+import { privacyFilterTotal } from '../metrics/privacy.js';
 import {
   PrivatePrefixCache,
   type PacketPrivacyClassification,
   type PacketPrivacyInput,
   type PrivatePrefixRow,
 } from '../privacy/privatePrefixCache.js';
-import { isPermanentDataError } from '../mqtt/envelopeSafety.js';
-import { observationIdentityKey } from '../mqtt/observationIdentity.js';
+import { diagnosticSqlState, isPermanentPersistenceError } from '../platform/persistenceErrors.js';
+import { observationIdentityKey } from './observationIdentity.js';
+import { HOURLY_ROLLUP_KEY, HOURLY_ROLLUP_LAYOUT_SQL, HOURLY_ROLLUP_PRIVACY_KEY } from './hourlyRollup.js';
 
 const MAX_BATCH_SIZE = 50;
-/**
- * How long a batch may wait for company before flushing. The historical fixed
- * 50ms wait taxed every singleton batch, and a strictly serial ingest loop
- * produces nothing else. 0 flushes as soon as an entry is enqueued.
- */
-const FLUSH_INTERVAL_MS = boundedEnvInteger('MQTT_INGEST_FLUSH_MS', 10, 0, 1_000);
+// Flush without waiting for more traffic. Verified ACK packets from the same
+// topic can accumulate in the bounded writer while the previous batch commits.
+const FLUSH_INTERVAL_MS = boundedEnvInteger('MQTT_INGEST_FLUSH_MS', 0, 0, 1_000);
 /**
  * Upper bound on entries waiting to be persisted. Reaching it refuses new
  * entries instead of growing without limit; the ingest layer treats the
@@ -34,12 +26,6 @@ const FLUSH_INTERVAL_MS = boundedEnvInteger('MQTT_INGEST_FLUSH_MS', 10, 0, 1_000
 const MAX_QUEUE_DEPTH = boundedEnvInteger('MQTT_INGEST_QUEUE_MAX', 1_000, 1, 100_000);
 const MAX_WRITE_ATTEMPTS = 7;
 const RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000, 4_000] as const;
-
-function boundedEnvInteger(name: string, fallback: number, min: number, max: number): number {
-  const parsed = Number(process.env[name]);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, Math.trunc(parsed)));
-}
 
 const RETRYABLE_DATABASE_CODES = new Set([
   '08000', // connection_exception
@@ -103,11 +89,7 @@ export type PersistRow = {
   inserted_count: string;
 };
 
-export type QueryFn = <T extends QueryResultRow = QueryResultRow>(
-  text: string,
-  params?: unknown[],
-  signal?: AbortSignal,
-) => Promise<{ rows: T[] }>;
+export type QueryFn = DatabaseQueryFn;
 export type TransactionRunner = <T>(work: (query: QueryFn) => Promise<T>) => Promise<T>;
 
 type PendingPacket = {
@@ -146,48 +128,10 @@ export async function classifyForAdmission(
     try {
       await refreshPrivatePrefixCache(queryFn);
     } catch (error) {
-      console.error('[db] private prefix cache refresh failed', (error as Error).message);
+      console.error('[db] private prefix cache refresh failed', diagnosticSqlState(error));
     }
   }
   return privatePrefixCache.classify(input);
-}
-
-/** Load one authoritative policy snapshot for an entire public read batch. */
-export async function loadCurrentPublicPrivacyPolicy(): Promise<PrivatePrefixCache | null> {
-  if (!queryFn) return null;
-  const { rows } = await queryFn<{
-    generation: string;
-    materialized_generation: string;
-    remat_active: boolean;
-    prefixes: PrivatePrefixRow[];
-  }>(`
-    SELECT visibility.generation::text AS generation,
-           materialized.visibility_generation::text AS materialized_generation,
-           EXISTS (
-             SELECT 1 FROM ops.privacy_rematerialization_queue
-              WHERE status IN ('pending', 'processing', 'failed')
-           ) AS remat_active,
-           COALESCE(jsonb_agg(jsonb_build_object(
-             'node_id', prefix.node_id,
-             'network', prefix.network,
-             'prefix_size_bytes', prefix.prefix_size_bytes,
-             'prefix', prefix.prefix
-           )) FILTER (WHERE prefix.node_id IS NOT NULL), '[]'::jsonb) AS prefixes
-      FROM ops.public_visibility_state visibility
-      JOIN ops.packet_visibility_materialization_state materialized
-        ON materialized.singleton = visibility.singleton
-      LEFT JOIN core.private_node_prefixes prefix ON TRUE
-     WHERE visibility.singleton = TRUE
-     GROUP BY visibility.generation, materialized.visibility_generation
-  `, [], AbortSignal.timeout(30_000));
-  const state = rows[0];
-  const generation = Number(state?.generation);
-  if (!state || !Number.isSafeInteger(generation) || generation < 1
-    || Number(state.materialized_generation) !== generation
-    || state.remat_active !== false || !Array.isArray(state.prefixes)) return null;
-  const policy = new PrivatePrefixCache();
-  policy.replace(generation, state.prefixes);
-  return policy;
 }
 
 /**
@@ -235,21 +179,42 @@ function refreshPrivatePrefixCache(query: QueryFn): Promise<void> {
   return refresh;
 }
 
+function flushInBackground(): void {
+  if (activeFlush) return;
+  void flush().catch((error: unknown) => {
+    console.error('[db] packet batch flush failed', diagnosticSqlState(error));
+  });
+}
+
 function scheduleFlush(): void {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
-    void flush().catch((error) => {
-      console.error('[db] packet batch flush failed', (error as Error).message);
-    });
+    flushInBackground();
   }, FLUSH_INTERVAL_MS);
   timer.unref();
+}
+
+let immediateScheduled = false;
+function scheduleImmediateFlush(): void {
+  if (immediateScheduled) return;
+  immediateScheduled = true;
+  // Let ready socket reads and their claim promises join the same write.
+  setImmediate(() => {
+    immediateScheduled = false;
+    flushInBackground();
+  });
 }
 
 export function isRetryableDatabaseError(error: unknown): boolean {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = (error as { code?: unknown }).code;
     if (typeof code === 'string' && RETRYABLE_DATABASE_CODES.has(code)) return true;
+    // PostgreSQL also uses 57014 for an explicit cancellation. Retry only
+    // the server's statement deadline, before a later batch can enter the ledger.
+    if (code === '57014') {
+      return error instanceof Error && error.message === 'canceling statement due to statement timeout';
+    }
   }
   const message = error instanceof Error ? error.message : String(error);
   return /connection terminated|database system is not yet accepting connections|server closed the connection unexpectedly|connection reset|connection refused|could not connect|PACKET_BATCH_LOCK_BUSY/i.test(message);
@@ -269,13 +234,11 @@ export function enqueuePacket(packet: PacketBatchInput): Promise<PacketBatchResu
     pending.push({ packet, resolve, reject, enqueuedNs: process.hrtime.bigint() });
   });
   packetBatchQueueDepth.set(pending.length);
-  if (pending.length >= MAX_BATCH_SIZE || FLUSH_INTERVAL_MS === 0) {
-    void flush().catch((error: unknown) => {
-      // Individual packet promises carry the error to intake/quarantine. A
-      // detached flush must not also trigger the global rejection shutdown.
-      console.error('[db] packet batch flush failed', error instanceof Error ? error.message : error);
-    });
-  }
+  // The active drain takes the next pending batch itself. Subscribing every
+  // enqueue to the same rejected flush would log one failure hundreds of times.
+  if (activeFlush) return result;
+  if (FLUSH_INTERVAL_MS === 0) scheduleImmediateFlush();
+  else if (pending.length >= MAX_BATCH_SIZE) flushInBackground();
   else scheduleFlush();
   return result;
 }
@@ -351,7 +314,7 @@ export async function persistEntriesCore(
     try {
       await refreshPrivatePrefixCache(query);
     } catch (error) {
-      console.error('[db] private prefix cache refresh failed', (error as Error).message);
+      console.error('[db] private prefix cache refresh failed', diagnosticSqlState(error));
     }
   }
 
@@ -458,12 +421,23 @@ export async function persistEntriesCore(
       console.warn('[packet-batch] writer contention: another ingest writer holds the batch lock');
       throw new Error('PACKET_BATCH_LOCK_BUSY: another writer holds the packet batch lock');
     }
+    // Read Committed snapshots are taken before row-lock waits. Acquire this
+    // fence separately so classification sees a privacy change that just
+    // committed; SHARE also conflicts with nonkey prefix-generation updates.
+    const fence = await txQuery<{ hourly_rollup_layout: string }>(`
+      SELECT generation, ${HOURLY_ROLLUP_LAYOUT_SQL} AS hourly_rollup_layout FROM ops.public_visibility_state
+      WHERE singleton = TRUE FOR SHARE`);
+    const layout = fence.rows[0]?.hourly_rollup_layout;
+    if (layout === 'unsupported') throw new Error('Unsupported primary key or columns on mesh.packet_hourly_stats');
+    const privacyRollup = layout === 'privacy';
+    const hourlyKey = privacyRollup ? `${HOURLY_ROLLUP_KEY}, ${HOURLY_ROLLUP_PRIVACY_KEY}` : HOURLY_ROLLUP_KEY;
+    const hourlyDimensions = privacyRollup ? ', is_private, path_is_valid AND NOT is_private' : '';
     const result = await txQuery<PersistRow>(
       `WITH current_visibility AS MATERIALIZED (
          SELECT generation
            FROM ops.public_visibility_state
           WHERE singleton = TRUE
-          FOR KEY SHARE
+          FOR SHARE
        ),
        privacy_remat_state AS MATERIALIZED (
          SELECT EXISTS (
@@ -482,7 +456,9 @@ export async function persistEntriesCore(
          SELECT i.*,
            COALESCE(i.observation_id_in, gen_random_uuid()) AS observation_id,
            CASE
-             WHEN remat.active THEN meshcore_path_matches_private(
+             WHEN visibility.generation > 0 AND (
+               remat.active OR i.prefix_cache_generation IS DISTINCT FROM visibility.generation
+             ) THEN meshcore_path_matches_private(
                i.network, i.rx_node_id, i.src_node_id,
                i.path_hashes, i.path_hash_size_bytes
              )
@@ -502,10 +478,16 @@ export async function persistEntriesCore(
        ),
        claimed AS (
          INSERT INTO mesh.ingest_observation_ledger
-           (observation_id, observed_at, packet_hash, network)
-         SELECT observation_id, time, packet_hash, network
+           (observation_id, observed_at, packet_hash, network, socket_event_id, socket_event_ms)
+         SELECT observation_id, time, packet_hash, network,
+                CASE WHEN path_is_valid AND NOT is_private
+                     THEN forwarding_payload->'packet'->>'id' END,
+                CASE WHEN path_is_valid AND NOT is_private
+                     THEN (forwarding_payload->'packet'->>'ts')::bigint END
          FROM candidate_rows
-         WHERE TRUE
+         -- DISTINCT ON above arbitrates UUID reuse. Assign sequence values in
+         -- writer admission order so socket cursors preserve each topic's FIFO.
+         ORDER BY row_id
          ON CONFLICT (observation_id) DO NOTHING
          RETURNING observation_id
        ),
@@ -632,9 +614,7 @@ export async function persistEntriesCore(
        ),
        hourly_updates AS (
          INSERT INTO mesh.packet_hourly_stats (
-           network, hour, packet_type, hop_count, route_type,
-           transport_code, region_scope, is_private, visibility_ok,
-           visibility_generation, packet_count,
+           ${hourlyKey}${privacyRollup ? ', visibility_generation' : ''}, packet_count,
            rssi_sum, rssi_count, snr_sum, snr_count, updated_at
          )
          SELECT
@@ -644,10 +624,7 @@ export async function persistEntriesCore(
            COALESCE(hop_count, -1),
            COALESCE(route_type, -1),
            COALESCE(NULLIF(TRIM(transport_codes), ''), ''),
-           COALESCE(NULLIF(TRIM(region_scope), ''), ''),
-           is_private,
-           path_is_valid AND NOT is_private,
-           (SELECT generation FROM current_visibility),
+           COALESCE(NULLIF(TRIM(region_scope), ''), '')${hourlyDimensions}${privacyRollup ? ', (SELECT generation FROM current_visibility)' : ''},
            COUNT(*)::bigint,
            COALESCE(SUM(rssi), 0)::double precision,
            COUNT(rssi)::bigint,
@@ -663,19 +640,16 @@ export async function persistEntriesCore(
            COALESCE(hop_count, -1),
            COALESCE(route_type, -1),
            COALESCE(NULLIF(TRIM(transport_codes), ''), ''),
-           COALESCE(NULLIF(TRIM(region_scope), ''), ''),
-           is_private,
-           path_is_valid AND NOT is_private
+           COALESCE(NULLIF(TRIM(region_scope), ''), '')${hourlyDimensions}
          ON CONFLICT (
-           network, hour, packet_type, hop_count, route_type,
-           transport_code, region_scope, is_private, visibility_ok
+           ${hourlyKey}
          ) DO UPDATE SET
            packet_count = mesh.packet_hourly_stats.packet_count + EXCLUDED.packet_count,
            rssi_sum = mesh.packet_hourly_stats.rssi_sum + EXCLUDED.rssi_sum,
            rssi_count = mesh.packet_hourly_stats.rssi_count + EXCLUDED.rssi_count,
            snr_sum = mesh.packet_hourly_stats.snr_sum + EXCLUDED.snr_sum,
-           snr_count = mesh.packet_hourly_stats.snr_count + EXCLUDED.snr_count,
-           visibility_generation = EXCLUDED.visibility_generation,
+           snr_count = mesh.packet_hourly_stats.snr_count + EXCLUDED.snr_count,${privacyRollup ? `
+           visibility_generation = LEAST(mesh.packet_hourly_stats.visibility_generation, EXCLUDED.visibility_generation),` : ''}
            updated_at = NOW()
          RETURNING 1
        ),
@@ -738,13 +712,15 @@ export async function persistEntriesCore(
        FROM classified
        ORDER BY row_id`,
       params,
+      undefined,
+      packetWriteStatement(entries.length, idempotent, privacyRollup),
     );
     if (result.rows.length !== entries.length) throw new Error('PACKET_BATCH_RESULT_MISMATCH');
     return result.rows;
   });
   if (rows.some((row) => !row.prefix_cache_fresh)) {
     void refreshPrivatePrefixCache(query).catch((error: unknown) => {
-      console.error('[db] private prefix cache refresh failed', (error as Error).message);
+      console.error('[db] private prefix cache refresh failed', diagnosticSqlState(error));
     });
   }
   return rows;
@@ -793,9 +769,13 @@ async function writeBatchWithRetry(batch: PendingPacket[]): Promise<void> {
       );
       return;
     } catch (error) {
-      if (batch.length > 1 && isPermanentDataError(error)) {
+      if (batch.length > 1 && isPermanentPersistenceError(error)) {
         // Isolate bad rows from valid neighbours in the rolled-back batch.
-        await Promise.allSettled(batch.map((item) => writeBatchWithRetry([item])));
+        for (const item of batch) {
+          // The single-row attempt settles its own waiter on either outcome.
+          // Preserve the submission order when a transaction must be split.
+          try { await writeBatchWithRetry([item]); } catch { /* Continue with the next independent row. */ }
+        }
         return;
       }
       lastError = error;
@@ -826,6 +806,9 @@ export function flush(): Promise<void> {
     while (pending.length > 0) {
       const batch = collapseDuplicatePackets(pending.splice(0, MAX_BATCH_SIZE));
       await writeBatchWithRetry(batch);
+      // Settling the previous write releases ordered MQTT handlers. Let their
+      // successors submit before taking a partially filled batch from the queue.
+      if (FLUSH_INTERVAL_MS === 0 && pending.length > 0 && pending.length < MAX_BATCH_SIZE) await nextTurn();
     }
   })().finally(() => {
     activeFlush = null;

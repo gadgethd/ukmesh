@@ -18,6 +18,17 @@ APT_FAILURE = 'process "/bin/sh -c apt-get update && apt-get install -y curl" di
 
 
 class ClassificationTests(unittest.TestCase):
+    def test_registry_connection_closes_during_an_image_transfer(self):
+        for verb, ending in (("Get", "EOF"), ("Head", "unexpected EOF")):
+            failure = f'failed to do request: {verb} "https://registry.example/v2/blob": {ending}'
+            with self.subTest(verb=verb, ending=ending):
+                self.assertTrue(RETRY.retryable("pull", "failed to copy: " + failure))
+                self.assertTrue(RETRY.retryable("build", "ERROR: failed to solve: " + failure))
+                self.assertFalse(RETRY.retryable("pull", failure + "\nmanifest unknown"))
+                self.assertFalse(RETRY.retryable("apt", failure))
+                self.assertFalse(RETRY.retryable("build", failure + '\nERROR: process "/bin/sh -c npm test" failed'))
+        self.assertFalse(RETRY.retryable("pull", "could not parse local configuration: unexpected EOF"))
+
     def test_registry_transients(self):
         for message in (
             "received unexpected HTTP status: 500 Internal Server Error",
@@ -41,6 +52,23 @@ class ClassificationTests(unittest.TestCase):
                 with self.subTest(message=message, prefix=prefix):
                     self.assertTrue(RETRY.retryable("apt", message))
                     self.assertTrue(RETRY.retryable("build", f"#12 {message}\n{prefix}{APT_FAILURE}"))
+
+    def test_removed_apt_pool_archive_can_retry_without_masking_permanent_errors(self):
+        error = ("E: Failed to fetch http://security.ubuntu.com/ubuntu/pool/main/n/nginx/"
+                 "nginx_1.28.3-2ubuntu1.13_amd64.deb  404  Not Found [IP: 91.189.91.83 80]")
+        build = f"#53 71.77 {error}\ntarget hopreach: failed to solve: {APT_FAILURE}"
+        self.assertTrue(RETRY.retryable("apt", error))
+        self.assertTrue(RETRY.retryable("build", build))
+        self.assertFalse(RETRY.retryable("pull", error))
+        self.assertFalse(RETRY.retryable("build", build.replace("exit code: 100", "exit code: 1")))
+        self.assertFalse(RETRY.retryable("apt", error + "\nE: Unable to locate package missing"))
+        self.assertFalse(RETRY.retryable("apt", error.replace("pool/main/n/nginx/", "dists/resolute/")))
+        cleanup = " && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/default"
+        self.assertTrue(RETRY.retryable("build", build.replace("install -y curl", "install -y curl" + cleanup)))
+        for ending in (" && npm run build", "; python -m unittest", " && rm -rf /work && go test ./..."):
+            with self.subTest(ending=ending):
+                mixed = build.replace("install -y curl", "install -y curl" + ending)
+                self.assertFalse(RETRY.retryable("build", mixed))
 
     def test_permanent_acquisition_errors(self):
         for message in (

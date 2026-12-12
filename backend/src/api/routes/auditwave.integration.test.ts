@@ -1,3 +1,4 @@
+import { mockRuntimeQuery } from '../../db/fixtures/mockRuntimeQuery.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
@@ -6,9 +7,9 @@ import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import pg, { type QueryResultRow } from 'pg';
 import express, { Router, type RequestHandler } from 'express';
-import { getNodeHistory } from '../../db/index.js';
+import { getNodeHistory } from '../../repositories/nodeReads.js';
 import { rfValidationRows } from '../../repositories/networkAnalysis.js';
-import { networkFilters } from '../utils/networkFilters.js';
+import { networkFilters } from '../../platform/query/networkFilters.js';
 import { registerExportRoutes } from './exports.js';
 
 // Real PostgreSQL evaluation of application SQL, with every application
@@ -81,7 +82,7 @@ function fixtureQuery(fixture: Fixture) {
   };
 }
 async function history(t: TestContext, fixture: Fixture, id = A, network = 'ukmesh') {
-  const mocked = t.mock.method(pg.Pool.prototype, 'query', fixtureQuery(fixture));
+  const mocked = mockRuntimeQuery(t, fixtureQuery(fixture));
   try { return await getNodeHistory(id, 24, network); }
   finally { mocked.mock.restore(); }
 }

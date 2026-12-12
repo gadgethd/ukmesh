@@ -1,4 +1,7 @@
 (function () {
+  const config = window.HOPREACH_CONFIG;
+  const observationApi = config.observationApi || "/corescope-api/api";
+  const planApi = config.planApi || "/api/plans";
   const cfg = window.HOPREACH_CONFIG;
   const { map, layersControl } = window.MCCoverageMap;
 
@@ -571,8 +574,8 @@
 
   async function fetchRealNeighbors(pubkey) {
     const cacheKey = `${pubkey}:${reachWindowDays}`;
-    if (realNeighborCache.has(cacheKey)) return realNeighborCache.get(cacheKey);
-    const promise = fetch(`/corescope-api/api/nodes/${encodeURIComponent(pubkey)}/reach?days=${reachWindowDays}`)
+    if (!config.ukmesh && realNeighborCache.has(cacheKey)) return realNeighborCache.get(cacheKey);
+    const promise = fetch(`${observationApi}/nodes/${encodeURIComponent(pubkey)}/reach?days=${reachWindowDays}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data) =>
         (data.links || []).map((l) => ({
@@ -589,7 +592,7 @@
         realNeighborCache.delete(cacheKey); // allow retry on a later hover
         throw err;
       });
-    realNeighborCache.set(cacheKey, promise);
+    if (!config.ukmesh) realNeighborCache.set(cacheKey, promise);
     return promise;
   }
 
@@ -1698,8 +1701,14 @@
 
   document.getElementById("plan-new").addEventListener("click", () => setActivePlan(emptyPlan()));
   document.getElementById("plan-save").addEventListener("click", persistCurrentPlan);
+  const deleteDialog = document.getElementById("plan-delete-dialog");
   document.getElementById("plan-delete").addEventListener("click", () => {
-    if (confirm(`Delete "${plan.name}"? This can't be undone.`)) deleteCurrentPlan();
+    document.getElementById("plan-delete-name").textContent = plan.name;
+    deleteDialog.returnValue = "cancel";
+    deleteDialog.showModal();
+  });
+  deleteDialog.addEventListener("close", () => {
+    if (deleteDialog.returnValue === "delete") deleteCurrentPlan();
   });
   document.getElementById("plan-select").addEventListener("change", (e) => {
     const all = loadAllPlans();
@@ -1799,7 +1808,7 @@
       for (const t of meta.tiles) {
         overlays.push({
           name: "Estimated coverage",
-          href: new URL(`data/${t.image}`, location.href).href,
+          href: new URL((window.HOPREACH_CONFIG.tilesBase || "data/") + t.image, location.href).href,
           north: t.bounds.North, south: t.bounds.South, east: t.bounds.East, west: t.bounds.West,
         });
       }
@@ -1843,7 +1852,7 @@
     e.target.value = "";
   });
 
-  document.getElementById("plan-share").addEventListener("click", async () => {
+  async function sharePlan() {
     plan.name = document.getElementById("plan-name").value || "Untitled plan";
     const resultEl = document.getElementById("plan-share-result");
     resultEl.classList.remove("hidden");
@@ -1851,21 +1860,30 @@
     try {
       // Only structural data — no coverage raster — is ever sent; see
       // cmd/shareapi.
-      const payload = { name: plan.name, repeaters: plan.repeaters, hopChains: plan.hopChains, overrides: plan.overrides, notes: plan.notes };
-      const resp = await fetch("/api/plans", {
+      const { name, repeaters, hopChains, overrides, notes } = plan;
+      const resp = await fetch(planApi, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ name, repeaters, hopChains, overrides, notes }),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const { url } = await resp.json();
       const fullUrl = new URL(url, location.href).toString();
-      resultEl.innerHTML = `Link (expires in 7 days): <a href="${fullUrl}">${fullUrl}</a>`;
+      const link = document.createElement("a");
+      link.href = fullUrl;
+      link.textContent = fullUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      resultEl.replaceChildren("Link expires in 7 days. ", link);
       if (navigator.clipboard) navigator.clipboard.writeText(fullUrl).catch(() => {});
     } catch (err) {
       resultEl.textContent = `Share failed: ${err.message || err}`;
     }
-  });
+  }
+
+  if (!config.ukmesh) {
+    document.getElementById("plan-share")?.addEventListener("click", sharePlan);
+  }
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1876,9 +1894,9 @@
   async function init() {
     const params = new URLSearchParams(location.search);
     const sharedId = params.get("plan");
-    if (sharedId) {
+    if (!config.ukmesh && sharedId) {
       try {
-        const resp = await fetch(`/api/plans/${encodeURIComponent(sharedId)}`);
+        const resp = await fetch(`${planApi}/${encodeURIComponent(sharedId)}`);
         if (resp.ok) {
           const shared = await resp.json();
           shared.id = randomId();

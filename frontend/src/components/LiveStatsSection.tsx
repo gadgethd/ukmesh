@@ -1,12 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 import { useVisibilityPoll } from '../hooks/useVisibilityPoll.js';
 import { fetchJson, statsEndpoint, uncachedEndpoint } from '../utils/api.js';
-import { useFlash } from '../hooks/useFlash.js'; // used by StatCard
+import { scopeKey } from '../utils/scope.js';
+import { timeAgo } from '../utils/time.js';
+import { useFlash } from '../hooks/useFlash.js';
 import { LoadingIndicator } from './LoadingIndicator.js';
 
 type SiteStats = {
   packetsDay: number;
+  nodesDay?: number;
+  longestHop?: number;
   totalNodes: number;
   internationalNodes: number;
   internationalLastSeen: string | null;
@@ -18,13 +22,16 @@ type LiveStatsSectionProps = {
   observer?: string;
 };
 
-const EMPTY_STATS: SiteStats = {
-  packetsDay: 0,
-  totalNodes: 0,
-  internationalNodes: 0,
-  internationalLastSeen: null,
-  internationalLastCountry: null,
-};
+function readCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error('Invalid network count');
+  }
+  return value;
+}
+
+function optionalCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,9 +40,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseSiteStats(value: unknown): SiteStats {
   if (!isRecord(value)) throw new Error('Stats response was not an object');
   return {
-    packetsDay: Number.isFinite(Number(value['packetsDay'])) ? Number(value['packetsDay']) : 0,
-    totalNodes: Number.isFinite(Number(value['totalNodes'])) ? Number(value['totalNodes']) : 0,
-    internationalNodes: Number.isFinite(Number(value['internationalNodes'])) ? Number(value['internationalNodes']) : 0,
+    packetsDay: readCount(value['packetsDay']),
+    nodesDay: optionalCount(value['nodesDay']),
+    longestHop: optionalCount(value['longestHop']),
+    totalNodes: readCount(value['totalNodes']),
+    internationalNodes: readCount(value['internationalNodes']),
     internationalLastSeen: typeof value['internationalLastSeen'] === 'string'
       ? value['internationalLastSeen']
       : null,
@@ -45,118 +54,83 @@ function parseSiteStats(value: unknown): SiteStats {
   };
 }
 
-const timeAgo = (ts: string | null): string => {
-  if (!ts) return '';
-  const sec = Math.round((Date.now() - new Date(ts).getTime()) / 1000);
-  if (sec < 60) return `${sec}s ago`;
-  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
-  return `${Math.floor(sec / 86400)}d ago`;
-};
+const countFormat = new Intl.NumberFormat('en-GB');
+const hourlyFormat = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 
-const StatCard: React.FC<{ value: number; label: string; suffix?: string }> = ({
+const StatCard: React.FC<{ value: number; label: string; unit?: string; children?: React.ReactNode }> = ({
   value,
   label,
-  suffix = '',
+  unit,
+  children,
 }) => {
   const flash = useFlash(value);
   return (
     <div className="site-stat">
       <span className={`site-stat__value${flash ? ' tick-flash' : ''}`}>
-        {value.toLocaleString()}
-        {suffix && <span className="site-stat__suffix">{suffix}</span>}
+        {countFormat.format(value)}{unit && <small> {unit}</small>}
       </span>
       <span className="site-stat__label">{label}</span>
+      {children}
     </div>
   );
 };
 
 export const LiveStatsSection: React.FC<LiveStatsSectionProps> = ({ network, observer }) => {
   const { privacyGeneration } = useRuntimeFeatures();
-  const [stats, setStats] = useState<SiteStats>(EMPTY_STATS);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    setStats(EMPTY_STATS);
-    setHasLoaded(false);
-    setLoading(true);
-  }, [network, observer, privacyGeneration]);
-
-  useVisibilityPoll(async (signal) => {
-    setLoading(true);
+  const key = scopeKey({ network, observer, privacyGeneration });
+  const [snapshot, setSnapshot] = useState<{ key: string; stats?: SiteStats; failed: boolean }>();
+  const current = snapshot?.key === key ? snapshot : undefined;
+  const stats = current?.stats;
+  const retry = useVisibilityPoll(async (signal) => {
     const payload = await fetchJson<unknown>(
       uncachedEndpoint(statsEndpoint({ network, observer })),
       { cache: 'no-store', signal },
       { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 },
     );
     if (signal.aborted) return;
-    setStats(parseSiteStats(payload));
-    setHasLoaded(true);
-    setLoading(false);
+    setSnapshot({ key, stats: parseSiteStats(payload), failed: false });
   }, {
-    scopeKey: `live-stats:${network ?? 'all'}:${observer ?? 'all'}:${privacyGeneration}`,
+    scopeKey: key,
+    enabled: privacyGeneration > 0,
     intervalMs: 5 * 60_000,
     timeoutMs: 15_000,
-    onError: () => setLoading(false),
+    onError: () => setSnapshot(prior => ({ key, stats: prior?.key === key ? prior.stats : undefined, failed: true })),
   });
 
-  const initialLoading = loading && !hasLoaded;
-
   return (
-    <section className="site-stats-section">
+    <section className="site-stats-section" aria-labelledby="home-network-stats">
       <div className="site-content">
         <div className="site-section__head">
-          <h2>Live network stats</h2>
+          <h2 id="home-network-stats">Live network stats</h2>
           <p>
             {observer
               ? `Updates every 5 minutes from the selected observer feed.`
               : `Updates every 5 minutes from the shared packet feed.`}
           </p>
         </div>
-        <div className="site-stats-grid">
-          {initialLoading ? (
-            <>
-              <div className="site-stat site-stat--loading">
-                <LoadingIndicator label="Loading packet stats..." variant="block" />
-              </div>
-              <div className="site-stat site-stat--loading">
-                <LoadingIndicator label="Loading node stats..." variant="block" />
-              </div>
-              <div className="site-stat site-stat--loading">
-                <LoadingIndicator label="Checking contacts..." variant="block" />
-              </div>
-            </>
-          ) : (
-            <>
-              <StatCard value={stats.packetsDay} label="Observed packets in the last 24 hours" />
-              <StatCard value={stats.totalNodes} label="Nodes ever heard on the network" />
-              <div className="site-stat">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span
-                className={`conn-dot${stats.internationalNodes > 0 ? ' conn-dot--connected' : ''}`}
-                style={{
-                  width: '12px', height: '12px', flexShrink: 0,
-                  background: stats.internationalNodes > 0 ? undefined : 'var(--danger)',
-                }}
-              />
-              <span
-                className="site-stat__value"
-                style={{ color: stats.internationalNodes > 0 ? 'var(--online)' : 'var(--danger)' }}
-              >
-                {stats.internationalNodes > 0 ? 'Active' : 'None'}
-              </span>
-            </div>
-            <span className="site-stat__label">International contacts</span>
-            {stats.internationalLastSeen && (
-              <span className="site-stat__hash">
-                last contact {timeAgo(stats.internationalLastSeen)}
+        {(current?.failed || privacyGeneration < 1) && <div role="status">
+          <p>{stats ? 'Showing the last network counts. The latest update failed.' : 'Network counts are unavailable.'}</p>
+          <button type="button" className="site-btn site-btn--ghost"
+            onClick={() => privacyGeneration < 1 ? window.location.reload() : retry()}>Retry network stats</button>
+        </div>}
+        {stats ? <>
+          <div className="mesh-home__packet-count">
+            <StatCard value={stats.packetsDay} label="Packet observations in 24 hours" />
+            <p>Average <strong>{hourlyFormat.format(stats.packetsDay / 24)}</strong> observations per hour</p>
+          </div>
+          <div className="site-stats-grid">
+            {stats.nodesDay != null && <StatCard value={stats.nodesDay} label="Radios heard sending in 24 hours" />}
+            {stats.longestHop != null && <StatCard value={stats.longestHop} unit="hops" label="Most hops in a 30-day window" />}
+            <StatCard value={stats.totalNodes} label="Nodes ever heard on the network" />
+            <StatCard value={stats.internationalNodes} label="International contacts">
+              {stats.internationalLastSeen && <span className="site-stat__hash">
+                Last contact {timeAgo(stats.internationalLastSeen)}
                 {stats.internationalLastCountry && ` (${stats.internationalLastCountry})`}
-              </span>
-            )}
-              </div>
-            </>
-          )}
-        </div>
+              </span>}
+            </StatCard>
+          </div>
+        </> : !current?.failed && privacyGeneration > 0 &&
+          <LoadingIndicator label="Loading network counts…" variant="block" />}
       </div>
     </section>
   );

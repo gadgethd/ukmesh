@@ -1,6 +1,10 @@
 import { Worker } from 'worker_threads';
+import { pathResolveBackground } from '../metrics/workers.js';
+
+const preparingContext = Symbol('preparing path context');
 
 type JobCallback = {
+  background: boolean;
   resolve: (result: unknown) => void;
   reject: (err: Error) => void;
   timeout?: NodeJS.Timeout;
@@ -59,7 +63,7 @@ export class WorkerPool {
   constructor(
     private readonly scriptUrl: URL,
     size = 2,
-    private readonly maxBackgroundQueue = 128,
+    private readonly maxBackgroundQueue = 1,
     private readonly maxInteractiveQueue = 32,
     private readonly endToEndTimeoutMs = 15_000,
   ) {
@@ -71,7 +75,7 @@ export class WorkerPool {
     const worker = new Worker(this.scriptUrl);
     this.activeWorkers.add(worker);
 
-    worker.on('message', (msg: { id: number; ok: boolean; result?: unknown; error?: string }) => {
+    worker.on('message', (msg: { id: number; ok: boolean; result?: unknown; error?: string; preparingContext?: boolean }) => {
       if (!this.activeWorkers.has(worker)) return;
       const jobId = this.workerJobs.get(worker);
       if (jobId !== msg.id) return;
@@ -81,7 +85,7 @@ export class WorkerPool {
       this.pendingJobs.delete(msg.id);
       if (cb) {
         this.cleanupCallback(cb);
-        if (msg.ok) cb.resolve(msg.result ?? null);
+        if (msg.ok) cb.resolve(cb.background && msg.preparingContext ? preparingContext : msg.result ?? null);
         else cb.reject(new Error(msg.error ?? 'Worker error'));
       }
       this.dispatchNext(worker);
@@ -119,9 +123,16 @@ export class WorkerPool {
     if (!this.closed) this.spawnWorker();
   }
 
+  private hasBackgroundCapacity(): boolean {
+    // Leave one worker available for public path reads in multi-worker pools.
+    let running = 0;
+    for (const job of this.pendingJobs.values()) if (job.background) running++;
+    return running < Math.max(1, this.activeWorkers.size - 1);
+  }
+
   private dispatchNext(worker: Worker): void {
     if (!this.activeWorkers.has(worker)) return;
-    const next = this.interactiveQueue.shift() ?? this.backgroundQueue.shift();
+    const next = this.interactiveQueue.shift() ?? (this.hasBackgroundCapacity() ? this.backgroundQueue.shift() : undefined);
     if (!next) {
       this.idleWorkers.push(worker);
       return;
@@ -160,8 +171,8 @@ export class WorkerPool {
       const id = ++this.jobId;
       const job: QueuedJob = {
         id,
-        msg: { ...msg, id },
-        cb: { resolve: resolve as (result: unknown) => void, reject, signal },
+        msg: { ...msg, id, background },
+        cb: { background, resolve: resolve as (result: unknown) => void, reject, signal },
       };
       job.cb.abortListener = () => {
         const activeWorker = [...this.workerJobs].find(([, jobId]) => jobId === job.id)?.[0];
@@ -195,7 +206,7 @@ export class WorkerPool {
         }
       }, this.endToEndTimeoutMs);
       job.cb.timeout.unref();
-      const worker = this.idleWorkers.pop();
+      const worker = !background || this.hasBackgroundCapacity() ? this.idleWorkers.pop() : undefined;
       if (worker) this.startJob(worker, job);
       else if (background) this.backgroundQueue.push(job);
       else this.interactiveQueue.push(job);
@@ -211,8 +222,19 @@ export class WorkerPool {
    * queued interactive requests. A null result means the queue was full.
    */
   runBackground<T>(msg: object, signal?: AbortSignal): Promise<T | null> {
-    if (this.backgroundQueue.length >= this.maxBackgroundQueue) return Promise.resolve(null);
-    return this.enqueue<T | null>(msg, true, signal).catch((error: unknown) => {
+    if (this.backgroundQueue.length >= this.maxBackgroundQueue) {
+      pathResolveBackground.inc({outcome: 'saturated'});
+      return Promise.resolve(null);
+    }
+    return this.enqueue<T | null | typeof preparingContext>(msg, true, signal).then(result => {
+      if (result === preparingContext) {
+        pathResolveBackground.inc({outcome: 'preparing_context'});
+        return null;
+      }
+      pathResolveBackground.inc({outcome: 'completed'});
+      return result;
+    }).catch((error: unknown) => {
+      pathResolveBackground.inc({outcome: error instanceof WorkerPoolTimeoutError ? 'timeout' : 'failed'});
       if (error instanceof WorkerPoolOverloadedError) return null;
       throw error;
     });

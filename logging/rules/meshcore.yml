@@ -1,4 +1,37 @@
 groups:
+  - name: meshcore-public-performance
+    interval: 30s
+    rules:
+      - alert: PublicRouteP95High
+        expr: |
+          (histogram_quantile(0.95, sum by (le, route) (rate(meshcore_public_route_duration_seconds_bucket{status_class="2xx"}[5m]))) > 1)
+          and on (route) (sum by (route) (increase(meshcore_public_route_duration_seconds_count{status_class="2xx"}[5m])) >= 100)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Public route {{ $labels.route }} p95 exceeds one second
+          owner: meshcore-operations
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#publicroutep95high
+
+      - alert: PublicCacheHitRateLow
+        expr: |
+          (
+            (
+              sum by (cache) (rate(meshcore_cache_operations_total{cache=~"api_stats|api_charts|topology_dto|stats_observer",outcome="hit"}[5m]))
+              or on (cache) (0 * sum by (cache) (rate(meshcore_cache_operations_total{cache=~"api_stats|api_charts|topology_dto|stats_observer",outcome=~"hit|miss"}[5m])))
+            )
+            / sum by (cache) (rate(meshcore_cache_operations_total{cache=~"api_stats|api_charts|topology_dto|stats_observer",outcome=~"hit|miss"}[5m])) < 0.2
+          )
+          and on (cache) (sum by (cache) (increase(meshcore_cache_operations_total{cache=~"api_stats|api_charts|topology_dto|stats_observer",outcome=~"hit|miss"}[5m])) >= 100)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Public cache {{ $labels.cache }} hit rate is below 20 percent
+          owner: meshcore-operations
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#publiccachehitratelow
+
   - name: meshcore-availability
     interval: 15s
     rules:
@@ -22,6 +55,16 @@ groups:
           owner: meshcore-operations
           runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#backendnotready
 
+      - alert: MqttIngestDown
+        expr: probe_success{job="meshcore-ingest-readiness"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: The dedicated MQTT ingest readiness probe is failing
+          owner: meshcore-operations
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#mqttingestdown
+
       - alert: SyntheticProbeFailed
         expr: probe_success{job="meshcore-synthetic"} == 0
         for: 3m
@@ -41,24 +84,6 @@ groups:
           summary: Dependency exporter {{ $labels.job }} is unavailable
           owner: meshcore-operations
           runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#dependencyexporterdown
-
-      - alert: MosquittoBacklogOverflow
-        expr: increase(broker_publish_messages_dropped[5m]) > 0
-        labels:
-          severity: critical
-        annotations:
-          summary: Mosquitto dropped queued publications
-          description: A persistent subscriber exceeded its finite backlog capacity. Check subscriber availability and reconcile persisted observations before claiming complete replay.
-          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#mosquittobacklogoverflow
-      - alert: MosquittoBacklogHigh
-        expr: broker_messages_stored > 7500
-        for: 2m
-        labels:
-          severity: warning
-        annotations:
-          summary: Mosquitto stored-message backlog is high
-          description: Inspect per-session consumers before the configured 10000-message or 32-MiB byte limit is reached.
-          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#mosquittobacklogoverflow
       - alert: MosquittoUnavailable
         expr: probe_success{job="mosquitto-broker"} == 0
         for: 2m
@@ -92,6 +117,25 @@ groups:
   - name: meshcore-queues-and-workers
     interval: 15s
     rules:
+      - alert: MqttBrokerBacklog
+        expr: (meshcore_mqtt_broker_store{kind="messages"} > 5000) or (meshcore_mqtt_broker_store{kind="bytes"} > 8388608)
+        for: 20s
+        labels:
+          severity: warning
+        annotations:
+          summary: MQTT broker storage exceeds half of the smallest qualified queue budget
+          owner: meshcore-operations
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#mqttbrokerbacklog
+
+      - alert: MqttBrokerDroppedDeliveries
+        expr: increase(meshcore_mqtt_broker_store{kind="dropped"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: MQTT broker reported dropped deliveries
+          owner: meshcore-operations
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#mqttbrokerbacklog
+
       - alert: MqttIngestQueueDepthHigh
         expr: meshcore_mqtt_ingest_queue_depth > 800
         for: 5m
@@ -127,7 +171,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: A durable queue is above 80 percent of its configured bound
+          summary: A durable queue is above 80 percent of the default capacity bound
           owner: meshcore-operations
           runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#queuecapacityhigh
 
@@ -159,6 +203,16 @@ groups:
           summary: Health worker heartbeat is stale or missing
           owner: meshcore-operations
           runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#healthworkerheartbeatstale
+
+      - alert: RegionSnapshotUnavailable
+        expr: meshcore_region_snapshot_healthy{job="meshcore-workers",role="region_scope"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Region snapshots have not converged to a fresh privacy-certified result
+          owner: meshcore-operations
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#regionsnapshotunavailable
 
       - alert: WorkerMetricsDown
         expr: up{job="meshcore-workers"} == 0
@@ -346,16 +400,6 @@ groups:
           summary: Verified {{ $labels.dataset }} restore receipt is older than 7 days
           owner: meshcore-operations
           runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#backupstale
-
-      - alert: StatsChartSnapshotStale
-        expr: meshcore_stats_chart_snapshot_age_seconds{network="ukmesh"} > 7200
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: Stats chart snapshot for {{ $labels.network }} is more than 2 hours old
-          owner: meshcore-operations
-          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#statschartsnapshotstale
 
       - alert: TelemetryIntegrityFailures
         expr: increase(meshcore_privacy_filter_total{outcome="invalid"}[10m]) > 10

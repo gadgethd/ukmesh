@@ -8,16 +8,16 @@
  * only decrypted observation is an alias (same wire content, different observation
  * hash). These tests pin the identity-keyed join.
  *
- * The fixture builds only the forward-schema columns the reader touches: this
- * branch has no migration path that can bootstrap a fresh database (base.sql plus
- * the full ledger fails on the P1 schema moves), so a disposable database with a
- * narrow, reader-shaped schema is the smallest honest harness for the predicate.
+ * A disposable database with only the columns the readers touch keeps this audit
+ * focused on the identity predicate. Separate integration suites exercise the
+ * complete migration path.
  */
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import pg from 'pg';
+import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
 import type { QueryResultRow } from 'pg';
-import { getChannelMessageHistory, getRecentMessages, getRecentPackets } from './index.js';
+import { getChannelMessageHistory, getRecentMessages, getRecentPackets } from '../repositories/packetReads.js';
 import type { QueryFn } from './packetBatch.js';
 import { channelHashesForName } from '../mqtt/channelRegistry.js';
 import { resolvePendingSummaries } from '../ram/liveRead.js';
@@ -122,7 +122,12 @@ const uidBytes = (seed: string) => Buffer.from(seed.repeat(64 / seed.length), 'h
 test('getRecentPackets resolves decryptions from a sibling observation of the same UID', {
   skip: isLoopback(databaseUrl) ? false : SKIP_REASON,
 }, async (t) => {
-  const pool = await disposableFixture(t);
+  const fixture = await createDisposableDatabase(t, databaseUrl!, 'meshcore_identity_audit');
+  const client = new pg.Client({ connectionString: fixture.url });
+  fixture.addCleanup(() => client.end());
+  await client.connect();
+
+  await client.query(FIXTURE_SCHEMA);
 
   const uid = uidBytes('a1');           // one wire content, two observations
   const representative = hashes('c1');  // newest, no decryption of its own
@@ -137,25 +142,25 @@ test('getRecentPackets resolves decryptions from a sibling observation of the sa
      path_hash_size_bytes, network, transport_codes, region_scope, visibility_ok, is_private)
     VALUES ($1,$2,$3,$4,NULL,$5,$6,'ZZZ',5,'flood',1,-90.5,6.25,$7::jsonb,NULL,'{}',1,
             'ukmesh','{}','#uk',TRUE,FALSE)`;
-  await pool.query(insert, [new Date(now - 60_000), representative, uid, 'AB'.repeat(32),
+  await client.query(insert, [new Date(now - 60_000), representative, uid, 'AB'.repeat(32),
     'meshcore/ukmesh/AB/packets', 'ukmesh', '{"direction":"rx"}']);
-  await pool.query(insert, [new Date(now - 120_000), alias, uid, 'AB'.repeat(32),
+  await client.query(insert, [new Date(now - 120_000), alias, uid, 'AB'.repeat(32),
     'meshcore/ukmesh/AB/packets', 'ukmesh', '{"direction":"rx"}']);
-  await pool.query(insert, [new Date(now - 180_000), own, uidBytes('b2'), 'AB'.repeat(32),
+  await client.query(insert, [new Date(now - 180_000), own, uidBytes('b2'), 'AB'.repeat(32),
     'meshcore/ukmesh/AB/packets', 'ukmesh', '{"direction":"rx"}']);
-  await pool.query(insert, [new Date(now - 240_000), payloadWins, uidBytes('b3'), 'AB'.repeat(32),
+  await client.query(insert, [new Date(now - 240_000), payloadWins, uidBytes('b3'), 'AB'.repeat(32),
     'meshcore/ukmesh/AB/packets', 'ukmesh', '{"direction":"rx","_summary":"payload summary"}']);
-  await pool.query(insert, [new Date(now - 270_000), other, uidBytes('b4'), 'AB'.repeat(32),
+  await client.query(insert, [new Date(now - 270_000), other, uidBytes('b4'), 'AB'.repeat(32),
     'meshcore/ukmesh/AB/packets', 'ukmesh', '{"direction":"rx"}']);
 
   // Only the alias observation of the shared UID was ever decrypted.
   const decrypt = `INSERT INTO mesh.packet_decryptions (packet_hash, decrypted, summary)
     VALUES ($1, '{}'::jsonb, $2)`;
-  await pool.query(decrypt, [alias, 'sibling plaintext']);
-  await pool.query(decrypt, [own, 'own plaintext']);
-  await pool.query(decrypt, [payloadWins, 'decrypted but lower precedence']);
+  await client.query(decrypt, [alias, 'sibling plaintext']);
+  await client.query(decrypt, [own, 'own plaintext']);
+  await client.query(decrypt, [payloadWins, 'decrypted but lower precedence']);
 
-  const readQuery: QueryFn = (sql, params) => pool.query(sql, params);
+  const readQuery: QueryFn = (sql, params) => client.query(sql, params);
   const rows = await getRecentPackets(50, 'ukmesh', undefined, 'full', undefined, readQuery);
   const byHash = new Map(rows.map((row) => [String(row.packet_hash), row]));
 
@@ -208,7 +213,7 @@ test('recent readers join packet_decryptions on the packet identity key', async 
     assert.match(packetsSql, /mesh\.packet_decryptions/, 'recent packets still read durable decryptions');
     assert.match(packetsSql, /JOIN mesh\.packet_decryptions pd ON pd\.packet_hash = p\.packet_hash/,
       'decryptions are resolved over the bounded window, not one representative row');
-    assert.match(packetsSql, /DISTINCT ON \(identity_key\) identity_key, summary/,
+    assert.match(packetsSql, /DISTINCT ON \(p\.identity_key\) p\.identity_key, pd\.summary/,
       'decryptions must be keyed by the packet identity');
     assert.doesNotMatch(packetsSql, /pd\.packet_hash = rp\.packet_hash/,
       'joining the decryption to the representative row reintroduces the NULL-summary defect');
@@ -217,7 +222,7 @@ test('recent readers join packet_decryptions on the packet identity key', async 
     const messagesSql = captured.at(-1)!;
     assert.match(messagesSql, /mesh\.packet_decryptions/);
     assert.match(messagesSql, /JOIN mesh\.packet_decryptions pd ON pd\.packet_hash = p\.packet_hash/);
-    assert.match(messagesSql, /DISTINCT ON \(identity_key\) identity_key, summary/);
+    assert.match(messagesSql, /DISTINCT ON \(p\.identity_key\) p\.identity_key, pd\.summary/);
     assert.doesNotMatch(messagesSql, /pd\.packet_hash = m\.packet_hash/);
 
     // Rollback authority keeps the pre-P2-10 one-observation-per-identity shape.
@@ -226,7 +231,7 @@ test('recent readers join packet_decryptions on the packet identity key', async 
     const rollbackSql = captured.at(-1)!;
     assert.doesNotMatch(rollbackSql, /dp\.packet_uid/,
       'hash authority must not expand observations by UID');
-    assert.match(rollbackSql, /SELECT p\.packet_hash AS identity_key/,
+    assert.match(rollbackSql, /p\.packet_hash AS identity_key/,
       'hash authority resolves decryptions against the exact stored hash only');
   } finally {
     if (previous === undefined) delete process.env['PACKET_IDENTITY_READ_AUTHORITY'];
@@ -234,82 +239,12 @@ test('recent readers join packet_decryptions on the packet identity key', async 
   }
 });
 
-function watchPool(pool: pg.Pool, role: string, name: string, errors: Error[]): void {
-  pool.on('error', (cause) => {
-    const error = new Error(`${role} pool error for ${name}`, { cause });
-    errors.push(error);
-    console.error(error);
-  });
-}
-
-test('an idle pool error retains its cause and identifies the scratch database', async (t) => {
-  const pool = new pg.Pool();
-  const errors: Error[] = [];
-  const log = t.mock.method(console, 'error', () => {});
-  watchPool(pool, 'admin', 'fixture_db', errors);
-  const cause = new Error('terminating connection due to administrator command');
-  pool.emit('error', cause);
-  await pool.end();
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].cause, cause);
-  assert.match(errors[0].message, /admin pool error for fixture_db/);
-  assert.deepEqual(log.mock.calls[0].arguments, [errors[0]]);
-});
-
 /** A disposable database carrying only the reader-shaped fixture schema. */
 async function disposableFixture(t: TestContext): Promise<pg.Pool> {
   assert.ok(isLoopback(databaseUrl), SKIP_REASON);
-  const name = `meshcore_identity_readers_${process.pid}_${Date.now()}`;
-  const errors: Error[] = [];
-  const admin = new pg.Pool({ connectionString: databaseUrl, max: 1 });
-  watchPool(admin, 'admin', name, errors);
-  try {
-    await admin.query(`CREATE DATABASE "${name}"`);
-  } catch (cause) {
-    await admin.end();
-    throw new Error(`Could not create ${name}`, { cause });
-  }
-  const owned = new URL(databaseUrl!);
-  owned.pathname = `/${name}`;
-  const pool = new pg.Pool({ connectionString: owned.toString(), max: 2 });
-  watchPool(pool, 'fixture', name, errors);
-  t.after(async () => {
-    let activity: QueryResultRow[] | undefined;
-    let dropped = false;
-    try {
-      await pool.end();
-      activity = (await admin.query(
-        'SELECT pid, state, backend_start, query FROM pg_stat_activity WHERE datname = $1',
-        [name],
-      )).rows;
-      if (activity.length) {
-        // A normal DROP gives disconnecting backends PostgreSQL's bounded grace period.
-        await admin.query(`DROP DATABASE "${name}"`);
-        dropped = true;
-      }
-    } catch (cause) {
-      errors.push(new Error(`Pre-drop cleanup failed for ${name}`, { cause }));
-    }
-    try {
-      if (!dropped) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-    } catch (cause) {
-      errors.push(new Error(`Forced drop failed for ${name}`, { cause }));
-    }
-    try {
-      await admin.end();
-    } catch (cause) {
-      errors.push(new Error(`Admin pool shutdown failed for ${name}`, { cause }));
-    }
-    if (!t.passed || errors.length || activity?.length) {
-      console.error(`Pre-drop pg_stat_activity for ${name}`, activity ?? 'snapshot unavailable');
-    }
-    if (errors.length) {
-      // TAP renders only the aggregate message. Keep individual PostgreSQL causes visible.
-      const failure = new AggregateError(errors, `Fixture failed for ${name}`);
-      console.error(failure);
-      throw failure;
-    }
-  });
+  const fixture = await createDisposableDatabase(t, databaseUrl!, 'identity_readers');
+  const pool = new pg.Pool({ connectionString: fixture.url, max: 2 });
+  fixture.addCleanup(() => pool.end());
   await pool.query(FIXTURE_SCHEMA);
   return pool;
 }
@@ -328,6 +263,43 @@ async function insertChannelPacket(
     [row.time, row.hash, row.uid, 'AB'.repeat(32), 'meshcore/ukmesh/AB/packets', JSON.stringify(row.payload)],
   );
 }
+
+test('recent packet and message enrichment follows each observation’s public scope', {
+  skip: isLoopback(databaseUrl) ? false : SKIP_REASON,
+}, async t => {
+  const pool = await disposableFixture(t);
+  const uid = uidBytes('a3');
+  const observer = 'AB'.repeat(32);
+  const eligible = hashes('b0');
+  await insertChannelPacket(pool, { time: new Date(), hash: eligible, uid, payload: {} });
+  const excluded = [
+    { hash: hashes('b1'), update: 'is_private = true' },
+    { hash: hashes('b2'), update: 'visibility_ok = false' },
+    { hash: hashes('b3'), update: "network = 'test'" },
+    { hash: hashes('b4'), update: "region_scope = '#elsewhere'" },
+    { hash: hashes('b5'), update: "rx_node_id = repeat('CD',32)" },
+  ];
+  for (const { hash, update } of excluded) {
+    await insertChannelPacket(pool, { time: new Date(Date.now() - 30_000), hash, uid, payload: {} });
+    await pool.query(`UPDATE mesh.packets SET ${update} WHERE packet_hash = $1`, [hash]);
+    await pool.query(`INSERT INTO mesh.packet_decryptions (packet_hash, decrypted, summary)
+      VALUES ($1, '{}', 'excluded')`, [hash]);
+    await pool.query(`INSERT INTO mesh.message_tags (packet_hash, packet_time, tags)
+      VALUES ($1, NOW(), '["excluded"]')`, [hash]);
+  }
+  const read: QueryFn = (sql, params) => pool.query(sql, params);
+  for (const rows of [
+    await getRecentPackets(10, 'ukmesh', observer, 'slim', undefined, read, [], 'uk'),
+    await getRecentMessages(10, 'ukmesh', observer, undefined, read, [], 'uk'),
+  ]) {
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.packet_hash, eligible);
+    assert.equal(rows[0]?.rx_count, 1);
+    assert.equal(rows[0]?.summary, null);
+    assert.equal(rows[0]?.tags, null);
+    assert.equal(rows[0]?.tag_confidence, null);
+  }
+});
 
 /**
  * Channel history used to join `mesh.packet_decryptions` on the exact
@@ -391,6 +363,14 @@ test('channel history resolves decryptions through the packet identity', {
     'the selection and detail summary must be the identity decryption, not the ingest marker');
   assert.equal(byHash.get(newestB)?.summary, '[test] detail sibling',
     'a selected observation must show its sibling observation decryption');
+
+  await pool.query('UPDATE mesh.packets SET is_private = TRUE WHERE packet_hash = $1', [siblingA]);
+  await pool.query('UPDATE mesh.packets SET rx_node_id = $2 WHERE packet_hash = $1', [siblingB, 'BC'.repeat(32)]);
+  const scoped = await getChannelMessageHistory(channel, 10, 'ukmesh', 'AB'.repeat(32), readQuery);
+  const scopedByHash = new Map(scoped.map((row) => [String(row.packet_hash), row]));
+  assert.equal(scopedByHash.has(newestA), false, 'private siblings cannot qualify a packet for history');
+  assert.equal(scopedByHash.get(newestB)?.summary, '[test] [encrypted]',
+    'a sibling outside the requested observer scope cannot enrich a selected packet');
 });
 
 /**
@@ -441,6 +421,13 @@ test('RAM pending summaries resolve decryptions through the packet identity', {
     readQuery,
   );
   assert.equal(absent.get(hashes('f4')), null);
+
+  const unflushed = { packet_hash: hashes('f4'), packet_uid: uid.toString('hex'), payload: { _summary: null } };
+  const matchedUid = await resolvePendingSummaries([unflushed], readQuery, { network: 'ukmesh', region: 'uk' });
+  assert.equal(matchedUid.get(unflushed.packet_hash), 'sibling summary',
+    'a pending packet can use its assigned UID without a committed hash');
+  const otherRegion = await resolvePendingSummaries([unflushed], readQuery, { network: 'ukmesh', region: 'outside' });
+  assert.equal(otherRegion.get(unflushed.packet_hash), null);
 
   // Rollback authority must not borrow a sibling observation's decryption.
   const previous = process.env['PACKET_IDENTITY_READ_AUTHORITY'];

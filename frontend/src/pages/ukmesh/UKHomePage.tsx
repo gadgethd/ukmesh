@@ -1,179 +1,127 @@
-import React, { useEffect, useState } from 'react';
+import './home-overview.css';
+import React, { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router';
 import { LiveStatsSection } from '../../components/LiveStatsSection.js';
-import { getCurrentSite } from '../../config/site.js';
+import { getCurrentSite, observerRegistrationLink } from '../../config/site.js';
+import { fetchJson, withScopeParams } from '../../utils/api.js';
+import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
+import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
+import { scopeKey } from '../../utils/scope.js';
+
+const HomeRepeaterSearch = lazy(() => import('./HomeRepeaterSearch.js'));
+
+type RecentSummary = { packet_hash: string; time: string; packet_type?: number | null };
+const packetNames: Readonly<Record<number, string>> = {
+  0: 'Request', 1: 'Response', 2: 'Direct message', 3: 'Acknowledgement',
+  4: 'Node advert', 5: 'Channel message', 6: 'Channel data', 8: 'Route information', 9: 'Trace',
+};
+const eventTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC' });
+function isRecentSummaries(value: unknown): value is RecentSummary[] {
+  return Array.isArray(value) && value.length <= 5 && value.every(row => row && typeof row === 'object'
+    && typeof row.packet_hash === 'string' && typeof row.time === 'string' && Number.isFinite(Date.parse(row.time))
+    && (row.packet_type == null || Number.isSafeInteger(row.packet_type)));
+}
 
 export const UKHomePage: React.FC = () => {
   const site = getCurrentSite();
-  const [recent, setRecent] = useState<Array<{ packet_hash: string; time: string; summary?: string | null; packet_type?: number | null }>>([]);
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch('/api/packets/recent?network=ukmesh&limit=5', { signal: controller.signal })
-      .then((response) => response.json())
-      .then((packets) => setRecent(Array.isArray(packets) ? packets : []))
-      .catch(() => {});
-    return () => controller.abort();
-  }, []);
+  const { privacyGeneration } = useRuntimeFeatures();
+  const scope = { network: site.networkFilter, observer: site.observerId, privacyGeneration };
+  const key = scopeKey(scope);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [recentResult, setRecentResult] = useState<{ key: string; packets?: RecentSummary[]; failed: boolean }>();
+  const snapshot = recentResult?.key === key ? recentResult : undefined;
+  const recent = privacyGeneration < 1 ? null
+    : snapshot?.packets ?? (snapshot?.failed ? null : undefined);
+  const refreshRecent = useVisibilityPoll(async signal => {
+    const packets = await fetchJson(
+      withScopeParams('/api/packets/recent?limit=5', {
+        network: site.networkFilter,
+        observer: site.observerId,
+      }),
+      { signal },
+      { maxBytes: 256 * 1024, timeoutMs: 12_000, validate: isRecentSummaries },
+    );
+    if (!signal.aborted) setRecentResult({ key, packets, failed: false });
+  }, {
+    scopeKey: key,
+    enabled: privacyGeneration > 0,
+    intervalMs: 60_000,
+    timeoutMs: 12_000,
+    onError: () => setRecentResult(prior => ({ key, packets: prior?.key === key ? prior.packets : undefined, failed: true })),
+  });
 
+  const mapHref = site.embeddedTools ? '/live-map' : site.appUrl;
   return (
-    <>
-      <section className="site-home">
-        <div className="site-content site-home__grid">
-          <div className="site-home__intro">
-            <h1 className="site-home__title">UK Mesh Network</h1>
-            <p className="site-home__body">
-              The UK-wide public site for MeshCore traffic, repeater coverage, observer ingestion, and the
-              supporting documentation behind the live map.
-            </p>
-            <div className="site-home__actions">
-              <a href={site.appUrl} className="site-btn site-btn--primary">Open live map</a>
-              <Link to="/install" className="site-btn site-btn--ghost">Install MeshCore</Link>
-              <Link to="/stats" className="site-btn site-btn--ghost">Network stats</Link>
-            </div>
-          </div>
-
-          <section className="site-home__panel">
-            <h2>Network overview</h2>
-            <div className="site-home__meta">
-              <div className="site-home__meta-row">
-                <span>Coverage</span>
-                <strong>United Kingdom</strong>
-              </div>
-              <div className="site-home__meta-row">
-                <span>Band</span>
-                <strong>LoRa 868 MHz</strong>
-              </div>
-              <div className="site-home__meta-row">
-                <span>Channel</span>
-                <strong>Public</strong>
-              </div>
-              <div className="site-home__meta-row">
-                <span>Observer ingest</span>
-                <strong>Shared MQTT broker</strong>
-              </div>
-            </div>
-          </section>
+    <div className="site-content mesh-home">
+      <header className="site-workspace-title mesh-home__header">
+        <div>
+          <h1>UK Mesh Network</h1>
+          <p>Off-grid radio messaging across the UK. See what the mesh has heard, find a repeater and get your radio on air.</p>
+          <a className="mesh-home__intro-link" href="#how-meshcore-works">How MeshCore works <span aria-hidden="true">↓</span></a>
         </div>
+        <div className="site-workspace-title__actions">
+          <button type="button" className="site-btn site-btn--ghost" aria-expanded={searchOpen} aria-controls="home-repeater-search"
+            onClick={() => setSearchOpen(open => !open)}>Find a repeater</button>
+          <Link className="site-btn site-btn--primary" to={mapHref}>Open live map <span aria-hidden="true">↗</span></Link>
+        </div>
+      </header>
+      <div className="site-home__lookup" id="home-repeater-search" hidden={!searchOpen}>
+        {searchOpen && <Suspense fallback={<p role="status">Opening repeater search…</p>}>
+          <HomeRepeaterSearch scope={scope} />
+        </Suspense>}
+      </div>
+
+      <div className="mesh-home__grid">
+        <LiveStatsSection network={scope.network} observer={scope.observer} />
+        <section className="mesh-home__activity" aria-labelledby="recent-packets">
+          <div className="mesh-home__panel-head">
+            <h2 id="recent-packets">Recent network activity</h2>
+            <Link to="/feed/packets">View packets <span aria-hidden="true">↗</span></Link>
+          </div>
+          <div className="mesh-home__packet-readout">
+            {recent?.length ? <ul className="mesh-home__events">
+              {recent.map(packet => (
+                <li key={`${packet.packet_hash}:${packet.time}`} data-packet-type={packet.packet_type}>
+                  <span>{packetNames[packet.packet_type ?? -1] ?? 'Radio packet'}</span>
+                  <time dateTime={packet.time}>{eventTime.format(new Date(packet.time))} UTC</time>
+                </li>
+              ))}
+            </ul> : null}
+            {recent === undefined && <p role="status">Loading recent activity…</p>}
+            {recent?.length === 0 && <p>No recent public packets.</p>}
+            {(recent === null || snapshot?.failed) && <div role="status">
+              <p>{recent ? 'Showing the last snapshot. The latest refresh failed.' : 'Recent activity is unavailable.'}</p>
+              <button type="button" className="site-btn site-btn--ghost"
+                onClick={() => privacyGeneration < 1 ? window.location.reload() : refreshRecent()}>Retry packets</button>
+            </div>}
+            {recent && !snapshot?.failed && <p className="mesh-home__activity-note">Refreshes every minute while visible.</p>}
+          </div>
+        </section>
+      </div>
+
+      <section className="mesh-home__explain" aria-labelledby="how-meshcore-works">
+        <div>
+          <h2 id="how-meshcore-works">How MeshCore works</h2>
+          <p>MeshCore is open-source software that lets small radios send short messages using LoRa, a low-power radio technology. Many radios pair with a phone, and the message travels by radio without mobile service or Wi-Fi.</p>
+          <p>Volunteer observers send copies of the radio traffic they hear to UK Mesh over the internet. Their reports power the live views and stats here.</p>
+          <a href="https://docs.meshcore.io/">Read the MeshCore docs <span aria-hidden="true">↗</span></a>
+          <Link to="/regions">Browse regions <span aria-hidden="true">↗</span></Link>
+        </div>
+        <ol className="mesh-home__relay">
+          <li><strong>Your radio sends</strong><span>Write a message in the MeshCore app paired with your radio.</span></li>
+          <li><strong>Repeaters relay</strong><span>Each hop can carry the message beyond the range of the sender.</span></li>
+          <li><strong>The other radio receives</strong><span>The recipient reads the message on their connected device.</span></li>
+        </ol>
       </section>
 
-      <LiveStatsSection />
-
-      <section className="site-section site-section--dark site-home-feed-section">
-        <div className="site-content">
-          <div className="site-section__head"><h2>Recent feed</h2><Link to="/feed">Open live feed →</Link></div>
-          <div className="site-home-feed">
-            {recent.map((packet) => (
-              <article key={`${packet.packet_hash}:${packet.time}`}>
-                <code>{packet.packet_hash.slice(0, 12)}</code>
-                <span>{packet.summary || `Packet type ${packet.packet_type ?? 'unknown'}`}</span>
-                <time>{new Date(packet.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-              </article>
-            ))}
-            {recent.length === 0 && <p>Waiting for recent public packets…</p>}
-          </div>
-        </div>
+      <section className="mesh-home__start" aria-labelledby="home-operator">
+        <h2 id="home-operator">Get on air</h2>
+        <nav className="mesh-home__choices" aria-label="Get on air">
+          <Link to="/install"><strong>Set up a radio</strong><span>Install MeshCore and select the UK radio settings.</span><span aria-hidden="true">↗</span></Link>
+          <Link to={observerRegistrationLink()}><strong>Run an observer</strong><span>Register a repeater to send packets to UK Mesh.</span><span aria-hidden="true">↗</span></Link>
+          <Link to="/health-check"><strong>Test a radio</strong><span>See which observers heard your test message.</span><span aria-hidden="true">↗</span></Link>
+        </nav>
       </section>
-
-      <section className="site-section">
-        <div className="site-content">
-          <div className="site-section__head">
-            <h2>What MeshCore is</h2>
-            <p>
-              MeshCore is open-source firmware for LoRa hardware. Nodes forward packets between each other, which is
-              what makes long regional chains, repeater coverage, and the wider UK map possible. This site is the public
-              documentation and analytics layer around that shared network.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="site-section">
-        <div className="site-content">
-          <div className="site-section__head">
-            <h2>Use the network</h2>
-            <p>The public site covers the national network, the observer feed, and the operational pages that sit around the live map.</p>
-          </div>
-          <div className="site-home__cards">
-            <div className="site-home__card">
-              <h3>Get on the air</h3>
-              <p>
-                Flash a supported device, pair it to your phone, and use the UK public profile. That gets you
-                onto the same channel used across the wider network.
-              </p>
-              <Link to="/install" className="site-btn site-btn--ghost">Install guide</Link>
-            </div>
-
-            <div className="site-home__card">
-              <h3>Become an observer</h3>
-              <p>
-                Connect a repeater or room server to the broker, publish packets over MQTT, and add another view
-                of the network from your own location.
-              </p>
-              <Link to="/install" className="site-btn site-btn--ghost">Observer setup</Link>
-            </div>
-
-            <div className="site-home__card">
-              <h3>Inspect live traffic</h3>
-              <p>
-                The live app shows repeater positions, path predictions, coverage layers, decoded packets, and
-                the supporting stats for the UK feed.
-              </p>
-              <a href={site.appUrl} className="site-btn site-btn--primary">Open live map ↗</a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="site-section site-section--dark">
-        <div className="site-content">
-          <div className="site-section__head">
-            <h2>Radio profile</h2>
-            <p>These are the network settings used across the UK public deployment.</p>
-          </div>
-          <div className="site-home__specs">
-            <div className="site-home__spec-row">
-              <span>Profile</span>
-              <strong>EU/UK Narrow</strong>
-            </div>
-            <div className="site-home__spec-row">
-              <span>Frequency</span>
-              <strong>869.618 MHz</strong>
-            </div>
-            <div className="site-home__spec-row">
-              <span>Bandwidth</span>
-              <strong>62.5 kHz</strong>
-            </div>
-            <div className="site-home__spec-row">
-              <span>Spreading factor</span>
-              <strong>SF8</strong>
-            </div>
-            <div className="site-home__spec-row">
-              <span>Coding rate</span>
-              <strong>CR8</strong>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="site-section">
-        <div className="site-content">
-          <div className="site-home__join">
-            <div>
-              <h2>Join the conversation</h2>
-              <p>
-                Coverage, observer credentials, and repeater coordination all run through the MeshCore Discord.
-                That is where to go if you want to add another observer or compare notes with other UK operators.
-              </p>
-            </div>
-            <div className="site-home__join-actions">
-              <a href="https://meshcore.gg/" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--primary">
-                Join Discord
-              </a>
-              <Link to="/open-source" className="site-btn site-btn--ghost">View source</Link>
-            </div>
-          </div>
-        </div>
-      </section>
-    </>
+    </div>
   );
 };

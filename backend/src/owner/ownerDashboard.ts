@@ -25,6 +25,7 @@ export type OwnerDashboardNode = {
   lon: number | null;
   iata: string | null;
   role: number | null;
+  pending?: boolean;
 };
 
 function normalizedKey(value: string): string {
@@ -80,7 +81,7 @@ export function groupOwnerNodes(
     groups.set(groupKey, group);
   }
 
-  const result = Array.from(groups.values()).map((group) => {
+  const result: OwnerDashboardNode[] = Array.from(groups.values()).map((group) => {
     const ordered = [...group].sort(compareRows);
     const representative = ordered[0]!;
     const members = Array.from(new Set(group.flatMap((row) => row.members))).sort();
@@ -107,9 +108,20 @@ export function groupOwnerNodes(
     } satisfies OwnerDashboardNode;
   });
 
-  return result.sort((left, right) => (
+  result.sort((left, right) => (
     timestampMs(right.last_seen) - timestampMs(left.last_seen)
       || (left.name ?? '').localeCompare(right.name ?? '')
       || left.canonicalId.localeCompare(right.canonicalId)
   ));
+
+  const represented = new Set(result.flatMap(node => [node.node_id, ...node.members]));
+  for (const key of [...new Set(authorized)].sort()) {
+    if (!represented.has(key)) {
+      result.push({
+        node_id: key, canonicalId: key, members: [key], name: null, network: 'unknown',
+        last_seen: null, advert_count: 0, lat: null, lon: null, iata: null, role: null, pending: true,
+      });
+    }
+  }
+  return result;
 }

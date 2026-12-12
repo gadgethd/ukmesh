@@ -50,6 +50,7 @@ jobs:
       TEST_INGEST_DATABASE_URL: postgresql://postgres:analysis-test-password@127.0.0.1:55433/postgres
       TEST_OWNER_DATABASE_URL: postgresql://postgres:analysis-test-password@127.0.0.1:55433/meshcore_owner_auth_ci
       TEST_STATUS_DATABASE_URL: postgresql://postgres:analysis-test-password@127.0.0.1:55433/postgres
+      TEST_SAMPLE_DATABASE_URL: postgresql://postgres:analysis-test-password@127.0.0.1:55433/postgres
     defaults:
       run:
         working-directory: backend
@@ -57,14 +58,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
+      # These fakes use the backend MQTT package and never start the DEV stack.
+      - name: Verify DEV startup and broker protection
+        working-directory: .
+        timeout-minutes: 8
+        run: |
+          python3 -B -m unittest discover -s scripts/full-dev/qualification -p 'test_*.py' -v
+          python3 -B -m unittest discover -s scripts/full-dev/ui -p 'test_*.py' -v
+          node --test scripts/full-dev/replay/disk-reserve.test.mjs scripts/full-dev/alert-bootstrap.test.mjs
+          node --test scripts/local-sample/broker-quiescence.test.mjs scripts/local-sample/broker-quiescence-coherent.test.mjs
+          node --test scripts/lib/restore-mqtt.test.cjs
+      - name: Check package and local image release identity
+        run: node ../scripts/check-release-identity.mjs
+      - name: Check living documentation without executing runbooks
+        run: node --test ../scripts/check-docs.test.mjs && node ../scripts/check-docs.mjs
       - name: Audit backend dependencies
         run: npm audit --audit-level=high
       - run: npm run typecheck
+      - run: npm run test:external-consumers:sql
       - run: npm run contract:check
+      - name: Verify shared contract adapters
+        run: node ../scripts/generate-shared-contracts.mjs --check && node --test ../scripts/generate-shared-contracts.test.mjs
       - name: Configure bounded Redis integration fixture
         run: |
           node --input-type=module <<'JS'
@@ -86,6 +104,8 @@ jobs:
       - name: Analysis integration (fails fast when PostgreSQL is absent)
         timeout-minutes: 5
         run: npm run test:analysis-integration
+      - name: Verify analytics cancellation releases PostgreSQL locks
+        run: node --import tsx --test src/db/analyticsAbort.integration.test.ts
       - run: npm run test:owner-acl-integration
       - run: npm run test:vacuum-integration
       - name: Configure bounded RAM Redis fixture
@@ -98,39 +118,33 @@ jobs:
         # unrelated suite.
         run: timeout 300s npm run test:migration-integration
       - run: npm run test:ingest-integration
+      - name: Verify owner last-hop history refresh against PostgreSQL
+        run: TEST_OWNER_LAST_HOP_DATABASE_URL="$TEST_INGEST_DATABASE_URL" npm run test:owner-last-hop-integration
       - name: Verify observer replay timestamps
         run: node --import tsx --test src/db/statusSampleTime.integration.test.ts src/mqtt/statusTelemetry.integration.test.ts
       - run: timeout 330s npm run test:privacy-integration
+      - name: Verify HopReach reads only scoped public PostgreSQL evidence
+        run: node --import tsx --test src/rf/hopreachWorkspace.integration.test.ts
       - name: Run the isolated initial-map visibility integration
         run: |
           TEST_MAP_DATABASE_URL="$(node --input-type=module -e 'const url = new URL(process.env.TEST_INGEST_DATABASE_URL); url.pathname = "/map_stale_dedup_scratch"; process.stdout.write(url.href)')"
           export TEST_MAP_DATABASE_URL
           node --input-type=module -e 'import pg from "pg"; const url = new URL(process.env.TEST_MAP_DATABASE_URL); url.pathname = "/postgres"; const admin = new pg.Pool({ connectionString: url.href, max: 1 }); try { const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", ["map_stale_dedup_scratch"]); if (!found.rowCount) await admin.query("CREATE DATABASE map_stale_dedup_scratch"); } finally { await admin.end(); }'
           node --import tsx --test src/ws/initialStateNodes.integration.test.ts
+      - name: Verify both public socket bootstrap formats against PostgreSQL and Redis
+        run: timeout 150s node --import tsx --test src/ws/initialStateFormats.integration.test.ts
       - name: Prove 074 is superseded only on post-move databases
         run: timeout 240s npm run test:migration-supersession
-      - name: Qualify broker framing and bounded offline replay
+      - name: Qualify synthetic sample loading against the complete migrated schema
+        run: timeout 240s npm run test:sample-integration
+      - name: Qualify node and timeline delivery and region repair across privacy changes
+        run: timeout 240s node --import tsx --test --test-concurrency=1 src/api/routes/nodePrivacy.integration.test.ts src/api/routes/activityTimeline.integration.test.ts src/repositories/nodeLookup.integration.test.ts src/repositories/pathEvidence.integration.test.ts src/regions/snapshotRefresh.integration.test.ts
+      - name: Verify broker enrollment and existing TCP sessions across reloads
         run: |
-          fixture_dir="$(mktemp -d)"
-          trap 'docker rm -f broker-limits-fixture >/dev/null 2>&1 || true; rm -rf "$fixture_dir"' EXIT
-          chmod 755 "$fixture_dir"
-          cp ../mosquitto/capacity-limits.conf.example "$fixture_dir/mosquitto.conf"
-          cat >> "$fixture_dir/mosquitto.conf" <<'CONF'
-          listener 1883
-          allow_anonymous true
-          queue_qos0_messages true
-          sys_interval 1
-          CONF
-          chmod 644 "$fixture_dir/mosquitto.conf"
-          docker run -d --name broker-limits-fixture \
-            -p 127.0.0.1:18885:1883 \
-            -v "$fixture_dir/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
-            eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
-          for _ in $(seq 1 30); do
-            if docker exec broker-limits-fixture mosquitto_pub -h 127.0.0.1 -t owned/ready -m ready; then break; fi
-            sleep 1
-          done
-          TEST_MQTT_BROKER_URL=mqtt://127.0.0.1:18885 node --import tsx --test src/mqtt/brokerLimits.integration.test.ts
+          ../scripts/test-enrollment-broker.sh
+          node scripts/test-enrollment-continuity.mjs
+      - name: Qualify broker framing and bounded offline replay
+        run: ../scripts/test-mqtt-broker-fixture.sh
       - run: npm run build
       - run: npm run test:ram-operational
 
@@ -151,7 +165,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: audit-fixture-password
         ports:
-          - 55434:5432
+          - 5432
         options: >-
           --shm-size=1g
           --health-cmd "pg_isready -U postgres"
@@ -159,8 +173,6 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      TEST_INGEST_DATABASE_URL: postgresql://postgres:audit-fixture-password@127.0.0.1:55434/postgres
-      TEST_BACKFILL_DATABASE_URL: postgresql://postgres:audit-fixture-password@127.0.0.1:55434/postgres
       AUDIT_TEST_FILES: >-
         src/db/identity-decryptions.audit.test.ts
         src/tools/backfillIdentity.audit.test.ts
@@ -172,10 +184,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - name: Select the owned audit database port
+        env:
+          AUDIT_DATABASE_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          test -n "$AUDIT_DATABASE_PORT"
+          printf 'TEST_INGEST_DATABASE_URL=postgresql://postgres:audit-fixture-password@127.0.0.1:%s/postgres\n' "$AUDIT_DATABASE_PORT" >> "$GITHUB_ENV"
+          printf 'TEST_BACKFILL_DATABASE_URL=postgresql://postgres:audit-fixture-password@127.0.0.1:%s/postgres\n' "$AUDIT_DATABASE_PORT" >> "$GITHUB_ENV"
       - name: Verify the audit fixture database is reachable
         run: |
           node --input-type=module <<'JS'
@@ -258,13 +277,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --no-audit --no-fund
       - name: Run the TimescaleDB identity-backfill suite
         run: |
-          node --import tsx --test --test-reporter=tap \
+          timeout 180s node --import tsx --test --test-reporter=tap \
             src/tools/backfillIdentity.compressed.test.ts | tee identity-backfill.tap
           node scripts/assert-audit-tests-ran.mjs \
             identity-backfill.tap \
@@ -290,58 +309,58 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - name: Audit shipped frontend dependencies
-        # Gate on the tree that ships. vite / @vitejs/plugin-react / fdir /
-        # tinyglobby / picomatch are build-time devDependencies and never enter
-        # the bundle; picomatch currently has an unfixed ReDoS advisory
-        # (GHSA-fc5q-39xc-vjpf, <=4.0.7 is every published version) that no PR
-        # can clear. See #243.
-        run: npm audit --omit=dev --audit-level=high
-      - name: Report dev-tooling advisories
-        # Non-blocking: keeps build-tool advisories visible in the log so they
-        # are still triaged, without gating merges on an unfixable upstream.
-        continue-on-error: true
+      - name: Audit frontend dependencies
         run: npm audit --audit-level=high
       - run: npm test
+      - run: npm run lint:css
       - name: Enforce both deployed frontend artifact budgets
         run: |
           VITE_BUILD_TARGET=app VITE_APP_HOSTNAME=app.ukmesh.com VITE_SITE=ukmesh VITE_NETWORK=ukmesh VITE_RF_COVERAGE_ENABLED=true npm run build
           npm run budget
           VITE_BUILD_TARGET=public-website VITE_APP_HOSTNAME=app.ukmesh.com VITE_SITE=ukmesh npm run build
           npm run budget
-
-  regions-browser:
-    if: github.event_name != 'schedule'
-    name: Regions page browser tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - name: Exercise map style changes and failure recovery
-        env:
-          VITE_BUILD_TARGET: public-website
-          REGIONS_BROWSER_TESTS: '1'
-          REGIONS_TEST_ORIGIN: http://127.0.0.1:4205
+      - name: Install Chromium for public Lighthouse checks
         run: |
-          node_modules/.bin/vite --host 127.0.0.1 --port 4205 --strictPort &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$REGIONS_TEST_ORIGIN/regions" -o /dev/null
-          npx tsx --test src/pages/RegionsPage.browser.test.ts
+          sudo bash ../scripts/ci-ubuntu-https.sh
+          python ../scripts/ci-retry.py apt npx --no-install playwright install-deps chromium
+          npx --no-install playwright install chromium
+      - name: Enforce public Lighthouse navigation budgets
+        run: npm run lighthouse:ci
+      - name: Verify the enabled HopReach website image
+        working-directory: .
+        timeout-minutes: 10
+        run: |
+          docker build -f Dockerfile.website -t ukmesh-hopreach-ci \
+            --build-arg VITE_BUILD_TARGET=dev-website \
+            --build-arg VITE_SITE=dev --build-arg VITE_NETWORK=test \
+            --build-arg VITE_HOPREACH_ENABLED=true .
+          container=$(docker run -d --rm -p 127.0.0.1::8080 ukmesh-hopreach-ci)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          origin="http://$address"
+          curl -fsS --retry 10 --retry-all-errors --retry-max-time 30 --max-time 5 "$origin/hopreach" -o /dev/null
+          curl -fsSI "$origin/tools/hopreach/" | grep -qi 'X-Frame-Options: SAMEORIGIN'
+          curl -fsSI "$origin/tools/hopreach/hopreach.wasm" | grep -qi 'Content-Type: application/wasm'
+          for route in /tools/hopreach/data/calibration.json /api/hopreach/admin /internal/rf-coverage-public/meta.json; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$origin$route")" = 404
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$origin/api/hopreach/plans")" = 410
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$origin/api/hopreach/plans/11111111111111111111111111111111")" = 410
+          mkdir "$RUNNER_TEMP/hopreach-website"
+          docker cp "$container:/usr/share/nginx/html/." "$RUNNER_TEMP/hopreach-website"
+          node frontend/scripts/test-hopreach-browser.mjs "$RUNNER_TEMP/hopreach-website"
+      - name: Retain Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: lighthouse-public-${{ github.run_id }}-${{ github.run_attempt }}
+          path: frontend/test-results/lighthouse-ci
+          if-no-files-found: ignore
+          retention-days: 7
 
   workers-and-compose:
     if: github.event_name != 'schedule'
@@ -358,28 +377,42 @@ jobs:
       MQTT_USERNAME: backend
       MQTT_PASSWORD: ci-mqtt-password
       ANUBIS_ED25519_PRIVATE_KEY_HEX: '0000000000000000000000000000000000000000000000000000000000000001'
-      HEALTHCHECK_SOURCE_REF: c93af192ec7cc0ecdfb3e9d0ea163840202ccbfc
       DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_SHA256: '0000000000000000000000000000000000000000000000000000000000000000'
       GRAFANA_ADMIN_PASSWORD: ci-grafana-password
       SOURCE_REVISION: ${{ github.sha }}
       MOSQUITTO_IMAGE: eclipse-mosquitto@sha256:9cfdd46ad59f3e3e5f592f6baf57ab23e1ad00605509d0f5c1e9b179c5314d87
-      GO_TEST_IMAGE: golang:1.23-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db
       BUILDKIT_PROGRESS: plain
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
       - name: Validate release security waivers
         run: node scripts/check-trivy-waivers.mjs
+      - name: Check out the pinned Health Check source
+        run: |
+          git submodule update --init -- third_party/meshcore-health-check
+          revision=$(bash scripts/healthcheck-source.sh --verify)
+          printf 'HEALTHCHECK_SOURCE_REF=%s\n' "$revision" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
+      - name: Check release and monitoring ownership
+        run: |
+          python -m pip install -r scripts/requirements-checks.txt
+          python -m unittest discover -s scripts -p test_ops_contracts.py -v
+          scripts/check-release-components.sh
+          python scripts/check-ops-contracts.py --monitoring --queue-defaults
       - name: Check PostgreSQL shared-memory inventory
         run: |
           python -m pip install -r scripts/requirements-checks.txt
           python -m unittest discover -s scripts -p 'test_postgres_shm.py' -v
           python scripts/check-postgres-shm.py
+      - name: Check the local DEV memory and log policy
+        run: |
+          python -B -m unittest discover -s scripts/full-dev -p 'test_*.py' -v
+          python -B -m unittest discover -s scripts/full-dev/lan -p test_policy.py -v
+          node --test scripts/full-dev/lan/site/status.test.mjs
       - name: Test operator scripts
         working-directory: scripts
         run: |
@@ -387,13 +420,22 @@ jobs:
           npm audit --audit-level=high
           npm run typecheck
           npm test
+      - name: Test forecast publication with synthetic weather fields
+        run: |
+          python -m pip install -r tropo-worker/requirements.txt
+          python -B -m unittest discover -s tropo-worker -v
+      - name: Test broker reload transport and credential installation
+        run: python -B -m unittest discover -s docker -p test_mosquitto_reloader.py -v
+      - name: Rehearse a broker ACL reload behind a Docker init shim
+        run: bash scripts/verify-reloader-init-shim.sh
       - name: Compile Python workers
         run: python -m py_compile viewshed-worker/worker.py viewshed-worker/link_queue_v3.py viewshed-worker/viewshed_queue_v2.py viewshed-worker/backfill_profiles.py viewshed-worker/rf/*.py
       - name: Test CI network retries
         run: python -m unittest discover -s scripts -p test_ci_retry.py -v
+      - name: Test live owner baseline activation
+        run: python -B scripts/test_owner_baseline_promote.py
       - name: Pull build and test images with bounded retries
         run: |
-          python scripts/ci-retry.py pull docker pull "$GO_TEST_IMAGE"
           # Some services reuse an image built by a different service. Exclude
           # those local aliases as well as services with their own build block.
           images="$(docker compose \
@@ -411,55 +453,15 @@ jobs:
           # BuildKit can still request metadata; the build wrapper covers that.
           while IFS= read -r image; do
             python scripts/ci-retry.py pull docker pull "$image"
-          done < <(awk 'toupper($1) == "FROM" { print $2 }' \
+          done < <(awk 'toupper($1) == "FROM" && $2 != "scratch" { print $2 }' \
             Dockerfile Dockerfile.backend Dockerfile.app Dockerfile.website \
             Dockerfile.mesh-health-check Dockerfile.mosquitto-reloader \
             viewshed-worker/Dockerfile tagger-worker/Dockerfile \
             third_party/hopreach/Dockerfile | sort -u)
       - name: Build worker images
-        run: python scripts/ci-retry.py build docker build -f viewshed-worker/Dockerfile -t meshcore-viewshed-worker:test viewshed-worker
+        run: python scripts/ci-retry.py build docker build --build-arg USE_AZURE_UBUNTU_MIRROR=true -f viewshed-worker/Dockerfile -t meshcore-viewshed-worker:test viewshed-worker
       - name: Test retained observed-link worker image
-        run: |
-          trap 'docker rm -f link-queue-test-redis >/dev/null 2>&1 || true' EXIT
-          docker run -d --name link-queue-test-redis \
-            -p 127.0.0.1:6380:6379 \
-            redis@sha256:8b81dd37ff027bec4e516d41acfbe9fe2460070dc6d4a4570a2ac5b9d59df065 redis-server --requirepass test-queue-password --maxmemory-policy noeviction
-          for _ in $(seq 1 30); do
-            if docker exec link-queue-test-redis redis-cli -a test-queue-password --no-auth-warning ping >/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          docker run --rm --network host --entrypoint python \
-            -e TEST_REDIS_URL=redis://127.0.0.1:6380 \
-            -e TEST_REDIS_PASSWORD=test-queue-password \
-            meshcore-viewshed-worker:test -m unittest discover -s /app/tests -v
-          docker run --rm --entrypoint python \
-            meshcore-viewshed-worker:test /app/tests/benchmark_rf.py --rays 12 --steps 1000
-          docker run --rm --network none --entrypoint python \
-            meshcore-viewshed-worker:test /app/tests/benchmark_rf_radial.py --rays 72 --steps 500 --repeats 1
-      - name: Test HopReach parity and progressive publication
-        run: |
-          docker run --rm \
-            --user "$(id -u):$(id -g)" \
-            -e HOME=/tmp \
-            -v "$PWD:/work" \
-            -w /work/third_party/hopreach \
-            "$GO_TEST_IMAGE" \
-            go test ./...
-      - name: Enforce HopReach UK performance release gate
-        run: |
-          profile_dir="$(mktemp -d)"
-          trap 'rm -rf "$profile_dir"' EXIT
-          docker run --rm \
-            --user "$(id -u):$(id -g)" \
-            -e HOME=/tmp \
-            -e HOPREACH_PROFILE_DIR=/profiles \
-            -v "$PWD:/work" \
-            -v "$profile_dir:/profiles" \
-            -w /work \
-            "$GO_TEST_IMAGE" \
-            /work/scripts/benchmark-hopreach.sh
+        run: scripts/test-worker-fixtures.sh
       - name: Bootstrap clean Mosquitto credentials
         env:
           MOSQUITTO_CONFIG_DIR: /tmp/meshcore-ci-mosquitto
@@ -492,8 +494,9 @@ jobs:
             docker compose -f docker-compose.yml -f docker-compose.ci.yml config --format json \
             | jq -e '
               .services.backend.environment.MQTT_INGEST_MODE == "ram"
-              and .services.backend.environment.MQTT_RAM_BATCH_SIZE == "37"
-              and .services.backend.environment.MQTT_RAM_QUEUE_MAX_BYTES == "33554432"' >/dev/null
+              and .services["mqtt-ingest"].environment.MQTT_INGEST_MODE == "ram"
+              and .services["mqtt-ingest"].environment.MQTT_RAM_BATCH_SIZE == "37"
+              and .services["mqtt-ingest"].environment.MQTT_RAM_QUEUE_MAX_BYTES == "33554432"' >/dev/null
       - name: Validate tracked build and Compose inventory
         run: |
           scripts/check-release-components.sh
@@ -507,7 +510,7 @@ jobs:
           done < <(sed -n 's/^[[:space:]]*file: //p' .github/workflows/release.yml)
           compose_services="$(docker compose -f docker-compose.yml -f docker-compose.ci.yml --profile dev config --services)"
           for service in \
-            db-migrate backend privacy-remat-worker app-ukmesh website-ukmesh website-dev mesh-health-check \
+            db-migrate backend mqtt-ingest privacy-remat-worker region-snapshot-worker app-ukmesh website-ukmesh website-dev mesh-health-check \
             mosquitto-reloader link-worker link-backfill-worker hopreach \
             timescaledb mosquitto; do
             grep -Fxq "$service" <<<"$compose_services"
@@ -522,7 +525,7 @@ jobs:
             status=$?
             if [ "$status" -ne 0 ]; then
               docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" ps --all || true
-              docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" logs --tail 100 backend alert-receiver alert-forward-sink alert-receiver-bootstrap || true
+              docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" logs --tail 100 backend mqtt-ingest mosquitto alert-receiver alert-forward-sink alert-receiver-bootstrap || true
             fi
           }
           trap cleanup EXIT
@@ -544,7 +547,7 @@ jobs:
           cat mosquitto/.passwd-publisher >>mosquitto/passwd
           unlink mosquitto/.passwd-backend
           unlink mosquitto/.passwd-publisher
-          printf 'user %s\ntopic read meshcore/#\ntopic read ukmesh/#\ntopic read meshcore-test/#\n' \
+          printf 'user %s\ntopic read meshcore/#\ntopic read ukmesh/#\ntopic read meshcore-test/#\ntopic read $SYS/broker/uptime\ntopic write meshcore/_system/ingest/meshcore-analytics-ingest\n' \
             "$MQTT_USERNAME" >mosquitto/acl
           printf '\nuser %s\ntopic write meshcore-test/CI/%s/packets\ntopic write meshcore-test/CI/%s/status\n' \
             "$publisher_user" "$observer" "$observer" >>mosquitto/acl
@@ -554,13 +557,38 @@ jobs:
             --build-arg SOURCE_REVISION="$SOURCE_REVISION" \
             --build-arg VITE_APP_HOSTNAME=app.ukmesh.com \
             -f Dockerfile -t meshcore-combined:test .
+          # A private checkout must still produce a readable non-root reloader.
+          chmod 0600 docker/mosquitto-reloader.py
           python scripts/ci-retry.py build docker compose -f docker-compose.yml -f docker-compose.ci.yml \
             --project-name "$project" \
             --profile dev \
             build \
               backend app-ukmesh website-ukmesh website-dev mesh-health-check \
               mosquitto-reloader link-worker hopreach tagger-worker
+          APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-dev-external-health.sh
+          bash scripts/test-analytics-snapshot.sh
+          APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-restore-owner-layouts.sh
+          scripts/test-healthcheck-backup.sh
+          python3 scripts/test-mesh-health-probe.py
+          scripts/test-companion-recovery.sh
+          APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" scripts/test-restore-mqtt.sh
+          scripts/test-link-queue-contract.sh
           scripts/test-ci-db-readiness.sh
+          # The broker may create a fresh log with mode 0600. The separate
+          # API's audit scanner needs group read on the owned smoke stack's file.
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml \
+            --project-name "$project" up -d --no-build --wait --wait-timeout 90 mosquitto
+          # The broker health check probes WebSockets. Verify the exporter path too.
+          broker_container="$(docker compose -f docker-compose.yml -f docker-compose.ci.yml \
+            --project-name "$project" ps -q mosquitto)"
+          docker inspect "$broker_container" \
+            | jq -e '.[0].NetworkSettings.Ports["1883/tcp"] == null' >/dev/null
+          docker run --rm --network "${project}_default" "$MOSQUITTO_IMAGE" \
+            mosquitto_sub -h mosquitto -p 1883 -u "$MQTT_USERNAME" -P "$MQTT_PASSWORD" \
+              -t '$SYS/broker/uptime' -C 1 -W 20 >/dev/null
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml \
+            --project-name "$project" exec -T --user 0:0 mosquitto sh -ec \
+            'chown 1883:1883 /mosquitto/log /mosquitto/log/mosquitto.log; chmod 0750 /mosquitto/log; chmod 0640 /mosquitto/log/mosquitto.log'
           if ! docker compose -f docker-compose.yml -f docker-compose.ci.yml \
             --project-name "$project" \
             --profile dev \
@@ -621,74 +649,43 @@ jobs:
               wget -qO- http://127.0.0.1:9091/metrics
           )"
           grep -q '^meshcore_process_' <<<"$backend_metrics"
-          ws_log="$(mktemp)"
           docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" exec -T \
-            -e MQTT_E2E_OBSERVER="$observer" \
-            backend node --input-type=module >"$ws_log" <<'NODE' &
-          import WebSocket from 'ws';
-          const observer = process.env.MQTT_E2E_OBSERVER.toLowerCase();
-          const socket = new WebSocket('ws://website-ukmesh:8080/ws?network=test');
-          const timeout = setTimeout(() => {
-            console.error('timed out waiting for MQTT packet WebSocket fanout');
-            process.exit(1);
-          }, 15_000);
-          socket.on('message', (raw) => {
-            for (const line of String(raw).split('\n').filter(Boolean)) {
-              const message = JSON.parse(line);
-              if (
-                message.type === 'packet'
-                && String(message.data?.rxNodeId ?? '').toLowerCase() === observer
-              ) {
-                clearTimeout(timeout);
-                console.log('mqtt-packet-fanout-ok');
-                socket.close();
-                process.exit(0);
-              }
-            }
-          });
-          socket.on('error', (error) => {
-            console.error(error);
-            process.exit(1);
-          });
+            region-snapshot-worker node --input-type=module <<'NODE'
+          const deadline = Date.now() + 120_000;
+          let healthy = false;
+          while (Date.now() < deadline) {
+            const response = await fetch('http://127.0.0.1:9091/metrics', { signal: AbortSignal.timeout(5000) });
+            if (/^meshcore_region_snapshot_healthy 1$/m.test(await response.text())) { healthy = true; break; }
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+          if (!healthy) throw new Error('region snapshot worker did not certify the empty-volume fixture');
           NODE
-          ws_pid=$!
-          sleep 2
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" exec -T mosquitto \
-            mosquitto_pub -h 127.0.0.1 -p 1883 \
-              -u "$publisher_user" -P "$publisher_password" \
-              -t "meshcore-test/CI/${observer}/status" \
-              -m '{"origin":"CI E2E observer","origin_id":"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC","stats":{"battery_mv":4100,"uptime_secs":60}}'
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" exec -T mosquitto \
-            mosquitto_pub -h 127.0.0.1 -p 1883 \
-              -u "$publisher_user" -P "$publisher_password" \
-              -t "meshcore-test/CI/${observer}/packets" \
-              -m '{"packet_type":1,"RSSI":-75,"SNR":8,"direction":"rx","raw":"0D42AABBCCDDDEADBEEF"}'
-          # Post-move canonical names (116/123/124/125): the old public names
-          # are compatibility views at best, and some no longer exist at all.
-          readback=""
-          for _ in $(seq 1 30); do
-            readback="$(
-              docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" exec -T timescaledb \
-                psql -U meshcore -d meshcore -Atc \
-                "SELECT EXISTS(SELECT 1 FROM core.nodes WHERE node_id = '${observer}' AND network = 'test'), EXISTS(SELECT 1 FROM mesh.packets WHERE rx_node_id = '${observer}' AND network = 'test'), EXISTS(SELECT 1 FROM mesh.packet_paths WHERE rx_node_id = '${observer}' AND network = 'test'), EXISTS(SELECT 1 FROM mesh.packet_hourly_stats WHERE network = 'test')"
-            )"
-            if [ "$readback" = "t|t|t|t" ]; then
-              break
-            fi
-            sleep 1
-          done
-          test "$readback" = "t|t|t|t"
-          if ! wait "$ws_pid"; then
-            cat "$ws_log"
-            exit 1
-          fi
-          grep -q '^mqtt-packet-fanout-ok$' "$ws_log"
+          MQTT_E2E_OBSERVER="$observer" MQTT_E2E_PUBLISHER="$publisher_user" MQTT_E2E_PASSWORD="$publisher_password" \
+            scripts/test-compose-data-plane.sh "$project"
+      # The following browser lanes use owned preview servers and API fixtures.
+      # Release the live stack's CPU/RAM after its real data-plane checks, before
+      # software-rendered maps create browser contexts on the shared runner.
+      - name: Clean up live E2E stack
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.ci.yml \
+            --project-name "meshcore-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --profile dev \
+            down --volumes --remove-orphans
       - name: Install locked frontend dependencies and Playwright for E2E tests
         working-directory: frontend
         run: |
           npm ci
+          sudo bash ../scripts/ci-ubuntu-https.sh
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps chromium
           npx --no-install playwright install chromium
+      - name: Rehearse browser cache cutover and rollback
+        working-directory: frontend
+        run: npm run test:sw-cutover
+      - name: Rehearse independent DEV route rollback
+        env:
+          TEST_CORESCOPE_APP_EDGE: '1'
+        run: node --test scripts/full-dev/corescope-app/preview.test.mjs
       - name: Run production browser journeys
         working-directory: frontend
         run: npm run test:e2e
@@ -698,13 +695,79 @@ jobs:
       - name: Verify production basemap worker and provider recovery
         working-directory: frontend
         run: npm run test:basemap
-      - name: Clean up live E2E stack
-        if: always()
+      - name: Verify owner, region, topology and flasher browser contracts
+        working-directory: frontend
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.ci.yml \
-            --project-name "meshcore-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --profile dev \
-            down --volumes --remove-orphans
+          npm run test:browser-contracts
+          npm run test:browser-contracts -- --mcrs-dev
+      - name: Test compressed-chunk maintenance safety gates
+        run: scripts/test-vacuum-maintenance.sh
+      - name: Test immutable release rollback and schema compatibility gates
+        run: scripts/test-replace-container.sh
+      - name: Test split infrastructure resolver dry run
+        run: scripts/test-infra-compose.sh
+
+      - name: Preserve browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: browser-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  hopreach-rf:
+    if: github.event_name != 'schedule'
+    name: HopReach RF gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GO_TEST_IMAGE: golang:1.23-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Pull the pinned Go test image with bounded retries
+        run: python scripts/ci-retry.py pull docker pull "$GO_TEST_IMAGE"
+      - name: Prepare shared Go compiler and module caches
+        run: mkdir -p "$RUNNER_TEMP/ukmesh-go-cache/build" "$RUNNER_TEMP/ukmesh-go-cache/mod"
+      - name: Test HopReach parity and progressive publication
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e GOCACHE=/go-cache/build \
+            -e GOMODCACHE=/go-cache/mod \
+            -v "$RUNNER_TEMP/ukmesh-go-cache:/go-cache" \
+            -v "$PWD:/work:ro" \
+            -w /work/third_party/hopreach \
+            "$GO_TEST_IMAGE" \
+            go test -count=1 ./...
+      - name: Enforce HopReach UK performance release gate
+        run: |
+          profile_dir="$(mktemp -d)"
+          trap 'rm -rf "$profile_dir"' EXIT
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e GOCACHE=/go-cache/build \
+            -e GOMODCACHE=/go-cache/mod \
+            -v "$RUNNER_TEMP/ukmesh-go-cache:/go-cache" \
+            -e HOPREACH_PROFILE_DIR=/profiles \
+            -v "$PWD:/work:ro" \
+            -v "$profile_dir:/profiles" \
+            -w /work \
+            "$GO_TEST_IMAGE" \
+            /work/scripts/benchmark-hopreach.sh
+
+  monitoring:
+    if: github.event_name != 'schedule'
+    name: Monitoring configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Validate monitoring configuration
         run: |
           docker run --rm \
@@ -727,21 +790,6 @@ jobs:
             -v "$PWD/logging/alloy/config.alloy:/etc/alloy/config.alloy:ro" \
             grafana/alloy@sha256:491b0578c04983fd54fe99b587b6fab4404dc46d0dc16677bd6b00cc1140b308 \
             validate /etc/alloy/config.alloy
-      - name: Test compressed-chunk maintenance safety gates
-        run: scripts/test-vacuum-maintenance.sh
-      - name: Test immutable release rollback and schema compatibility gates
-        run: scripts/test-replace-container.sh
-      - name: Test split infrastructure resolver dry run
-        run: scripts/test-infra-compose.sh
-
-      - name: Preserve browser failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: browser-failure-${{ github.run_id }}-${{ github.run_attempt }}
-          path: frontend/test-results
-          if-no-files-found: ignore
-          retention-days: 7
 
   secrets:
     name: Secret scan

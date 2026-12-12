@@ -10,6 +10,10 @@
 // enough to suggest real device settings from, not a hand-rolled
 // approximation.
 (function () {
+  const workspace = window.HOPREACH_CONFIG;
+  const observationApi = workspace.observationApi || "/corescope-api/api";
+  const observationSource = workspace.ukmesh ? "UK Mesh public observations" : "CoreScope";
+
   const cfg = window.HOPREACH_CONFIG;
   const { map } = window.MCCoverageMap;
 
@@ -255,6 +259,22 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
+  function tooltipText(text) {
+    const content = document.createElement("span");
+    content.textContent = text;
+    return content;
+  }
+
+  function csvRow(values) {
+    return values.map((value) => {
+      const text = String(value);
+      const looksLikeFormula = typeof value === "string"
+        && (/^[\u0000-\u001f]/u.test(text) || /^[\u0000-\u0020\uFEFF]*[=+\-@]/u.test(text));
+      const cell = looksLikeFormula ? `'${text}` : text;
+      return `"${cell.replace(/"/g, '""')}"`;
+    }).join(",");
+  }
+
   // A node's behavioural type, which is not the same thing as where it
   // came from (n.source, shown as the provenance badge). The type can be
   // changed per node in the Repeaters & settings table — flipping a real
@@ -338,7 +358,7 @@
     const loadFilter = document.getElementById("sim-scope-filter");
     const messageRegion = document.getElementById("sim-message-region");
     try {
-      const resp = await fetch("/corescope-api/api/scope-stats?window=7d");
+      const resp = await fetch(observationApi + "/scope-stats?window=7d");
       if (!resp.ok) return;
       const data = await resp.json();
       const names = (data.byRegion || []).map((r) => r.name).filter(Boolean);
@@ -837,7 +857,7 @@
       // repeater sending it — a relay appends its own hash at the
       // packet's own size, never its own configured one, so a single
       // path can never mix hash sizes hop to hop.
-      const hashSizeBadge = ` <span class="sim-node-badge sim-badge-hashsize" title="Path-hash size this sender stamps onto its own packets — one size applies to the whole path">${g.hashSize || DEFAULT_MESSAGE_HASH_SIZE}B</span>`;
+      const hashSizeBadge = ` <span class="sim-node-badge sim-badge-hashsize" title="Path-hash size this sender stamps onto its own packets — one size applies to the whole path">${escapeHtml(g.hashSize || DEFAULT_MESSAGE_HASH_SIZE)}B</span>`;
       if (g.fixed) {
         // A reconstructed real transmission (see reconstructEpisodeFromWindow)
         // — one packet at an absolute time, not a random generator. Rendered
@@ -847,7 +867,7 @@
           : ` <span class="sim-node-badge sim-badge-real" title="Reconstructed real flood sender">real flood</span>`;
         row.innerHTML = `
           <span class="plan-item-label">${escapeHtml(node ? node.label : "?")}${g.background ? "" : hashSizeBadge}${kindBadge}${g.region ? ` <span class="sim-node-badge sim-badge-region">scoped</span>` : ""}</span>
-          <span class="plan-item-sub">@ ${((g.atMs || 0) / 1000).toFixed(1)}s · ${g.background ? `${g.frameBytes || 0}B on air` : `${g.payloadLen || 0}B payload`}${g.sourceHash ? ` · ${escapeHtml(g.sourceHash.slice(0, 8))}` : ""}</span>
+          <span class="plan-item-sub">@ ${((g.atMs || 0) / 1000).toFixed(1)}s · ${g.background ? `${escapeHtml(g.frameBytes || 0)}B on air` : `${escapeHtml(g.payloadLen || 0)}B payload`}${g.sourceHash ? ` · ${escapeHtml(String(g.sourceHash).slice(0, 8))}` : ""}</span>
           <span class="plan-item-actions">
             <button data-act="remove" title="Remove">✕</button>
           </span>
@@ -861,7 +881,7 @@
       }
       row.innerHTML = `
         <span class="plan-item-label">${escapeHtml(node ? node.label : "?")}${hashSizeBadge}${g.region ? ` <span class="sim-node-badge sim-badge-region">${escapeHtml(g.region)}</span>` : ""}${g.direct ? ` <span class="sim-node-badge sim-badge-direct">direct</span>` : ""}</span>
-        <span class="plan-item-sub">${g.count} message${g.count === 1 ? "" : "s"} · ${g.minPayload}-${g.maxPayload}B · ${g.minGapMs}-${g.maxGapMs}ms apart</span>
+        <span class="plan-item-sub">${escapeHtml(g.count)} message${g.count === 1 ? "" : "s"} · ${escapeHtml(g.minPayload)}-${escapeHtml(g.maxPayload)}B · ${escapeHtml(g.minGapMs)}-${escapeHtml(g.maxGapMs)}ms apart</span>
         <span class="plan-item-actions">
           <button data-act="edit" title="Edit">✎</button>
           <button data-act="remove" title="Remove">✕</button>
@@ -1033,7 +1053,7 @@
         pane: "simNodesPane",
       })
         .addTo(simNodesLayer)
-        .bindTooltip(`${n.label} (${n.source})${typeSuffix}${n.address ? ` · ${n.address}` : ""}`)
+        .bindTooltip(tooltipText(`${n.label} (${n.source})${typeSuffix}${n.address ? ` · ${n.address}` : ""}`))
         // Once a simulation has run, clicking a repeater is much more
         // often "what happened here" than "let me tweak its settings" —
         // show the packet inspector instead. Settings are still reachable
@@ -1112,7 +1132,7 @@
       const tr = document.createElement("tr");
       tr.dataset.nodeId = n.id;
       tr.innerHTML = `
-        <td class="sim-col-sticky"><span class="sim-node-badge ${SOURCE_BADGE[n.source]}">${n.source}</span> <span title="${n.address ? `Address: ${n.address}` : "No address"}">${escapeHtml(n.label)}</span></td>
+        <td class="sim-col-sticky"><span class="sim-node-badge ${escapeHtml(SOURCE_BADGE[n.source] ?? "")}">${escapeHtml(n.source)}</span> <span title="${escapeHtml(n.address ? `Address: ${n.address}` : "No address")}">${escapeHtml(n.label)}</span></td>
         <td>${
           nodeType === "listener"
             ? '<span class="sim-node-badge sim-badge-background" title="CoreScope labelled this a listener — receive-only, never relays. Not changeable here.">listener</span>'
@@ -1123,23 +1143,23 @@
         }</td>
         <td><input type="text" data-field="regions" value="${escapeHtml(regionsToDisplayString(regions))}" placeholder="none" title="Which region (scope) keys this repeater holds — comma-delimited, no # (e.g. sco, ioi), or * for every region. Blank means it holds none, so it relays no scoped traffic at all. Independent of Allow unscoped, exactly as in MeshCore: scoped traffic is gated purely on this list, unscoped traffic purely on that checkbox."></td>
         <td class="sim-checkbox-cell"><input type="checkbox" data-field="allowUnscoped" ${denyUnscoped ? "" : "checked"} title="Whether this node relays ordinary unscoped (regionless) flood traffic. Independent of the Scopes list — this gates only regionless traffic, and turning it off never stops the node relaying a region it holds a key for. For a real repeater, defaults to off unless CoreScope has actually observed it relaying unscoped traffic; absence over the observation window isn't proof of denial, just the best signal available."></td>
-        <td><input type="number" step="1" min="1" data-field="floodMax" value="${floodMax || ""}" placeholder="64" title="flood.max — blank uses the firmware default (64)"></td>
-        <td><input type="number" step="1" min="1" data-field="floodMaxUnscoped" value="${floodMaxUnscoped || ""}" placeholder="64" title="flood.max.unscoped — blank uses the firmware default (64); only gates unscoped traffic, additional to flood.max"></td>
+        <td><input type="number" step="1" min="1" data-field="floodMax" value="${escapeHtml(floodMax || "")}" placeholder="64" title="flood.max — blank uses the firmware default (64)"></td>
+        <td><input type="number" step="1" min="1" data-field="floodMaxUnscoped" value="${escapeHtml(floodMaxUnscoped || "")}" placeholder="64" title="flood.max.unscoped — blank uses the firmware default (64); only gates unscoped traffic, additional to flood.max"></td>
         <td class="sim-radio-cell">
           <select data-field="radioPreset" class="sim-radio-preset-select" title="Radio preset"><option value="">Custom</option>${radioPresetOptions}</select>
           <div class="sim-radio-fields">
-            <input type="number" step="0.001" data-field="radioFreqMhz" value="${prefs.radio.freqMhz}" title="Frequency (MHz)">
-            <input type="number" step="0.1" data-field="radioBwKhz" value="${prefs.radio.bwKhz}" title="Bandwidth (kHz)">
-            <input type="number" step="1" min="5" max="12" data-field="radioSf" value="${prefs.radio.sf}" title="Spreading factor">
-            <input type="number" step="1" min="5" max="8" data-field="radioCr" value="${prefs.radio.cr}" title="Coding rate denominator">
+            <input type="number" step="0.001" data-field="radioFreqMhz" value="${escapeHtml(prefs.radio.freqMhz)}" title="Frequency (MHz)">
+            <input type="number" step="0.1" data-field="radioBwKhz" value="${escapeHtml(prefs.radio.bwKhz)}" title="Bandwidth (kHz)">
+            <input type="number" step="1" min="5" max="12" data-field="radioSf" value="${escapeHtml(prefs.radio.sf)}" title="Spreading factor">
+            <input type="number" step="1" min="5" max="8" data-field="radioCr" value="${escapeHtml(prefs.radio.cr)}" title="Coding rate denominator">
           </div>
         </td>
-        <td><input type="number" step="0.05" min="0" max="2" data-field="txDelayFactor" value="${prefs.txDelayFactor}" title="${escapeHtml(predictedTitle)}"></td>
-        <td><input type="number" step="0.05" min="0" max="2" data-field="directTxDelayFactor" value="${prefs.directTxDelayFactor}"></td>
-        <td><input type="number" step="0.5" min="0" max="20" data-field="rxDelayBase" value="${prefs.rxDelayBase}" title="${escapeHtml(predictedTitle)}"></td>
-        <td><input type="number" step="1" min="1" max="22" data-field="txPowerDbm" value="${prefs.txPowerDbm}"></td>
+        <td><input type="number" step="0.05" min="0" max="2" data-field="txDelayFactor" value="${escapeHtml(prefs.txDelayFactor)}" title="${escapeHtml(predictedTitle)}"></td>
+        <td><input type="number" step="0.05" min="0" max="2" data-field="directTxDelayFactor" value="${escapeHtml(prefs.directTxDelayFactor)}"></td>
+        <td><input type="number" step="0.5" min="0" max="20" data-field="rxDelayBase" value="${escapeHtml(prefs.rxDelayBase)}" title="${escapeHtml(predictedTitle)}"></td>
+        <td><input type="number" step="1" min="1" max="22" data-field="txPowerDbm" value="${escapeHtml(prefs.txPowerDbm)}"></td>
         <td><select data-field="loopDetect" title="Real firmware defaults to off (docs.meshcore.io's loop.detect) — this simulator starts new repeaters at minimal instead; pick off explicitly to match firmware">${loopDetectOptions}</select></td>
-        <td><input type="number" step="1" min="1" max="3" data-field="hashSize" value="${effectiveHashSize(n)}" title="Bytes — this repeater's own path-hash size for packets IT originates (set hash_size). Seeds the Message senders form's default when this repeater is picked as a sender. Does not affect loop.detect on packets it merely relays; that's governed by each sender's own hash size instead."></td>
+        <td><input type="number" step="1" min="1" max="3" data-field="hashSize" value="${escapeHtml(effectiveHashSize(n))}" title="Bytes — this repeater's own path-hash size for packets IT originates (set hash_size). Seeds the Message senders form's default when this repeater is picked as a sender. Does not affect loop.detect on packets it merely relays; that's governed by each sender's own hash size instead."></td>
         ${dutyCell}
         ${receivedCell}
         <td>
@@ -1575,7 +1595,7 @@
   async function fetchCorescopeLinksFor(nodeIndex, nodes) {
     const n = nodes[nodeIndex];
     if (n.source !== "real") return [];
-    const resp = await fetch(`/corescope-api/api/nodes/${encodeURIComponent(n.refId)}/reach?days=${CORESCOPE_REACH_DAYS}`);
+    const resp = await fetch(`${observationApi}/nodes/${encodeURIComponent(n.refId)}/reach?days=${CORESCOPE_REACH_DAYS}`);
     if (!resp.ok) return [];
     const data = await resp.json();
     const links = [];
@@ -1597,6 +1617,22 @@
   }
 
   async function buildLinksFromCorescope(nodes) {
+    if (workspace.ukmesh) {
+      const response = await fetch(observationApi + "/links");
+      if (!response.ok) throw new Error("Observed links are temporarily unavailable.");
+      const { links, truncated } = await response.json();
+      if (truncated) throw new Error("The public link set is incomplete. Choose the terrain model for this simulation.");
+      const indices = new Map(nodes.flatMap((node, index) =>
+        node.source === "real" && node.refId ? [[String(node.refId).toLowerCase(), index]] : []));
+      return links.flatMap(link => {
+        const a = indices.get(link.a), b = indices.get(link.b);
+        if (a == null || b == null || a === b) return [];
+        const directed = [];
+        if (link.a_to_b > 0) directed.push({ from: a, to: b, snrDb: snrFromObservationCount(link.a_to_b, receiverSf(nodes[b])) });
+        if (link.b_to_a > 0) directed.push({ from: b, to: a, snrDb: snrFromObservationCount(link.b_to_a, receiverSf(nodes[a])) });
+        return directed;
+      });
+    }
     const realIndices = nodes.map((n, i) => i).filter((i) => nodes[i].source === "real");
     const perNode = await Promise.all(realIndices.map((i) => fetchCorescopeLinksFor(i, nodes)));
     // Every real node's own reach query independently reports both
@@ -2545,7 +2581,7 @@
       const row = document.createElement("div");
       row.className = `plan-list-item sim-checklist-row ${statusCls}`;
       row.innerHTML = `
-        <span class="sim-node-badge ${SOURCE_BADGE[n.source]}">${n.source}</span>
+        <span class="sim-node-badge ${escapeHtml(SOURCE_BADGE[n.source] ?? "")}">${escapeHtml(n.source)}</span>
         <span class="plan-item-label">${escapeHtml(n.label)}</span>
         <span class="sim-checklist-status" title="${escapeHtml(statusDetail)}">${statusLabel}</span>
       `;
@@ -4428,7 +4464,7 @@
     for (const { label, changed } of lastPolicyActions) {
       for (const c of changed) rows.push([label, c.label, c.cli]);
     }
-    const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = rows.map(csvRow).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -4890,7 +4926,7 @@
         d.warning || "",
       ]);
     }
-    const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = rows.map(csvRow).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -4918,8 +4954,8 @@
   let nodeDirectoryCache = null; // lowercase pubkey -> {name, lat, lon, role}
 
   async function ensureNodeDirectory() {
-    if (nodeDirectoryCache) return nodeDirectoryCache;
-    const resp = await fetch("/corescope-api/api/nodes?limit=5000");
+    if (!workspace.ukmesh && nodeDirectoryCache) return nodeDirectoryCache;
+    const resp = await fetch(observationApi + "/nodes?limit=5000");
     if (!resp.ok) throw new Error(`CoreScope node directory fetch failed: HTTP ${resp.status}`);
     const data = await resp.json();
     nodeDirectoryCache = new Map();
@@ -4968,6 +5004,18 @@
     return { routeType, hasTransport, hashCount, hashSize, pathBytes, payloadLen: Math.max(1, payloadLen) };
   }
 
+  function frameOf(packet) {
+    return packet?.frame ?? parseMeshFrame(packet?.raw_hex);
+  }
+
+  function frameBytesOf(packet, fallback) {
+    return packet?.frame_bytes ?? (packet?.raw_hex ? Math.floor(packet.raw_hex.length / 2) : fallback);
+  }
+
+  async function regionOf(packet) {
+    return workspace.ukmesh ? (packet?.region || "") : decodeRegionOfPacket(packet?.raw_hex);
+  }
+
   function addProvenEdge(edges, from, to, tMs) {
     if (from === to) return;
     const key = `${from}:${to}`;
@@ -4999,8 +5047,8 @@
   // See public/evidence.js and docs/REPLAY_NEGATIVE_EVIDENCE_PLAN.md.
   function buildObserverEvidence({ detail, targetMs, hash, liveness }) {
     const radioDefaults = self.HopReachMeshModel.defaultPrefs().radio;
-    const airOf = (rawHex, fallbackBytes) =>
-      HopReachEvidence.loraAirtimeMs(rawHex ? Math.floor(rawHex.length / 2) : fallbackBytes || 24, radioDefaults.sf, radioDefaults.bwKhz, radioDefaults.cr);
+    const airOf = (packet, fallbackBytes = 24) =>
+      HopReachEvidence.loraAirtimeMs(frameBytesOf(packet, fallbackBytes), radioDefaults.sf, radioDefaults.bwKhz, radioDefaults.cr);
     const observerNames = new Map();
     for (const lp of liveness) {
       const oid = (lp.observer_id || "").toLowerCase();
@@ -5014,7 +5062,7 @@
     for (const lp of liveness) {
       const tMs = Date.parse(lp.timestamp);
       if (Number.isNaN(tMs)) continue;
-      const air = airOf(lp.raw_hex);
+      const air = airOf(lp);
       const oid = (lp.observer_id || "").toLowerCase();
       if (oid) evidenceEvents.push({ observerId: oid, tMs, airtimeMs: air, hash: lp.hash, kind: "rx" });
       for (const relay of lp.resolved_path || []) {
@@ -5025,7 +5073,7 @@
     const heardIds = new Set((detail.observations || []).map((o) => (o.observer_id || "").toLowerCase()).filter(Boolean));
     const evidenceMap = HopReachEvidence.classifyObservers({
       targetMs,
-      targetAirtimeMs: airOf(detail.packet && detail.packet.raw_hex, 105),
+      targetAirtimeMs: airOf(detail.packet, 105),
       targetHash: hash,
       heardObserverIds: heardIds,
       events: evidenceEvents,
@@ -5044,7 +5092,13 @@
   // span the observer-evidence classification needs (who was provably alive
   // around the target), without making the reconstruction window itself any
   // bigger.
-  async function fetchPacketsAroundTime(targetMs, windowMs, livenessMs) {
+  async function fetchPacketsAroundTime(targetMs, windowMs, livenessMs, hash) {
+    if (workspace.ukmesh) {
+      const seconds = Math.min(120, Math.max(1, Math.round(windowMs / 1000)));
+      const response = await fetch(`${observationApi}/replay/${encodeURIComponent(hash)}?seconds=${seconds}`);
+      if (!response.ok) throw new Error(`Public replay is unavailable (HTTP ${response.status}).`);
+      return response.json();
+    }
     const liveHalf = Math.max(windowMs, livenessMs || 0);
     const pageOne = async (offset, limit) => {
       const resp = await fetch(`/corescope-api/api/packets?limit=${limit}&offset=${offset}&sort=timestamp&order=desc`);
@@ -5129,6 +5183,7 @@
   // origin is one hop upstream of the first observed relay and not in the
   // data, so callers fall back to the first observed relay.
   function originPubkeyOfPacket(p) {
+    if (workspace.ukmesh) return p.src_node_id || null;
     try {
       const dec = JSON.parse(p.decoded_json || "{}");
       if (dec.pubKey) return String(dec.pubKey).toLowerCase();
@@ -5231,7 +5286,7 @@
     if (regionKeyCache) return regionKeyCache;
     const keys = new Map();
     try {
-      const resp = await fetch("/corescope-api/api/scope-stats?window=7d");
+      const resp = await fetch(observationApi + "/scope-stats?window=7d");
       if (resp.ok) {
         const data = await resp.json();
         for (const r of data.byRegion || []) {
@@ -5322,7 +5377,7 @@
       if (!originKey) continue;
       const origin = pubkeyToIndex.get(originKey);
       if (origin == null) continue;
-      const frame = parseMeshFrame(p.raw_hex);
+      const frame = frameOf(p);
       msgs.push({
         origin,
         sendAtMs: Math.max(0, tMs - windowStartMs),
@@ -5333,7 +5388,7 @@
         // unscoped traffic refuse the lot — a whole window of "Region
         // mismatch — not relayed" that says nothing about the real network,
         // only about our having thrown the region away.
-        region: await decodeRegionOfPacket(p.raw_hex),
+        region: await regionOf(p),
         sourceHash: p.hash,
       });
     }
@@ -5360,7 +5415,7 @@
     try {
       setStatus("sim-replay-hash-status", "Reconstructing — fetching the target packet…");
       // The window is centred on the target packet's own time.
-      const detailResp = await fetch(`/corescope-api/api/packets/${encodeURIComponent(hash)}`);
+      const detailResp = await fetch(`${observationApi}/packets/${encodeURIComponent(hash)}`);
       if (!detailResp.ok) throw new Error(`packet ${hash} not found (HTTP ${detailResp.status})`);
       const detail = await detailResp.json();
       const targetMs = Date.parse((detail.packet && detail.packet.timestamp) || (detail.observations && detail.observations[0] && detail.observations[0].timestamp));
@@ -5371,7 +5426,7 @@
       const windowStartMs = targetMs - windowMs;
       setStatus("sim-replay-hash-status", `Fetching real activity within ±${windowSecs}s (and ±5min for observer liveness)…`);
       const LIVENESS_MS = 5 * 60 * 1000;
-      const { packets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, windowMs, LIVENESS_MS);
+      const { packets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, windowMs, LIVENESS_MS, hash);
       if (packets.length === 0) throw new Error("no real activity found in that window");
 
       const dir = await ensureNodeDirectory();
@@ -5494,7 +5549,7 @@
           continue;
         }
         const atMs = Math.max(0, tMs - windowStartMs);
-        const frame = parseMeshFrame(p.raw_hex);
+        const frame = frameOf(p);
         const path = (p.resolved_path || []).map((x) => (x || "").toLowerCase());
         const isFlood = p.route_type === 0 || p.route_type === 1;
         if (isFlood) {
@@ -5535,7 +5590,7 @@
             background: true,
             nodeIndex: bi,
             atMs,
-            frameBytes: p.raw_hex ? Math.floor(p.raw_hex.length / 2) : 24,
+            frameBytes: frameBytesOf(p, 24),
             payloadLen: frame ? frame.payloadLen : 20,
             hashSize: frame ? frame.hashSize : DEFAULT_MESSAGE_HASH_SIZE,
             region: frame && frame.hasTransport ? "scoped" : "",
@@ -5764,7 +5819,7 @@
           fill: false,
           interactive: true,
         })
-          .bindTooltip(`${n.label}: simulated delivery contradicted — healthy observers on this path heard nothing`, { direction: "top" })
+          .bindTooltip(tooltipText(`${n.label}: simulated delivery contradicted — healthy observers on this path heard nothing`), { direction: "top" })
           .addTo(episodeEvidenceLayer);
       }
     }
@@ -6534,10 +6589,10 @@
       return;
     }
     document.getElementById("sim-replay-hash-go").disabled = true;
-    setStatus("sim-replay-hash-status", "Fetching packet + node data from CoreScope…");
+    setStatus("sim-replay-hash-status", `Fetching packet and node data from ${observationSource}…`);
     try {
       const [packetData, nodeDir] = await Promise.all([
-        fetch(`/corescope-api/api/packets/${encodeURIComponent(hash)}`).then((r) => {
+        fetch(`${observationApi}/packets/${encodeURIComponent(hash)}`).then((r) => {
           if (!r.ok) throw new Error(`packet fetch failed: HTTP ${r.status}`);
           return r.json();
         }),
@@ -6594,7 +6649,7 @@
       lastRealTimelineWindowSecs = windowSecs;
       const REAL_TIMELINE_WINDOW_MS = windowSecs * 1000;
       setStatus("sim-replay-hash-status", `Fetching surrounding real activity (±${windowSecs}s, ±5min for observer liveness)…`);
-      const { packets: windowPackets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, REAL_TIMELINE_WINDOW_MS, 5 * 60 * 1000);
+      const { packets: windowPackets, liveness, hitCap } = await fetchPacketsAroundTime(targetMs, REAL_TIMELINE_WINDOW_MS, 5 * 60 * 1000, hash);
       for (const p of windowPackets) {
         for (const k of p.resolved_path || []) if (k) allPubkeys.add(k.toLowerCase());
         if (p.observer_id) allPubkeys.add(p.observer_id.toLowerCase());
@@ -6719,7 +6774,7 @@
       // framing/path bytes. Use the packet's own hash size too, recovered
       // from the path_len byte, so the replay reproduces the real packet's
       // airtime rather than an approximation.
-      const frame = parseMeshFrame(packetData.packet ? packetData.packet.raw_hex : null);
+      const frame = frameOf(packetData.packet);
       const payloadLen = frame ? frame.payloadLen : 20;
       const originIndex = pubkeyToIndex.get(originPubkey);
       const seed = parseInt(document.getElementById("sim-seed").value, 10) || 0;
@@ -6741,7 +6796,7 @@
           sendAtMs: Math.max(0, targetMs - replayWindowStartMs),
           payloadLen,
           hashSize: frame ? frame.hashSize : DEFAULT_MESSAGE_HASH_SIZE,
-          region: await decodeRegionOfPacket(packetData.packet ? packetData.packet.raw_hex : null),
+          region: await regionOf(packetData.packet),
           sourceHash: hash,
         });
         predictedMessages.sort((a, b) => a.sendAtMs - b.sendAtMs);
@@ -6872,7 +6927,7 @@
       // presenting a wall of "Region mismatch" as if it were a finding.
       const scopedCount = predictedMessages.filter((m) => m.region).length;
       const transportCount = predictedMessages.filter((m) => {
-        const f = parseMeshFrame(windowPackets.find((p) => p.hash === m.sourceHash)?.raw_hex);
+        const f = frameOf(windowPackets.find((p) => p.hash === m.sourceHash));
         return f && f.hasTransport;
       }).length;
       const regionNote =
