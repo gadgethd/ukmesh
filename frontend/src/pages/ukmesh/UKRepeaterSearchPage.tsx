@@ -290,7 +290,9 @@ export const UKRepeaterSearchPage: React.FC = () => {
       { timeoutMs: 10_000, maxBytes: 2 * 1024 * 1024, validate: Array.isArray },
     ).then(rows => {
       if (!controller.signal.aborted) setTop({ key: detailScopeKey, rows });
-    }).catch(() => {});
+    }).catch(() => {
+      if (!controller.signal.aborted) setTop({ key: detailScopeKey, rows: [] });
+    });
     return () => controller.abort();
   }, [detailScopeKey, network, observer, runtimeFeatures.privacyGeneration]);
 
@@ -416,7 +418,7 @@ export const UKRepeaterSearchPage: React.FC = () => {
   return (
     <>
       <section className="repeater-page">
-        <div className="site-content">
+        <div className={selectedNode ? "site-content" : "site-content repeater-directory"}>
           <SitePageHeader title="Repeater search" subtitle="Network">
             <Link className="site-btn site-btn--ghost" to="/regions" aria-label="Browse regions" title="Browse regions">
               <NavigationIcon name="regions" />
@@ -426,7 +428,8 @@ export const UKRepeaterSearchPage: React.FC = () => {
             </Link>
           </SitePageHeader>
           <div className="repeater-search-tools">
-          <Combobox
+            <span className="repeater-search-icon"><NavigationIcon name="search" /></span>
+            <Combobox
               label="Search repeaters"
               value={searchQuery}
               onValueChange={changeQuery}
@@ -462,8 +465,14 @@ export const UKRepeaterSearchPage: React.FC = () => {
                     {searchResults.length} result{searchResults.length !== 1 ? 's' : ''}
                   </div>
                 ) : null}
-          />
-            <button type="button" className="site-btn site-btn--ghost" onClick={findNearby}>Find nearby</button>
+            />
+            <button type="button" className="site-btn repeater-locate" onClick={findNearby}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" />
+                <path d="M12 1v3m0 16v3M1 12h3m16 0h3" />
+              </svg>
+              Find nearby
+            </button>
           </div>
           {currentNearby && <p className="repeater-search-feedback" role="status">{near
             ? near.length ? 'Nearest repeaters with public positions.' : 'No repeaters with public positions are available.'
@@ -496,41 +505,40 @@ export const UKRepeaterSearchPage: React.FC = () => {
                   <button type="button" className="site-btn site-btn--ghost" onClick={retryIndex}>Retry repeaters</button>
                 </div>
               ) : (
-                <div className="repeater-details-card__empty">
-                  <svg className="repeater-details-card__empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <circle cx="11" cy="11" r="8" />
-                    <path d="m21 21-4.35-4.35" />
-                  </svg>
-                  <h3>Select a repeater</h3>
-                  <p>Search for a repeater above, or pick one from the most active below.</p>
-                  {topAdverts.length > 0 ? (
-                    <div className="repeater-top-list">
-                      <p className="repeater-top-list__heading">Most adverts in the last 24 hours</p>
-                      <ol className="repeater-top-list__items">
-                        {topAdverts.map((entry, index) => (
-                          <li key={entry.node_id}>
-                            <button
-                              type="button"
-                              className="repeater-top-list__item"
-                              onClick={() => selectNode(entry.node_id)}
-                            >
-                              <span className="repeater-top-list__rank">{index + 1}</span>
-                              <span className="repeater-top-list__name">
-                                {entry.name || entry.node_id.slice(0, 16)}
-                              </span>
-                              <span className="repeater-top-list__adverts">
-                                {entry.adverts_in_window.toLocaleString()} advert{entry.adverts_in_window !== 1 ? 's' : ''}
-                                <span className={`repeater-top-list__status ${entry.is_online ? 'repeater-top-list__status--online' : 'repeater-top-list__status--offline'}`}>
-                                  {entry.is_online ? 'Online' : 'Offline'}
-                                </span>
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  ) : null}
-                </div>
+                <section className="repeater-top-list" aria-labelledby="activity-heading">
+                  <div className="repeater-activity-heading">
+                    <h2 id="activity-heading">Most active repeaters</h2>
+                    <span>Last 24 hours</span>
+                  </div>
+                  {topAdverts.length ? (
+                    <ol className="repeater-top-list__items">
+                      {topAdverts.map((entry, index) => (
+                        <li key={entry.node_id}>
+                          <button type="button" className="repeater-top-list__item" onClick={() => selectNode(entry.node_id)}>
+                            <span className="repeater-top-list__rank">{String(index + 1).padStart(2, '0')}</span>
+                            <span className="repeater-top-list__name">{entry.name || entry.node_id.slice(0, 16)}</span>
+                            <span className={entry.is_online ? 'repeater-status is-online' : 'repeater-status'}>
+                              {entry.is_online ? 'Online' : 'Offline'}
+                            </span>
+                            <span className="repeater-activity-bar" aria-hidden="true">
+                              <span style={{ width: `${100 * entry.adverts_in_window / Math.max(1, topAdverts[0].adverts_in_window)}%` }} />
+                            </span>
+                            <span className="repeater-top-list__adverts">
+                              {entry.adverts_in_window.toLocaleString()} advert{entry.adverts_in_window !== 1 ? 's' : ''}
+                            </span>
+                            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <path d="m6 3 5 5-5 5" />
+                            </svg>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="repeater-search-feedback" role="status">
+                      {top?.key === detailScopeKey ? 'No recent activity available. Search by name, code or key prefix.' : 'Loading activity…'}
+                    </p>
+                  )}
+                </section>
               )}
             </div>
           ) : (
