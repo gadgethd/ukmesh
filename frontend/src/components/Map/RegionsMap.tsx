@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as maplibregl from './maplibre.js';
+import { loadFallbackCities } from './basemapFallback.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
 import { hasCoordinates, regionPolygons } from '../../features/regions/model.js';
 import {
@@ -22,6 +23,8 @@ const UNATTRIBUTED_LINE_LAYER = 'region-unattributed-line';
 const UNATTRIBUTED_LABEL_LAYER = 'region-unattributed-label';
 
 type RegionsMapProps = {
+  onCities: (features: GeoJSON.Feature[]) => void;
+  focus?: { lat: number; lon: number } | undefined;
   regions: readonly RegionSummary[];
   repeaters: readonly RegionRepeater[];
   shapesVisible: boolean;
@@ -41,7 +44,7 @@ type RegionsMapProps = {
   onRepeaterSelect: (nodeId: string) => void;
 };
 
-type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration'> & {
+type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration' | 'onCities'> & {
   map: maplibregl.Map;
 };
 
@@ -199,8 +202,8 @@ function RegionsMapOverlay({
         type: 'fill',
         source: UNATTRIBUTED_SOURCE,
         paint: {
-          'fill-color': '#94a3b8',
-          'fill-opacity': 0.07,
+          'fill-color': '#fbbf24',
+          'fill-opacity': 0.15,
         },
       });
       addRegionsLayer(map, {
@@ -209,15 +212,15 @@ function RegionsMapOverlay({
         source: UNATTRIBUTED_SOURCE,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#cbd5e1',
-          'line-width': 1.3,
+          'line-color': '#fbbf24',
+          'line-width': 2,
           'line-opacity': 0.8,
           'line-dasharray': [2, 2],
         },
       });
       addRegionsLayer(map, {
         id: UNATTRIBUTED_LABEL_LAYER,
-        minzoom: 7,
+        minzoom: 5,
         type: 'symbol',
         source: UNATTRIBUTED_SOURCE,
         layout: {
@@ -348,6 +351,8 @@ function RegionsMapOverlay({
 }
 
 export function RegionsMap({
+  focus,
+  onCities,
   regions,
   repeaters,
   shapesVisible,
@@ -391,7 +396,13 @@ export function RegionsMap({
     }
     map.fitBounds(bounds, { padding: { top: 36, bottom: 58, left: 28, right: 28 }, maxZoom: node ? 12 : 10, duration: 0 });
   }, [map, selected, node]);
+  useEffect(() => {
+    void loadFallbackCities().then(data => onCities(data.features)).catch(() => {});
+  }, [onCities]);
   useEffect(fitSelection, [fitSelection]);
+  useEffect(() => {
+    if (focus) map?.jumpTo({ center: [focus.lon, focus.lat], zoom: 8 });
+  }, [map, focus]);
 
   return (
     <div className="regions-page__map" aria-label="MeshCore region scoping map">

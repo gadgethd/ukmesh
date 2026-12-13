@@ -50,18 +50,16 @@ test('a new scope moves with its evidence and cannot span a distant outlier', ()
   assert.ok(!inside(b, 54.8, -1.5));
 });
 
-test('nearby scopes compete for land independently of input order and admin channels', () => {
+test('nearby scopes can share land independently of input order and admin channels', () => {
   const a = region('a', north), b = region('b', north.map(([y,x]) => [y,x-0.85]));
   const both = regionFootprints([a,b]);
   const extra = regionFootprints([b,a,region('a-admin', north)]);
   assert.deepEqual(both.get('a'), extra.get('a'));
   assert.deepEqual(both.get('b'), extra.get('b'));
   assert.ok(both.get('a')!.length && both.get('b')!.length && extra.get('a-admin')!.length);
-  for (let lat = 54; lat < 55.5; lat += 0.05) {
-    for (let lon = -3; lon < -1; lon += 0.05) {
-      assert.ok(!inside(both.get('a')!, lat, lon) || !inside(both.get('b')!, lat, lon));
-    }
-  }
+  assert.ok(inside(both.get('a')!, 54.8, -1.92));
+  assert.ok(inside(both.get('b')!, 54.8, -1.92));
+  assert.ok(!inside(both.get('b')!, 54.8, -1.25));
 });
 
 test('sparse, duplicate, low-traffic and invalid locations cannot inflate the map', () => {
@@ -75,4 +73,13 @@ test('sparse, duplicate, low-traffic and invalid locations cannot inflate the ma
 test('nearby radios across grid boundaries cannot corroborate their own site', () => {
   const sites = [[54.009,-1.501],[54.011,-1.499],[54.009,-1.499],[54.011,-1.501],[55.1,-1.7]];
   assert.deepEqual(regionFootprints([region('local', sites)]).get('local'), []);
+});
+
+test('equally supported scopes can coincide while weak distant traffic stays out', () => {
+  const weak = region('weak', south);
+  for (const member of weak.members) member.packets = 1000;
+  const areas = regionFootprints([region('first', south), region('second', south), weak]);
+  assert.ok(inside(areas.get('first')!, 51.5, -1.2));
+  assert.deepEqual(areas.get('second'), areas.get('first'));
+  assert.deepEqual(areas.get('weak'), []);
 });

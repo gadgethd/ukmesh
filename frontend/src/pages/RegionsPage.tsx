@@ -44,6 +44,8 @@ export const RegionsPage: React.FC = () => {
   const { privacyGeneration, regionScoping } = runtime;
   const network = site.networkFilter ?? site.network;
   const observer = site.observerId;
+  const [focus, setFocus] = useState<{ lat: number; lon: number }>();
+  const [cities, setCities] = useState<GeoJSON.Feature[]>([]);
   const [unnamedPreference, setUnnamedVisible] = useState<boolean>();
   const [attempt, setAttempt] = useState(0);
   const key = scopeKey({ network, observer, privacyGeneration });
@@ -107,6 +109,19 @@ export const RegionsPage: React.FC = () => {
     () => unattributedPayload?.clusters ?? [],
     [unattributedPayload],
   );
+  function nearby(cluster: { id: string; lat: number; lon: number }) {
+    let best = 45, label = 'Unnamed ' + cluster.id.toUpperCase();
+    for (const { geometry, properties } of cities) {
+      if (geometry.type !== 'Point') continue;
+      const [lon, lat] = geometry.coordinates;
+      const distance = Math.hypot((lat! - cluster.lat) * 111, (lon! - cluster.lon) * 111 * Math.cos(cluster.lat * Math.PI / 180));
+      if (distance < best) {
+        best = distance;
+        label = 'Near ' + properties?.['name'];
+      }
+    }
+    return label;
+  }
   const stats = useMemo(() => {
     let scopedPackets = 0;
     let memberships = 0;
@@ -264,6 +279,8 @@ export const RegionsPage: React.FC = () => {
                   repeaters={repeaters}
                   shapesVisible={shapesVisible}
                   repeatersVisible={repeatersVisible}
+                  focus={focus}
+                  onCities={setCities}
                   unattributed={unattributedClusters}
                   unattributedVisible={unnamedVisible}
                   roleFilter={roleFilter}
@@ -327,22 +344,25 @@ export const RegionsPage: React.FC = () => {
                   {unattributedPayload && unattributedPayload.clusters.length > 0 && (
                     <>
                       <h2>Unnamed footprints</h2>
-                      <p className="regions-page__note">{compactNumber(unattributedPayload.totals.packets)} packets had no matching public region name.</p>
+                      <p className="regions-page__note">{compactNumber(unattributedPayload.totals.packets)} packets had no matching public region name. Select a location to zoom in.</p>
                       <ol className="regions-page__list">
-                        {unattributedPayload.clusters.slice(0, 8).map((cluster) => (
+                        {unattributedClusters.map((cluster) => (
                           <li key={cluster.id}>
-                            <div
-                              className="regions-page__unnamed-row"
+                            <button type="button" onClick={() => {
+                              setUnnamedVisible(true);
+                              setFocus({ ...cluster });
+                              document.querySelector('.regions-page__map')?.scrollIntoView({ block: 'nearest' });
+                            }}
                               title={cluster.topNodes.length > 0
                                 ? cluster.topNodes.map((node) => `${node.name ?? node.nodeId.slice(0, 8)} (${node.packets})`).join(', ')
                                 : 'No located nodes'}
                             >
                               <span>
                                 <i className="regions-page__unnamed-dot" />
-                                Unnamed {cluster.id.toUpperCase()} · {cluster.nodeCount} nodes
+                                {nearby(cluster)} · {cluster.nodeCount} {cluster.nodeCount === 1 ? 'node' : 'nodes'}
                               </span>
                               <strong>{compactNumber(cluster.packets)}</strong>
-                            </div>
+                            </button>
                           </li>
                         ))}
                       </ol>
@@ -355,8 +375,8 @@ export const RegionsPage: React.FC = () => {
           <div className="regions-page__context">
             <details>
               <summary>How to read this map</summary>
-              <p>Shading estimates local activity from nearby relays. The strongest local evidence determines the shading. Shared relays carry less weight. Select an admin channel to see it separately.</p>
-              <p>Green dots relayed scoped traffic. Red dots did not. Dashed areas group unnamed traffic.</p>
+              <p>Regions can overlap. Shared relays carry less weight. Select a region to isolate it.</p>
+              <p>Amber outlines show unnamed traffic.</p>
             </details>
             <span>Last {summary.windowDays ?? 92} days{generatedLabel ? ` · Updated ${generatedLabel}` : ''}</span>
           </div>
@@ -432,8 +452,8 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
       </span>
       <p className="regions-page__note">
         {regionPolygons(region).length
-          ? 'Estimated from relay activity. Dots can fall outside the shaded area.'
-          : 'Too little local evidence to estimate an area. Only observed relays are shown.'}
+          ? 'Estimated from nearby relays.'
+          : 'Too little local evidence to estimate an area.'}
       </p>
       {mapUrl && <a className="site-btn site-btn--primary" href={liveMapLink(mapUrl, { region: region.name })}>Open region on Live Map</a>}
       {topMembers.length > 0 ? (
