@@ -6,6 +6,19 @@ set -eu
 # enforce the same mode on every rewrite rather than only at volume init.
 umask 027
 
+# The stock UKMesh radio check advertises the public #ukmeshtest channel.
+# Use the firmware's public hashtag convention unless the operator configured
+# a custom channel. An unrelated "test" entry must never select this channel.
+if [ "${TEST_CHANNEL_NAME:-}" = ukmeshtest ] &&
+   [ -z "${TEST_CHANNEL_SECRET:-}${TEST_CHANNEL_SECRET_SOURCE_NAME:-}${TEST_CHANNEL_HASH:-}" ]; then
+  TEST_CHANNEL_SECRET=$(node -e '
+    const { createHash } = require("node:crypto");
+    process.stdout.write(createHash("sha256").update("#" + process.env.TEST_CHANNEL_NAME)
+      .digest("hex").slice(0, 32));
+  ')
+  export TEST_CHANNEL_SECRET
+fi
+
 if [ -z "${TEST_CHANNEL_SECRET:-}" ] && [ -n "${MESHCORE_CHANNEL_SECRETS:-}" ]; then
   wanted_name=$(printf '%s' "${TEST_CHANNEL_NAME:-health-check}" | tr '[:upper:]' '[:lower:]')
   secret_source_name=$(printf '%s' "${TEST_CHANNEL_SECRET_SOURCE_NAME:-}" | tr '[:upper:]' '[:lower:]')
