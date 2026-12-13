@@ -10,7 +10,7 @@ test('median and quantile handle odd, even and empty samples', () => {
   assert.ok(p90 !== null && Math.abs(p90 - 3.7) < 1e-9);
 });
 
-test('summary ignores missing signal values but keeps the evidence counts', () => {
+test('summary keeps receptions separate from packets the repeater originated', () => {
   const alpha = 'a'.repeat(64);
   const beta = 'b'.repeat(64);
   const summary = summariseRepeaterSignal(
@@ -20,17 +20,18 @@ test('summary ignores missing signal values but keeps the evidence counts', () =
       { peer_id: 'c'.repeat(64), peer_name: 'Gamma', itm_path_loss_db: null, recent_count_72h: 30 },
     ],
     [
-      { rssi: -108, snr: 9.5, hop_count: 3 },
-      { rssi: -92, snr: null, hop_count: 5 },
-      { rssi: null, snr: 3.5, hop_count: null },
-      { rssi: -100, snr: 6.5, hop_count: 4 },
+      { src_node_id: 'd'.repeat(64), rssi: -108, snr: 9.5, hop_count: 3 },
+      { src_node_id: 'e'.repeat(64), rssi: -92, snr: null, hop_count: 5 },
+      { src_node_id: alpha, rssi: null, snr: 3.5, hop_count: null },
+      { src_node_id: 'f'.repeat(64), rssi: -100, snr: 6.5, hop_count: 4 },
     ],
+    alpha,
   );
 
-  assert.equal(summary.packets, 4);
-  assert.equal(summary.snrSamples, 3);
+  assert.equal(summary.packets, 3);
+  assert.equal(summary.snrSamples, 2);
   assert.equal(summary.rssiSamples, 3);
-  assert.equal(summary.medianSnrDb, 6.5);
+  assert.equal(summary.medianSnrDb, 8);
   assert.equal(summary.medianRssiDbm, -100);
   assert.equal(summary.medianHops, 4);
   assert.equal(summary.maxHops, 5);
