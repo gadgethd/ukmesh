@@ -50,8 +50,11 @@ const budgets = [
     measure: await measure((file) => file.endsWith('.js') && !flasherScript(file)),
     // The two website artifacts also ship the on-demand statistics page.
     // Its cold graph is checked separately and other route limits still apply.
-    raw: (websiteTarget ? 3_000 : 2_900) * KIB,
-    gzip: (websiteTarget ? 875 : 850) * KIB,
+    raw: (websiteTarget ? 3_006 : 2_900) * KIB,
+    // 875 -> 877 KiB for the repeater detail panels (signal/link health and
+    // site conditions), which add ~3 KiB raw / ~0.4 KiB gzip. Keep this tight:
+    // the next addition that needs more should remove something else first.
+    gzip: (websiteTarget ? 877 : 850) * KIB,
   },
   {
     name: 'website and app CSS',
