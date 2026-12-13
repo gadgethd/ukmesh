@@ -47,7 +47,7 @@ function sitesFor(region: RegionSummaryDto, traffic: Map<string, number>): Site[
 
 // Each cell needs nearby corroboration. The three strongest contributions
 // bound the influence of dense cities and avoid rewarding duplicate receivers.
-function scoreSites(sites: Site[], radius: number, scores: Float32Array, owners: Uint16Array, id: number) {
+function scoreSites(sites: Site[], radius: number, peak: Float32Array) {
   const best = new Float32Array(size), second = new Float32Array(size), third = new Float32Array(size);
   const touched: number[] = [];
   for (const site of sites) {
@@ -70,15 +70,15 @@ function scoreSites(sites: Site[], radius: number, scores: Float32Array, owners:
       }
     }
   }
+  const evidence: [number, number][] = [];
   for (const key of touched) {
     const support = best[key] + second[key] + third[key];
     if (!second[key] || support < 0.35) continue;
     const score = support / Math.sqrt(radius);
-    if (score > scores[key]) {
-      owners[key] = id;
-      scores[key] = score;
-    }
+    peak[key] = Math.max(peak[key], score);
+    evidence.push([key, score]);
   }
+  return evidence;
 }
 
 // March around the occupied cells, cutting each corner at its midpoint.
@@ -133,17 +133,25 @@ function polygons(cells: number[], owners: Uint16Array, id: number): Footprint {
 }
 
 function allocate(candidates: RegionSummaryDto[], traffic: Map<string, number>): Map<string, Footprint> {
-  const scores = new Float32Array(size), owners = new Uint16Array(size);
-  for (const [index, region] of candidates.entries()) {
+  const peak = new Float32Array(size);
+  const evidence = candidates.map(region => {
     const sites = sitesFor(region, traffic);
-    if (sites.length < 3) continue;
-    // About 19 km at four packets, 40 km at 100, capped for busy scopes.
+    if (sites.length < 3) return [];
     const radius = Math.min(75, 10 + 15 * Math.log10(region.packetsTotal));
-    scoreSites(sites, radius, scores, owners, index + 1);
-  }
-  const cells = candidates.map(() => [] as number[]);
-  for (let key = 0; key < size; key++) if (owners[key]) cells[owners[key] - 1].push(key);
-  return new Map(candidates.map(({ name }, i) => [name, polygons(cells[i], owners, i + 1)]));
+    return scoreSites(sites, radius, peak);
+  });
+  // Keep corroborated scopes with at least 95% of the strongest local
+  // signal. Each outline uses its own mask so shared cells survive tracing.
+  const mask = new Uint16Array(size);
+  return new Map(candidates.map(({ name }, i) => {
+    const cells: number[] = [];
+    for (const [key, score] of evidence[i]) {
+      if (score < peak[key] * 0.95) continue;
+      mask[key] = i + 1;
+      cells.push(key);
+    }
+    return [name, polygons(cells, mask, i + 1)];
+  }));
 }
 
 export function regionFootprints(regions: RegionSummaryDto[]): Map<string, Footprint> {
