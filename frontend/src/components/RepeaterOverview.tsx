@@ -21,7 +21,7 @@ export function RepeaterOverview({ node, links, history }: {
   links: NodeLink[] | null | undefined;
   history: RepeaterHistoryRow[] | null | undefined;
 }) {
-  const summary = summariseRepeaterSignal(links ?? [], history ?? []);
+  const summary = summariseRepeaterSignal(links ?? [], history ?? [], node.node_id);
   const loading = links === undefined || history === undefined;
   const unavailable = links === null || history === null;
   const ready = !loading && !unavailable;
@@ -31,9 +31,9 @@ export function RepeaterOverview({ node, links, history }: {
     ? summary.bestLink.peerName || `${summary.bestLink.peerId.slice(0, 12)}…`
     : null;
   const tiles = [
-    { label: 'Packets heard', value: ready ? formatCount(summary.packets) : placeholder, meta: meta('last 24h · up to 500 rows') },
-    { label: 'Median SNR', value: ready ? formatDb(summary.medianSnrDb, 'dB') : placeholder, meta: meta(`${summary.snrSamples} observations with signal`) },
-    { label: 'Median RSSI', value: ready ? formatDb(summary.medianRssiDbm, 'dBm') : placeholder, meta: meta(`${summary.rssiSamples} observations with signal`) },
+    { label: 'Packets heard', value: ready ? formatCount(summary.packets) : placeholder, meta: meta('last 24h · up to 500 receptions') },
+    { label: 'Median RX SNR', value: ready ? formatDb(summary.medianSnrDb, 'dB') : placeholder, meta: meta(`${summary.snrSamples} receptions with SNR`) },
+    { label: 'Median RX RSSI', value: ready ? formatDb(summary.medianRssiDbm, 'dBm') : placeholder, meta: meta(`${summary.rssiSamples} receptions with RSSI`) },
     { label: 'Confirmed links', value: ready ? formatCount(summary.linkCount) : placeholder, meta: meta(`${summary.activeLinks} active in 72h`) },
     { label: 'Median link loss', value: ready ? formatDb(summary.medianLossDb, 'dB') : placeholder, meta: meta('ITM terrain estimate') },
     {
@@ -50,7 +50,7 @@ export function RepeaterOverview({ node, links, history }: {
       <div className="repeater-details-card__section">
         <h3>At a glance</h3>
         <p className="repeater-details-card__desc">
-          Recent traffic and confirmed links for this repeater. Signal figures are what observers heard; they are not a coverage guarantee.
+          Recent receptions and confirmed links for this repeater. Signal figures describe what this repeater heard; they are not a coverage guarantee.
         </p>
         <div className="repeater-glance__grid" aria-busy={loading}>
           {tiles.map(tile => (
