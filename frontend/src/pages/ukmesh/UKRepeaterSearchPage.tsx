@@ -11,6 +11,7 @@ import { ScopedCache } from '../../utils/scopedCache.js';
 import { scopeKey } from '../../utils/scope.js';
 import { Combobox, type ComboboxOption } from '../../components/ui/Combobox.js';
 import { ConfirmedNeighbours, type NodeLink } from '../../components/ConfirmedNeighbours.js';
+import { RepeaterOverview } from '../../components/RepeaterOverview.js';
 import { timeAgo } from '../../utils/time.js';
 import { isPublicRepeater, liveMapLink, nearestRepeaters } from '../../utils/exploreLinks.js';
 import type { MeshNode } from '../../types/domain.js';
@@ -558,6 +559,8 @@ export const UKRepeaterSearchPage: React.FC = () => {
                   Health Check
                 </Link>
               </div>
+
+              <RepeaterOverview node={selectedNode} links={neighbours.rows} history={packetHistory.rows} />
 
               <div className="repeater-details-card__section">
                 <h3>
