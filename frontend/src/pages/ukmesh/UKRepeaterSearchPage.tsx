@@ -29,6 +29,25 @@ interface PacketHistory {
   snr: number;
 }
 
+type Tile = [label: string, value: string];
+
+function num(value: number | null, unit: string, digits = 0): string {
+  return value === null ? 'N/A' : `${value.toFixed(digits)}${unit}`;
+}
+
+function TileGrid({ tiles }: { tiles: Tile[] }) {
+  return (
+    <div className="repeater-details-card__grid">
+      {tiles.map(([label, value]) => (
+        <div className="repeater-details-card__field" key={label}>
+          <span className="repeater-details-card__label">{label}</span>
+          <span className="repeater-details-card__value">{value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 interface AdvertPacket {
   time: string;
   packet_hash: string;
@@ -653,24 +672,16 @@ export const UKRepeaterSearchPage: React.FC = () => {
                     ) : (
                       <>
                         <p className="repeater-details-card__desc">{describeSignalHealth(signalHealth)}</p>
-                        <div className="repeater-details-card__grid">
-                          {[
-                            ['Packets sampled', signalHealth.samples.toLocaleString()],
-                            ['Median SNR', signalHealth.snrMedian === null ? 'N/A' : `${signalHealth.snrMedian.toFixed(1)} dB`],
-                            ['Weak tail (SNR p10)', signalHealth.snrP10 === null ? 'N/A' : `${signalHealth.snrP10.toFixed(1)} dB`],
-                            ['Median RSSI', signalHealth.rssiMedian === null ? 'N/A' : `${Math.round(signalHealth.rssiMedian)} dBm`],
-                            ['Weak tail (RSSI p10)', signalHealth.rssiP10 === null ? 'N/A' : `${Math.round(signalHealth.rssiP10)} dBm`],
-                            ['Above 0 dB', signalHealth.strongShare === null ? 'N/A' : `${Math.round(signalHealth.strongShare * 100)}%`],
-                            ['Median hops', signalHealth.hopMedian === null ? 'N/A' : formatHops(signalHealth.hopMedian)],
-                            ['90th percentile hops', signalHealth.hopP90 === null ? 'N/A' : formatHops(signalHealth.hopP90)],
-                            ['Longest hop count', signalHealth.hopMax === null ? 'N/A' : formatHops(signalHealth.hopMax)],
-                          ].map(([label, value]) => (
-                            <div className="repeater-details-card__field" key={label}>
-                              <span className="repeater-details-card__label">{label}</span>
-                              <span className="repeater-details-card__value">{value}</span>
-                            </div>
-                          ))}
-                        </div>
+                        <TileGrid tiles={[
+                          ['Packets sampled', signalHealth.samples.toLocaleString()],
+                          ['Median SNR', num(signalHealth.snrMedian, ' dB', 1)],
+                          ['SNR p10', num(signalHealth.snrP10, ' dB', 1)],
+                          ['Median RSSI', num(signalHealth.rssiMedian, ' dBm')],
+                          ['RSSI p10', num(signalHealth.rssiP10, ' dBm')],
+                          ['Above 0 dB', signalHealth.strongShare === null ? 'N/A' : `${Math.round(signalHealth.strongShare * 100)}%`],
+                          ['Median hops', signalHealth.hopMedian === null ? 'N/A' : formatHops(signalHealth.hopMedian)],
+                          ['Hop p90', signalHealth.hopP90 === null ? 'N/A' : formatHops(signalHealth.hopP90)],
+                        ]} />
                       </>
                     )}
 
@@ -687,19 +698,11 @@ export const UKRepeaterSearchPage: React.FC = () => {
                       </p>
                     ) : (
                       <>
-                        <div className="repeater-details-card__grid">
-                          {[
-                            ['Confirmed links', linkHealth.total.toLocaleString()],
-                            ['Active links (72h)', linkHealth.active72h.toLocaleString()],
-                            ['Median predicted loss', linkHealth.medianLossDb === null ? 'N/A' : `${Math.round(linkHealth.medianLossDb)} dB`],
-                            ['Best predicted link', linkHealth.bestLossDb === null ? 'N/A' : `${Math.round(linkHealth.bestLossDb)} dB`],
-                          ].map(([label, value]) => (
-                            <div className="repeater-details-card__field" key={label}>
-                              <span className="repeater-details-card__label">{label}</span>
-                              <span className="repeater-details-card__value">{value}</span>
-                            </div>
-                          ))}
-                        </div>
+                        <TileGrid tiles={[
+                          ['Confirmed links', String(linkHealth.total)],
+                          ['Active links (72h)', String(linkHealth.active72h)],
+                          ['Median predicted loss', num(linkHealth.medianLossDb, ' dB')],
+                        ]} />
                         <p className="repeater-details-card__meta">
                           Link evidence covers all recorded history; “active” means at least one recorded packet in the last 72 hours.
                         </p>
@@ -712,19 +715,16 @@ export const UKRepeaterSearchPage: React.FC = () => {
                         <p>
                           Signal figures come from the newest 500 packets in the last 24 hours that this node either
                           received or originated — the same rows as the Recent Packets table below. RSSI and SNR are
-                          measured by whichever node received the packet: this repeater when it was the receiver, or the
-                          observer that heard it when the packet started here. Hop counts are the ones the packet carried.
+                          measured by whichever node received the packet, and hop counts are what the packet carried.
                         </p>
                         <p>
-                          Link figures come from the confirmed-neighbour evidence below and are not limited to 24 hours.
-                          An active link has at least one recorded packet in the last 72 hours; those counts are
-                          source/receiver pairs and include relayed traffic, so activity does not prove traffic crossed
-                          that path directly. Predicted loss is the terrain (ITM) estimate for the path — a lower number
-                          is an easier path, not a measured signal.
+                          Link figures are not limited to 24 hours. An active link has at least one recorded packet in
+                          the last 72 hours; those counts are source/receiver pairs including relayed traffic, so
+                          activity does not prove traffic crossed that path directly. Predicted loss is the terrain
+                          (ITM) estimate — a lower number is an easier path, not a measured signal.
                         </p>
                         <p>
-                          This is a record of what our observers actually heard, not a coverage prediction and not a
-                          score. Where a field is missing from the packets, the figure is left out rather than guessed.
+                          This is what our observers actually heard, not a coverage prediction and not a score.
                         </p>
                       </details>
                     )}
@@ -747,32 +747,24 @@ export const UKRepeaterSearchPage: React.FC = () => {
                       </div>
                     ) : (
                       <>
-                        <div className="repeater-details-card__grid">
-                          {([
-                            ['Temperature', conditions.temperatureC === null ? 'N/A'
-                              : `${conditions.temperatureC.toFixed(1)}°C${conditions.feelsLikeC === null ? ''
-                                : ` (feels ${conditions.feelsLikeC.toFixed(1)}°)`}`],
-                            ['Humidity', conditions.humidityPct === null ? 'N/A' : `${Math.round(conditions.humidityPct)}%`],
-                            ['Pressure (MSL)', conditions.pressureHpa === null ? 'N/A'
-                              : `${Math.round(conditions.pressureHpa)} hPa${conditions.pressureTrendHpa === null ? ''
-                                : conditions.pressureTrendHpa >= 0.3 ? ` ↑ ${conditions.pressureTrendHpa.toFixed(1)}`
-                                  : conditions.pressureTrendHpa <= -0.3 ? ` ↓ ${Math.abs(conditions.pressureTrendHpa).toFixed(1)}`
-                                    : ' steady'}`],
-                            ['Wind / gust', conditions.windKmh === null ? 'N/A'
-                              : `${Math.round(conditions.windKmh)}${conditions.gustKmh === null ? '' : ` / ${Math.round(conditions.gustKmh)}`} km/h`],
-                            ['Cloud cover', conditions.cloudPct === null ? 'N/A' : `${Math.round(conditions.cloudPct)}%`],
-                            ['Precipitation (this hour)', conditions.precipitationNowMm === null ? 'N/A' : `${conditions.precipitationNowMm.toFixed(1)} mm`],
-                            ['Precipitation next 24h', conditions.precipitationNext24hMm === null ? 'N/A' : `${conditions.precipitationNext24hMm.toFixed(1)} mm`],
-                            ['Max gust next 24h', conditions.maxGustNext24hKmh === null ? 'N/A' : `${Math.round(conditions.maxGustNext24hKmh)} km/h`],
-                            ['Today high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
-                              : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
-                          ] as [string, string][]).map(([label, value]) => (
-                            <div className="repeater-details-card__field" key={label}>
-                              <span className="repeater-details-card__label">{label}</span>
-                              <span className="repeater-details-card__value">{value}</span>
-                            </div>
-                          ))}
-                        </div>
+                        <TileGrid tiles={[
+                          ['Temperature', conditions.temperatureC === null ? 'N/A'
+                            : `${conditions.temperatureC.toFixed(1)}°C${conditions.feelsLikeC === null ? ''
+                              : ` (feels ${conditions.feelsLikeC.toFixed(1)}°)`}`],
+                          ['Humidity', num(conditions.humidityPct, '%')],
+                          ['Pressure (MSL)', conditions.pressureHpa === null ? 'N/A'
+                            : `${Math.round(conditions.pressureHpa)} hPa${conditions.pressureTrendHpa === null ? ''
+                              : Math.abs(conditions.pressureTrendHpa) < 0.3 ? ' steady'
+                                : conditions.pressureTrendHpa > 0 ? ` ↑ ${conditions.pressureTrendHpa.toFixed(1)}`
+                                  : ` ↓ ${Math.abs(conditions.pressureTrendHpa).toFixed(1)}`}`],
+                          ['Wind / gust', conditions.windKmh === null ? 'N/A'
+                            : `${Math.round(conditions.windKmh)}${conditions.gustKmh === null ? '' : ` / ${Math.round(conditions.gustKmh)}`} km/h`],
+                          ['Precipitation (hour)', num(conditions.precipitationNowMm, ' mm', 1)],
+                          ['Precipitation next 24h', num(conditions.precipitationNext24hMm, ' mm', 1)],
+                          ['Max gust next 24h', num(conditions.maxGustNext24hKmh, ' km/h')],
+                          ['Today high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
+                            : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
+                        ]} />
                         <p className="repeater-details-card__meta">
                           <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>
                           {' · '}model hour {conditions.observedAt ? timeAgo(conditions.observedAt, { empty: 'unknown' }) : 'unknown'}
