@@ -6,6 +6,7 @@ export type RepeaterLinkRow = {
 };
 
 export type RepeaterHistoryRow = {
+  src_node_id?: string | null;
   rssi?: number | null;
   snr?: number | null;
   hop_count?: number | null;
@@ -50,14 +51,23 @@ function finiteValues<T>(rows: readonly T[], read: (row: T) => number | null | u
   return values;
 }
 
-/** Summarise the evidence the repeater page already has for one node. */
+/** Summarise the evidence the repeater page already has for one node.
+ *
+ * Node history mixes receptions with packets the node originated, and the
+ * signal fields mean different things in each case. Keep only receptions so
+ * the SNR/RSSI figures describe what this repeater heard. */
 export function summariseRepeaterSignal(
   links: readonly RepeaterLinkRow[],
   history: readonly RepeaterHistoryRow[],
+  nodeId?: string,
 ): RepeaterSignalSummary {
-  const snr = finiteValues(history, row => row.snr);
-  const rssi = finiteValues(history, row => row.rssi);
-  const hops = finiteValues(history, row => row.hop_count);
+  const canonical = nodeId?.toUpperCase();
+  const heard = canonical
+    ? history.filter(row => (row.src_node_id ?? '').toUpperCase() !== canonical)
+    : [...history];
+  const snr = finiteValues(heard, row => row.snr);
+  const rssi = finiteValues(heard, row => row.rssi);
+  const hops = finiteValues(heard, row => row.hop_count);
   const losses = finiteValues(links, link => link.itm_path_loss_db);
 
   let bestLink: RepeaterSignalSummary['bestLink'] = null;
@@ -73,7 +83,7 @@ export function summariseRepeaterSignal(
   }
 
   return {
-    packets: history.length,
+    packets: heard.length,
     snrSamples: snr.length,
     rssiSamples: rssi.length,
     medianSnrDb: median(snr),
