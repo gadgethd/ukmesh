@@ -13,7 +13,7 @@ test('CoreScope website serves node and analytics reads from the public projecti
     assert.match('/tools/corescope/api/' + node + '/' + endpoint, route);
   }
   for (const endpoint of ['analytics/rf', 'analytics/channels', 'analytics/hash-sizes', 'analytics/topology',
-    'analytics/hash-collisions', 'analytics/relay-airtime-share', 'nodes/network-status', 'network-status', 'scope-stats']) {
+    'analytics/hash-collisions', 'analytics/relay-airtime-share', 'nodes/network-status', 'network-status', 'scope-stats', 'stats', 'config/areas']) {
     assert.match('/tools/corescope/api/' + endpoint, route);
   }
   for (const endpoint of ['nodes/abc/reach', node + '/other', 'analytics/unknown', 'debug/affinity']) {
