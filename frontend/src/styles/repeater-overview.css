@@ -1,0 +1,119 @@
+/* Repeater overview: at-a-glance metrics and local site conditions. */
+.repeater-glance__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.repeater-glance__stat {
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.repeater-glance__value {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-primary);
+  font: 700 22px/1.15 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.repeater-glance__meta {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.repeater-glance__best-link {
+  margin: 14px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.repeater-glance__best-link strong {
+  color: var(--text-primary);
+}
+
+.repeater-weather__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.repeater-weather__now {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.repeater-weather__temp {
+  color: var(--text-primary);
+  font: 700 34px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.repeater-weather__summary {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.repeater-weather__summary strong {
+  color: var(--text-primary);
+  font-size: 15px;
+}
+
+.repeater-weather__summary span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.repeater-weather__badge {
+  padding: 5px 12px;
+  border: 1px solid var(--border-bright);
+  border-radius: 20px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  font: 600 12px var(--font-mono);
+  white-space: nowrap;
+}
+
+.repeater-weather__note {
+  margin: 14px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.repeater-weather__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.repeater-weather__footer a {
+  color: var(--accent);
+}
+
+.repeater-weather__footer a:hover {
+  text-decoration: underline;
+}
