@@ -7,7 +7,13 @@ COPY public/ public/
 COPY src/ src/
 ENV VITE_API_BASE=/api/v1 BEACON_DEV_ENV_DIR=/tmp/empty-env
 # The parent UKMesh page provides navigation. Keep Beacon's privacy-aware channel panel.
-RUN sed -i '/<header className="ukmesh-feed-header">/,/<\/header>/d; /<nav className="ukmesh-feed-views"/,/<\/nav>/d' src/ukmesh-feed/Feed.tsx
+RUN sed -i -e '/<header className="ukmesh-feed-header">/,/<\/header>/d' \
+    -e '/<nav className="ukmesh-feed-views"/,/<\/nav>/d' \
+    -e 's/className="ukmesh-feed-main"/className="ukmesh-feed-main ukmesh-feed-main--embedded"/' \
+    -e 's|<h1>Feed</h1>|<h1 className="sr-only">Chats</h1>|' src/ukmesh-feed/Feed.tsx \
+    && grep -q 'ukmesh-feed-main--embedded' src/ukmesh-feed/Feed.tsx \
+    && sed -i 's/border-inline: 0;/border: 0; min-height: 0;/' src/ukmesh-feed/theme.css \
+    && sed -i 's|<title>Feed |<title>Chats |' ukmesh-feed.html
 RUN node node_modules/typescript/bin/tsc -b \
     && node node_modules/vite/bin/vite.js build --mode companion --outDir /out
 # The public edge requires the browser's same-origin verification cookie for
