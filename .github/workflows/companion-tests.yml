@@ -17,6 +17,8 @@ on:
       - 'Dockerfile.corescope'
       - 'Dockerfile.beacon-server'
       - 'Dockerfile.beacon-web'
+      - 'Dockerfile.beacon-web.dockerignore'
+      - 'scripts/beacon-embed/browser-ui.patch'
   push:
     branches: [ukmesh-dev]
     paths: *companion_paths
@@ -154,3 +156,11 @@ jobs:
           npm run build
           npm run lint
           npm test
+      - name: Verify production Beacon packaging and website headers
+        run: |
+          docker build -f Dockerfile.beacon-web -t beacon-web:test .
+          docker run --rm --network none --entrypoint sh beacon-web:test -ec '
+            test -s /srv/beacon-feed/ukmesh-feed.html
+            grep -q /tools/beacon/assets/ /srv/beacon-packets/packets.html
+          '
+          bash scripts/test-website-geolocation-policy.sh

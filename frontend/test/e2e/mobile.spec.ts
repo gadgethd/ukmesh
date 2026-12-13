@@ -135,7 +135,7 @@ for (const [name, url] of routedViews) {
   test(`${name} fits a phone viewport`, async ({ page }) => {
     await page.setViewportSize(PHONE);
     await installApiFixtures(page);
-    if (name === "UK feed") await page.route("**/tools/beacon/**", route => route.fulfill({ contentType: "text/html", body: "<title>Channels</title>" }));
+    if (name === "UK feed" || name === "UK packets") await page.route("**/tools/beacon/**", route => route.fulfill({ contentType: "text/html", body: "<title>Channels</title>" }));
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
@@ -177,12 +177,8 @@ test('phone home and feed give primary content the full available width', async 
   await expectNoViewportOverflow(page);
 
   await page.goto(`${publicOrigin}/feed/packets`, { waitUntil: 'networkidle' });
-  const channelsBox = await page.locator('.uk-feed-channels').boundingBox();
-  const chatBox = await page.locator('.uk-feed-chat').boundingBox();
-  expect(channelsBox?.height ?? PHONE.height).toBeLessThan(64);
-  expect(chatBox?.width ?? 0).toBeGreaterThan(360);
-  await expect(page.locator('.uk-feed-map')).toBeHidden();
-  await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
+  await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/beacon/packets.html');
+  expect((await page.locator('main iframe').boundingBox())?.width ?? 0).toBeGreaterThan(360);
   await expectNoViewportOverflow(page);
 });
 
@@ -197,14 +193,11 @@ test('tablet home and feed avoid squeezed desktop columns', async ({ page }) => 
   expect((await page.getByRole('region', { name: 'Live network stats' }).boundingBox())?.width ?? 0).toBeGreaterThan(715);
 
   await page.goto(`${publicOrigin}/feed/packets`, { waitUntil: 'networkidle' });
-  expect((await page.locator('.uk-feed-chat').boundingBox())?.width ?? 0).toBeGreaterThan(740);
-  await expect(page.locator('.uk-feed-map')).toBeHidden();
-  await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
-  for (const width of [1024, 1440]) {
+  for (const width of [768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const map = (await page.locator('.uk-feed-map').boundingBox())!;
-    expect(map.width).toBeGreaterThan(250);
-    expect(map.x + map.width).toBeLessThanOrEqual(width);
+    const frame = (await page.locator('main iframe').boundingBox())!;
+    expect(frame.width).toBeGreaterThan(740);
+    expect(frame.x + frame.width).toBeLessThanOrEqual(width);
     await expectNoViewportOverflow(page);
   }
 });
@@ -328,34 +321,6 @@ test('repeater search results stay bounded and scroll inside the menu', async ({
     await listbox.evaluate((element) => element.clientHeight),
   );
   await expectNoViewportOverflow(page);
-});
-
-test('repeater-tree modal remains centred and fully reachable at every target width', async ({ page }) => {
-  await installApiFixtures(page);
-  await page.goto(`${publicOrigin}/feed/packets`, { waitUntil: 'networkidle' });
-
-  await page.evaluate(() => {
-    const overlay = document.createElement('div');
-    overlay.className = 'disclaimer-overlay';
-    overlay.dataset.testid = 'path-modal-overlay';
-    const shell = document.createElement('div');
-    shell.className = 'ui-dialog-modal';
-    const dialog = document.createElement('section');
-    dialog.className = 'ui-dialog uk-feed-path-modal';
-    dialog.textContent = 'Predicted Repeater Tree';
-    shell.append(dialog);
-    overlay.append(shell);
-    document.body.append(overlay);
-  });
-
-  for (const width of [375, 850, 900, 1024, 1280, 1440]) {
-    await page.setViewportSize({ width, height: 800 });
-    const box = await page.locator('.uk-feed-path-modal').boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeGreaterThanOrEqual(width <= 640 ? 10 : 16);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(width - (width <= 640 ? 10 : 16) + 0.5);
-    expect(Math.abs((box!.x + box!.width / 2) - width / 2)).toBeLessThanOrEqual(0.5);
-  }
 });
 
 test('narrow 320px pages keep primary content inside the viewport', async ({ page }) => {

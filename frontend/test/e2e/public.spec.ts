@@ -408,7 +408,7 @@ for (const width of [320, 1440]) {
     for (const [name, provider, destination, source, fullView] of [
       ['Live map', 'CoreScope', '/live-map', '/tools/corescope/', '/tools/corescope/#/live'],
       ['Chats', 'Beacon', '/feed', '/tools/beacon/channels.html', '/tools/beacon/'],
-      ['Packets', 'Beacon', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/'],
+      ['Packets', 'Beacon', '/feed/packets', '/tools/beacon/packets.html', '/tools/beacon/packets.html'],
     ]) {
       await nav.getByRole('link', { name, exact: true }).click();
       await expect(page).toHaveURL(devOrigin + destination);
@@ -476,12 +476,8 @@ test('phone layouts give primary content the full available width', async ({ pag
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 
   await page.goto('/feed/packets');
-  const channelsBox = await page.locator('.uk-feed-channels').boundingBox();
-  const chatBox = await page.locator('.uk-feed-chat').boundingBox();
-  expect(channelsBox?.height ?? 200).toBeLessThan(64);
-  expect(chatBox?.width ?? 0).toBeGreaterThan(360);
-  await expect(page.locator('.uk-feed-map')).toBeHidden();
-  await expect(page.locator('.uk-feed-stats__row')).toBeVisible();
+  await expect(page.locator('iframe[title="Beacon raw packet feed"]')).toHaveAttribute('src', '/tools/beacon/packets.html');
+  expect((await page.locator('main iframe').boundingBox())?.width ?? 0).toBeGreaterThan(360);
 });
 
 test('observer registration remains reachable from the sidebar', async ({ page }) => {
@@ -644,8 +640,9 @@ test('feed page text meets WCAG AA colour contrast', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/api/**', (route) => route.fulfill({ json: {} }));
 
+  await page.route('**/tools/beacon/packets.html', route => route.fulfill({ contentType: 'text/html', body: '<title>Packets</title>' }));
   await page.goto('/feed/packets');
-  await expect(page.locator('.uk-feed-channels')).toBeVisible();
+  await expect(page.locator('main iframe')).toBeVisible();
 
   const contrast = await new AxeBuilder({ page })
     .withRules(['color-contrast'])
@@ -946,7 +943,7 @@ for (const width of [375, 1440]) {
     await page.goto('/feed');
     await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/beacon/channels.html');
     await page.goto('/feed/packets');
-    await expect(page.locator('.uk-feed-channels')).toBeAttached();
+    await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/beacon/packets.html');
     await page.goto('/health-check');
     await expect(page.locator('main iframe')).toHaveAttribute('src', '/tools/health-check/app');
     expect(legacy).toEqual([]);

@@ -18,7 +18,7 @@ export default defineConfig({
   retries: 0,
   projects: (['firefox', 'webkit'] as const).flatMap(browserName => [{
     name: `feed-${browserName}`,
-    testMatch: /feed-virtualizer\.spec\.ts/,
+    testMatch: /beacon-packets\.spec\.ts/,
     use: { browserName, baseURL: publicOrigin },
   }, {
     name: `socket-replay-${browserName}`,

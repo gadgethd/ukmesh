@@ -123,7 +123,7 @@ jobs:
             build_args: ''
           - component: beacon-web
             image: ukmesh-beacon-web
-            context: third_party/beacon-web
+            context: .
             file: Dockerfile.beacon-web
             companion_path: third_party/beacon-web
             build_args: ''

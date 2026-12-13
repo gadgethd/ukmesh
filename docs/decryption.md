@@ -54,9 +54,8 @@ Two-phase keyset-paginated scan over `packets_hash_idx` (~1,250 hashes/s).
 - `GET /api/feed/messages?channel=<scope>&limit<=50` — up to 50 unique
   historical messages per public channel (90-day query upper bound, constrained
   by the 30-day content-retention policy and actual retained rows, dedup by hash).
-- The feed sidebar lists its explicitly supported public channels
-  (`MESSAGE_SCOPE_CHANNELS` in `frontend/src/pages/ukmesh/feedModel.ts`);
-  new channels need a frontend rebuild to appear as filters.
+- The website displays public channels from Beacon at `/feed`. The separate
+  `/feed/packets` view uses Beacon's public packet projection.
 
 ## Validation gate (Ben, 2026-08-06)
 
