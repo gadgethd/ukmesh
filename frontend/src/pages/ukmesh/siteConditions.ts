@@ -65,7 +65,7 @@ export function openMeteoUrl(latitude: number, longitude: number): string {
     longitude: longitude.toFixed(4),
     current: [
       'temperature_2m', 'apparent_temperature', 'relative_humidity_2m',
-      'wind_speed_10m', 'wind_gusts_10m', 'cloud_cover', 'precipitation',
+      'wind_speed_10m', 'wind_gusts_10m', 'cloud_cover',
     ].join(','),
     hourly: ['precipitation', 'wind_gusts_10m', 'pressure_msl'].join(','),
     daily: ['temperature_2m_max', 'temperature_2m_min'].join(','),
@@ -76,15 +76,37 @@ export function openMeteoUrl(latitude: number, longitude: number): string {
   return `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
 }
 
-/** Index of the hourly entry for the current model hour. */
-function anchorIndex(times: string[], observedAt: string | null): number {
-  if (times.length === 0) return -1;
-  if (observedAt) {
-    const hour = observedAt.slice(0, 13); // YYYY-MM-DDTHH
-    const exact = times.findIndex(value => value.startsWith(hour));
-    if (exact >= 0) return exact;
+/** Parse an hourly timestamp, treating a missing zone suffix as UTC. */
+function hourMs(value: unknown): number {
+  if (typeof value !== 'string' || value.length === 0) return NaN;
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(value);
+  return Date.parse(hasZone ? value : `${value}Z`);
+}
+
+/**
+ * Index of the hourly entry for the current model hour, or -1.
+ * Deliberately no fallback: guessing an anchor would attribute three-hour-old
+ * past data to "now".
+ */
+function anchorIndex(times: unknown[], observedAt: string | null): number {
+  if (!observedAt) return -1;
+  const hour = observedAt.slice(0, 13); // YYYY-MM-DDTHH
+  return times.findIndex(value => typeof value === 'string' && value.startsWith(hour));
+}
+
+/** The 24 hourly values after the anchor, or null unless all are present and consecutive. */
+function next24(values: unknown[], times: unknown[], start: number): number[] | null {
+  if (start < 0) return null;
+  const out: number[] = [];
+  for (let index = start + 1; index <= start + FORECAST_HOURS; index += 1) {
+    const value = asNumber(values[index]);
+    const previous = hourMs(times[index - 1]);
+    const current = hourMs(times[index]);
+    if (value === null || !Number.isFinite(previous) || !Number.isFinite(current)) return null;
+    if (current - previous !== 3_600_000) return null;
+    out.push(value);
   }
-  return 0;
+  return out;
 }
 
 export function summarizeOpenMeteo(payload: unknown): SiteConditions {
@@ -94,19 +116,20 @@ export function summarizeOpenMeteo(payload: unknown): SiteConditions {
   const daily = (root.daily && typeof root.daily === 'object' ? root.daily : {}) as Record<string, unknown>;
 
   const observedAt = parseOpenMeteoTime(current.time);
-  const times = arrayAt(hourly.time).filter((value): value is string => typeof value === 'string');
+  const times = arrayAt(hourly.time);
   const start = anchorIndex(times, observedAt);
 
-  const pressure = arrayAt(hourly.pressure_msl).map(asNumber);
-  const pressureNow = start >= 0 ? pressure[start] ?? null : null;
-  const pressureThen = start >= TREND_HOURS ? pressure[start - TREND_HOURS] : null;
-  const pressureTrend = pressureNow !== null && pressureThen !== null
-    ? Math.round((pressureNow - pressureThen) * 10) / 10 : null;
+  const pressure = arrayAt(hourly.pressure_msl);
+  const pressureNow = start >= 0 ? asNumber(pressure[start]) : null;
+  const pressureTrend = start >= TREND_HOURS
+    && hourMs(times[start]) - hourMs(times[start - TREND_HOURS]) === TREND_HOURS * 3_600_000
+    ? (() => {
+      const then = asNumber(pressure[start - TREND_HOURS]);
+      return pressureNow !== null && then !== null ? Math.round((pressureNow - then) * 10) / 10 : null;
+    })() : null;
 
-  const future = (values: unknown[]) => start < 0 ? [] : values.slice(start + 1, start + 1 + FORECAST_HOURS);
-  const gusts = future(arrayAt(hourly.wind_gusts_10m)).map(asNumber).filter((value): value is number => value !== null);
-  const precipitation = future(arrayAt(hourly.precipitation)).map(asNumber).filter((value): value is number => value !== null);
-  const complete = gusts.length === FORECAST_HOURS && precipitation.length === FORECAST_HOURS;
+  const gusts = next24(arrayAt(hourly.wind_gusts_10m), times, start);
+  const precipitation = next24(arrayAt(hourly.precipitation), times, start);
 
   return {
     observedAt,
@@ -118,10 +141,12 @@ export function summarizeOpenMeteo(payload: unknown): SiteConditions {
     windKmh: asNumber(current.wind_speed_10m),
     gustKmh: asNumber(current.wind_gusts_10m),
     cloudPct: asNumber(current.cloud_cover),
-    precipitationNowMm: asNumber(current.precipitation),
-    precipitationNext24hMm: complete
-      ? Math.round(precipitation.reduce((sum, value) => sum + value, 0) * 10) / 10 : null,
-    maxGustNext24hKmh: complete ? Math.max(...gusts) : null,
+    // The hourly row is the accumulation for the current clock hour; the
+    // `current` block would be a 15-minute slice with its own interval.
+    precipitationNowMm: start >= 0 ? asNumber(arrayAt(hourly.precipitation)[start]) : null,
+    precipitationNext24hMm: precipitation === null ? null
+      : Math.round(precipitation.reduce((sum, value) => sum + value, 0) * 10) / 10,
+    maxGustNext24hKmh: gusts === null ? null : Math.max(...gusts),
     todayHighC: arrayAt(daily.temperature_2m_max).map(asNumber)[0] ?? null,
     todayLowC: arrayAt(daily.temperature_2m_min).map(asNumber)[0] ?? null,
   };

@@ -33,6 +33,7 @@ test('the URL asks for the fields the panel shows, in UTC, with a three-hour loo
   assert.equal(url.searchParams.get('timezone'), 'UTC');
   assert.match(url.searchParams.get('hourly') ?? '', /pressure_msl/);
   assert.doesNotMatch(url.searchParams.get('current') ?? '', /surface_pressure/);
+  assert.doesNotMatch(url.searchParams.get('current') ?? '', /precipitation/);
   assert.equal(url.searchParams.get('past_hours'), '3');
   assert.equal(url.searchParams.get('forecast_days'), '2');
 });
@@ -112,4 +113,30 @@ test('a failed fetch throws so the panel can offer a retry', async () => {
   clearSiteConditionsCache();
   const fetchImpl = (async () => ({ ok: false, status: 502, json: async () => ({}) } as unknown as Response)) as unknown as typeof fetch;
   await assert.rejects(() => loadSiteConditions(51.5, -0.1, { fetchImpl }), /Open-Meteo returned 502/);
+});
+
+test('a missing or unmatched model time leaves hourly figures empty rather than guessing', () => {
+  const conditions = summarizeOpenMeteo({
+    ...payload,
+    current: { temperature_2m: 7.2 },
+  });
+  assert.equal(conditions.observedAt, null);
+  assert.equal(conditions.temperatureC, 7.2);
+  assert.equal(conditions.pressureHpa, null);
+  assert.equal(conditions.pressureTrendHpa, null);
+  assert.equal(conditions.precipitationNowMm, null);
+  assert.equal(conditions.precipitationNext24hMm, null);
+  assert.equal(conditions.maxGustNext24hKmh, null);
+});
+
+test('a gap in the hourly timestamps invalidates the forecast window', () => {
+  const times = [...hourlyTimes];
+  const index = times.indexOf(anchor);
+  times[index + 5] = '2026-12-14T09:00';
+  const conditions = summarizeOpenMeteo({
+    ...payload,
+    hourly: { ...payload.hourly, time: times },
+  });
+  assert.equal(conditions.precipitationNext24hMm, null);
+  assert.equal(conditions.maxGustNext24hKmh, null);
 });
