@@ -406,15 +406,17 @@ To expose the app and MQTT broker publicly without opening firewall ports:
    - `mqtt.example.com` → `http://mosquitto:9001`
    - `healthcheck.example.com` → `http://anubis-mesh-health-check:8923`
 
-For UKMesh health checks, point `healthcheck.ukmesh.com` at
-`http://anubis-mesh-health-check:8923` in the same tunnel. The container uses the
+The radio check at `https://www.ukmesh.com/health-check` uses the same-origin
+`/tools/health-check/` mount. The standalone `healthcheck.ukmesh.com` route
+can still point to `http://anubis-mesh-health-check:8923`. The container uses the
 internal Mosquitto WebSocket listener and persists observer/result state in the
 `mesh_health_check_data` Docker volume. A network-isolated one-shot Compose
 initializer normalizes that volume's ownership before the capability-free,
 non-root application starts. By default it uses
-`HEALTHCHECK_TEST_CHANNEL_NAME=ukmeshtest` and reuses the existing `test:...`
-entry from `MESHCORE_CHANNEL_SECRETS` via
-`HEALTHCHECK_TEST_CHANNEL_SECRET_SOURCE_NAME=test`.
+`HEALTHCHECK_TEST_CHANNEL_NAME=ukmeshtest` and the public MeshCore hashtag
+`#ukmeshtest`. Leave the channel secret, source alias and hash unset for this
+default. Explicit overrides select a custom channel. Remove legacy `test`
+aliases when switching back to the public hashtag.
 
 ---
 

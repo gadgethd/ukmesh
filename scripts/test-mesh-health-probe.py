@@ -1,5 +1,6 @@
 """Exercise the resolved mesh-health-check probe on its actual runtime image."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -39,3 +40,16 @@ try:
     assert run("docker", "exec", cid, "sh", "-c", probe.replace(":3090/", ":3091/")).returncode != 0
 finally:
     run("docker", "rm", "-f", cid, check=True)
+
+# Use the built entrypoint and the pinned decoder, without a live broker.
+root = Path(__file__).resolve().parents[1]
+subprocess.run([
+    "docker", "run", "--rm", "--network", "none",
+    "-e", "MESH_HEALTH_DISABLE_RUNTIME=true",
+    "-e", "EMBEDDED_BASE_PATH=/tools/health-check",
+    "-e", "TEST_CHANNEL_NAME=ukmeshtest",
+    "-e", "MESHCORE_CHANNEL_SECRETS=test:0123456789abcdef0123456789abcdef",
+    "-v", f"{root}/scripts/test-mesh-health-channel.mjs:/app/test-channel.mjs:ro",
+    "-v", f"{root}/third_party/meshcore-health-check/test/support:/app/test/support:ro",
+    service["image"], "node", "test-channel.mjs",
+], check=True, timeout=30)
