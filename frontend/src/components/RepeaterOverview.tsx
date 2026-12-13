@@ -23,21 +23,25 @@ export function RepeaterOverview({ node, links, history }: {
 }) {
   const summary = summariseRepeaterSignal(links ?? [], history ?? []);
   const loading = links === undefined || history === undefined;
+  const unavailable = links === null || history === null;
+  const ready = !loading && !unavailable;
+  const placeholder = loading ? '…' : '—';
+  const meta = (value: string) => ready ? value : loading ? 'Waiting for evidence' : 'Evidence unavailable';
   const bestLinkName = summary.bestLink
     ? summary.bestLink.peerName || `${summary.bestLink.peerId.slice(0, 12)}…`
     : null;
   const tiles = [
-    { label: 'Packets heard', value: loading ? '…' : formatCount(summary.packets), meta: 'last 24h · up to 500 rows' },
-    { label: 'Median SNR', value: loading ? '…' : formatDb(summary.medianSnrDb, 'dB'), meta: `${summary.snrSamples} observations with signal` },
-    { label: 'Median RSSI', value: loading ? '…' : formatDb(summary.medianRssiDbm, 'dBm'), meta: `${summary.rssiSamples} observations with signal` },
-    { label: 'Confirmed links', value: loading ? '…' : formatCount(summary.linkCount), meta: `${summary.activeLinks} active in 72h` },
-    { label: 'Median link loss', value: loading ? '…' : formatDb(summary.medianLossDb, 'dB'), meta: 'ITM terrain estimate' },
+    { label: 'Packets heard', value: ready ? formatCount(summary.packets) : placeholder, meta: meta('last 24h · up to 500 rows') },
+    { label: 'Median SNR', value: ready ? formatDb(summary.medianSnrDb, 'dB') : placeholder, meta: meta(`${summary.snrSamples} observations with signal`) },
+    { label: 'Median RSSI', value: ready ? formatDb(summary.medianRssiDbm, 'dBm') : placeholder, meta: meta(`${summary.rssiSamples} observations with signal`) },
+    { label: 'Confirmed links', value: ready ? formatCount(summary.linkCount) : placeholder, meta: meta(`${summary.activeLinks} active in 72h`) },
+    { label: 'Median link loss', value: ready ? formatDb(summary.medianLossDb, 'dB') : placeholder, meta: meta('ITM terrain estimate') },
     {
       label: 'Route depth',
-      value: loading ? '…' : formatHops(summary.medianHops),
-      meta: summary.p90Hops === null
+      value: ready ? formatHops(summary.medianHops) : placeholder,
+      meta: meta(summary.p90Hops === null
         ? 'No hop samples'
-        : `90th pct ${formatHops(summary.p90Hops)} · max ${summary.maxHops ?? '—'}`,
+        : `90th pct ${formatHops(summary.p90Hops)} · max ${summary.maxHops ?? '—'}`),
     },
   ];
 
@@ -57,7 +61,7 @@ export function RepeaterOverview({ node, links, history }: {
             </div>
           ))}
         </div>
-        {!loading && summary.bestLink && bestLinkName && (
+        {ready && summary.bestLink && bestLinkName && (
           <p className="repeater-glance__best-link">
             Strongest confirmed link: <strong>{bestLinkName}</strong> — {Math.round(summary.bestLink.lossDb)} dB estimated ITM path loss.
           </p>
