@@ -1347,3 +1347,42 @@
   .repeater-top-list__adverts { font-size: 12px; }
   .repeater-top-list__item > svg { grid-area: 1 / 4 / 3; }
 }
+.repeater-details-card__section h3 .repeater-signal-band {
+  margin-left: 10px;
+  font: 10px var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+.repeater-signal-band--strong {
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+}
+.repeater-signal-band--workable {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+}
+.repeater-signal-band--marginal {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.14);
+}
+.repeater-signal-band--unknown {
+  color: var(--text-secondary);
+  background: rgba(138, 166, 196, 0.12);
+}
+.repeater-details-card__explain {
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.repeater-details-card__explain summary {
+  cursor: pointer;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.repeater-details-card__explain p {
+  margin: 10px 0 0;
+  line-height: 1.55;
+}

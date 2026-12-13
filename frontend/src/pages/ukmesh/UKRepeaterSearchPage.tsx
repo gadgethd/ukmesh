@@ -14,6 +14,8 @@ import { ConfirmedNeighbours, type NodeLink } from '../../components/ConfirmedNe
 import { timeAgo } from '../../utils/time.js';
 import { isPublicRepeater, liveMapLink, nearestRepeaters } from '../../utils/exploreLinks.js';
 import type { MeshNode } from '../../types/domain.js';
+import { describeSignalHealth, formatHops, SIGNAL_BAND_LABEL, summarizeLinks, summarizeSignalHealth } from './repeaterSignalHealth.js';
+import { loadSiteConditions, type SiteConditions } from './siteConditions.js';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
 
 interface PacketHistory {
@@ -350,6 +352,24 @@ export const UKRepeaterSearchPage: React.FC = () => {
   })), [searchResults]);
 
   const prediction = useMemo(() => adverts?.length ? predictNextAdvert(adverts) : null, [adverts]);
+  const signalHealth = useMemo(() => summarizeSignalHealth(history), [history]);
+  const linkHealth = useMemo(() => summarizeLinks(links), [links]);
+
+  const hasPosition = selectedNode?.lat != null && selectedNode?.lon != null;
+  const [conditions, setConditions] = useState<SiteConditions | null | undefined>(undefined);
+  const [conditionsAttempt, setConditionsAttempt] = useState(0);
+  useEffect(() => {
+    if (selectedNode?.lat == null || selectedNode?.lon == null) {
+      setConditions(undefined);
+      return;
+    }
+    let cancelled = false;
+    setConditions(undefined);
+    loadSiteConditions(selectedNode.lat, selectedNode.lon)
+      .then(value => { if (!cancelled) setConditions(value); })
+      .catch(() => { if (!cancelled) setConditions(null); });
+    return () => { cancelled = true; };
+  }, [selectedNode?.lat, selectedNode?.lon, conditionsAttempt]);
 
   const selectNode = (node: string) => {
     if (node === selectedId) detailHeading.current?.focus();
@@ -612,6 +632,130 @@ export const UKRepeaterSearchPage: React.FC = () => {
               </div>
 
               <>
+                  <div className="repeater-details-card__section">
+                    <h3>
+                      Signal &amp; path health
+                      <span className={`repeater-signal-band repeater-signal-band--${signalHealth.band}`}>
+                        {SIGNAL_BAND_LABEL[signalHealth.band]}
+                      </span>
+                    </h3>
+                    {packetHistory.rows === undefined || neighbours.rows === undefined ? (
+                      <LoadingIndicator label="Loading signal history…" variant="inline" />
+                    ) : packetHistory.rows === null ? (
+                      <div role="status">
+                        <p>Could not load packet history.</p>
+                        <button type="button" className="site-btn site-btn--ghost" onClick={packetHistory.retry}>Retry packet history</button>
+                      </div>
+                    ) : history.length === 0 && links.length === 0 ? (
+                      <p className="repeater-details-card__empty-msg">
+                        No packets or confirmed links in the last 24 hours, so this repeater cannot be judged yet.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="repeater-details-card__desc">
+                          {signalHealth.samples > 0
+                            ? describeSignalHealth(signalHealth)
+                            : 'No packets in the last 24 hours — showing confirmed links only.'}
+                        </p>
+                        <div className="repeater-details-card__grid">
+                          {[
+                            ...(signalHealth.samples > 0 ? [
+                              ['Packets sampled', signalHealth.samples.toLocaleString()],
+                              ['Median SNR', signalHealth.snrMedian === null ? 'N/A' : `${signalHealth.snrMedian.toFixed(1)} dB`],
+                              ['Weak tail (SNR p10)', signalHealth.snrP10 === null ? 'N/A' : `${signalHealth.snrP10.toFixed(1)} dB`],
+                              ['Median RSSI', signalHealth.rssiMedian === null ? 'N/A' : `${Math.round(signalHealth.rssiMedian)} dBm`],
+                              ['Weak tail (RSSI p10)', signalHealth.rssiP10 === null ? 'N/A' : `${Math.round(signalHealth.rssiP10)} dBm`],
+                              ['Above 0 dB', signalHealth.strongShare === null ? 'N/A' : `${Math.round(signalHealth.strongShare * 100)}%`],
+                              ['Median hops', signalHealth.hopMedian === null ? 'N/A' : formatHops(signalHealth.hopMedian)],
+                              ['90th percentile hops', signalHealth.hopP90 === null ? 'N/A' : formatHops(signalHealth.hopP90)],
+                              ['Longest hop count', signalHealth.hopMax === null ? 'N/A' : formatHops(signalHealth.hopMax)],
+                            ] : []),
+                            ...(linkHealth.total > 0 ? [
+                              ['Confirmed links', linkHealth.total.toLocaleString()],
+                              ['Active links (72h)', linkHealth.active72h.toLocaleString()],
+                              ['Median predicted loss', linkHealth.medianLossDb === null ? 'N/A' : `${Math.round(linkHealth.medianLossDb)} dB`],
+                              ['Best predicted link', linkHealth.bestLossDb === null ? 'N/A' : `${Math.round(linkHealth.bestLossDb)} dB`],
+                            ] : []),
+                          ].map(([label, value]) => (
+                            <div className="repeater-details-card__field" key={label}>
+                              <span className="repeater-details-card__label">{label}</span>
+                              <span className="repeater-details-card__value">{value}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <details className="repeater-details-card__explain">
+                          <summary>How this is measured</summary>
+                          <p>
+                            Signal figures come from the newest 500 packets in the last 24 hours that this node either
+                            received or originated — the same rows as the Recent Packets table below. RSSI and SNR are
+                            measured by whichever node received the packet: this repeater when it was the receiver, or the
+                            observer that heard it when the packet started here. Hop counts are the ones the packet carried.
+                          </p>
+                          <p>
+                            Link figures come from the confirmed-neighbour evidence below: an active link is one with
+                            traffic in the last 72 hours, and the predicted loss is the terrain (ITM) estimate for that
+                            path, so a lower number is an easier path — not a measured signal.
+                          </p>
+                          <p>
+                            This is a record of what our observers actually heard, not a coverage prediction and not a
+                            score. Where a field is missing from the packets, the figure is left out rather than guessed.
+                          </p>
+                        </details>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="repeater-details-card__section">
+                    <h3>Conditions at this site</h3>
+                    {!hasPosition ? (
+                      <p className="repeater-details-card__empty-msg">
+                        This repeater has no public position, so local conditions are not shown.
+                      </p>
+                    ) : conditions === undefined ? (
+                      <LoadingIndicator label="Loading local conditions…" variant="inline" />
+                    ) : conditions === null ? (
+                      <div role="status">
+                        <p>Could not load local conditions.</p>
+                        <button type="button" className="site-btn site-btn--ghost" onClick={() => setConditionsAttempt(value => value + 1)}>
+                          Retry conditions
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="repeater-details-card__grid">
+                          {([
+                            ['Temperature', conditions.temperatureC === null ? 'N/A'
+                              : `${conditions.temperatureC.toFixed(1)}°C${conditions.feelsLikeC === null ? ''
+                                : ` (feels ${conditions.feelsLikeC.toFixed(1)}°)`}`],
+                            ['Humidity', conditions.humidityPct === null ? 'N/A' : `${Math.round(conditions.humidityPct)}%`],
+                            ['Pressure', conditions.pressureHpa === null ? 'N/A'
+                              : `${Math.round(conditions.pressureHpa)} hPa${conditions.pressureTrendHpa === null ? ''
+                                : conditions.pressureTrendHpa >= 0.3 ? ` ↑ ${conditions.pressureTrendHpa.toFixed(1)}`
+                                  : conditions.pressureTrendHpa <= -0.3 ? ` ↓ ${Math.abs(conditions.pressureTrendHpa).toFixed(1)}`
+                                    : ' steady'}`],
+                            ['Wind / gust', conditions.windKmh === null ? 'N/A'
+                              : `${Math.round(conditions.windKmh)}${conditions.gustKmh === null ? '' : ` / ${Math.round(conditions.gustKmh)}`} km/h`],
+                            ['Cloud cover', conditions.cloudPct === null ? 'N/A' : `${Math.round(conditions.cloudPct)}%`],
+                            ['Rain now', conditions.rainNowMm === null ? 'N/A' : `${conditions.rainNowMm.toFixed(1)} mm`],
+                            ['Rain next 24h', conditions.rainNext24hMm === null ? 'N/A' : `${conditions.rainNext24hMm.toFixed(1)} mm`],
+                            ['Max gust next 24h', conditions.maxGustNext24hKmh === null ? 'N/A' : `${Math.round(conditions.maxGustNext24hKmh)} km/h`],
+                            ['Today high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
+                              : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
+                          ] as [string, string][]).map(([label, value]) => (
+                            <div className="repeater-details-card__field" key={label}>
+                              <span className="repeater-details-card__label">{label}</span>
+                              <span className="repeater-details-card__value">{value}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <p className="repeater-details-card__meta">
+                          Weather by Open-Meteo · observed {timeAgo(conditions.observedAt, { empty: 'unknown' })} ·{' '}
+                          <Link to="/tropo">5-day ducting forecast</Link>
+                        </p>
+                      </>
+                    )}
+                  </div>
+
                   <div className="repeater-details-card__section">
                     <h3>
                       Confirmed Neighbours {links.length > 0 && <span className="repeater-details-card__count-badge">{links.length}</span>}
