@@ -13,7 +13,7 @@ const payload = {
   current: {
     time: anchor,
     temperature_2m: 7.2, apparent_temperature: 4.8, relative_humidity_2m: 81,
-    wind_speed_10m: 18.5, wind_gusts_10m: 41.0, cloud_cover: 92, precipitation: 0.4,
+    wind_speed_10m: 18.5, wind_gusts_10m: 41.0, cloud_cover: 92, precipitation: 9,
   },
   hourly: {
     time: hourlyTimes,
@@ -139,4 +139,37 @@ test('a gap in the hourly timestamps invalidates the forecast window', () => {
   });
   assert.equal(conditions.precipitationNext24hMm, null);
   assert.equal(conditions.maxGustNext24hKmh, null);
+});
+
+test('the current block precipitation is ignored in favour of the hourly row', () => {
+  const conditions = summarizeOpenMeteo(payload);
+  assert.equal(conditions.precipitationNowMm, 0.4);
+});
+
+test('an unmatched model time does not reuse a nearby hourly row', () => {
+  const conditions = summarizeOpenMeteo({
+    ...payload,
+    current: { ...payload.current, time: '2026-12-13T18:00' },
+  });
+  assert.equal(conditions.observedAt, '2026-12-13T18:00:00.000Z');
+  assert.equal(conditions.pressureHpa, null);
+  assert.equal(conditions.precipitationNowMm, null);
+  assert.equal(conditions.precipitationNext24hMm, null);
+});
+
+test('a malformed timestamp cannot act as the anchor', () => {
+  const times = [...hourlyTimes];
+  times[times.indexOf(anchor)] = '2026-12-13T23:99';
+  const conditions = summarizeOpenMeteo({ ...payload, hourly: { ...payload.hourly, time: times } });
+  assert.equal(conditions.pressureHpa, null);
+  assert.equal(conditions.precipitationNowMm, null);
+  assert.equal(conditions.precipitationNext24hMm, null);
+});
+
+test('a malformed timestamp inside the trend span drops the trend only', () => {
+  const times = [...hourlyTimes];
+  times[times.indexOf(anchor) - 3] = '2026-12-13T20:99';
+  const conditions = summarizeOpenMeteo({ ...payload, hourly: { ...payload.hourly, time: times } });
+  assert.equal(conditions.pressureTrendHpa, null);
+  assert.equal(conditions.precipitationNext24hMm, 10.2);
 });

@@ -762,7 +762,7 @@ export const UKRepeaterSearchPage: React.FC = () => {
                                   : ` ↓ ${Math.abs(conditions.pressureTrendHpa).toFixed(1)}`}`],
                           ['Wind / gust', conditions.windKmh === null ? 'N/A'
                             : `${Math.round(conditions.windKmh)}${conditions.gustKmh === null ? '' : ` / ${Math.round(conditions.gustKmh)}`} km/h`],
-                          ['Precipitation (hour)', num(conditions.precipitationNowMm, ' mm', 1)],
+                          ['Precipitation (last hour)', num(conditions.precipitationNowMm, ' mm', 1)],
                           ['Precipitation next 24h', num(conditions.precipitationNext24hMm, ' mm', 1)],
                           ['Max gust next 24h', num(conditions.maxGustNext24hKmh, ' km/h')],
                           ['Today (UTC) high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
