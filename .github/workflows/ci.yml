@@ -328,6 +328,15 @@ jobs:
           sudo bash ../scripts/ci-ubuntu-https.sh
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps chromium
           npx --no-install playwright install chromium
+      - name: Mount the production Beacon packet bundle for Lighthouse
+        working-directory: .
+        run: |
+          git submodule update --init --depth 1 -- third_party/beacon-web
+          docker build -f Dockerfile.beacon-web --target packets -t beacon-packets:ci .
+          container=$(docker create beacon-packets:ci)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          mkdir -p frontend/dist/tools/beacon
+          docker cp "$container:/packets/." frontend/dist/tools/beacon/
       - name: Enforce public Lighthouse navigation budgets
         run: npm run lighthouse:ci
       - name: Verify the enabled HopReach website image

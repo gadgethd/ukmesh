@@ -20,7 +20,7 @@ export type SiteConfig = {
     fullMapUrl: string;
     feedUrl: string;
     fullFeedUrl: string;
-    packetFeedUrl?: string;
+    packetFeedUrl: string;
   };
 };
 
@@ -39,20 +39,21 @@ function localLinks() {
     fullMapUrl: `${base(8082)}/#/live`,
     feedUrl: `${base(8084)}/channels.html`,
     fullFeedUrl: `${base(8084)}/`,
+    packetFeedUrl: `${base(8084)}/`,
   } : undefined;
   return { appUrl: map, mapHomeUrl: map, appHomeUrl: base(useLan ? 8083 : 5173), embeddedTools };
 }
 
 const devLinks = localLinks();
-const mountedTools = {
+export const mountedTools = {
   mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
   fullMapUrl: '/tools/corescope/#/live',
   feedUrl: '/tools/beacon/channels.html',
   fullFeedUrl: '/tools/beacon/',
+  packetFeedUrl: '/tools/beacon/packets.html',
 };
-// The public Beacon projection serves channels only. UKMesh serves its own packet feed.
 const devHttpsTools = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
-  ? { ...mountedTools, packetFeedUrl: '/tools/beacon/packets.html' } : undefined;
+  ? mountedTools : undefined;
 
 function envValue(key: keyof ImportMetaEnv, fallback: string): string {
   const value = String(import.meta.env[key] ?? '').trim();

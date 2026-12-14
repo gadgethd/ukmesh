@@ -1,7 +1,7 @@
 import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { PUBLIC_ROUTES, type PublicRouteComponent } from '../../config/publicRoutes.js';
-import { getCurrentSite, hasMcrsFlasher, hopReachEnabled } from '../../config/site.js';
+import { getCurrentSite, hasMcrsFlasher, hopReachEnabled, mountedTools } from '../../config/site.js';
 import HealthCheckPage from '../../pages/ukmesh/HealthCheckPage.js';
 import HopReachPage from '../../pages/ukmesh/HopReachPage.js';
 import LiveMapPage from '../../pages/ukmesh/LiveMapPage.js';
@@ -14,7 +14,6 @@ const OwnerPortalPage = lazy(() => import('../../pages/OwnerPortalPage.js').then
 const UKLayout = lazy(() => import('../../pages/ukmesh/UKLayout.js').then(({ UKLayout: Component }) => ({ default: Component })));
 const UKHomePage = lazy(() => import('../../pages/ukmesh/UKHomePage.js').then(({ UKHomePage: Component }) => ({ default: Component })));
 const UKInstallPage = lazy(() => import('../../pages/ukmesh/UKInstallPage.js').then(({ UKInstallPage: Component }) => ({ default: Component })));
-const UKFeedPage = lazy(() => import('../../pages/ukmesh/UKFeedPage.js').then(({ UKFeedPage: Component }) => ({ default: Component })));
 const UKRepeaterSearchPage = lazy(() => import('../../pages/ukmesh/UKRepeaterSearchPage.js').then(({ UKRepeaterSearchPage: Component }) => ({ default: Component })));
 const UKCompanionPage = lazy(() => import('../../pages/ukmesh/UKCompanionPage.js').then(({ UKCompanionPage: Component }) => ({ default: Component })));
 const UKBestPracticePage = lazy(() => import('../../pages/ukmesh/UKBestPracticePage.js').then(({ UKBestPracticePage: Component }) => ({ default: Component })));
@@ -28,9 +27,17 @@ const McrsFlashPage = import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET =
   : null;
 const NotFoundPage = lazy(() => import('../../pages/NotFoundPage.js').then(({ NotFoundPage: Component }) => ({ default: Component })));
 
+function BeaconView({ packets = false }: { packets?: boolean }) {
+  const tools = getCurrentSite().embeddedTools ?? mountedTools;
+  return packets
+    ? <ToolFrame title="Beacon raw packet feed" heading="Packets" provider="Beacon" src={tools.packetFeedUrl} />
+    : <ToolFrame title="Beacon channel messages" heading="Chats" provider="Beacon" src={tools.feedUrl} fullViewUrl={tools.fullFeedUrl} />;
+}
+
 const PUBLIC_ROUTE_ELEMENTS: Record<PublicRouteComponent, React.ReactElement> = {
   home: <UKHomePage />,
-  feed: <UKFeedPage />,
+  feed: <BeaconView />,
+  packets: <BeaconView packets />,
   'live-map': <LiveMapPage />,
   'health-check': <HealthCheckPage />,
   repeater: <UKRepeaterSearchPage />,
@@ -49,22 +56,14 @@ const PUBLIC_ROUTE_ELEMENTS: Record<PublicRouteComponent, React.ReactElement> = 
 };
 
 export function PublicWebsite() {
-  const tools = getCurrentSite().embeddedTools;
   return <BrowserRouter><Routes>
     <Route element={<UKLayout />}>
       {McrsFlashPage && hasMcrsFlasher() && <Route path="flash" element={<McrsFlashPage />} />}
       {hopReachEnabled && <Route path="hopreach" element={<HopReachPage />} />}
       {PUBLIC_ROUTES.map((route) => {
-        let element = route.redirectTo
+        const element = route.redirectTo
           ? <Navigate to={route.redirectTo} replace />
           : route.component ? PUBLIC_ROUTE_ELEMENTS[route.component] : null;
-        if (tools && route.component === 'feed') {
-          const chats = route.path === '/feed';
-          const source = chats ? tools.feedUrl : tools.packetFeedUrl;
-          const title = chats ? 'Beacon channel messages' : 'Beacon raw packet feed';
-          if (source) element = <ToolFrame title={title} heading={chats ? 'Chats' : 'Packets'} provider="Beacon"
-            src={source} fullViewUrl={tools.fullFeedUrl} />;
-        }
         return route.path === '/'
           ? <Route key={route.path} index element={element} />
           : <Route key={route.path} path={route.path.slice(1)} element={element} />;

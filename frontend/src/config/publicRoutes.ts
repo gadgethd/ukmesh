@@ -1,6 +1,7 @@
 export type PublicRouteComponent =
   | 'home'
   | 'feed'
+  | 'packets'
   | 'live-map'
   | 'health-check'
   | 'repeater'
@@ -27,7 +28,7 @@ export type PublicRouteDefinition = {
 };
 
 const packetFeed = {
-  component: 'feed',
+  component: 'packets',
   title: 'Live Packet Feed — UK Mesh Network',
   description: 'Live LoRa adverts, messages and traceroutes from UK MeshCore observers.',
 } as const;
@@ -54,7 +55,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     description: 'Step-by-step guide to flash MeshCore firmware on a LoRa device and join the UK mesh network. No soldering, no special tools — just a browser and a USB cable.',
     sitemap: true,
   },
-  { ...packetFeed, path: '/feed', title: 'Chats — UK Mesh Network', description: 'Read public MeshCore channel messages.', sitemap: true },
+  { component: 'feed', path: '/feed', title: 'Chats — UK Mesh Network', description: 'Read public MeshCore channel messages.', sitemap: true },
   { ...packetFeed, path: '/feed/packets', sitemap: true },
   {
     path: '/stats',
