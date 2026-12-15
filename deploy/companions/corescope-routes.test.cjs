@@ -13,11 +13,22 @@ test('CoreScope website serves node and analytics reads from the public projecti
     assert.match('/tools/corescope/api/' + node + '/' + endpoint, route);
   }
   for (const endpoint of ['analytics/rf', 'analytics/channels', 'analytics/hash-sizes', 'analytics/topology',
-    'analytics/hash-collisions', 'analytics/relay-airtime-share', 'nodes/network-status', 'network-status', 'scope-stats', 'stats', 'config/areas']) {
+    'analytics/hash-collisions', 'analytics/relay-airtime-share', 'nodes/network-status', 'network-status', 'scope-stats', 'stats', 'config/areas',
+    'config/geo-filter', 'iata-coords', 'packets/timestamps', 'packets/123', 'packets/aBcD0123456789ef',
+    'observers/clock-skew', 'analytics/subpaths']) {
     assert.match('/tools/corescope/api/' + endpoint, route);
   }
-  for (const endpoint of ['nodes/abc/reach', node + '/other', 'analytics/unknown', 'debug/affinity']) {
+  for (const endpoint of ['nodes/abc/reach', node + '/other', 'analytics/unknown', 'debug/affinity',
+    'packets/observations', 'packets/abcdef', 'packets/abcdefabcdefabcg', 'mqtt/status', 'channels/private/messages']) {
     assert.doesNotMatch('/tools/corescope/api/' + endpoint, route);
   }
   assert.ok(config.includes('location /tools/corescope/api/ { return 404; }'));
+});
+
+test('the release pin versions mounted assets and the older image fallback stays uncached', () => {
+  const dockerfile = fs.readFileSync(path.join(__dirname, '../../Dockerfile.corescope'), 'utf8');
+  assert.ok(dockerfile.includes('s/__BUST__/$COMPANION_REVISION/g'));
+  const config = fs.readFileSync(path.join(__dirname, 'origins.conf'), 'utf8').split('listen 8083;')[1];
+  assert.ok(config.includes('add_header Cache-Control "no-store" always'));
+  assert.match(config, /sub_filter '__BUST__' 'ukmesh-\d+';/);
 });
