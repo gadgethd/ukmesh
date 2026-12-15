@@ -34,10 +34,10 @@
       "forbiddenChunks": ["MapLibreMap", "maplibre-", "deck-", "StatsDecodedPathDialog"]
     },
     "/feed/packets": {
-      "module": "src/pages/ukmesh/UKFeedPage.tsx",
-      "scriptGzipKiB": 500,
-      "cssGzipKiB": 11,
-      "forbiddenChunks": []
+      "module": "src/components/app/PublicWebsite.tsx",
+      "scriptGzipKiB": 108,
+      "cssGzipKiB": 9,
+      "forbiddenChunks": ["recharts-", "maplibre-", "deck-", "McrsFlashPage"]
     },
     "/regions": {
       "module": "src/pages/RegionsPage.tsx",

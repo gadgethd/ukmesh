@@ -23,7 +23,7 @@ export default defineConfig({
   projects: [
     {
       name: 'public-desktop',
-      testMatch: /(?:accessibility|owner|public|feed-virtualizer)\.spec\.ts/,
+      testMatch: /(?:accessibility|owner|public|beacon-packets)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], baseURL: publicOrigin },
     },
     {
