@@ -94,3 +94,16 @@ Supply the reviewed Health Check image, isolated MQTT reader credentials,
 and the configured DEV test channel and key through the operator environment
 file. Include the Health Check routes from
 [`dev-tool-locations.conf`](dev-tool-locations.conf) in the DEV website gateway.
+
+### CoreScope map upgrades
+
+The release image puts the CoreScope commit in asset URLs. Keep the shell,
+scripts and API under `/tools/corescope/` uncached at the edge. Check that
+`live.js?v=…` in the mounted HTML matches the released commit. Older images
+use the fallback revision in `origins.conf`. Change that revision if applying
+an asset hotfix to an older image. Reload the map with a saved node filter
+and check that clearing it shows packet rows and the live count increases.
+
+On hosts using `corescope-indexed.yml`, public node paths and clock skew
+describe the configured rolling index. Observer reports and route patterns
+use the index for covered windows and fall back to the archive for older data.

@@ -12,6 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 # Mount the public map under the website without changing upstream sources.
 COPY public/ /assets/
+RUN if [ -n "$COMPANION_REVISION" ]; then sed -i "s/__BUST__/$COMPANION_REVISION/g" /assets/index.html; fi
 RUN grep -Fq 'new WebSocket(`${proto}//${location.host}`)' /assets/app.js \
     && sed -i 's|${proto}//${location.host}`)|${proto}//${location.host}/tools/corescope/ws`)|' /assets/app.js
 
