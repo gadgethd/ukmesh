@@ -9,6 +9,10 @@ test('CoreScope website serves node and analytics reads from the public projecti
     .find(line => line.startsWith('^/tools/corescope/api/'));
   const route = new RegExp(pattern);
   const node = 'nodes/' + 'ab'.repeat(32);
+  const observer = 'observers/' + 'ABcd'.repeat(16);
+  for (const suffix of ['', '/analytics', '/metrics']) {
+    assert.match('/tools/corescope/api/' + observer + suffix, route);
+  }
   for (const endpoint of ['reach', 'analytics', 'hop_analytics', 'battery', 'paths', 'neighbors', 'health', 'clock-skew']) {
     assert.match('/tools/corescope/api/' + node + '/' + endpoint, route);
   }
@@ -19,7 +23,7 @@ test('CoreScope website serves node and analytics reads from the public projecti
     assert.match('/tools/corescope/api/' + endpoint, route);
   }
   for (const endpoint of ['nodes/abc/reach', node + '/other', 'analytics/unknown', 'debug/affinity',
-    'packets/observations', 'packets/abcdef', 'packets/abcdefabcdefabcg', 'mqtt/status', 'channels/private/messages']) {
+    'observers/abc', observer + '/other', observer + '0', 'packets/observations', 'packets/abcdef', 'packets/abcdefabcdefabcg', 'mqtt/status', 'channels/private/messages']) {
     assert.doesNotMatch('/tools/corescope/api/' + endpoint, route);
   }
   assert.ok(config.includes('location /tools/corescope/api/ { return 404; }'));
