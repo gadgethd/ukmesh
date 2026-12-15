@@ -24,7 +24,7 @@ export interface SiteConditions {
   windKmh: number | null;
   gustKmh: number | null;
   cloudPct: number | null;
-  /** Precipitation during the current hour (rain, snow and the rest), in mm. */
+  /** Precipitation in the hour that just ended (rain, snow and the rest), in mm. */
   precipitationNowMm: number | null;
   /** Sum over the next 24 complete hours; null when the window is incomplete. */
   precipitationNext24hMm: number | null;
@@ -85,13 +85,15 @@ function hourMs(value: unknown): number {
 
 /**
  * Index of the hourly entry for the current model hour, or -1.
- * Deliberately no fallback: guessing an anchor would attribute three-hour-old
- * past data to "now".
+ * The hour is compared as a parsed UTC timestamp, so a malformed value such as
+ * `23:99` cannot masquerade as the anchor. Deliberately no fallback: guessing
+ * would attribute past data to "now".
  */
 function anchorIndex(times: unknown[], observedAt: string | null): number {
   if (!observedAt) return -1;
-  const hour = observedAt.slice(0, 13); // YYYY-MM-DDTHH
-  return times.findIndex(value => typeof value === 'string' && value.startsWith(hour));
+  const anchor = Date.parse(`${observedAt.slice(0, 13)}:00:00Z`);
+  if (!Number.isFinite(anchor)) return -1;
+  return times.findIndex(value => hourMs(value) === anchor);
 }
 
 /** The 24 hourly values after the anchor, or null unless all are present and consecutive. */
@@ -141,8 +143,8 @@ export function summarizeOpenMeteo(payload: unknown): SiteConditions {
     windKmh: asNumber(current.wind_speed_10m),
     gustKmh: asNumber(current.wind_gusts_10m),
     cloudPct: asNumber(current.cloud_cover),
-    // The hourly row is the accumulation for the current clock hour; the
-    // `current` block would be a 15-minute slice with its own interval.
+    // Open-Meteo hourly values cover the preceding hour: the anchor row is the
+    // hour that just ended, not the clock hour in progress.
     precipitationNowMm: start >= 0 ? asNumber(arrayAt(hourly.precipitation)[start]) : null,
     precipitationNext24hMm: precipitation === null ? null
       : Math.round(precipitation.reduce((sum, value) => sum + value, 0) * 10) / 10,

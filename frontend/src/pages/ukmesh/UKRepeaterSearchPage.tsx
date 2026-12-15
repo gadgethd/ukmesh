@@ -375,18 +375,21 @@ export const UKRepeaterSearchPage: React.FC = () => {
   const linkHealth = useMemo(() => summarizeLinks(links), [links]);
 
   const hasPosition = selectedNode?.lat != null && selectedNode?.lon != null;
-  const [conditions, setConditions] = useState<SiteConditions | null | undefined>(undefined);
   const [conditionsAttempt, setConditionsAttempt] = useState(0);
+  // Keyed by position and retry attempt so a previous site's weather can never
+  // render under a newly selected repeater.
+  const [loadedConditions, setLoadedConditions] = useState<{ key: string; value: SiteConditions | null } | null>(null);
+  const conditionsKey = hasPosition
+    ? `${selectedNode.lat},${selectedNode.lon}:${conditionsAttempt}` : null;
+  const conditions = loadedConditions && conditionsKey === loadedConditions.key
+    ? loadedConditions.value : undefined;
   useEffect(() => {
-    if (selectedNode?.lat == null || selectedNode?.lon == null) {
-      setConditions(undefined);
-      return;
-    }
+    if (selectedNode?.lat == null || selectedNode?.lon == null) return;
+    const key = `${selectedNode.lat},${selectedNode.lon}:${conditionsAttempt}`;
     let cancelled = false;
-    setConditions(undefined);
     loadSiteConditions(selectedNode.lat, selectedNode.lon)
-      .then(value => { if (!cancelled) setConditions(value); })
-      .catch(() => { if (!cancelled) setConditions(null); });
+      .then(value => { if (!cancelled) setLoadedConditions({ key, value }); })
+      .catch(() => { if (!cancelled) setLoadedConditions({ key, value: null }); });
     return () => { cancelled = true; };
   }, [selectedNode?.lat, selectedNode?.lon, conditionsAttempt]);
 
@@ -759,10 +762,10 @@ export const UKRepeaterSearchPage: React.FC = () => {
                                   : ` ↓ ${Math.abs(conditions.pressureTrendHpa).toFixed(1)}`}`],
                           ['Wind / gust', conditions.windKmh === null ? 'N/A'
                             : `${Math.round(conditions.windKmh)}${conditions.gustKmh === null ? '' : ` / ${Math.round(conditions.gustKmh)}`} km/h`],
-                          ['Precipitation (hour)', num(conditions.precipitationNowMm, ' mm', 1)],
+                          ['Precipitation (last hour)', num(conditions.precipitationNowMm, ' mm', 1)],
                           ['Precipitation next 24h', num(conditions.precipitationNext24hMm, ' mm', 1)],
                           ['Max gust next 24h', num(conditions.maxGustNext24hKmh, ' km/h')],
-                          ['Today high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
+                          ['Today (UTC) high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
                             : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
                         ]} />
                         <p className="repeater-details-card__meta">
