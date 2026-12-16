@@ -5,6 +5,7 @@ import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express, { Router, type RequestHandler } from 'express';
 import { networkFilters } from '../../platform/query/networkFilters.js';
+import { requireLocalOnly } from '../utils/localOnly.js';
 import { csvCell, registerExportRoutes } from './exports.js';
 
 test('csvCell escapes delimiters, quotes, and newlines', () => {
@@ -27,6 +28,7 @@ test('node exports use the sightings alias and retain CSV/GeoJSON contracts', as
     networkFilters,
     exportLimiter: limiter as Parameters<typeof registerExportRoutes>[1]['exportLimiter'],
     getPublicVisibilityGeneration: async () => 1,
+    requireLocalOnly: () => true,
     query: async (sql, params) => {
       assert.match(sql, /FROM core.node_identity_nodes AS nodes/);
       assert.match(sql, /s.node_id = nodes.node_id/);
@@ -72,6 +74,7 @@ async function exportServer(options: {
     networkFilters,
     exportLimiter: limiter as Parameters<typeof registerExportRoutes>[1]['exportLimiter'],
     getPublicVisibilityGeneration: options.generation,
+    requireLocalOnly: () => true,
     query: async () => ({ rows: options.rows as never[] }),
   });
   app.use('/api', router);
@@ -181,5 +184,42 @@ test('node exports fail closed when the visibility generation is unavailable', a
     await response.text();
   } finally {
     await server.close();
+  }
+});
+
+test('bulk exports refuse requests that are not an authenticated local operator request', async () => {
+  const previous = process.env['OPERATOR_SITE_TOKEN'];
+  delete process.env['OPERATOR_SITE_TOKEN'];
+  const app = express();
+  const router = Router();
+  const limiter: RequestHandler = (_req, _res, next) => next();
+  let queried = false;
+  registerExportRoutes(router, {
+    networkFilters,
+    exportLimiter: limiter as Parameters<typeof registerExportRoutes>[1]['exportLimiter'],
+    getPublicVisibilityGeneration: async () => 1,
+    requireLocalOnly,
+    query: async () => { queried = true; return { rows: [] as never[] }; },
+  });
+  app.use('/api', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const path of [
+      '/api/v1/exports/nodes.csv?network=ukmesh',
+      '/api/v1/exports/nodes.geojson?network=ukmesh',
+      '/api/v1/exports/path.gpx?packet=ABCD',
+    ]) {
+      const response = await fetch(`${base}${path}`);
+      assert.equal(response.status, 401, path);
+      assert.match(await response.text(), /Operator authentication required/);
+    }
+    assert.equal(queried, false);
+  } finally {
+    if (previous === undefined) delete process.env['OPERATOR_SITE_TOKEN'];
+    else process.env['OPERATOR_SITE_TOKEN'] = previous;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

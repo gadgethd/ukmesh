@@ -18,7 +18,7 @@ export const PUBLIC_MAP_ALLOWED_FIELDS = [
 export type PublicMapField = typeof PUBLIC_MAP_ALLOWED_FIELDS[number];
 
 export const PUBLIC_MAP_DEFAULT_PAGE_ROWS = 1000;
-export const PUBLIC_MAP_MAX_PAGE_ROWS = 2000;
+export const PUBLIC_MAP_MAX_PAGE_ROWS = 1000;
 export const PUBLIC_MAP_MAX_PAGE_BYTES = 1_500_000;
 export const PUBLIC_MAP_SNAPSHOT_MAX_AGE_MS = 30 * 60_000;
 export const PUBLIC_MAP_FRESH_WINDOW_DAYS = 28;

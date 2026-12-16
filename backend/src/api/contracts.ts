@@ -386,8 +386,6 @@ const PUBLIC_GET = [
   '/tags/recent',
   '/topology',
   '/v1',
-  '/v1/exports/nodes.:format',
-  '/v1/exports/path.gpx',
   '/v1/openapi.yaml',
 ] as const;
 
@@ -406,6 +404,10 @@ export const API_CONTRACTS: readonly ApiContract[] = [
   ...contracts('GET', ['/mqtt-enrollment/options'], 'public'),
   ...contracts('POST', ['/mqtt-enrollment/start', '/mqtt-enrollment/prove', '/mqtt-enrollment/status'], 'public'),
   ...contracts('GET', PUBLIC_GET, 'public'),
+  // Bulk exports are an operator-local tool (requireLocalOnly): not a public
+  // download. Keep their contracts beside the operator surface so the docs do
+  // not advertise them as anonymous routes.
+  ...contracts('GET', ['/v1/exports/nodes.:format', '/v1/exports/path.gpx'], 'operator'),
   ...contracts('GET', ['/local/test-diagnostics'], 'test'),
   ...contracts('GET', OWNER_GET, 'owner'),
   ...contracts('POST', ['/coverage/planned', '/observers/register', '/telemetry/frontend-error'], 'public'),
