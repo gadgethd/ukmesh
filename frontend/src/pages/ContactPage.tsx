@@ -26,6 +26,10 @@ export const ContactPage: React.FC = () => (
         <p>Set up an account or request help with older firmware.</p>
         <Link className="site-btn site-btn--primary" to={observerRegistrationLink()}>Register an observer</Link>
       </section>
+      <section className="prose-section">
+        <h2>Automated access</h2>
+        <p>Automated collection, scraping and bulk downloads of UKMesh data are not permitted without written permission. If you have a specific use in mind, email <a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a>.</p>
+      </section>
     </div>
   </div>
 );

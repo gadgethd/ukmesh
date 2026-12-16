@@ -82,7 +82,7 @@ type PublicMapPage = {
   };
 };
 const NODE_DETAIL_TTL_MS = 5 * 60_000;
-const MAP_PAGE_LIMIT = 2000;
+const MAP_PAGE_LIMIT = 1000;
 const MAP_MAX_PAGES = 100;
 function detailCache<Row>(name: string, limitMiB: number) {
   return new ScopedCache<Row[]>({

@@ -270,6 +270,7 @@ export function createApiRuntime(healthRuntime: HealthRuntime, pathResolution: R
     networkFilters,
     exportLimiter: EXPORT_LIMITER,
     getPublicVisibilityGeneration,
+    requireLocalOnly,
   });
 
   assertUniqueRouteRegistry(router);

@@ -8708,9 +8708,9 @@
         "summary": "Read exports nodes format",
         "operationId": "get-v1-exports-nodes-format",
         "tags": [
-          "public"
+          "operator"
         ],
-        "x-access": "public",
+        "x-access": "operator",
         "parameters": [
           {
             "name": "format",
@@ -8754,6 +8754,44 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authentication or CSRF validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limit exceeded",
             "content": {
@@ -8792,7 +8830,21 @@
               }
             }
           }
-        }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:3000",
+            "description": "Local operator interface; use an SSH tunnel when remote access is required"
+          }
+        ],
+        "security": [
+          {
+            "operatorSession": []
+          },
+          {
+            "operatorToken": []
+          }
+        ]
       }
     },
     "/api/v1/exports/path.gpx": {
@@ -8800,9 +8852,9 @@
         "summary": "Read exports path gpx",
         "operationId": "get-v1-exports-path-gpx",
         "tags": [
-          "public"
+          "operator"
         ],
-        "x-access": "public",
+        "x-access": "operator",
         "parameters": [],
         "responses": {
           "200": {
@@ -8835,6 +8887,44 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authentication or CSRF validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limit exceeded",
             "content": {
@@ -8873,7 +8963,21 @@
               }
             }
           }
-        }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:3000",
+            "description": "Local operator interface; use an SSH tunnel when remote access is required"
+          }
+        ],
+        "security": [
+          {
+            "operatorSession": []
+          },
+          {
+            "operatorToken": []
+          }
+        ]
       }
     },
     "/api/v1/openapi.yaml": {

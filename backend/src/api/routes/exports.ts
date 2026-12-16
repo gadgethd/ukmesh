@@ -1,4 +1,4 @@
-import type { Router } from 'express';
+import type { Request, Response, Router } from 'express';
 import type { QueryResultRow } from 'pg';
 import { createHash } from 'node:crypto';
 import { resolvePublicNetworkScope } from '../../http/requestScope.js';
@@ -21,6 +21,10 @@ type Deps = {
   /** Current public privacy generation; a cache entry is only reusable for the
    * generation it was produced under, so a redaction must invalidate exports. */
   getPublicVisibilityGeneration: () => Promise<number>;
+  /** Bulk exports are an operator-local tool, not a public download: a request
+   * must come from the local network with the operator token. Denied requests
+   * never reach the database query. */
+  requireLocalOnly: (req: Request, res: Response) => boolean;
 };
 
 /** Exports are cacheable, but only for the privacy generation they were built
@@ -62,6 +66,7 @@ export function registerExportRoutes(router: Router, deps: Deps): void {
   });
 
   router.get('/v1/exports/path.gpx', deps.exportLimiter, async (req, res) => {
+    if (!deps.requireLocalOnly(req, res)) return;
     const packet = parseHexIdentifier(req.query['packet'], {
       name: 'packet',
       maxLength: 128,
@@ -112,6 +117,7 @@ export function registerExportRoutes(router: Router, deps: Deps): void {
   });
 
   router.get('/v1/exports/nodes.:format', deps.exportLimiter, async (req, res) => {
+    if (!deps.requireLocalOnly(req, res)) return;
     const rawFormat = req.params['format'];
     const format = parseEnum(
       (Array.isArray(rawFormat) ? rawFormat[0] : rawFormat)?.toLowerCase(),

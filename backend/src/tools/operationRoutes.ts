@@ -50,7 +50,8 @@ export async function withOperationServer<T>(source: string, work: (port: number
         await Promise.allSettled(pending);
       });
       registerExportRoutes(router, { query: readOnly(runtime.query), networkFilters,
-        exportLimiter: limiters.EXPORT_LIMITER, getPublicVisibilityGeneration: readCurrentVisibilityGeneration });
+        exportLimiter: limiters.EXPORT_LIMITER, getPublicVisibilityGeneration: readCurrentVisibilityGeneration,
+        requireLocalOnly: () => true });
       wrapAsyncHandlers(router);
       const app = express(); app.use('/api', limiters.createGlobalApiLimiter(), router); app.use(apiErrorMiddleware);
       return work(await listen(app), snapshot, diagnostics);
