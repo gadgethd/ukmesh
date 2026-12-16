@@ -147,7 +147,7 @@ export async function listObserverRegistrations(
             request.updated_at,
             (
               SELECT duplicate.id::text
-                FROM observer_registration_requests duplicate
+                FROM core.observer_registration_requests duplicate
                WHERE duplicate.id <> request.id
                  AND (
                    duplicate.public_key = request.public_key
@@ -156,7 +156,7 @@ export async function listObserverRegistrations(
                ORDER BY duplicate.created_at DESC
                LIMIT 1
             ) AS possible_duplicate_id
-       FROM observer_registration_requests request
+       FROM core.observer_registration_requests request
       WHERE ($1 = 'all' OR request.status = $1)
       ORDER BY
         CASE request.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
@@ -205,7 +205,7 @@ export async function actOnObserverRegistration(
         WHERE idempotency_key = $4
      ),
      changed AS (
-       UPDATE observer_registration_requests request
+       UPDATE core.observer_registration_requests request
           SET status = CASE
                 WHEN $2 = 'approve' THEN 'approved'
                 WHEN $2 = 'reject' THEN 'rejected'
@@ -537,7 +537,7 @@ async function queueSnapshot(descriptor: QueueDescriptor): Promise<Record<string
 }
 
 export async function loadOperationsDashboard(query: QueryFn): Promise<Record<string, unknown>> {
-  const [analysisRuns, plannedCoverage, plannedNodes, mlLearner, calibration, link] = await Promise.all([
+  const [analysisRuns, plannedCoverage, plannedNodes, calibration, link] = await Promise.all([
     query(
       `SELECT run_id, workload, scope, status, checkpoint, total_items,
               lease_owner, lease_expires_at, run_deadline_at, attempt,
@@ -554,27 +554,18 @@ export async function loadOperationsDashboard(query: QueryFn): Promise<Record<st
     ),
     listOperatorPlannedNodes(query),
     query(
-      `SELECT cursor_observed_at, lease_expires_at, heartbeat_at, run_started_at,
-              run_deadline_at, next_run_at, last_trained_at, next_training_at,
-              model_version, data_version, last_terminal_reason, updated_at
-         FROM ml_learner_state
-        WHERE singleton = TRUE`,
-    ),
-    query(
-      `SELECT versions.version, versions.network, versions.generation,
-              versions.evaluated_packets, versions.evaluated_hops,
-              versions.top1_accuracy, versions.top3_accuracy,
-              versions.complete_path_accuracy, versions.mean_path_completion,
-              versions.is_active, versions.promoted_at,
+      `SELECT versions.model_id AS version,
+              versions.network,
+              versions.generation,
+              versions.evaluated_packets,
+              calibration.top1_accuracy,
+              versions.complete_path_accuracy,
               calibration.mean_pred_confidence,
-              calibration.confidence_scale,
-              calibration.confidence_bias,
-              calibration.recommended_threshold,
-              calibration.updated_at AS calibration_updated_at
+              calibration.recommended_threshold
          FROM analytics.ml_model_versions versions
          LEFT JOIN analytics.path_model_calibration calibration
            ON calibration.network = versions.network
-        ORDER BY versions.trained_at DESC
+        ORDER BY versions.created_at DESC
         LIMIT 40`,
     ),
     queueSnapshot(QUEUES['link-v3']),
@@ -585,7 +576,6 @@ export async function loadOperationsDashboard(query: QueryFn): Promise<Record<st
     analysisRuns: analysisRuns.rows,
     plannedCoverageJobs: plannedCoverage.rows,
     plannedNodes,
-    mlLearner: mlLearner.rows[0] ?? null,
     modelCalibration: calibration.rows,
   };
 }
