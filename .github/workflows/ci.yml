@@ -328,6 +328,11 @@ jobs:
           sudo bash ../scripts/ci-ubuntu-https.sh
           python ../scripts/ci-retry.py apt npx --no-install playwright install-deps chromium
           npx --no-install playwright install chromium
+      - name: Verify the Glass DEV site with anonymous fixtures
+        if: github.event_name == 'pull_request' && github.base_ref == 'ukmesh-dev'
+        run: |
+          npm run test:glass
+          npm run test:glass:browser
       - name: Mount the production Beacon packet bundle for Lighthouse
         working-directory: .
         run: |
