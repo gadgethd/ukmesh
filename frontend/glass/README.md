@@ -18,9 +18,10 @@ npm run build:glass
 
 The browser tests use Playwright Chromium or the executable specified in
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. They build into a temporary directory,
-start a loopback preview and exercise the owner portal, flasher and topology.
-The radio, firmware and owner services are fixtures. No real accounts or
-devices are needed.
+start a loopback preview and exercise the owner portal, flasher, topology and
+forecast. The forecast test holds back the map download and checks the
+timeline, touch controls and device rotation. The radio, firmware and owner
+services are fixtures. No real accounts or devices are needed.
 
 Clean checkouts use a small set of example repeaters. For the deployed DEV
 version, set `UKMESH_GLASS_ARCHIVE` to the absolute directory containing

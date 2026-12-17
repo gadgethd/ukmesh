@@ -8,14 +8,20 @@
   border-radius:var(--preview-corner);border:1px solid var(--border);background:var(--bg-panel);
 }
 .forecast-scene {position:relative;overflow:hidden;isolation:isolate;background:#091b2b}
+/* The lazy MapLibre stylesheet can arrive after this page's layout rules. */
+.forecast-scene .tropo-map {position:absolute;inset:0}
 .forecast-scene .maplibregl-ctrl-group,.forecast-key,.forecast-reset {
   background:#091927f2;color:#edf7ff;border:1px solid #cceaff42;box-shadow:0 5px 24px #030d1738;
 }
 .forecast-scene .maplibregl-ctrl-icon{filter:invert(1)}
 .forecast-scene .maplibregl-ctrl-attrib-inner {background:#081728;color:white;padding:0 6px}
 .forecast-scene .maplibregl-ctrl-attrib a {color:#dfefff}
-.forecast-reset {position:absolute;right:10px;top:80px;cursor:pointer;font:inherit;font-size:13px;padding:7px 10px;border-radius:8px}
+.forecast-reset {cursor:pointer;font:500 13px/1.25 var(--font-body);padding:7px 10px;border-radius:8px}
 .forecast-reset:hover{color:var(--accent)}
+@media (pointer:coarse) {
+  .forecast-scene .maplibregl-ctrl-group button {width:44px;height:44px}
+  .forecast-reset {min-height:44px}
+}
 .forecast-scene .maplibregl-ctrl-attrib.maplibregl-compact{background:#081728e6;color:white}
 .forecast-scene .maplibregl-ctrl-attrib-button{filter:invert(1)}
 .forecast-error{position:absolute;bottom:10px;left:10px;padding:10px;background:#391623}

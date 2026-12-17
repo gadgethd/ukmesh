@@ -1,8 +1,7 @@
 import { SitePageHeader } from './shared/SitePageHeader.js';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import bundled from './ukmesh/weather/index.json';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
-import { TropoMap } from '../components/Map/TropoMap.js';
 import {
   TROPO_TIERS,
   bestStep,
@@ -17,6 +16,10 @@ import {
 import './tropo-page.css';
 import './network-view.css';
 import './forecast.css';
+
+// Load the timeline and fetch the current forecast while MapLibre downloads.
+const TropoMap = React.lazy(() => import('../components/Map/TropoMap.js')
+  .then(module => ({ default: module.TropoMap })));
 
 // The bundled fallback and the DEV service both use the worker's --glass
 // rendering. A newer forecast uses the immutable paths from its manifest.
@@ -33,6 +36,15 @@ export const TropoPage: React.FC = () => {
   const [selected, setSelected] = useState(() => initialStepIndex(bundled));
   const [opacity,setOpacity]=useState(85);
   const [playing, setPlaying] = useState(false);
+  const legend = useRef<HTMLDetailsElement>(null);
+
+  useLayoutEffect(() => {
+    const compact = window.matchMedia('(max-width: 900px), (max-height: 620px)');
+    const update = () => { if (legend.current) legend.current.open = !compact.matches; };
+    update();
+    compact.addEventListener('change', update);
+    return () => compact.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -86,7 +98,7 @@ export const TropoPage: React.FC = () => {
           <div><h2>UK peak index</h2><strong>{peak}<small> / 150</small></strong></div>
           <span style={{color:tier.min?tier.color:'var(--accent)'}}>{tier.shortLabel}</span>
         </div>
-        <details open={window.innerWidth>900&&window.innerHeight>620}>
+        <details ref={legend}>
           <summary>Ducting potential</summary>
           <div className="forecast-bands">
             {TROPO_TIERS.map(t=><div key={t.min} className={tier===t?'active':''}>

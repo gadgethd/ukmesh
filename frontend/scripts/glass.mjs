@@ -70,6 +70,7 @@ try {
         'src/features/mcrs/McrsFlashPage.browser.test.ts',
         'src/features/mcrs/OwnerLink.browser.test.ts',
         'src/pages/TopologyPage.browser.test.ts',
+        'src/pages/TropoPage.browser.test.ts',
       ];
       await new Promise((resolve, reject) => {
         const child = spawn(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...suites], {

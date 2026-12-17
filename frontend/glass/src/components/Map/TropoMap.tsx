@@ -39,7 +39,6 @@ function forecastStyle():StyleSpecification {
 export function TropoMap({bounds,imageUrl,opacity}:Props) {
   const container=useRef<HTMLDivElement>(null);
   const mapRef=useRef<MapLibreMap|null>(null);
-  const fitRef=useRef<()=>void>(()=>{});
   const [ready,loaded]=useState(0);
   const [error,failed]=useState(false);
   const latest=useRef({bounds,imageUrl,opacity});
@@ -56,7 +55,16 @@ export function TropoMap({bounds,imageUrl,opacity}:Props) {
       map.fitBounds([[-10.9,49.65],[2.15,60.97]],{duration:0,
         padding:{top:slim?66:36,bottom:slim?62:48,left:slim?12:Math.min(300,el.clientWidth*.24),right:slim?14:64}});
     };
-    fitRef.current=fit;
+    // Place this alongside the navigation control. Touch devices give the
+    // zoom buttons taller hit targets, so a fixed top offset can overlap.
+    const reset=document.createElement('button');
+    reset.className='maplibregl-ctrl forecast-reset';
+    reset.type='button';
+    reset.textContent='Fit UK';
+    map.addControl({
+      onAdd(){reset.addEventListener('click',fit);return reset;},
+      onRemove(){reset.removeEventListener('click',fit);reset.remove();},
+    },'top-right');
     const resize=new ResizeObserver(fit);
     resize.observe(el);
     let fallback=false,alive=true,cleanup:(()=>void)|undefined;
@@ -102,7 +110,6 @@ export function TropoMap({bounds,imageUrl,opacity}:Props) {
   },[opacity,ready]);
   return <>
     <div ref={container} className="tropo-map" aria-label="Tropospheric ducting forecast map"/>
-    <button type="button" className="forecast-reset" onClick={()=>fitRef.current()}>Fit UK</button>
     {error&&<div role="alert" className="forecast-error">Forecast layer unavailable</div>}
   </>;
 }
