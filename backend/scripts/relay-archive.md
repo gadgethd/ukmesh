@@ -39,10 +39,11 @@ For the topology map, check the recorded path against its wire bytes.
 Only adjacent, unambiguous three-byte relay hashes count. Each edge stores
 the two local indexes, total distinct packets and two directional counts.
 An observation in both directions on a single packet contributes once to
-the total and cannot support either directional threshold. The default UI
-requires at least four distinct packets each way. The wider view includes
-all edges with four distinct packets overall. These are observed sequences,
-not guarantees of future connectivity, line of sight or transmitter location.
+the total and cannot support either directional threshold. The map shows
+every pair supported by at least four distinct packets overall. Links with
+four or more packets each way are cyan. The rest are grey. Selecting a
+relay shows both counts. These observations cannot establish reliable
+two-way reception, line of sight or transmitter location.
 
 ## Worker rollout
 
