@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nodes, links, adjacency, bridges } from './ukmesh/archivedTopology.js';
+import { nodes, links, adjacency, bridges, reciprocal } from './ukmesh/archivedTopology.js';
 
 test('the archive contains rounded public relays and distinct supported links', () => {
   assert.ok(nodes.length > 0);
@@ -28,5 +28,20 @@ test('bridge markers match disconnected neighbour groups in the dated sample', (
     }
     const separatesPeers = [...peers.keys()].some(peer=>!visited.has(peer));
     assert.equal(bridges.has(String(id)), separatesPeers);
+  }
+});
+
+test('the default network is supported independently in both directions', () => {
+  for (const link of links) {
+    assert.ok(link.forward + link.reverse <= link.observations);
+    assert.equal(reciprocal.adjacency[Number(link.source)].has(Number(link.target)),
+      link.forward >= 4 && link.reverse >= 4);
+  }
+  assert.equal(reciprocal.hubs.reduce((n, hub) => n + hub.degree, 0), 2 * reciprocal.links.length);
+  if (process.env.UKMESH_GLASS_ARCHIVE) {
+    assert.equal(reciprocal.links.length, 132);
+    const asymmetric = links.find(l => l.observations === 124 && Math.min(l.forward, l.reverse) === 2);
+    assert.ok(asymmetric);
+    assert.equal(asymmetric.reciprocal, false);
   }
 });

@@ -18,6 +18,7 @@ export type TopologyMapLink = {
   strongObservations: number;
   pathLossDb: number | null;
   lastObserved: string;
+  reciprocal?: boolean;
 };
 
 type TopologyFeatureProperties = {
@@ -33,6 +34,7 @@ export function hasCoordinates(node: TopologyMapNode): node is TopologyMapNode &
 }
 
 function linkColor(link: TopologyMapLink, selected: boolean): string {
+  if (link.reciprocal === false) return selected ? '#c3cdd3' : '#8899a4';
   if (selected) return '#f8fafc';
   if (link.strongObservations > 0) return '#22d3ee';
   if (link.pathLossDb == null) return '#70d7ef';
@@ -99,7 +101,7 @@ export function buildTopologyNodesGeoJSON(
         name: node.name,
         // The vector tile font has no emoji glyphs. Keep the full
         // station name available in the text list and tooltip.
-        label: node.name?.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim() || node.nodeId.slice(0, 8),
+        label: node.name?.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0F\u200D\u20E3\uFFFD]/gu, '').trim() || node.nodeId.slice(0, 8),
         degree: Math.max(0, Number(node.degree) || 0),
         observations: Math.max(0, Number(node.observations) || 0),
         selected: node.nodeId === selectedNodeId,

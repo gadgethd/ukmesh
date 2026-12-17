@@ -42,22 +42,25 @@ test('only public repeater data, with no radio identifiers, is exported',()=>{
 test('region cells, traffic classifications and membership thresholds agree',()=>{
   const rows=filterAreas(undefined,'all','all');
   if (deployed) {
-  assert.equal(rows.length,790);
-  assert.equal(filterAreas(undefined,'members','all').length,45);
-  assert.equal(filterAreas(undefined,'shared','all').length,30);
+  assert.equal(regions.length,10);
+  assert.equal(regions.filter(r=>r.footprint?.length).length,8);
+  assert.equal(rows.length,792);
+  assert.equal(filterAreas(undefined,'members','all').length,66);
+  assert.equal(filterAreas(undefined,'shared','all').length,43);
   assert.equal(filterAreas('eng-ne','members','all').length,36);
   assert.equal(filterAreas(undefined,'all','other').length,477);
   } else assert.equal(rows.length,16);
   assert.equal(rows.length,(['scoped','both','other'] as const).reduce((n,key)=>n+filterAreas(undefined,'all',key).length,0));
   for(const region of regions){
-    assert.ok(region.footprint?.length);
-    assert.ok(region.members.every(m=>m.packets*10>=region.packetsTotal));
+    assert.ok(Array.isArray(region.footprint));
+    assert.ok(region.packetsTotal >= 4);
+    assert.ok(region.members.every(m=>m.packets>=3 && m.packets*10>=region.packetsTotal));
   }
 });
 
 test('network links use distinct located repeaters with independent bridge verification',()=>{
-  assert.equal(links.length,deployed ? 665 : 15);
-  assert.equal(nodes.length,deployed ? 340 : 16);
+  assert.equal(links.length,deployed ? 667 : 15);
+  assert.equal(nodes.length,deployed ? 342 : 16);
   for(const link of links){
     assert.ok(link.observations>=4);
     assert.equal(adjacency[Number(link.source)].get(Number(link.target)),link.observations);

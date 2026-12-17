@@ -21,6 +21,6 @@ export function example(directory) {
   }]);
   write('repeater-paths', {
     nodes: sites.map(({ name, lat, lon }) => ({ name, lat, lon })),
-    edges: sites.slice(1).map((_, i) => [i, i + 1, 12]),
+    edges: sites.slice(1).map((_, i) => [i, i + 1, 12, 7, 5]),
   });
 }

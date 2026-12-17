@@ -10,7 +10,11 @@ import './network-view.css';
 const RegionsMap = lazy(() => import('../components/Map/RegionsMap.js').then(module => ({ default: module.RegionsMap })));
 const noCities = () => {};
 
-const names: Record<string,string> = {sco:'Scotland','eng-ne':'North East England','eng-ne-admin':'North East admin','sco-admin':'Scotland admin'};
+const names: Record<string, string> = {
+  sco: 'Scotland', ioi: 'Island of Ireland', yorkshire: 'Yorkshire', 'eng-ne': 'North East England',
+  'eng-ne-admin': 'North East admin', 'sco-admin': 'Scotland admin', northwest: 'North West',
+  fif: 'Fife', sheffield: 'Sheffield', wls: 'Wales',
+};
 
 export function RegionsPage() {
   const [params,setParams] = useSearchParams();
@@ -26,7 +30,7 @@ export function RegionsPage() {
   const cell = selected && repeaters.some(n=>n.nodeId===selected) ? cells.get(selected) : null;
   const selectRegion = useCallback((name:string) => {
     setSelected(null);
-    if(name)setShapes(true);
+    if (name) { setShapes(true); setPoints(true); }
     setParams(() => {
       const next = new URLSearchParams(window.location.search);
       next.delete('areas');
@@ -56,7 +60,7 @@ export function RegionsPage() {
         <label className="atlas-filter">Region
           <select className="site-select" aria-label="Filter by region" value={region?.name ?? ''} onChange={e=>selectRegion(e.target.value)}>
             <option value="">All regions</option>
-            {regions.map(r=><option key={r.name} value={r.name}>#{r.name}</option>)}
+            {regions.map(r=><option key={r.name} value={r.name}>{names[r.name] ?? r.name} · #{r.name}</option>)}
           </select>
         </label>
         <div className="atlas-filters">
@@ -84,19 +88,22 @@ export function RegionsPage() {
             <div><strong>{cell.scopedPackets.toLocaleString('en-GB')}</strong>Scoped packets</div>
             <div><strong>{cell.unscopedPackets7d.toLocaleString('en-GB')}</strong>Unscoped</div>
           </> : <>
-            <div><strong>{packets.toLocaleString('en-GB')}</strong>{region?'Region packets':'All region packets'}</div>
+            <div><strong>{packets.toLocaleString('en-GB')}</strong>{region?'Scope packets':'Named scope packets'}</div>
             <div><strong>{repeaters.length}</strong>Relay areas</div>
           </>}
         </div>
+        {region && !region.footprint?.length && repeaters.length > 0 &&
+          <small role="status">Too few nearby relays for an outline.</small>}
         {!repeaters.length && <span role="status">No areas match these filters.</span>}
         <div className="atlas-label"><span>{cell?.name ?? 'Regions'}</span><span>Packets</span></div>
         <div className="atlas-ranking">
-          {!rows.length && <small>No regional membership</small>}
+          {!rows.length && <small>No named scope in this area</small>}
           {rows.map(r=><button type="button" key={r.name} aria-pressed={region===r} onClick={()=>selectRegion(region===r?'':r.name)}>
-            <i style={{background:regionColor(r.name)}}/><span>{names[r.name]}<small>#{r.name}</small></span>
+            <i style={{background:regionColor(r.name)}}/><span>{names[r.name] ?? r.name}<small>#{r.name} · {r.members.length} {r.members.length === 1 ? 'area' : 'areas'}</small></span>
             <b>{(cell?.regions[r.name] ?? r.packetsTotal).toLocaleString('en-GB')}</b>
           </button>)}
         </div>
+        <small>Observed flood traffic · 2- and 3-byte relay IDs</small>
         {(cell||region||role!=='members'||status!=='all') && <button className="site-btn site-btn--ghost" type="button" onClick={()=>{
           if (cell) setSelected(null);
           else {selectRegion('');setShapes(true);setPoints(true)}

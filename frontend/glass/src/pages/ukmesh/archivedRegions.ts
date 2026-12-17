@@ -4,7 +4,7 @@ import traffic from './relay-areas.json';
 
 // Public 0.05° cells. Only repeaters meeting the same 10% share as the
 // main regional map contributed to the named footprints. No station IDs.
-export const regions: RegionSummary[] = snapshot.filter(row => row.footprint.length).map(row => ({
+export const regions: RegionSummary[] = snapshot.filter(row => row.packetsTotal >= 4).map(row => ({
   ...row, confidence: 'confirmed', memberCount: row.members.length, repeaterMemberCount: row.members.length,
   firstSeen: null, lastSeen: null, footprint: row.footprint as RegionSummary['footprint'],
   members: row.members.map(member => ({...member, name: null})),
@@ -27,9 +27,9 @@ for (const region of regions) {
   }
 }
 export const roleOptions = {
-  members: 'Region members',
+  members: 'Named scopes',
   shared: 'Shared by regions',
-  all: 'All repeaters',
+  all: 'All relay areas',
 };
 export const statusOptions = {
   all: 'All traffic',
