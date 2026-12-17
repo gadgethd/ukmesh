@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  actOnObserverRegistration,
+  listObserverRegistrations,
   operatorActor,
   validateDecisionReason,
   validateIdempotencyKey,
@@ -27,4 +30,34 @@ test('browser audit actors are stable, pseudonymous, and distinct from automatio
     id: 'automation-token',
     mode: 'automation',
   });
+});
+
+test('observer registration operator SQL targets the core schema', async () => {
+  const statements: string[] = [];
+  const record = async (text: string) => {
+    statements.push(text);
+    return { rows: [] };
+  };
+  const query = record as unknown as Parameters<typeof listObserverRegistrations>[0];
+
+  await listObserverRegistrations(query, 'pending', 10);
+  assert.match(statements[0] ?? '', /FROM core\.observer_registration_requests duplicate/);
+  assert.match(statements[0] ?? '', /FROM core\.observer_registration_requests request/);
+  assert.doesNotMatch(statements[0] ?? '', /FROM observer_registration_requests /);
+
+  await assert.rejects(() => actOnObserverRegistration(query, {
+    requestId: '13',
+    action: 'approve',
+    reason: 'Registration reviewed',
+    idempotencyKey: 'operator-test-key-0001',
+    actor: operatorActor('automation'),
+  }), /AUDIT_WRITE_FAILED/);
+  assert.match(statements[1] ?? '', /UPDATE core\.observer_registration_requests request/);
+  assert.match(statements[1] ?? '', /INSERT INTO core\.observers /);
+  assert.doesNotMatch(statements[1] ?? '', /UPDATE observer_registration_requests /);
+});
+
+test('operator operations dashboard does not query the retired ML learner state', () => {
+  const source = readFileSync(new URL('./operatorOperations.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /\bml_learner_state\b/);
 });
