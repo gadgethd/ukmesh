@@ -61,14 +61,14 @@
     "terser": "5.51.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "8.3.6",
+    "vite": "8.3.8",
     "ws": "8.23.1"
   },
   "overrides": {
     "picomatch": "$picomatch",
     "postcss": "8.5.33",
     "vite": {
-      "rolldown": "1.2.16"
+      "rolldown": "1.2.19"
     }
   }
 }
