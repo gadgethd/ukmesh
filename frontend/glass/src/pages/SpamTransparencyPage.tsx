@@ -1,8 +1,8 @@
+import { radiusMiles } from '../utils/ukUnits.js';
 import { SitePageHeader } from './shared/SitePageHeader.js';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from '../components/Map/maplibre.js';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { MAP_STYLE } from '../components/Map/mapConfig.js';
 import './spam-page.css';
 import './analytics-panel.css';
@@ -162,7 +162,7 @@ const OriginMiniMap = memo(function OriginMiniMap({
       <div ref={el} className="sm-origin-map__canvas" hidden={mapUnavailable} />
       {mapUnavailable && <p role="status">The origin map is unavailable on this device.</p>}
       <div className="sm-origin-map__note">
-        Shaded area ≈ {zone.radiusKm} km confidence radius — broad estimate, not a precise location.
+        Estimated radius of the shaded area · {radiusMiles(zone.radiusKm)}
       </div>
     </div>
   );
@@ -260,7 +260,7 @@ const IncidentCard = memo(function IncidentCard({
         </button>
         <div className="sm-origin__body">
           <strong>{o.region}</strong>
-          {o.zone && <span className="sm-origin__radius"> · ≈ {o.zone.radiusKm} km area</span>}
+          {o.zone && <span className="sm-origin__radius"> · ≈ {radiusMiles(o.zone.radiusKm)} radius</span>}
           {o.level !== 'insufficient' && <span className="sm-origin__conf"> · {Math.round(o.confidence * 100)}% confidence</span>}
         </div>
         {o.reasons.length > 0 && <div className="sm-reasons">{o.reasons.join(' · ')}</div>}
@@ -530,22 +530,20 @@ export function SpamPage() {
         </button>
       </header>
       {error && <div className="sm-error" role="alert">{error}</div>}
-      {!incidents && !error && <div className="reports-pending">
-        <LoadingIndicator label="Loading incident reports…" variant="block"/>
-      </div>}
-      {status && <>
-        <div className="analysis-status" data-alert={status.ongoing} role="status">
-          <NavigationIcon name="shield"/>
-          <div><strong>{status.ongoing?status.activeIncidents+' ongoing incident'+(status.activeIncidents===1?'':'s'):'No ongoing spam detected'}</strong>
-            <p>{status.lastIncidentAt?'Last activity '+utcTime(status.lastIncidentAt):'No previous activity for this confidence level.'}</p>
-          </div>
-          <time dateTime={status.updatedAt}>Checked {utcTime(status.updatedAt)}</time>
+      {(status || !error) && <div className="analysis-status" data-alert={status?.ongoing} role="status">
+        <NavigationIcon name="shield"/>
+        <div><strong>{!status ? 'Checking incident reports…' : status.ongoing ?
+          status.activeIncidents+' ongoing incident'+(status.activeIncidents===1?'':'s') : 'No ongoing spam detected'}</strong>
+          <p>{!status ? ' ' : status.lastIncidentAt ? 'Last activity '+utcTime(status.lastIncidentAt) :
+            'No previous activity for this confidence level.'}</p>
         </div>
-      </>}
+        <time dateTime={status?.updatedAt}>{status ? 'Checked '+utcTime(status.updatedAt) : ' '}</time>
+      </div>}
       <div className="analysis-body">
-      {status && <Readouts values={[
-          ['Tracked incidents',status.totalIncidents],['Ongoing',status.activeIncidents],
-          ['Flagged messages · 24h',status.messagesLast24h],['Closed',Math.max(0,status.totalIncidents-status.activeIncidents)],
+      {(status || !error) && <Readouts values={[
+          ['Tracked incidents',status?.totalIncidents ?? '—'],['Ongoing',status?.activeIncidents ?? '—'],
+          ['Flagged messages · 24h',status?.messagesLast24h ?? '—'],
+          ['Closed',status ? Math.max(0,status.totalIncidents-status.activeIncidents) : '—'],
         ]}/>}
       <div className="analysis-filter">
         <label className="analysis-check"><input type="checkbox" checked={showLow} onChange={e=>{setShowLow(e.target.checked); setOpenMapId(null)}}/>Include lower confidence</label>

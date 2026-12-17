@@ -4,6 +4,7 @@ import { Tab, TabList, TabPanel, Tabs } from '../components/ui/Tabs.js';
 import { channelLabel } from '../components/stats/StatsPrimitives.js';
 import type { StatsPageData } from '../hooks/useStatsPageData.js';
 import { Readouts, TrafficHistory, utcTime } from './AnalyticsPanel.js';
+import { exampleStatistics } from './statisticsExample.js';
 import { StatisticsArchive } from './StatisticsArchive.js';
 
 const sections = [
@@ -24,8 +25,9 @@ function Breakdown({title, rows}: {title:string; rows:[string,number][]}) {
   </section>;
 }
 
-export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
-  const { data, loading, refreshing, loadError, lastUpdatedAt, reload } = snapshot;
+export function StatsContent({ snapshot }: { snapshot?: StatsPageData }) {
+  const data = snapshot ? snapshot.data : exampleStatistics;
+  const { loading, refreshing, loadError, lastUpdatedAt, reload } = snapshot ?? {};
   const [params, setParams] = useSearchParams();
   const active = sections.find(([key])=>key===params.get('tab'))?.[0] ?? 'overview';
   if (loading) return <LoadingIndicator label="Loading network statistics…" variant="block"/>;
@@ -37,8 +39,8 @@ export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
   const { summary, pathHashes:paths, signalSummary:signal } = data;
   const formatSignal=(n:number|null,unit:string)=>n==null?'—':n.toFixed(1)+' '+unit;
   return <>
-    <div className="analysis-head">
-      <div><h2>Network totals</h2>
+    {snapshot && <div className="analysis-head">
+      <div>
         <p role={loadError?'alert':'status'}>{loadError ? loadError+'. ' : ''}
           {lastUpdatedAt ? 'Snapshot from '+utcTime(lastUpdatedAt) : 'Snapshot time unavailable'}
         </p>
@@ -46,7 +48,7 @@ export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
       <button type="button" className="site-btn site-btn--ghost" disabled={refreshing} onClick={reload}>
         {refreshing?'Refreshing…':'Refresh'}
       </button>
-    </div>
+    </div>}
     <div className="analysis-body">
       <Readouts values={[
         ['Packets · 24h',summary.totalPackets24h],['Packets · 7 days',summary.totalPackets7d],
@@ -84,17 +86,25 @@ export function StatsContent({ snapshot }: { snapshot: StatsPageData }) {
             <Breakdown title="Multibyte packets · 24h" rows={[
               ['Total',paths.multibytePackets24h],['Fully decoded',paths.fullyDecodedMultibyte24h],
             ]}/>
-            <Breakdown title="Packet hops · 7 days" rows={data.hopDistribution.filter(row=>row.count>0).map(row=>[row.hops+' hops',row.count])}/>
+            <Breakdown title="Packet hops · 7 days" rows={data.hopDistribution.filter(row=>row.count>0).map(row=>[row.hops+(row.hops===1?' hop':' hops'),row.count])}/>
             <Breakdown title="Fully decoded · 7 days" rows={data.pathDecodeTrend.map(row=>[new Date(row.day).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),row.fullyDecoded])}/>
           </div>}
-          {active==='signal' && <>
-            <Readouts values={[
-              ['Mean RSSI',formatSignal(signal.avgRssi,'dBm')],['RSSI samples',signal.rssiSamples24h],
-              ['Mean SNR',formatSignal(signal.avgSnr,'dB')],['SNR samples',signal.snrSamples24h],
-            ]}/>
-            <p className="analysis-empty">{!signal.rssiSamples24h&&!signal.snrSamples24h?
-              'No signal measurements in the last 24 hours.':'Signal readings over the last 24 hours.'}</p>
-          </>}
+          {active==='signal' && <div className="analysis-matrix">
+            {([
+              ['Received power', 'RSSI', signal.avgRssi, signal.medianRssi, signal.rssiSamples24h, 'dBm'],
+              ['Signal-to-noise ratio', 'SNR', signal.avgSnr, signal.medianSnr, signal.snrSamples24h, 'dB'],
+            ] as const).map(([name, label, mean, median, count, unit]) =>
+              <section className="analysis-panel signal-metrics" key={label}>
+                <h3>{name} · {label}</h3>
+                {count > 0 ? <>
+                  <dl>
+                    <div><dt>Mean</dt><dd>{formatSignal(mean,unit)}</dd></div>
+                    <div><dt>Median</dt><dd>{formatSignal(median,unit)}</dd></div>
+                  </dl>
+                  <p>{count.toLocaleString('en-GB')} readings · 24 hours</p>
+                </> : <p>No {label} measurements in the last 24 hours.</p>}
+              </section>)}
+          </div>}
         </TabPanel>
       </Tabs>
     </div>

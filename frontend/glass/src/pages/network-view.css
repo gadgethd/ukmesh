@@ -74,14 +74,13 @@ html[data-glass] .network-tool {
   --ukmesh-border:#383e43;
 }
 
-:is(.topology-page,.regions-page).site-content {padding-block:16px}
+:is(.topology-page,.regions-page).site-content {padding:var(--page-y) var(--page-x)}
 .mesh-atlas {
-  --rail:clamp(278px,24vw,360px);
+  --rail:var(--directory-width);
   display:grid;
   grid-template-columns:var(--rail) minmax(0,1fr);
   grid-template-rows:100%;
-  gap:16px;
-  height:max(580px,calc(100dvh - var(--site-topbar) - 32px));
+  gap:var(--page-gap);
 }
 .mesh-topology {grid-template-columns:minmax(0,1fr) var(--rail)}
 .mesh-atlas :is(.topology-page__map,.regions-page__map,.map-area) {height:100%;min-height:0;min-width:0}
@@ -91,13 +90,15 @@ html[data-glass] .network-tool {
   box-shadow:var(--preview-shadow);
 }
 .mesh-atlas .topology-page__map-legend {font:13px/1.45 var(--font-body);bottom:36px;color:#dbe5ed}
+.mesh-atlas .topology-link-sample {width:17px;height:2px;background:#22d3ee;flex:none}
+.mesh-atlas .topology-link-sample.is-grey {background:#95a4ae}
 .mesh-atlas .topology-page__legend-swatch--strong {width:9px;height:9px;margin-right:9px}
 .atlas-rail {
   display:flex;flex-direction:column;min-height:0;min-width:0;
   gap:16px;padding:clamp(14px,1.5vw,24px);background:var(--bg-panel);
   overflow:auto;color:var(--text-primary);
 }
-.atlas-rail h2 {margin:0 0 6px;font:620 24px/1.2 var(--font-body);letter-spacing:-.04em}
+.atlas-rail h2 {margin:0 0 6px;font:620 clamp(19px,1.32vw,22px)/1.2 var(--font-body);letter-spacing:-.04em}
 .atlas-rail h3 {font:600 18px var(--font-body);overflow-wrap:anywhere;margin:0}
 .atlas-rail :is(time,small),.atlas-label,.atlas-stats,.atlas-filter {font:13px/1.5 var(--font-body);color:var(--text-secondary)}
 .atlas-filter {display:grid;gap:6px}
@@ -162,11 +163,11 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
 .mesh-regions .atlas-layers label {font-size:13px}
 .mesh-regions .atlas-ranking {flex:1;min-height:110px}
 .mesh-regions .atlas-rail {gap:clamp(9px,1.5dvh,18px)}
-.mesh-regions .atlas-ranking button {padding-block:clamp(6px,1.3dvh,18px)}
+.mesh-regions .atlas-ranking button {padding-block:clamp(6px,1dvh,11px)}
 .mesh-regions .atlas-rail>.site-btn {flex:none}
 .mesh-regions .atlas-rail>[role=status] {font-size:14px;color:var(--text-secondary)}
 @media(min-width:941px) {
- .mesh-atlas {height:max(520px,calc(var(--usable-height) - 32px))}
+ .mesh-atlas {height:max(520px,calc(var(--usable-height) - 2 * var(--page-y)))}
 }
 @media(max-height:820px) and (min-width:941px) {
  .mesh-regions .atlas-rail {padding:14px;gap:9px}
@@ -232,7 +233,7 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
   font: 14px var(--font-body);
 }
 .atlas-search::placeholder { color: var(--text-secondary) }
-.mesh-atlas .atlas-rail { gap: 12px; padding: clamp(14px, 1.25vw, 20px) }
+.mesh-atlas .atlas-rail { gap: 12px; padding: var(--panel-inset) }
 .mesh-atlas .atlas-ranking { flex: 1 1 160px; min-height: 112px }
 .mesh-atlas .atlas-ranking button small { font-size: 12px; font-variant-numeric: tabular-nums }
 @media(max-width:940px) {

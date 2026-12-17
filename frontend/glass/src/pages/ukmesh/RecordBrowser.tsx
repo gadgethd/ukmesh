@@ -1,5 +1,6 @@
+import { windMph } from '../../utils/ukUnits.js';
 import {isPublicRepeater} from './publicRepeater.js';
-import {useState,useEffect,useRef} from 'react';
+import {useState,useLayoutEffect,useEffect,useRef} from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {SitePageHeader} from '../shared/SitePageHeader.js';
 import {NavigationIcon} from '../shared/SiteNavigation.js';
@@ -37,8 +38,14 @@ function Conditions({site}:{site:RecordSite}){
     return ()=>{clearTimeout(initial);clearInterval(timer);request?.abort();document.removeEventListener('visibilitychange',read)};
   },[site,attempt]);
   return <section className="archive-weather" aria-busy={data===undefined}>
-    <div className="weather-heading">
+    <header className="archive-title">
+      <div>
+        <h2 title={site.name}>{site.name}</h2>
+        <p>DEV archive · Last heard 13 Dec 2026 at {site.lastHeard} UTC</p>
+      </div>
       <h3>Site conditions</h3>
+    </header>
+    <div className="weather-heading">
       {data===undefined && <span className="ui-visually-hidden" role="status">Loading conditions</span>}
       {data===null && <button className="weather-retry" onClick={()=>{set(undefined);retry(x=>x+1)}}>Retry weather</button>}
     </div>
@@ -47,7 +54,7 @@ function Conditions({site}:{site:RecordSite}){
     </div>
     <dl className="forecast-values">{[
       ['Rain & snow · 24h',data?.precipitationNext24hMm==null?'—':data.precipitationNext24hMm.toFixed(1)+' mm'],
-      ['Peak gust · 24h',data?.maxGustNext24hKmh==null?'—':Math.round(data.maxGustNext24hKmh)+' km/h'],
+      ['Peak gust · 24h',data?.maxGustNext24hKmh==null?'—':windMph(data.maxGustNext24hKmh)+' mph'],
       ['Cloud now',data?.cloudPct==null?'—':Math.round(data.cloudPct)+'%']
      ].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     <p className="weather-source"><a href="https://open-meteo.com/" rel="noreferrer" target="_blank">Open-Meteo</a> · {data===null?'Weather unavailable':'Modelled conditions'}{data?.observedAt?' · '+weatherTime.format(new Date(data.observedAt))+' UTC':''}</p>
@@ -76,8 +83,23 @@ function Finder({selected}:{selected:number}){
  const live=nodes.filter(isPublicRepeater);
  const matches=matchRecords(search,alphabetical?byName:byLastHeard);
  const list=useRef<HTMLDivElement>(null);
- const perPage=12;
- const [start,move]=useState(()=>Math.floor(Math.max(0,byLastHeard.findIndex(item=>item.index===selected))/perPage)*perPage);
+ // Measure the results slot, independent of the number of rendered rows.
+ // Use a record index as the anchor so resizing keeps a bookmark in view.
+ const [perPage,resizePage]=useState(12);
+ const [anchor,move]=useState(()=>Math.max(0,byLastHeard.findIndex(item=>item.index===selected)));
+ const start=Math.floor(anchor/perPage)*perPage;
+ useLayoutEffect(()=>{
+   const slot=list.current;
+   if (!slot) return;
+   const measure=()=>{
+     const target=parseFloat(getComputedStyle(slot).getPropertyValue('--row-height'));
+     resizePage(target ? Math.max(1, Math.floor(slot.clientHeight/target)) : 12);
+   };
+   const observer=new ResizeObserver(measure);
+   observer.observe(slot);
+   measure();
+   return ()=>observer.disconnect();
+ },[]);
  const page=matches.slice(start,start+perPage);
  const [expanded,expand]=useState(false);
 
@@ -86,7 +108,7 @@ function Finder({selected}:{selected:number}){
  useEffect(()=>{
    const visit=()=>{
      const id=Number(new URLSearchParams(location.search).get('record')??byLastHeard[0].index);
-     query('');sort(false);jump(Math.floor(Math.max(0,byLastHeard.findIndex(item=>item.index===id))/perPage)*perPage);
+     query('');sort(false);jump(Math.max(0,byLastHeard.findIndex(item=>item.index===id)));
    };
    window.addEventListener('popstate',visit);
    return ()=>window.removeEventListener('popstate',visit);
@@ -100,7 +122,7 @@ function Finder({selected}:{selected:number}){
     <div className="archive-query">
       <NavigationIcon name="search"/>
       <input ref={input} id="find-site" type="search" maxLength={160} autoComplete="off" aria-controls="archive-results"
-        placeholder="Search by name or callsign" value={search} onFocus={()=>expand(true)} onChange={e=>change(e.target.value)}
+        placeholder="Name or callsign" value={search} onFocus={()=>expand(true)} onChange={e=>change(e.target.value)}
         onKeyDown={e=>{
           if (e.nativeEvent.isComposing) return;
           if (e.key==='Enter') {
@@ -128,8 +150,8 @@ function Finder({selected}:{selected:number}){
       if(e.key==='Escape'||next<0)input.current?.focus();else rows[next]?.focus()
    }}>
     {live.map(n=><Link key={n.node_id} to={'/repeater?'+new URLSearchParams({q:search,node:n.node_id})}><span>{n.name||'Repeater'}</span><small>DEV</small></Link>)}
-    {page.map(s=><Link key={s.index} aria-current={selected===s.index?'true':undefined} to={'/repeater?record='+s.index}
-       onClick={e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){expand(false);if(s.index===selected)e.preventDefault()}}}>
+    {page.map((s,offset)=><Link key={s.index} aria-current={selected===s.index?'true':undefined} to={'/repeater?record='+s.index}
+       onClick={e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){move(start+offset);expand(false);if(s.index===selected)e.preventDefault()}}}>
        <span>{s.name}</span><time title="Last heard · UTC">{s.lastHeard}</time></Link>)}
     {!matches.length&&!live.length&&<div className="no-repeaters"><p>No matching repeaters.</p><button onClick={()=>{change('');input.current?.focus()}}>Clear search</button></div>}
    </div>
@@ -150,10 +172,6 @@ export function RecordBrowser(){
   <div className="archive-body">
     <Finder selected={site.index}/>
     <div className="archive-detail">
-      <header className="archive-title">
-        <h2>{site.name}</h2>
-        <p>DEV archive · Last heard 13 Dec 2026 at {site.lastHeard} UTC</p>
-      </header>
       <Conditions site={site} key={site.index}/><Activity site={site}/>
     </div>
   </div>

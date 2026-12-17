@@ -1,6 +1,6 @@
 /* Radio setup, firmware, operating guides and the owner workspace. */
 .site-main :is(.companion-setup,.radio-guides,.mcrs-page,.owner-field){
-  --flow-pad:clamp(16px,2.2vw,30px);
+  --flow-pad:var(--panel-inset);
   --flow-edge:var(--ukmesh-radius);
   line-height:1.55;
   font-size:14px;
@@ -27,7 +27,7 @@
 .site-main :is(.companion-setup,.radio-guides,.mcrs-page,.owner-field) a.site-btn--primary{color:var(--ukmesh-accent-ink)}
 .site-main :is(.companion-setup,.radio-guides,.mcrs-page,.owner-field) a.site-btn--ghost{color:var(--text-primary)}
 /* Real USB and manual enrollment flows share a single stage layout. */
-.site-main .mcrs-page{max-width:none;width:100%;margin-inline:auto;padding-block:var(--flow-pad) 52px}
+.site-main .mcrs-page{max-width:none;width:100%;margin-inline:auto;padding:var(--page-y) var(--page-x) 52px}
 .mcrs-page .mcrs-header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px}
 .mcrs-page .mcrs-header p{margin:10px 0 0;max-width:80ch;color:var(--text-secondary)}
 .radio-mode{display:flex;gap:clamp(10px,3vw,32px);border-bottom:1px solid var(--border);margin-bottom:22px}
@@ -117,7 +117,7 @@
 /* Share one content measure between the title row, navigation and article. */
 .site-main :is(.companion-setup,.radio-guides){
   width:100%;margin-inline:auto;max-width:none;
-  padding:clamp(20px,2.8vw,36px) var(--ukmesh-gutter) 48px;
+  padding:var(--page-y) var(--page-x) 48px;
   container-type:inline-size;
 }
 /* The companion guide stays open alongside a settings reference. */
@@ -140,10 +140,14 @@ html[data-glass] .site-main .companion-task h3,.radio-guides .document-body .pro
 }
 .companion-task a:not(.site-btn){display:flex;align-items:center;min-height:44px;color:var(--accent);text-underline-offset:.2em}
 .companion-task .site-btn{margin-top:18px}
-.companion-specs{margin:16px 0 10px}
-.companion-specs div{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-block:12px}
-.companion-specs dt{color:var(--text-secondary)}
-.companion-specs dd{margin:0;font:550 15px var(--font-mono)}
+.companion-downloads {display:flex;gap:0 22px;flex-wrap:wrap;margin-top:4px}
+.companion-downloads a {font-size:15px}
+.companion-task a:not(.site-btn):hover{text-decoration:underline}
+.companion-help {margin:0}
+.companion-help div {border-bottom:1px solid var(--border);padding-block:clamp(16px,1.8cqi,28px)}
+.companion-help dt {font-weight:600;line-height:1.4}
+.companion-help dd {font-size:15px;line-height:1.6;margin:6px 0 0;color:var(--text-secondary)}
+.companion-help+a {margin-top:8px}
 .mcrs-page .mcrs-usb-help h3{font-size:17px;margin:8px 0}
 .mcrs-page .mcrs-usb-help p{color:var(--text-secondary);margin-bottom:6px}
 .site-main .radio-mode a[aria-disabled=true]{opacity:.6;cursor:wait}
@@ -237,20 +241,18 @@ html[data-glass] .site-main .radio-guides form input[type=search]:focus {outline
   .radio-guides .prose-section h3 {break-after:avoid}
   .radio-guides .document-body .prose-section .prose-facts+h3 {margin-top:0}
   .radio-guides .prose-section :is(p,li,.code-block) {break-inside:avoid}
-  html[data-glass] .radio-guides .document-body .prose-section :is(p,li),.radio-guides .document-topics :is(a,strong) {font-size:clamp(16px,.85cqi,22px)}
+  html[data-glass] .radio-guides .document-body .prose-section :is(p,li),.radio-guides .document-topics :is(a,strong) {font-size:clamp(15px,.8cqi,17px)}
   .radio-guides .document-topics a {padding:clamp(18px,1cqi,32px)}
   .radio-guides .document-body .prose-section h3 {font-size:clamp(20px,1cqi,26px)}
   .radio-guides .document-body .prose-section .prose-fact__value {font-size:clamp(22px,1.1cqi,32px)}
   .radio-guides .document-body .prose-section .prose-fact__label {font-size:clamp(14px,.8cqi,19px)}
   .companion-flow {grid-template-columns:1fr;gap:clamp(22px,1.6cqi,40px)}
-  .companion-flow ol {display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(26px,2.25cqi,76px)}
+  .companion-flow ol {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(26px,2.25cqi,76px)}
   .companion-flow li+li {border:0;margin:0;padding-top:0}
-  .companion-flow :is(p,dt,dd),.companion-flow .companion-task a {font-size:clamp(16px,.85cqi,22px)}
-  .companion-flow aside {display:flex;flex-wrap:wrap;column-gap:34px}
-  .companion-flow aside h3,.companion-specs {flex-basis:100%}
-  .companion-specs {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(18px,1.6cqi,32px)}
-  .companion-specs div {flex-direction:column;align-items:start}
-  .companion-task {padding:clamp(34px,1.7cqi,54px)}
+  .companion-flow :is(p,dt,dd),.companion-flow .companion-task a {font-size:clamp(15px,.8cqi,17px)}
+  .companion-help {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,2.25cqi,76px)}
+  .companion-help div {border-bottom:0;padding-bottom:0}
+  .companion-task {padding:var(--panel-inset)}
 }
 @media(min-width:1350px) {
   .mcrs-page .mcrs-panel:has(.mcrs-usb-help) {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);column-gap:clamp(32px,4vw,110px);align-items:start}
@@ -260,13 +262,12 @@ html[data-glass] .site-main .radio-guides form input[type=search]:focus {outline
   .mcrs-page .mcrs-usb-help p {max-width:55ch}
 }
 @media(min-width:1820px){
-  .site-main .mcrs-page {font-size:clamp(16px,.85vw,22px);--flow-pad:clamp(28px,1.7vw,48px)}
+  .site-main .mcrs-page {font-size:clamp(15px,.8vw,17px)}
   .mcrs-page :is(.mcrs-fields select,.site-btn,.mcrs-help,.mcrs-usb-help p,.mcrs-confirm) {font-size:inherit}
   .mcrs-page .mcrs-fields select {max-width:72ch}
   .mcrs-page .mcrs-usb-help h3 {font-size:1.18em}
 }
 @media(min-width:900px) and (max-height:780px) {
-  .site-main .companion-setup {padding-block:18px;--flow-pad:18px}
+  .site-main .companion-setup {--flow-pad:18px}
   .companion-setup .companion-task li+li {margin-top:14px;padding-top:14px}
-  .companion-specs div {padding-block:9px}
 }

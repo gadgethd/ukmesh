@@ -61,7 +61,7 @@ browserTest('topology preserves native layers, selection and controls across rep
       assert.equal(await page.locator('.maplibregl-ctrl-zoom-in').count(), 1);
     }
     await expect(page.locator('.atlas-rail h3')).toBeVisible();
-    await page.getByRole('button', { name: 'Show all repeaters' }).click();
+    await page.getByRole('button', { name: 'Back to bridges' }).click();
     await expect(page.locator('.atlas-rail h3')).toHaveCount(0);
     await expect(page.locator('.atlas-ranking .is-bridge').first()).toBeVisible();
     assert.deepEqual(errors, []);

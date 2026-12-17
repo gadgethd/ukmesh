@@ -1,6 +1,6 @@
 .forecast-view {
   --gap:clamp(8px,1vw,14px);
-  height:var(--usable-height); min-height:550px; padding:var(--gap) var(--gap) 8px;
+  height:var(--usable-height); min-height:550px; padding:var(--page-y) var(--page-x) 8px;
   display:grid; grid-template-rows:minmax(0,1fr) auto auto; gap:var(--gap);
   font-size:14px; color:var(--text-primary);font-variant-numeric:tabular-nums;
 }
@@ -35,7 +35,7 @@
 .forecast-bands .active{color:white;font-weight:700}
 .forecast-key label {margin-top:1em;flex-wrap:wrap}
 .forecast-key input {width:100%;margin:0;accent-color:var(--accent);cursor:pointer}
-.forecast-deck {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:clamp(12px,2vw,28px);padding:10px 16px;border-radius:18px}
+.forecast-deck {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:clamp(12px,2vw,28px);padding:10px 16px;border-radius:var(--preview-corner)}
 .forecast-deck button{font:inherit;cursor:pointer;color:inherit;background:transparent;border:0;padding:0}
 .forecast-buttons {display:flex;gap:6px;margin-top:6px}
 .forecast-buttons button,.forecast-deck .forecast-best{border-radius:9px;border:1px solid var(--border);background:var(--bg-panel-alt)}

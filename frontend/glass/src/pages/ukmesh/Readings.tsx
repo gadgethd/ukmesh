@@ -1,3 +1,4 @@
+import { windMph } from '../../utils/ukUnits.js';
 import type { SiteConditions } from './siteConditions';
 import './readings.css';
 
@@ -62,9 +63,9 @@ export function SiteConditionsReadings({ conditions: c }: { conditions: SiteCond
         <div className="conditions-wind" data-flow={windy} style={{ "--wind-period": seconds + "s" } as React.CSSProperties}>
           <dt><Icon name="wind" />Wind</dt>
           <dd>
-            <Reading value={c?.windKmh} unit=" km/h" />
+            <Reading value={windMph(c?.windKmh)} unit=" mph" />
             {windy && <WindRibbon />}
-            <span>Gusts {!c ? '—' : c.gustKmh === null ? 'N/A' : `${Math.round(c.gustKmh)} km/h`}</span>
+            <span>Gusts {!c ? '—' : c.gustKmh === null ? 'N/A' : `${windMph(c.gustKmh)} mph`}</span>
           </dd>
         </div>
         <div className="conditions-row">

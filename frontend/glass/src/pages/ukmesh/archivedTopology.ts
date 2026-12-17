@@ -4,7 +4,7 @@ import archive from './repeater-paths.json';
 // both directions for the same packet is excluded from both direction counts.
 const observations = archive.edges.map(([a, b, total, forward, reverse]) => ({
   source: String(a), target: String(b), observations: total,
-  strongObservations: total, pathLossDb: null, lastObserved: '2026-11-10',
+  strongObservations: Math.min(forward, reverse) >= 4 ? total : 0, pathLossDb: null, lastObserved: '2026-11-10',
   forward, reverse, reciprocal: Math.min(forward, reverse) >= 4,
 }));
 
@@ -23,8 +23,7 @@ function graph(links: typeof observations) {
     }
   }
 
-  // Recompute articulation points for each evidence threshold. Removing an
-  // edge can both split a component and change which repeaters are bridges.
+  // Bridges use the same set of observed pairs as the map, including grey links.
   const bridges = new Set<string>();
   const seen = new Map<number, number>();
   function visit(id: number, parent = -1): number {
@@ -56,5 +55,4 @@ function graph(links: typeof observations) {
 }
 
 export const observed = graph(observations);
-export const reciprocal = graph(observations.filter(link => link.reciprocal));
 export const { nodes, links, adjacency, bridges } = observed;

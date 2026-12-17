@@ -1,10 +1,10 @@
 .ref-page,.site-main .ref-source,.site-main .ref-privacy{
- --ref-gutter:clamp(16px,2.2vw,48px);--ref-pad:clamp(16px,2.4dvh,34px);--ref-gap:clamp(14px,2dvh,26px);
- padding:var(--ref-pad) var(--ref-gutter);max-width:none;margin:0;
- font-size:clamp(14px,1.03vw,18px);line-height:1.52;
+ --ref-gutter:var(--page-x);--ref-pad:var(--panel-inset);--ref-gap:var(--page-gap);
+ padding:var(--page-y) var(--ref-gutter);max-width:none;margin:0;
+ font-size:clamp(14px,.95vw,16px);line-height:1.52;
 }
 .ref-page h2,.ref-privacy-title h2,.source-heading h2{
- font-size:clamp(27px,min(2.7vw,4.3dvh),52px);line-height:1.15;letter-spacing:-.045em;margin:0
+ font-size:clamp(26px,min(2.15vw,3.6dvh),42px);line-height:1.15;letter-spacing:-.045em;margin:0
 }
 .ref-page h3{font-size:clamp(21px,1.55vw,30px);letter-spacing:-.03em}
 .ref-page h4{font-size:clamp(17px,1.2vw,23px);letter-spacing:-.012em}

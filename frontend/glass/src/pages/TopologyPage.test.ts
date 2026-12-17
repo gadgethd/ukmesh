@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nodes, links, adjacency, bridges, reciprocal } from './ukmesh/archivedTopology.js';
+import { buildTopologyLinksGeoJSON } from '../components/Map/topologyOverlay.js';
+import { nodes, links, adjacency, bridges, observed } from './ukmesh/archivedTopology.js';
 
 test('the archive contains rounded public relays and distinct supported links', () => {
   assert.ok(nodes.length > 0);
@@ -31,17 +32,23 @@ test('bridge markers match disconnected neighbour groups in the dated sample', (
   }
 });
 
-test('the default network is supported independently in both directions', () => {
-  for (const link of links) {
+test('the map includes all qualifying pairs and colours weaker directional evidence grey', () => {
+  const features = buildTopologyLinksGeoJSON(nodes, links, null, false).features;
+  assert.equal(features.length, links.length);
+  for (const [i,link] of links.entries()) {
     assert.ok(link.forward + link.reverse <= link.observations);
-    assert.equal(reciprocal.adjacency[Number(link.source)].has(Number(link.target)),
-      link.forward >= 4 && link.reverse >= 4);
+    const both = link.forward >= 4 && link.reverse >= 4;
+    assert.equal(link.reciprocal, both);
+    assert.equal(features[i].properties.color, both ? '#22d3ee' : '#8899a4');
   }
-  assert.equal(reciprocal.hubs.reduce((n, hub) => n + hub.degree, 0), 2 * reciprocal.links.length);
+  assert.equal(observed.hubs.reduce((total, hub) => total + hub.degree, 0), 2 * links.length);
   if (process.env.UKMESH_GLASS_ARCHIVE) {
-    assert.equal(reciprocal.links.length, 132);
+    assert.equal(links.length, 667);
+    assert.equal(links.filter(link=>link.reciprocal).length, 132);
     const asymmetric = links.find(l => l.observations === 124 && Math.min(l.forward, l.reverse) === 2);
     assert.ok(asymmetric);
     assert.equal(asymmetric.reciprocal, false);
+    assert.equal(buildTopologyLinksGeoJSON(nodes, [asymmetric], asymmetric.source, false)
+      .features[0].properties.color, '#c3cdd3');
   }
 });

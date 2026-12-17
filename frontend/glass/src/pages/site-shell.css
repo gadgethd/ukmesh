@@ -8,7 +8,25 @@
   background: var(--bg-base);
   color: var(--text-primary);
 }
-.site-main { grid-column: 2; grid-row: 2; min-width: 0; }
+/* Use the header title's desktop inset as the content origin. Keep the
+   application chrome independent from the density of the page beneath it. */
+.site-main {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  --page-x: clamp(16px, 1.5vw, 24px);
+  --page-y: clamp(10px, 1.7dvh, 22px);
+  --page-gap: clamp(12px, 1.7dvh, 22px);
+  --panel-inset: clamp(14px, 1.45vw, 24px);
+  --directory-width: clamp(320px, 24vw, 440px);
+  --ukmesh-gutter: var(--page-x);
+}
+@media (max-width: 540px) {
+  .site-main { --page-x: 14px; --page-y: 14px; --page-gap: 14px }
+}
+@media (max-width: 360px) {
+  .site-main { --page-x: 12px; --page-y: 12px; --page-gap: 12px }
+}
 .site-layout > .cookie-banner { grid-column: 2; grid-row: 3; }
 @media (max-width: 1119px) {
   .site-layout { --site-topbar: 56px; display: flex; flex-direction: column; }
@@ -42,7 +60,7 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
 }
 
 @media (max-width: 860px) {
-  html .site-content { padding-inline: 16px; }
+  html .site-content { padding-inline: var(--page-x); }
 
 }
 .mobile-search { display: none; }

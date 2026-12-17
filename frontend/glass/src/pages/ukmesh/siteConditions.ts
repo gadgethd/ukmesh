@@ -69,6 +69,7 @@ export function openMeteoUrl(latitude: number, longitude: number): string {
     ].join(','),
     hourly: ['precipitation', 'wind_gusts_10m', 'pressure_msl'].join(','),
     daily: ['temperature_2m_max', 'temperature_2m_min'].join(','),
+    wind_speed_unit: 'kmh',
     forecast_days: '2',
     past_hours: String(TREND_HOURS),
     timezone: 'UTC',

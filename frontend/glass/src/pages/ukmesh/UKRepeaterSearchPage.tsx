@@ -1,3 +1,4 @@
+import { windMph } from '../../utils/ukUnits.js';
 import { loadCompleteNodeSnapshot } from './publicSnapshot.js';
 import { RecordBrowser } from './RecordBrowser.js';
 import { SiteConditionsReadings } from './Readings.js';
@@ -706,7 +707,7 @@ const Directory: React.FC = () => {
                         <TileGrid tiles={[
                           ['Precipitation (last hour)', num(conditions.precipitationNowMm, ' mm', 1)],
                           ['Precipitation next 24h', num(conditions.precipitationNext24hMm, ' mm', 1)],
-                          ['Max gust next 24h', num(conditions.maxGustNext24hKmh, ' km/h')],
+                          ['Max gust next 24h', num(windMph(conditions.maxGustNext24hKmh) ?? null, ' mph')],
                           ['Today (UTC) high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
                             : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
                         ]} />

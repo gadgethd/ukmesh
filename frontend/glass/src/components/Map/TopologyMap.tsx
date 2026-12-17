@@ -308,7 +308,8 @@ export function TopologyMap({
       <div className="topology-page__map-legend" aria-label="Topology map legend">
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--strong" /> Repeater</span>
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--bridge" /> Bridge</span>
-        <span>Thicker links · more packets</span>
+        <span><i className="topology-link-sample" /> 4+ each way</span>
+        <span><i className="topology-link-sample is-grey" /> Fewer than 4 one way</span>
       </div>
     </div>
   );

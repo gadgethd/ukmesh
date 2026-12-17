@@ -13,7 +13,7 @@ html[data-glass], html[data-glass] .site-layout, html[data-glass] .site-main {
   --traffic: #ffca9d;
   --traffic-tint: color-mix(in srgb, var(--traffic) 10%, transparent);
   --ukmesh-accent-ink: #0b2022;
-  --preview-corner: clamp(17px,1.45vw,28px);
+  --preview-corner: clamp(15px,1.2vw,22px);
   --preview-shadow: inset 0 1px #ffffff14, 0 8px 22px -18px #000a;
   --radius: 11px;
   --radius-md: 12px;

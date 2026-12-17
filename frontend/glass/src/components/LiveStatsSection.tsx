@@ -5,7 +5,6 @@ import { fetchJson, statsEndpoint, uncachedEndpoint } from '../utils/api.js';
 import { scopeKey } from '../utils/scope.js';
 
 import { useFlash } from '../hooks/useFlash.js';
-import { LoadingIndicator } from './LoadingIndicator.js';
 
 type SiteStats = {
   packetsDay: number;
@@ -56,17 +55,17 @@ function parseSiteStats(value: unknown): SiteStats {
 
 const countFormat = new Intl.NumberFormat('en-GB');
 
-const StatCard: React.FC<{ value: number; label: string; unit?: string; children?: React.ReactNode }> = ({
+const StatCard: React.FC<{ value: number | undefined; label: string; unit?: string; children?: React.ReactNode }> = ({
   value,
   label,
   unit,
   children,
 }) => {
-  const flash = useFlash(value);
+  const flash = useFlash(value ?? 0);
   return (
     <div className="site-stat">
       <span className={`site-stat__value${flash ? ' tick-flash' : ''}`}>
-        {countFormat.format(value)}{unit && <small> {unit}</small>}
+        {value == null ? '—' : countFormat.format(value)}{value != null && unit && <small> {unit}</small>}
       </span>
       <span className="site-stat__label">{label}</span>
       {children}
@@ -97,15 +96,14 @@ export const LiveStatsSection: React.FC<LiveStatsSectionProps> = ({ network, obs
   });
 
   return <section className="oh-stats" aria-label="Current DEV network">
-    {stats && <div className="oh-readouts">
-      <StatCard label="Nodes recorded" value={stats.totalNodes}/>
-      <StatCard label="Packets · 24h" value={stats.packetsDay}/>
-      {stats.nodesDay!=null&&<StatCard label="Active radios · 24h" value={stats.nodesDay}/>}
-      {stats.longestHop!=null&&<StatCard label="Longest path · 30d" value={stats.longestHop} unit="hops"/>}
-      <StatCard label="International contacts" value={stats.internationalNodes}/>
-    </div>}
-    {current?.failed||privacyGeneration<1?<div role="status">{stats?'Showing previous counts.':'Network counts unavailable.'}
-      <button className="site-btn" onClick={()=>privacyGeneration<1?window.location.reload():retry()}>Retry</button></div>
-      :!stats&&<LoadingIndicator label="Loading network counts…" variant="inline"/>}
+    <div className="oh-readouts" aria-busy={!current && privacyGeneration > 0}>
+      <StatCard label="Nodes recorded" value={stats?.totalNodes}/>
+      <StatCard label="Packets · 24h" value={stats?.packetsDay}/>
+      <StatCard label="Active radios · 24h" value={stats?.nodesDay}/>
+      <StatCard label="Longest path · 30d" value={stats?.longestHop} unit="hops"/>
+      <StatCard label="International contacts" value={stats?.internationalNodes}/>
+    </div>
+    {(current?.failed||privacyGeneration<1) && <div role="status">{stats?'Showing previous counts.':'Network counts unavailable.'}
+      <button className="site-btn" onClick={()=>privacyGeneration<1?window.location.reload():retry()}>Retry</button></div>}
   </section>;
 };
