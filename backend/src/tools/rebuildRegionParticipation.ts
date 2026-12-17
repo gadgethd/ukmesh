@@ -1,7 +1,7 @@
 /**
  * Rebuild the region-scope participation tables.
  *
- * For every distinct transport-routed (route 0/3) packet in the window:
+ * For every distinct transport-flood (route 0) packet in the window:
  *   - decode the region via the candidate-name transport-code probe
  *   - collect relay path elements (union across ALL observation rows)
  *   - resolve elements to nodes (unique prefix match only; drop ambiguous)
@@ -72,7 +72,7 @@ interface NodeMetaRow {
 }
 
 interface UnscopedElementRow {
-  e: string;
+  relay: number;
   c: string;
 }
 
@@ -88,6 +88,24 @@ function buildChannelSecrets(): string[] {
     secrets.push(colon > 0 ? entry.slice(colon + 1) : entry);
   }
   return secrets;
+}
+
+function indexRelays(nodeRows: NodeMetaRow[]) {
+  const nodeRoles = new Map<string, number | null>();
+  const prefixIndex = new Map<string, string | null>();
+  for (const row of nodeRows) {
+    const nodeId = (row.node_id ?? '').trim().toUpperCase();
+    if (!/^[0-9A-F]+$/.test(nodeId)) continue;
+    nodeRoles.set(nodeId, row.role);
+    // Single-byte paths are too ambiguous for identifying a relay.
+    for (const length of [4, 6]) {
+      if (nodeId.length < length) continue;
+      const key = nodeId.slice(0, length);
+      // Once ambiguous, a prefix cannot identify a relay during this refresh.
+      prefixIndex.set(key, prefixIndex.has(key) ? null : nodeId);
+    }
+  }
+  return { prefixIndex, nodeRoles };
 }
 
 function resolveElement(prefixIndex: Map<string, string | null>, element: string): string | null {
@@ -141,7 +159,7 @@ async function rebuildWithAdmission(
     const source = reader;
     const startedAt = Date.now();
     console.log(`[regions] probe list: ${probeNames.length} names; window ${windowDays}d${dryRun ? ' (dry run)' : ''}`);
-    const { metadata: { visibilityGeneration, window, nodeRows, unscopedRows }, heldRows, snapshotMs } =
+    const { metadata: { visibilityGeneration, window, nodeRows, prefixIndex, nodeRoles, unscoped }, heldRows, snapshotMs } =
       await prepareScopedPacketSnapshot(source, settings, async () => {
         const visibilityGeneration = await readPublicResponseGeneration(sql => source.query(sql));
         const { rows: [window] } = await source.query<{cutoff: string}>('SELECT transaction_timestamp()::text AS cutoff');
@@ -154,11 +172,28 @@ async function rebuildWithAdmission(
             LIMIT $1`, [settings.maxNodes + 1],
         );
         if (nodeRows.length > settings.maxNodes) throw new Error('REGION_SCOPE_NODE_CAPACITY');
+        const { prefixIndex, nodeRoles } = indexRelays(nodeRows);
+        // Resolve both supported prefix widths before counting packets. Keep
+        // the seven-day sort key small by using a snapshot-local relay index.
+        const ids = [...nodeRoles.keys()];
+        const prefixes: string[] = [];
+        const relays: number[] = [];
+        for (const [index, id] of ids.entries()) {
+          for (const width of [4, 6]) {
+            const prefix = id.slice(0, width);
+            if (prefix.length === width && prefixIndex.get(prefix) === id) {
+              prefixes.push(prefix);
+              relays.push(index);
+            }
+          }
+        }
         reportStage('unscoped-relays');
         await source.query("SELECT set_config('statement_timeout', $1, true)", [`${settings.statementTimeoutMs}ms`]);
         const { rows: unscopedRows } = await source.query<UnscopedElementRow>(
-          `SELECT e, count(DISTINCT p.packet_hash) AS c
-             FROM mesh.packets p, unnest(p.path_hashes) AS e
+          `SELECT known.relay, count(DISTINCT p.packet_hash) AS c
+             FROM mesh.packets p
+             CROSS JOIN LATERAL unnest(p.path_hashes) AS hops(e)
+             JOIN unnest($1::text[], $2::int[]) AS known(prefix, relay) ON known.prefix = upper(hops.e)
             WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
               AND ${publicPacketPrivacySql('p')}
               AND p.route_type = 1
@@ -166,31 +201,16 @@ async function rebuildWithAdmission(
               AND cardinality(p.path_hashes) * p.path_hash_size_bytes <= 64
               AND p.time > transaction_timestamp() - interval '7 days'
               AND p.time <= transaction_timestamp()
-              AND length(e) = 2 * p.path_hash_size_bytes
-            GROUP BY e
-            LIMIT $1`, [settings.maxNodes * 3 + 1],
+              AND length(hops.e) = 2 * p.path_hash_size_bytes
+            GROUP BY known.relay`, [prefixes, relays],
         );
-
-        return { visibilityGeneration, window, nodeRows, unscopedRows };
+        const unscoped = new Map(unscopedRows.map(row => [ids[row.relay]!, Number(row.c)]));
+        return { visibilityGeneration, window, nodeRows, prefixIndex, nodeRoles, unscoped };
       });
     reportStage('scoped-packets');
     if (snapshotMs !== undefined) {
       console.log(`[regions] released source snapshot before packet decoding in ${Math.round(snapshotMs)}ms`);
     }
-    const nodeRoles = new Map<string, number | null>();
-    const prefixIndex = new Map<string, string | null>();
-    for (const row of nodeRows) {
-      const nodeId = (row.node_id ?? '').trim().toUpperCase();
-      if (!/^[0-9A-F]+$/.test(nodeId)) continue;
-      nodeRoles.set(nodeId, row.role);
-      // Single-byte paths are too ambiguous for identifying a relay.
-      for (const length of [4, 6]) {
-        const key = nodeId.slice(0, length);
-        // Once ambiguous, a prefix cannot identify a relay during this refresh.
-        prefixIndex.set(key, prefixIndex.has(key) ? null : nodeId);
-      }
-    }
-
     // Unattributed packets still carry real traffic: group them by where they
     // were heard (observers plus resolved relays) so the dashboard can show the
     // gap geographically without inventing a region name. Nodes that opted out
@@ -295,14 +315,6 @@ async function rebuildWithAdmission(
     if (heldRows === undefined) await source.query('COMMIT');
     reader.release();
     reader = undefined;
-    if (unscopedRows.length > settings.maxNodes * 3) throw new Error('REGION_SCOPE_ELEMENT_CAPACITY');
-    const unscoped = new Map<string, number>();
-    for (const row of unscopedRows) {
-      if (!row.e) continue;
-      const nodeId = resolveElement(prefixIndex, row.e);
-      if (nodeId) unscoped.set(nodeId, (unscoped.get(nodeId) ?? 0) + Number(row.c));
-    }
-    unscopedRows.length = 0;
     prefixIndex.clear();
     console.log(`[regions] unscoped relay evidence (7d): ${unscoped.size} nodes, ${[...unscoped.values()].reduce((sum, value) => sum + value, 0)} relay counts`);
 

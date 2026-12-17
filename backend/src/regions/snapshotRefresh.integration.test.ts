@@ -97,6 +97,37 @@ test('region repair follows real privacy convergence, certifies complete empty r
   await rebuildRegionParticipation();
   assert.equal(await fingerprint(true), unpaged, 'multiple small units preserve every classification, member, cluster and packet count');
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
+  await t.test('a relay counts one unscoped packet across receivers and prefix widths', async () => {
+    const west = 'AABB' + '22'.repeat(30);
+    const east = 'CCDD' + '33'.repeat(30);
+    const counts = async () => (await pool.query<{ node_id: string; n: number }>(
+      `SELECT node_id, unscoped_packets_7d AS n FROM core.repeater_scope_status
+       WHERE node_id IN ($1, $2) ORDER BY node_id`, [west, east])).rows;
+    const before = await counts();
+    assert.equal(before.length, 2);
+    try {
+      await pool.query(`INSERT INTO mesh.packets
+        (time, network, packet_hash, topic, route_type, path_hashes, rx_node_id,
+         raw_hex, path_hash_size_bytes, visibility_ok, is_private, observation_id)
+        SELECT now() - interval '1 hour', 'ukmesh', 'UNSCOPED-' || kind, 'synthetic/region', route, path,
+               receiver, '01', width, TRUE, FALSE, gen_random_uuid()
+        FROM (VALUES
+          ('shared', 'first', 1, ARRAY['AABB','CCDD'], 2),
+          ('shared', 'second', 1, ARRAY['AABB22','CCDD33'], 3),
+          ('other', 'third', 1, ARRAY['aabb22','AABB22'], 3),
+          ('unresolved', 'fourth', 1, ARRAY['AABB55'], 3),
+          ('direct', 'fifth', 2, ARRAY['CCDD33'], 3)
+        ) AS evidence(kind, receiver, route, path, width)`);
+      await rebuildRegionParticipation();
+      assert.deepEqual(await counts(), [
+        { node_id: west, n: before[0]!.n + 2 },
+        { node_id: east, n: before[1]!.n + 1 },
+      ]);
+    } finally {
+      await pool.query("DELETE FROM mesh.packets WHERE packet_hash LIKE 'UNSCOPED-%'");
+      await rebuildRegionParticipation();
+    }
+  });
   await t.test('only unambiguous transport floods contribute a named path', async () => {
     const reader = await pool.connect();
     await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
