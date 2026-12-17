@@ -50,7 +50,7 @@ for (const outcome of ['populated', 'empty', 'unavailable'] as const) {
     assert.equal(child.status, outcome === 'unavailable' ? 1 : 0, child.stderr);
     assert.match(child.stdout, /remaining database pools=0/);
     if (outcome === 'populated') assert.match(child.stdout, /already populated, skipping/);
-    if (outcome === 'empty') assert.match(child.stdout, /historical link backfill: queued 0 packets/);
+    if (outcome === 'empty') assert.match(child.stdout, /historical link backfill: queued 0 observations/);
     if (outcome === 'unavailable') assert.match(child.stderr, /fixture database unavailable/);
   });
 }
