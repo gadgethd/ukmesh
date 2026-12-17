@@ -104,7 +104,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
     timer = setTimeout(poll, 5000);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [expectedOwner, linked, linkOnly, statusKey, step]);
-  if (signInRequired) return <p role="alert">Your owner session changed. <Link to="/login">Open the owner dashboard to sign in.</Link></p>;
+  if (signInRequired) return <p role="alert">Your owner session changed. <Link reloadDocument to="/login">Open the owner dashboard to sign in.</Link></p>;
   if (linkOnly && linked) return <div className="observer-registration">
     <p role="status">Repeater linked to <strong>{ownerUsername}</strong>.</p>
     <Link className="site-btn site-btn--primary" to="/login" onClick={onReturnToOwner}>Open owner dashboard</Link>

@@ -14,6 +14,7 @@ const signature = '5'.repeat(128);
 type Session = 'valid' | 'mismatch' | 'expired';
 async function mockOwner(page: Page, session: Session) {
   let linked = false;
+  let signedOut = false;
   let sessionReads = 0;
   const ownerRequests: string[] = [];
   const proof: Array<{ action: string; body: unknown }> = [];
@@ -32,11 +33,18 @@ async function mockOwner(page: Page, session: Session) {
     switch (path) {
       case 'GET /api/owner/session':
         sessionReads++;
+        if (signedOut) return route.fulfill({ status: 401 });
         return route.fulfill({ json: {
           ok: true, mqttUsername: expectedOwner, dashboard: { nodes: linked ? [{
             node_id: publicKey, canonicalId: publicKey, members: [publicKey], network: 'unknown', name: null, pending: true,
           }] : [] },
         } });
+      case 'GET /api/owner/csrf':
+        return route.fulfill({ json: { csrfToken: 'fixture-csrf' } });
+      case 'POST /api/owner/login':
+        if (!signedOut) return route.fulfill({ status: 409 });
+        signedOut = false;
+        return route.fulfill({ json: { ok: true, mqttUsername: expectedOwner, dashboard: { nodes: [] } } });
       case 'GET /api/owner/public-feed':
         return route.fulfill({ json: {
           featureEnabled: true, configured: false, brokerUrl: null, enabled: false, nodeCount: Number(linked),
@@ -53,7 +61,10 @@ async function mockOwner(page: Page, session: Session) {
         proof.push({ action, body: request.postDataJSON() });
         if (action === 'start') return route.fulfill({ json: { digest } });
         if (action === 'prove') {
-          if (session === 'expired') return route.fulfill({ status: 401 });
+          if (session === 'expired') {
+            signedOut = true;
+            return route.fulfill({ status: 401 });
+          }
           linked = true;
           return route.fulfill({ json: { state: 'configuring' } });
         }
@@ -143,7 +154,7 @@ ownerTest('the isolated preview leads to manual proof and a refreshed owner dash
   assert.deepEqual(mock.proof, [...proofRequests, { action: 'status', body: { publicKey, expectedOwner } }]);
 });
 
-ownerTest('USB help leads to manual proof and an expired session stops verification', 'expired', async (page, mock) => {
+ownerTest('USB help leads to manual proof and an expired session requires a fresh sign-in', 'expired', async (page, mock) => {
   await page.goto(origin + '/flash');
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Already a UK Mesh observer?' })).toBeVisible();
@@ -157,6 +168,21 @@ ownerTest('USB help leads to manual proof and an expired session stops verificat
   await expect(alert.getByRole('link')).toHaveAttribute('href', '/login');
   await expect(linking.getByLabel('Device signature')).toHaveCount(0);
   await expect(linking.getByText(/Repeater linked to/)).toHaveCount(0);
+
+  // A client-side query change alone would leave the old dashboard mounted.
+  const beforeRecovery = mock.sessionReads();
+  await Promise.all([
+    page.waitForRequest(request => request.isNavigationRequest() && request.url() === origin + '/login'),
+    alert.getByRole('link').click(),
+  ]);
+  await expect(page).toHaveURL(origin + '/login');
+  await expect(main.getByLabel('MQTT username', { exact: true })).toBeVisible();
+  assert.ok(mock.sessionReads() > beforeRecovery, 'recovery must check the owner session again');
+  await main.getByLabel('MQTT username', { exact: true }).fill(expectedOwner);
+  await main.getByLabel('MQTT password', { exact: true }).fill('fixture-password');
+  await main.getByRole('button', { name: 'Login', exact: true }).click();
+  await expect(main.getByRole('link', { name: 'Link a repeater', exact: true })).toBeVisible();
+  await expect(linking).toHaveCount(0);
   assert.deepEqual(mock.proof, proofRequests);
 });
 
