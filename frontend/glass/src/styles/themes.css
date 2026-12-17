@@ -148,25 +148,39 @@ html[data-glass] .site-main .repeater-details-card__grid {
     width:min(112%,2100px);
     height:min(128%,1610px);
     background:
-      radial-gradient(ellipse 46% 42% at 46% 48%,transparent 40%,#ffc39912 65%,transparent 91%),
+      radial-gradient(ellipse 46% 42% at 46% 48%,transparent 38%,#ffc39919 62%,transparent 91%),
       radial-gradient(ellipse closest-side,var(--sky-warm),transparent);
     right:max(-46%,-820px);
-    animation:warm-drift 23s ease-in-out infinite alternate;
+    animation:warm-drift 24s linear -3s infinite;
   }
   .sky-drift::before{
     background:
-      radial-gradient(ellipse 49% 43% at 42% 48%,transparent 45%,#a0edf00f 61%,transparent 76%),
+      radial-gradient(ellipse 49% 43% at 42% 48%,transparent 37%,#a0edf017 61%,transparent 79%),
       radial-gradient(ellipse closest-side,var(--sky-cool),transparent);
     left:max(-40%,-700px);
-    animation:cool-drift 28s ease-in-out infinite alternate;
+    animation:cool-drift 19s linear -12s infinite;
   }
+  /* Offset orbits keep the light moving at load and as each colour turns.
+     The gradients themselves stay rasterised while the layers move. */
   @keyframes warm-drift{
-    from{transform:translate(0,-46%);opacity:.8}
-    to{transform:translate(-21%,-35%);opacity:.62}
+    0%,100%{transform:translate(1%,-42%);opacity:.88}
+    12.5%{transform:translate(-3%,-35%)}
+    25%{transform:translate(-12%,-32%);opacity:.75}
+    37.5%{transform:translate(-21%,-35%)}
+    50%{transform:translate(-25%,-42%);opacity:.68}
+    62.5%{transform:translate(-21%,-49%)}
+    75%{transform:translate(-12%,-52%);opacity:.79}
+    87.5%{transform:translate(-3%,-49%)}
   }
   @keyframes cool-drift{
-    from{transform:translate(0,-33%);opacity:.88}
-    to{transform:translate(18%,-41%);opacity:1}
+    0%,100%{transform:translate(-3%,-38%);opacity:.86}
+    12.5%{transform:translate(1%,-45%)}
+    25%{transform:translate(11%,-48%);opacity:1}
+    37.5%{transform:translate(21%,-45%)}
+    50%{transform:translate(25%,-38%);opacity:.9}
+    62.5%{transform:translate(21%,-31%)}
+    75%{transform:translate(11%,-28%);opacity:.8}
+    87.5%{transform:translate(1%,-31%)}
   }
   [data-motion-paused] .sky-drift::before,[data-motion-paused] .sky-drift::after,.sky-drift[data-rest]::before,.sky-drift[data-rest]::after{animation-play-state:paused}
   .motion-control{

@@ -12,7 +12,15 @@ export function example(directory) {
   write('records', sites.slice(0, 12));
   write('repeater-directory', sites.slice(12).map((site, i) => ({ ...site, id: i + 12 })));
   write('recent-records', sites.slice(0, 5).map(({ name, lastHeard }, index) => ({ name, lastHeard, index })));
-  write('density', sites.map(({ lat, lon }) => [Math.round(lat * 10), Math.round(lon * 10), 1]));
+  const cells = new Map();
+  for (const { lat, lon } of sites) {
+    const y = Math.round(lat * 10), x = Math.round(lon / 0.15);
+    const key = y + ',' + x;
+    const cell = cells.get(key) ?? [y, x, 0];
+    cell[2]++;
+    cells.set(key, cell);
+  }
+  write('density', [...cells.values()]);
   write('relay-areas', sites.map(({ lat, lon }) => [lat, lon, 16, 10]));
   write('region-snapshot', [{
     name: 'example', packetsTotal: 40,

@@ -6,37 +6,11 @@ import {
   refreshBasemapMetadataUrl, BASEMAP_VECTOR_SOURCE_ID,
 } from './basemapHealth.js';
 import { buildFallbackStyle, installFallbackMarkers, loadFallbackCities } from './basemapFallback.js';
+import { archiveBasemap, archiveFallback, archiveLabels } from './archiveBasemap.js';
 import { MAP_INITIAL_LOAD_TIMEOUT_MS, OPENFREEMAP_STYLE_DARK } from './mapConfig.js';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './embedded-map.css';
 import './basemap-labels.css';
-
-// Keep attribution and geographic context, but quieten roads behind the paths.
-// Apply to archive maps only. Local fallback styles have different layer IDs.
-function styleArchiveMap(map:maplibre.Map) {
-  for (const layer of map.getStyle().layers) {
-    const id = layer.id;
-    if (id === 'background' && layer.type==='background') map.setPaintProperty(id,'background-color','#142a39');
-    if (id === 'water' && layer.type==='fill') map.setPaintProperty(id,'fill-color','#071522');
-    if (layer.type === 'line' && id.startsWith('highway_')) {
-      map.setPaintProperty(id,'line-color','#44677d');
-      map.setPaintProperty(id,'line-opacity',0.28);
-    }
-    if (layer.type !== 'symbol' || !id.startsWith('place_')) continue;
-    if (id.startsWith('place_country') || id==='place_state') {
-      map.setLayoutProperty(id, 'visibility', 'none');
-      continue;
-    }
-    if (layer.layout?.['icon-image']) map.setLayoutProperty(id, 'icon-image', '');
-    map.setPaintProperty(id, 'text-color', '#aec6d6');
-    map.setPaintProperty(id, 'text-halo-color', '#081c2e');
-    map.setPaintProperty(id, 'text-halo-width', 1.4);
-    map.setLayoutProperty(id, 'text-transform', 'none');
-    if (id.startsWith('place_city') || id==='place_town') {
-      map.setLayoutProperty(id,'text-size',id==='place_town'?11:13);
-    }
-  }
-}
 
 type Props = {
   initialView: { lat: number; lon: number; zoom: number; minZoom?: number };
@@ -59,15 +33,20 @@ export function EmbeddedMap({ initialView, scopeKey, onMapReady }: Props) {
     let resizeFrame: number | undefined;
     let markers: (() => void) | undefined;
     let styleReady = false;
-    let revision = Date.now();
+    const archive = scopeKey.startsWith('ukmesh-archive:');
+    // Keep the normal TileJSON cache key until an explicit or automatic retry.
+    let revision = archive && attempt === 0 ? 0 : Date.now();
     let health = noteStyleLoaded(createBasemapHealth(), Date.now());
     setNotice(null);
     setBlocked(false);
     let map: maplibre.Map;
     try {
-      map = new maplibre.Map({ container: container.current, style: OPENFREEMAP_STYLE_DARK,
+      map = new maplibre.Map({ container: container.current, style: archive ? archiveBasemap() : OPENFREEMAP_STYLE_DARK,
+        // The archive fits its bounds immediately on selection. Keep labels
+        // crisp through rapid filter changes without a second fade animation.
+        ...(archive ? { fadeDuration: 0 } : {}),
         center: [initialView.lon, initialView.lat], zoom: initialView.zoom, minZoom: initialView.minZoom ?? 6, maxPitch: 0,
-        transformRequest: url => ({ url: refreshBasemapMetadataUrl(url, revision) }) });
+        transformRequest: url => ({ url: revision ? refreshBasemapMetadataUrl(url, revision) : url }) });
     } catch {
       setBlocked(true);
       setNotice('The map could not start. Check that WebGL is enabled, then retry.');
@@ -97,31 +76,31 @@ export function EmbeddedMap({ initialView, scopeKey, onMapReady }: Props) {
       // A failed initial style has no valid style to diff against.
       map.setStyle(style, { diff: false });
     };
-    function recover() {
+    function recover(metadataFailed = false) {
       if (!alive) return;
-      const decision = decideBasemapAction(health, Date.now());
+      const decision = decideBasemapAction(health, Date.now(), metadataFailed ? { timeoutMs: 0 } : {});
       if (decision === 'none') { arm(); return; }
       if (decision === 'retry') {
         if (!styleReady) setBlocked(true);
         health = noteRetryStarted(health, Date.now());
         revision = Date.now();
         setNotice('Retrying the basemap…');
-        setStyle(refreshBasemapMetadataUrl(OPENFREEMAP_STYLE_DARK, revision));
+        setStyle(archive ? archiveBasemap() : refreshBasemapMetadataUrl(OPENFREEMAP_STYLE_DARK, revision));
         arm();
       } else {
         health = noteFallback(health);
         clearTimeout(timer);
         setNotice('The vector basemap is unavailable. Showing the fallback map.');
-        setStyle(buildFallbackStyle('dark'));
+        if (archive) setBlocked(false);
+        setStyle(archive ? archiveFallback() : buildFallbackStyle('dark'));
         void loadFallbackCities().then(cities => {
-          if (mapRef.current === map && health.phase === 'fallback') markers = installFallbackMarkers(map, cities);
+          if (mapRef.current === map && health.phase === 'fallback') markers = archive ? archiveLabels(map, cities) : installFallbackMarkers(map, cities);
         }).catch(() => { /* Land and raster remain usable without city labels. */ });
       }
     }
     const styleLoaded = () => {
       if (!alive) return;
       styleReady = true;
-      if (scopeKey.startsWith('ukmesh-archive:')) styleArchiveMap(map);
       onMapReady(map);
       health = noteStyleLoaded(health, Date.now());
       const style = map.getStyle();
@@ -143,14 +122,17 @@ export function EmbeddedMap({ initialView, scopeKey, onMapReady }: Props) {
         arm();
       }
     };
-    const error = (event: maplibre.ErrorEvent & { sourceId?: string }) => {
+    const error = (event: maplibre.ErrorEvent & { sourceId?: string; tile?: unknown }) => {
       if (event.sourceId !== BASEMAP_VECTOR_SOURCE_ID && styleReady) return;
       if (!styleReady) {
         setBlocked(true);
         setNotice('The map could not load. Retry to try again.');
       }
       health = noteTileError(health, Date.now(), event.error.message);
-      recover();
+      // TileJSON failure prevents any vector request. Retry immediately,
+      // keeping the normal burst threshold for errors on individual tiles.
+      const noMetadata = archive && event.sourceId === BASEMAP_VECTOR_SOURCE_ID && !event.tile;
+      recover(noMetadata);
     };
     const contextLost = () => {
       setBlocked(true);

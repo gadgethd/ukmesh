@@ -3,6 +3,7 @@ import archive from './network-hourly.json';
 import {useState,type ReactNode} from 'react';
 import {Link} from 'react-router';
 import {coastline} from './coastline.js';
+import {inUnitedKingdom, locatorViewBox, project} from './locator.js';
 import density from './density.json';
 import {NavigationIcon} from '../shared/SiteNavigation.js';
 import {loadCompleteNodeSnapshot} from './publicSnapshot.js';
@@ -24,7 +25,7 @@ function Locations({network,generation}:{network:string;generation:number}){
    const nodes=await loadCompleteNodeSnapshot(signal,network,undefined,true);
    const grouped=new Map<string,number[]>();
    for(const {role,name,lat,lon} of nodes){
-     if(!isPublicRepeater({role,name})||lat==null||lon==null||!(lat>=49&&lat<=61&&lon>=-11&&lon<=2.5))continue;
+     if(!isPublicRepeater({role,name})||lat==null||lon==null||!inUnitedKingdom(lat,lon))continue;
      const y=Math.round(lat*10),x=Math.round(lon/0.15),k=y+','+x;
      const cell=grouped.get(k)??[y,x,0];
      cell[2]++;
@@ -34,25 +35,15 @@ function Locations({network,generation}:{network:string;generation:number}){
  },{scopeKey:network+generation,enabled:generation>0,intervalMs:600_000,timeoutMs:20_000,onError:()=>setCells([])});
  const grid=cells?.length?cells:density;
  const count=grid.reduce((v,c)=>v+c[2],0);
- const north=Math.max(58.85,...grid.map(c=>c[0]/10+.2));
- const top=(56.3-north)*70;
  return <section className="oh-panel oh-geo">
    <div className="oh-head"><div><h2>Public repeaters</h2><p>{cells?.length?'DEV network':'DEV archive · 13 Dec 2026'}</p></div><strong>{format(count)}</strong></div>
    <div className="oh-locator">
-    <svg viewBox={[-190,top,610,474-top].join(' ')} role="img" aria-label={count+' UK repeaters grouped by approximate area'}>
-     <defs>
-       <linearGradient id="land-light">
-         <stop stopColor="white" stopOpacity="0"/>
-         <stop offset=".16" stopColor="white"/>
-         <stop offset=".89" stopColor="white"/>
-         <stop offset="1" stopColor="white" stopOpacity="0"/>
-       </linearGradient>
-       <mask id="coast-edge" maskUnits="userSpaceOnUse" x="-190" y={top} width="610" height={474-top}>
-         <rect x="-190" y={top} width="610" height={474-top} fill="url(#land-light)"/>
-       </mask>
-     </defs>
-     <path mask="url(#coast-edge)" d={coastline} fill="var(--land)" stroke="var(--edge)" strokeWidth="1.2"/>
-     {grid.map(([y,x,n])=><circle key={y+','+x} cx={(x*.15+6.9)*43} cy={(56.3-y/10)*70} r={2.3+Math.sqrt(n)*1.3} fill="currentColor" opacity={Math.min(.95,.52+n*.09)}><title>{n} {n===1?'repeater':'repeaters'}</title></circle>)}
+    <svg viewBox={locatorViewBox.join(' ')} role="img" aria-label={count+' UK repeaters grouped by approximate area'}>
+     <path d={coastline} fill="var(--land)" stroke="var(--edge)" strokeWidth="1.6" strokeLinejoin="round"/>
+     {grid.map(([y,x,n])=>{
+       const [cx,cy]=project(y/10,x*.15);
+       return <circle key={y+','+x} cx={cx} cy={cy} r={2.3+Math.sqrt(n)*1.3} fill="currentColor" opacity={Math.min(.95,.52+n*.09)}><title>{n} {n===1?'repeater':'repeaters'}</title></circle>
+     })}
     </svg>
    </div>
    <div className="oh-foot"><span>Grouped by area</span><Link to="/regions">Regions →</Link></div>
