@@ -74,14 +74,15 @@ class ForecastPublication(unittest.TestCase):
                 self.assertEqual(image.getchannel('A').getextrema(), (0, 0))
             with Image.open(self.root / step['file']) as image:
                 self.assertEqual(image.size, (new['width'], new['height']))
-                self.assertEqual(image.getpixel((56, 48)), (0, 207, 227, 196))
-                self.assertEqual(image.getpixel((0, 48))[3], 0)
-                self.assertTrue(0 < image.getpixel((10, 48))[3] < 196)
+                self.assertLess(new['width'], old['width'])
+                self.assertEqual(image.getpixel((28, 24)), (0, 207, 227, 196))
+                self.assertEqual(image.getpixel((0, 24))[3], 0)
+                self.assertTrue(0 < image.getpixel((5, 24))[3] < 196)
 
     def test_glass_map_follows_web_mercator_and_preserves_direction(self):
         # A linear ramp in degrees exposes the latitude at each output row.
         latitudes = np.array([[49.], [55.5], [62.]])
-        with patch.object(forecast, 'SCALE', 1):
+        with patch.object(forecast, 'GLASS_SCALE', 1):
             image = forecast.mercator_grid(latitudes + np.array([-1., 0., 1.]))
         self.assertAlmostEqual(image[1, 1], 56.04310834)
         self.assertTrue(np.all(np.diff(image, axis=0) < 0))
@@ -99,7 +100,7 @@ class ForecastPublication(unittest.TestCase):
             with self.subTest(value=value):
                 forecast.render_glass_png(np.full_like(cells, value), str(path))
                 with Image.open(path) as image:
-                    self.assertEqual(image.getpixel((56, 48)), expected)
+                    self.assertEqual(image.getpixel((28, 24)), expected)
 
     def test_late_earlier_cycle_cannot_replace_the_published_forecast(self):
         newer = self.publish()

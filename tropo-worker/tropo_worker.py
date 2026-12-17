@@ -45,6 +45,9 @@ BBOX = {"north": 62.0, "south": 49.0, "west": -12.0, "east": 5.0}
 LAND_BOUNDARY = Path(__file__).with_name("uk-boundary.geojson")
 FORECAST_HOURS = tuple(range(0, 121, 3))
 SCALE = 8  # PNG upscale factor for smooth rendering
+# Glass also interpolates between pixels in MapLibre. Four samples per
+# model cell keep playback smooth without shipping the larger legacy grid.
+GLASS_SCALE = 4
 
 # Colour stops: (index, (r, g, b, a))
 COLOUR_STOPS = (
@@ -224,7 +227,7 @@ def colour_lut() -> np.ndarray:
 def mercator_grid(index: np.ndarray) -> np.ndarray:
     """Sample the regular GFS grid at the centres of the map image pixels."""
     rows, cols = index.shape
-    height, width = rows * SCALE, cols * SCALE
+    height, width = rows * GLASS_SCALE, cols * GLASS_SCALE
     # MapLibre stretches an image linearly in Web Mercator. Recover the
     # latitude at each display row before interpolating south-to-north data.
     north, south = np.deg2rad([BBOX["north"], BBOX["south"]])
@@ -250,7 +253,7 @@ def render_glass_png(index: np.ndarray, path: str) -> None:
     # Fade the outer grid cells into the basemap at the model boundary.
     height, width = values.shape
     y, x = np.ogrid[:height, :width]
-    edge = np.minimum(np.minimum(x, width - 1 - x) / 30, np.minimum(y, height - 1 - y) / 16)
+    edge = np.minimum(np.minimum(x, width - 1 - x) / 15, np.minimum(y, height - 1 - y) / 8)
     t = np.minimum(edge, 1)
     rgba[:, :, 3] *= t * t * (3 - 2 * t)
     Image.fromarray(np.rint(rgba).astype(np.uint8)).save(path, optimize=True)
@@ -326,7 +329,7 @@ def peak_location(index: np.ndarray, meta: dict[str, float], mask: np.ndarray | 
 
 
 def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool = False) -> None:
-    render = render_glass_png if glass else render_png
+    render, scale = (render_glass_png, GLASS_SCALE) if glass else (render_png, SCALE)
     os.makedirs(out_dir, exist_ok=True)
     staging = tempfile.mkdtemp(prefix=".staging-", dir=out_dir)
     generation = "forecast-" + uuid.uuid4().hex
@@ -354,8 +357,8 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             pct_ducting = float((land_index >= 100).mean() * 100.0)
             file_name = f"step-{offset:03d}.png"
             render(index, os.path.join(staging, file_name))
-            png_width = int(index.shape[1] * SCALE)
-            png_height = int(index.shape[0] * SCALE)
+            png_width = int(index.shape[1] * scale)
+            png_height = int(index.shape[0] * scale)
             steps.append({
                 "index": offset,
                 "forecast_hour": forecast_hour,
