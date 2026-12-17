@@ -51,7 +51,7 @@ import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
 import { decodePacketCompat } from '../mqtt/decodePacket.js';
 import { MEMBER_MIN_SHARE_PCT, meetsMemberShare } from '../regions/memberShare.js';
 import { regionProbeNamesWithEnv } from '../regions/regionNames.js';
-import { createRegionProbe, transportCode0Of } from '../regions/scopeDecode.js';
+import { publicRegionProbe, transportCode0Of } from '../regions/scopeDecode.js';
 import { createUnattributedClusterer, type LocatedNode } from '../regions/unattributed.js';
 import { isPrivateNode } from '../privacy/privateNode.js';
 import { withHeavyWorkAdmission, tryWithHeavyWorkAdmission,
@@ -92,7 +92,7 @@ function buildChannelSecrets(): string[] {
 
 function resolveElement(prefixIndex: Map<string, string | null>, element: string): string | null {
   const normalized = element.trim().toUpperCase();
-  if (!/^[0-9A-F]{2,6}$/.test(normalized)) return null;
+  if (!/^(?:[0-9A-F]{4}|[0-9A-F]{6})$/.test(normalized)) return null;
   return prefixIndex.get(normalized) ?? null;
 }
 
@@ -114,7 +114,7 @@ async function rebuildWithAdmission(
   const { windowDays } = settings;
   const dryRun = process.env['REGION_SCOPE_DRY_RUN'] === '1';
   const probeNames = regionProbeNamesWithEnv(process.env['MESHCORE_REGION_NAMES']);
-  const probeRegion = createRegionProbe(probeNames);
+  const probeRegion = publicRegionProbe(probeNames);
   const channelSecrets = buildChannelSecrets();
   const keyStore = MeshCoreDecoder.createKeyStore({ channelSecrets });
 
@@ -162,10 +162,11 @@ async function rebuildWithAdmission(
             WHERE p.network IN (${UKMESH_NETWORK_SQL_LIST})
               AND ${publicPacketPrivacySql('p')}
               AND p.route_type = 1
-              AND p.path_hash_size_bytes >= 2
+              AND p.path_hash_size_bytes IN (2, 3)
+              AND cardinality(p.path_hashes) * p.path_hash_size_bytes <= 64
               AND p.time > transaction_timestamp() - interval '7 days'
               AND p.time <= transaction_timestamp()
-              AND length(e) >= 4
+              AND length(e) = 2 * p.path_hash_size_bytes
             GROUP BY e
             LIMIT $1`, [settings.maxNodes * 3 + 1],
         );
@@ -182,7 +183,8 @@ async function rebuildWithAdmission(
       const nodeId = (row.node_id ?? '').trim().toUpperCase();
       if (!/^[0-9A-F]+$/.test(nodeId)) continue;
       nodeRoles.set(nodeId, row.role);
-      for (const length of [2, 4, 6]) {
+      // Single-byte paths are too ambiguous for identifying a relay.
+      for (const length of [4, 6]) {
         const key = nodeId.slice(0, length);
         // Once ambiguous, a prefix cannot identify a relay during this refresh.
         prefixIndex.set(key, prefixIndex.has(key) ? null : nodeId);
@@ -216,7 +218,7 @@ async function rebuildWithAdmission(
 
     const decodeCache = createRegionDecodeCache(process.env['REGION_DECODE_CACHE_FILE'], probeNames, channelSecrets, raw => {
       const compat = decodePacketCompat(raw, keyStore);
-      if (!compat.metadataValid || !compat.transportCodes) return null;
+      if (!compat.metadataValid || !compat.transportCodes || compat.routeType !== 0) return null;
       return probeRegion(compat.decoded?.payloadType, compat.decoded?.payload?.raw,
         transportCode0Of(compat.transportCodes));
     });

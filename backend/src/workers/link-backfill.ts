@@ -20,8 +20,8 @@ async function main() {
   }
 
   console.log('[backfill] core.node_links empty, starting historical link backfill');
-  await backfillHistoricalLinks(async (packetHash, rxNodeId, srcNodeId, path, hopCount, pathHashSizeBytes) => {
-    const admission = await queueLinkJob(packetHash, rxNodeId, srcNodeId, path, hopCount, pathHashSizeBytes);
+  await backfillHistoricalLinks(async (packetHash, rxNodeId, srcNodeId, path, hopCount, pathHashSizeBytes, routeType) => {
+    const admission = await queueLinkJob(packetHash, rxNodeId, srcNodeId, path, hopCount, pathHashSizeBytes, routeType);
     if (admission && !['accepted', 'coalesced', 'duplicate'].includes(admission.status)) {
       throw new Error(`LINK_BACKFILL_ADMISSION_${admission.status.toUpperCase()}`);
     }

@@ -94,7 +94,7 @@ export function startIngestService(options: {
     live.packet(packet);
     // The RAM writer admits link work after commit because the worker reads from PostgreSQL.
     if (!ramMode && packet.path?.length && packet.rxNodeId) {
-      void queueLinkJob(packet.packetHash, packet.rxNodeId, packet.srcNodeId, packet.path, packet.hopCount, packet.pathHashSizeBytes)
+      void queueLinkJob(packet.packetHash, packet.rxNodeId, packet.srcNodeId, packet.path, packet.hopCount, packet.pathHashSizeBytes, packet.routeType)
         .then(reportLiveLinkAdmission)
         .catch((error: Error) => console.error('[link-queue] live admission failed', error.message));
     }

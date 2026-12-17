@@ -4,7 +4,7 @@ import { MeshCoreDecoder, calcTransportCodeForRegion, hexToBytes,
   transportCodeMatchesRegion } from '@michaelhart/meshcore-decoder';
 import { decodePacketCompat } from '../mqtt/decodePacket.js';
 import { REGION_NAMES } from './regionNames.js';
-import { createRegionProbe, decodeRegionForPacket, transportCode0Of } from './scopeDecode.js';
+import { createRegionProbe, decodeRegionForPacket, publicRegionProbe, transportCode0Of } from './scopeDecode.js';
 
 // Real route-type 0/3 frames captured from the ukmesh corpus. Each was
 // verified against the live database region_scope column and the
@@ -135,4 +135,14 @@ test('compiled region probes retain upstream behavior across consecutive payload
     if (!probe) { probe = createRegionProbe(names); probes.set(names, probe); }
     return probe(...args);
   });
+});
+
+test('snapshot labels canonicalise aliases and reject unrelated or malformed scopes', () => {
+  const code = calcTransportCodeForRegion('eng-ne', 4, hexToBytes('00'));
+  const unique = publicRegionProbe(['eng-ne', '#eng-ne', 'eng-ne', '$private', '*']);
+  assert.equal(unique(4, '00', code), 'eng-ne');
+  assert.equal(publicRegionProbe(['#eng-ne', 'eng-ne'])(4, '00', code), 'eng-ne');
+  assert.equal(publicRegionProbe(['ENG-NE'])(4, '00', code), null);
+  assert.equal(transportCode0Of('12345'), null);
+  assert.equal(transportCode0Of('1234567890'), null);
 });

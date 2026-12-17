@@ -97,6 +97,35 @@ test('region repair follows real privacy convergence, certifies complete empty r
   await rebuildRegionParticipation();
   assert.equal(await fingerprint(true), unpaged, 'multiple small units preserve every classification, member, cluster and packet count');
   delete process.env['REGION_SCOPE_MAX_PACKETS'];
+  await t.test('only unambiguous transport floods contribute a named path', async () => {
+    const reader = await pool.connect();
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    try {
+      await reader.query(`INSERT INTO mesh.packets
+        (time, network, packet_hash, topic, route_type, path_hashes, rx_node_id,
+         raw_hex, path_hash_size_bytes, visibility_ok, is_private, observation_id)
+        SELECT now() - interval '2 hours', 'ukmesh', 'EVIDENCE-' || kind, 'synthetic/region', route, path,
+               'fixture', raw, width, TRUE, FALSE, gen_random_uuid()
+        FROM (VALUES
+          ('direct', 3, ARRAY['AABB'], '031234000041AABB01', 2),
+          ('mixed', 0, ARRAY['ABCD'], '001234000041ABCD01', 2),
+          ('mixed', 0, ARRAY['DCBA'], '005678000041DCBA01', 2),
+          ('normal', 0, ARRAY['AABBCC'], '001234000081AABBCC02', 3),
+          ('normal', 0, ARRAY['AABB'], '001234000081AABBCC02', 3),
+          ('normal', 3, ARRAY['112233'], '03123400008111223302', 3)
+        ) AS evidence(kind, route, path, raw, width)`);
+      const result: ScopedPacketRow[] = [];
+      await readScopedPackets(reader, regionRebuildSettings(),
+        row => { if (row.packet_hash.startsWith('EVIDENCE-')) result.push(row); }, () => {});
+      assert.deepEqual(result.map(r => r.packet_hash), ['EVIDENCE-mixed', 'EVIDENCE-normal']);
+      assert.equal(result[0]!.raw, null);
+      assert.deepEqual(result[1]!.elems, ['AABBCC']);
+      assert.equal(result[1]!.raw, '001234000081AABBCC02');
+    } finally {
+      await reader.query('ROLLBACK');
+      reader.release();
+    }
+  });
   await t.test('same-hash receptions cross aliases and page limits; late arrivals first appear on the next refresh', async () => {
     const reader = await pool.connect();
     const insert = (network: string, hash: string, element: string, age: string, visible = true) => pool.query(

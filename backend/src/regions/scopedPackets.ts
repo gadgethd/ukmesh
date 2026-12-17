@@ -13,12 +13,14 @@ export interface ScopedPacketRow {
 }
 
 function scopedObservations(range: string): string {
-  return `SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.route_type
+  // Transport-direct (3) carries the remaining prescribed route. Only
+  // transport-flood (0) accumulates a path of relays as it travels.
+  return `SELECT p.packet_hash, p.time, p.raw_hex, p.rx_node_id, p.path_hashes, p.path_hash_size_bytes
     FROM mesh.packets p
    WHERE ${range}
      AND p.network IN (${UKMESH_NETWORK_SQL_LIST})
      AND ${publicPacketPrivacySql('p')}
-     AND p.route_type IN (0, 3)`;
+     AND p.route_type = 0`;
 }
 
 // Keep each packet's path union local instead of globally sorting expanded paths.
@@ -26,11 +28,17 @@ function scopedObservations(range: string): string {
 function groupScopedObservations(observations: string): string {
   return `WITH scoped_observations AS (${observations}), packet_observation_groups AS (
   SELECT p.packet_hash,
-         array_agg(p.path_hashes::text) AS paths,
+         array_agg(p.path_hashes::text) FILTER (WHERE p.path_hash_size_bytes BETWEEN 1 AND 3
+           AND cardinality(p.path_hashes) * p.path_hash_size_bytes <= 64
+           AND NOT EXISTS (SELECT FROM unnest(p.path_hashes) hop
+             WHERE hop IS NULL OR length(hop) <> 2 * p.path_hash_size_bytes)) AS paths,
          min(p.time) AS t0,
          max(p.time) AS t1,
-         (array_agg(p.raw_hex ORDER BY p.time DESC, p.raw_hex COLLATE "C" DESC)
-                 FILTER (WHERE p.route_type IN (0, 3) AND p.raw_hex <> ''))[1] AS raw,
+         -- Packet hashes omit transport codes. Never apply one scope to
+         -- paths seen with a conflicting scope for the same payload.
+         CASE WHEN min(upper(substr(p.raw_hex, 3, 4))) = max(upper(substr(p.raw_hex, 3, 4)))
+           THEN (array_agg(p.raw_hex ORDER BY p.time DESC, p.raw_hex COLLATE "C" DESC)
+                 FILTER (WHERE p.raw_hex <> ''))[1] END AS raw,
          (array_agg(DISTINCT p.rx_node_id) FILTER (WHERE p.rx_node_id IS NOT NULL))[1:40] AS observers
     FROM scoped_observations p
    GROUP BY p.packet_hash

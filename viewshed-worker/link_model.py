@@ -3,6 +3,7 @@
 from __future__ import annotations
 from rf_context import current_usable_path_loss_db
 import json
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -373,9 +374,15 @@ def process_observation_link_job(
     rx_node_id = job.get("rx_node_id")
     src_node_id = job.get("src_node_id")
     path_hashes = job.get("path_hashes", [])
-    path_hash_size_bytes = int(job.get("path_hash_size_bytes") or 1)
-
-    if not rx_node_id or not path_hashes or path_hash_size_bytes <= 1:
+    path_hash_size_bytes = job.get("path_hash_size_bytes")
+    if (
+        not rx_node_id or not isinstance(path_hashes, list) or not path_hashes
+        or path_hash_size_bytes not in (2, 3)
+        or len(path_hashes) * path_hash_size_bytes > 64
+        or job.get("hop_count", len(path_hashes)) != len(path_hashes)
+        or any(not isinstance(value, str) or len(value) != 2 * path_hash_size_bytes
+               or not re.fullmatch(r"[a-fA-F0-9]+", value) for value in path_hashes)
+    ):
         return []
 
     all_nodes, physical_pairs = topology.get(db, (rx_node_id,))
@@ -424,29 +431,31 @@ def process_observation_link_job(
 
     # Each entry: (node_id, node_data, is_unique)
     # is_unique=True means exactly one node matched the hash — high-confidence.
-    resolved: list[tuple[str, dict, bool]] = []
+    resolved: list[tuple[str, dict, bool] | None] = []
     prev_id = rx_node_id
     prev = rx
     visited = {rx_node_id}
 
     for raw_hash in reversed(path_hashes):
         path_hash = normalize_path_hash(raw_hash)
-        if not path_hash:
+        matches = [(nid, nd) for nid, nd in all_nodes.items()
+                   if node_matches_path_hash(nid, path_hash)]
+        # A previous choice cannot turn an ambiguous prefix into a unique one.
+        is_unique = len(matches) == 1
+        candidates = [(nid, nd) for nid, nd in matches if nid not in visited]
+        if not candidates or (prev_id is None and not is_unique):
+            # Preserve the missing position. Joining either side invents a hop.
+            resolved.insert(0, None)
+            prev_id = None
             continue
-        candidates = [
-            (nid, nd)
-            for nid, nd in all_nodes.items()
-            if node_matches_path_hash(nid, path_hash) and nid not in visited
-        ]
-        if not candidates:
-            continue
-
-        is_unique = len(candidates) == 1
 
         best_id = None
         best = None
         best_score = float("-inf")
         for nid, nd in candidates:
+            if is_unique:
+                best_id, best = nid, nd
+                break
             confirmed_bonus = 2.5 if physical_link(nid, prev_id) else 0.0
             distance_score = -node_dist_km(nd, prev) / 12.0
             ambiguity_penalty = local_prefix_ambiguity_penalty(
@@ -458,6 +467,8 @@ def process_observation_link_job(
                 best_id, best = nid, nd
 
         if best_id is None or best is None:
+            resolved.insert(0, None)
+            prev_id = None
             continue
 
         resolved.insert(0, (best_id, best, is_unique))
@@ -467,7 +478,7 @@ def process_observation_link_job(
 
     # rx_node_id is always uniquely known (it's the observer), so mark it unique.
     # src_node_id from the packet header is also authoritative if present.
-    full: list[tuple[str, dict, bool]] = []
+    full: list[tuple[str, dict, bool] | None] = []
     if src_node_id and src_node_id in all_nodes:
         full.append((src_node_id, all_nodes[src_node_id], True))
     full.extend(resolved)
@@ -476,9 +487,11 @@ def process_observation_link_job(
         return []
 
     updates = []
-    for i in range(len(full) - 1):
-        src_id, src, src_unique = full[i]
-        dst_id, dst, dst_unique = full[i + 1]
+    for left, right in zip(full, full[1:]):
+        if left is None or right is None:
+            continue
+        src_id, src, src_unique = left
+        dst_id, dst, dst_unique = right
         if src_id == dst_id:
             continue
         if (

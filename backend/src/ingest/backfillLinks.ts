@@ -10,6 +10,7 @@ export async function backfillHistoricalLinks(
     path: string[],
     hopCount: number | undefined,
     pathHashSizeBytes: number | undefined,
+    routeType: number,
   ) => void | Promise<unknown>,
   options: { windowEnd?: Date; batchSize?: number } = {},
 ): Promise<void> {
@@ -27,6 +28,8 @@ export async function backfillHistoricalLinks(
        FROM mesh.packets
        WHERE time < $1
          AND packet_hash > $2
+         AND route_type IN (0, 1)
+         AND path_hash_size_bytes IN (2, 3)
          AND rx_node_id IS NOT NULL
          AND raw_hex IS NOT NULL
          AND raw_hex != ''
@@ -42,7 +45,8 @@ export async function backfillHistoricalLinks(
       } catch {
         continue;
       }
-      if (compat.metadataValid && (compat.pathHashSize ?? 1) > 1 && compat.pathHashes && compat.pathHashes.length > 0) {
+      if (compat.metadataValid && (compat.routeType === 0 || compat.routeType === 1)
+        && (compat.pathHashSize ?? 1) > 1 && compat.pathHashes && compat.pathHashes.length > 0) {
         // Admission failures are operational failures, not decode failures.
         // Let the privileged caller abort rather than publish a partial graph.
         await queueFn(
@@ -52,6 +56,7 @@ export async function backfillHistoricalLinks(
           compat.pathHashes,
           compat.pathHashCount,
           compat.pathHashSize,
+          compat.routeType,
         );
         queued++;
       }

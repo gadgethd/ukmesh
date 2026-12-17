@@ -110,6 +110,7 @@ export function createRamWriterRuntime(deps: {
               input.pathHashes,
               input.hopCount ?? undefined,
               input.pathHashSizeBytes ?? undefined,
+              input.routeType,
             ).then(reportLiveLinkAdmission)
               .catch((error: Error) => console.error('[link-queue] live admission failed', error.message));
           }

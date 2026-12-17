@@ -21,3 +21,12 @@ export function meetsMemberShare(memberPackets: number, regionPacketsTotal: numb
   if (regionPacketsTotal <= 0) return false;
   return memberPackets * 100 >= regionPacketsTotal * MEMBER_MIN_SHARE_PCT;
 }
+
+/**
+ * Universal "bridge" repeaters are configured to relay scoped traffic for most
+ * of the network's regions (the live distribution puts them at 17+ regions,
+ * with a clean gap down to 11 for ordinary multi-region repeaters), so their
+ * position carries less information about a single region. Downweight them
+ * for shading and preserve their actual observations in the member list.
+ */
+export const BRIDGE_MIN_REGIONS = 12;
