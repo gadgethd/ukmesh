@@ -6,6 +6,7 @@ import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { MAP_STYLE } from '../components/Map/mapConfig.js';
 import './spam-page.css';
 import './analytics-panel.css';
+import { reportSnapshot, type ReportSnapshot } from './incidentSnapshot.js';
 import { SpamSimulation } from './SpamSimulation.js';
 import { SpamArchive } from './HistoricalActivity.js';
 import { Readouts, utcTime } from './AnalyticsPanel.js';
@@ -22,7 +23,7 @@ import { buildZonesGeoJSON, circlePolygon, groupSpamOrigins, type SpamOriginGrou
 // origins are coarse heat zones — never exact identities or locations.
 // ---------------------------------------------------------------------------
 
-import { isIncidentDetail, isIncidentsResp, isStatusResp, type IncidentDetail, type OriginLevel, type PublicIncident, type StatusResp } from '../features/spam/payload.js';
+import { isIncidentDetail, type IncidentDetail, type OriginLevel, type PublicIncident } from '../features/spam/payload.js';
 import { ApiResponseError, fetchJson } from '../utils/api.js';
 import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
 
@@ -355,10 +356,15 @@ function IncidentList({
 
 export function SpamPage() {
   const { privacyGeneration } = useRuntimeFeatures();
-  const [status, setStatus] = useState<StatusResp | null>(null);
-  const [incidents, setIncidents] = useState<PublicIncident[] | null>(null);
+  const [snapshot, setSnapshot] = useState<{ generation: number; reports: ReportSnapshot }>();
+  const [refreshing, setRefreshing] = useState(true);
+  const [cooldown, setCooldown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showLow, setShowLow] = useState(false);
+  const current = snapshot && snapshot.generation === privacyGeneration
+    ? snapshot.reports[showLow ? 'all' : 'standard'] : null;
+  const status = current?.status;
+  const incidents = current?.incidents;
   const [openMapId, setOpenMapId] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
   const requestedIncident = new URLSearchParams(window.location.search).get('incident')?.trim() ?? '';
@@ -379,35 +385,45 @@ export function SpamPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [incidents, requestedIncident]);
 
-  // Fetch status + incidents whenever the confidence filter changes.
   useEffect(() => {
     const controller = new AbortController();
+    const { signal } = controller;
+    let unlock: ReturnType<typeof setTimeout>;
+    setRefreshing(true);
     setError(null);
-    setStatus(null);
-    setIncidents(null);
-    const conf = showLow ? '?minConfidence=0' : '';
-    const incConf = showLow ? '&minConfidence=0' : '';
-    Promise.allSettled([
-      fetchJson(`/api/spam/messages/status${conf}`, {
-        cache: 'no-store', signal: controller.signal,
-      }, { maxBytes: 128 * 1024, validate: isStatusResp }),
-      fetchJson(`/api/spam/messages/incidents?limit=200${incConf}`, {
-        cache: 'no-store', signal: controller.signal,
-      }, { maxBytes: 4 * 1024 * 1024, validate: isIncidentsResp }),
-    ])
-      .then(([s, inc]) => {
-        if (controller.signal.aborted) return;
-        if (s.status === 'fulfilled') setStatus(s.value);
-        if (inc.status === 'fulfilled') setIncidents(inc.value.incidents);
-        if (s.status === 'rejected' || inc.status === 'rejected') {
-          const part = s.status === 'fulfilled' ? 'the incident log' : inc.status === 'fulfilled' ? 'the summary' : 'Spam Watch';
-          const limited = [s,inc].some(result => result.status==='rejected' &&
-            result.reason instanceof ApiResponseError && result.reason.status===429);
-          setError('Could not load '+part+'. '+(limited ? 'Request limit reached. Wait a minute before trying again.' : 'Please try again later.'));
+    setCooldown(false);
+    if (privacyGeneration < 1) {
+      setSnapshot(undefined);
+      setError('Reports are unavailable while the network settings load.');
+      setRefreshing(false);
+      return;
+    }
+    // Defer once so a Strict Mode remount cannot double the expensive read.
+    const start = setTimeout(async () => {
+      let pause = 5000;
+      try {
+        const reports = await reportSnapshot(signal);
+        if (!signal.aborted) setSnapshot({ generation: privacyGeneration, reports });
+      } catch (reason) {
+        if (signal.aborted) return;
+        const limited = reason instanceof ApiResponseError && reason.status === 429;
+        if (limited) pause = 60_000;
+        setError(limited ? 'Reports are busy. Refresh will be available in a minute.' :
+          'Could not update incident reports. Try again shortly.');
+      } finally {
+        if (!signal.aborted) {
+          setRefreshing(false);
+          setCooldown(true);
+          unlock = setTimeout(() => setCooldown(false), pause);
         }
-      });
-    return () => controller.abort();
-  }, [retryVersion, showLow, privacyGeneration]);
+      }
+    }, 0);
+    return () => {
+      clearTimeout(start);
+      clearTimeout(unlock);
+      controller.abort();
+    };
+  }, [retryVersion, privacyGeneration]);
 
   const active = useMemo(() => (incidents ?? []).filter((i) => i.status === 'active'), [incidents]);
   const historical = useMemo(() => (incidents ?? []).filter((i) => i.status === 'closed'), [incidents]);
@@ -509,12 +525,14 @@ export function SpamPage() {
       <SitePageHeader title="Spam Watch" subtitle="Analysis" />
       <header className="analysis-head">
         <div><h2>Incident reports</h2><p>Repeated messages and changing sender names on public channels.</p></div>
-        <button type="button" className="site-btn site-btn--ghost" disabled={!incidents&&!error} onClick={()=>setRetryVersion(v=>v+1)}>
-          {error?'Retry':'Refresh'}
+        <button type="button" className="site-btn site-btn--ghost" disabled={refreshing || cooldown || privacyGeneration < 1} onClick={()=>setRetryVersion(v=>v+1)}>
+          {refreshing && current ? 'Refreshing…' : error ? 'Retry' : 'Refresh'}
         </button>
       </header>
       {error && <div className="sm-error" role="alert">{error}</div>}
-      {!incidents && !error && <LoadingIndicator label="Loading incident reports…" variant="block"/>}
+      {!incidents && !error && <div className="reports-pending">
+        <LoadingIndicator label="Loading incident reports…" variant="block"/>
+      </div>}
       {status && <>
         <div className="analysis-status" data-alert={status.ongoing} role="status">
           <NavigationIcon name="shield"/>
@@ -530,7 +548,7 @@ export function SpamPage() {
           ['Flagged messages · 24h',status.messagesLast24h],['Closed',Math.max(0,status.totalIncidents-status.activeIncidents)],
         ]}/>}
       <div className="analysis-filter">
-        <label className="analysis-check"><input type="checkbox" checked={showLow} onChange={e=>setShowLow(e.target.checked)}/>Include lower confidence</label>
+        <label className="analysis-check"><input type="checkbox" checked={showLow} onChange={e=>{setShowLow(e.target.checked); setOpenMapId(null)}}/>Include lower confidence</label>
         <span>{showLow?'All confidence levels':'50% confidence and above'}</span>
       </div>
       {incidents && incidents.length>0 && <div className="analysis-split">

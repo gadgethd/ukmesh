@@ -276,40 +276,32 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
   border-radius:var(--ukmesh-radius);
   background:radial-gradient(ellipse at 49% 41%,#123346,#071622 85%);
 }
-.analysis-view .scenario-map>svg { width:100%; height:100%; position:absolute; inset:0; cursor:grab; touch-action:none; user-select:none }
-.analysis-view .scenario-map>svg:active { cursor:grabbing }
-.analysis-view .scenario-map :is(svg,[role=button]):focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
-.analysis-view .scenario-map [role=button] { cursor:pointer; color:#ffd697 }
-.analysis-view .scenario-map [role=button][aria-pressed=true] { color:#ff947c }
-.analysis-view .scenario-map [role=button]:hover>circle { fill-opacity:.38 }
-.analysis-view .scenario-map text {
-  font:500 12px var(--font-body);
-  fill:#bfd5e0;
-  paint-order:stroke;
-  stroke:#071622;
-  stroke-width:3px;
-  pointer-events:none;
+.analysis-view .scenario-map .embedded-map { position:absolute; inset:0 }
+.analysis-view .scenario-map .maplibregl-ctrl-attrib {
+  background:#081924e6; color:#ccdae4; font:11px/1.5 var(--font-body); max-width:calc(100% - 18px);
 }
-.analysis-view .scenario-map text.scenario-pin { fill:#1a1820; font-size:14px; font-weight:650; stroke:none }
-.analysis-view .scenario-tools {
-  position:absolute;
-  inset:12px auto auto 12px;
-  display:flex;
-  border:1px solid #47637a;
-  border-radius:10px;
-  overflow:hidden;
-  background:#081928f2;
+.analysis-view .scenario-map .maplibregl-ctrl-attrib a { color:inherit }
+.analysis-view .scenario-map .maplibregl-ctrl-attrib-button { filter:invert(1) }
+.analysis-view .scenario-map .maplibregl-ctrl-group { background:#102433 }
+.analysis-view .scenario-map .maplibregl-ctrl-icon { filter:invert(1) }
+.analysis-view .scenario-map .simulation-area,
+.analysis-view .scenario-map .simulation-fit {
+  font:600 13px/1.25 var(--font-body); padding:8px 12px; cursor:pointer;
+  border-radius:22px; color:#ffceb6; background:#142330; border:1px solid currentColor;
+  box-shadow:0 2px 8px #07121b66;
 }
-.analysis-view .scenario-tools button {
-  min-width:44px; min-height:44px; cursor:pointer; font-size:20px;
-  padding:0 12px; border:0; border-radius:0; background:transparent; color:#f2f8ff;
+.analysis-view .scenario-map .simulation-area[hidden] { display:none }
+.analysis-view .scenario-map .simulation-area[aria-pressed=true] { background:#ffc4a7;color:#241f1a }
+.analysis-view .scenario-map .simulation-fit {
+  position:absolute; top:10px; left:10px; border-color:var(--border); color:var(--text-primary);
 }
-.analysis-view .scenario-tools button+button { border-left:1px solid #38556b }
-.analysis-view .scenario-tools button:last-child { font-size:13px }
-.analysis-view .scenario-map [role=button]:focus-visible>circle { stroke:#fff; stroke-width:3px }
-.analysis-view .scenario-tools button:hover { background:#21445d }
-.analysis-view .scenario-tools button:disabled { cursor:default; opacity:.53 }
-.analysis-view .scenario-tools button:focus-visible { outline-offset:-3px }
+.analysis-view .scenario-map button:focus-visible { outline:2px solid white; outline-offset:2px }
+.analysis-view .scenario .scenario-heading { min-height:50px; margin-bottom:8px }
+.analysis-view .scenario .scenario-heading .analysis-switch { width:auto }
+.analysis-view .scenario .scenario-heading .analysis-switch button { padding-inline:10px }
+.analysis-view .scenario .scenario-heading .scenario-badge { margin-left:auto }
+.analysis-view .scenario-map+.analysis-panel .scenario-heading+div>p:first-of-type { min-height:3.1em }
+.analysis-view .reports-pending { min-height:210px; display:grid; place-items:center }
 .analysis-view .scenario-watermark { position:absolute; bottom:12px; left:12px; pointer-events:none; font:13px var(--font-mono); color:#ffcc8d; padding:5px 8px; border-radius:5px; background:#111d29db }
 .analysis-view .scenario-badge { color:#ffba9d; display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:550 }
 .analysis-view .scenario-badge::before { content:""; border-radius:50%; width:8px; height:8px; background:currentColor }
@@ -323,7 +315,7 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 .analysis-view .scenario li { display:grid; grid-template-columns:80px 1fr 16px; gap:8px; align-items:center; font:13px var(--font-mono); color:var(--text-secondary) }
 .analysis-view .scenario li i { display:block; height:6px; border-radius:3px; background:var(--accent) }
 .analysis-view .scenario-map+.analysis-panel { display:block }
-.analysis-view .scenario-map+.analysis-panel .analysis-head:has(>.scenario-badge:only-child) { margin-bottom:12px }
+
 .analysis-view .scenario-map+.analysis-panel>div .analysis-note { margin:0 }
 @media(min-width:1600px) {
   .analysis-view .scenario-map { min-height:clamp(375px,23vw,600px) }
@@ -333,8 +325,8 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 }
 @media(max-width:550px){
   .analysis-view .scenario-map { aspect-ratio:1.12 }
-  .analysis-view .scenario-map>svg { touch-action:pan-y pinch-zoom }
-  .analysis-view .scenario-map .scenario-tools { inset:7px auto auto 7px }
+
+
   .analysis-view .scenario-values { gap:6px }
   .analysis-view .scenario-values dt { font-size:12px; min-height:32px }
   .analysis-view .scenario-values dd { font-size:18px }
