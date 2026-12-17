@@ -1,0 +1,44 @@
+/* Inserted only in the preview iframe document. Leave Health Check's light mode intact. */
+html.ukmesh-embed #app > header {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--ukmesh-border);
+  background: var(--ukmesh-panel);
+}
+html.ukmesh-embed #stats { font-variant-numeric: tabular-nums; }
+html.ukmesh-embed #stats .stat > span[id] { color: var(--ukmesh-text); font-weight: 650; }
+html.ukmesh-embed #map-tools button {
+  border-radius: var(--ukmesh-radius);
+  font-weight: 560;
+  box-shadow: 0 3px 10px #0003;
+}
+html.ukmesh-embed #map-tools button:is(:hover,.active,[aria-expanded="true"]) {
+  border-color: var(--ukmesh-accent);
+  background: var(--ukmesh-raised);
+  color: var(--ukmesh-accent);
+}
+html.ukmesh-embed :is(#plan-panel,#sim-panel,.mobile-sheet) { border-color: var(--ukmesh-border); }
+body[data-layout="guided"][data-ui-theme="dark"] {
+  --panel-soft: var(--ukmesh-raised);
+  --muted-strong: var(--ukmesh-muted);
+  --shadow: none;
+  background: var(--ukmesh-bg);
+}
+body[data-layout="guided"] #hero-title {
+  font-weight: 630;
+  letter-spacing: -.04em;
+  line-height: 1.15;
+  font-size: clamp(24px, 2.6vw, 34px);
+}
+body[data-layout="guided"] .noc-shell { padding-block-start: clamp(18px, 2.5vw, 30px); }
+body[data-layout="guided"] :is(.panel,.health-pocket,.session-code,.control-button) {
+  border-radius: var(--ukmesh-radius);
+}
+body[data-layout="guided"][data-ui-theme="dark"] .panel { border: 1px solid var(--ukmesh-border); }
+body[data-layout="guided"][data-ui-theme="dark"] #session-code {
+  background: var(--ukmesh-raised);
+  box-shadow: none;
+  border: 1px solid var(--ukmesh-border);
+  color: var(--ukmesh-accent);
+  text-shadow: none;
+}
+body[data-layout="guided"] .health-pocket { font-variant-numeric: tabular-nums; }

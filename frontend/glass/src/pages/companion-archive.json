@@ -1,0 +1,125 @@
+{
+  "day": "2026-12-06T06:00:00Z",
+  "buckets": [
+    {
+      "messages": 80,
+      "senders": 1
+    },
+    {
+      "messages": 67,
+      "senders": 1
+    },
+    {
+      "messages": 43,
+      "senders": 1
+    },
+    {
+      "messages": 42,
+      "senders": 1
+    },
+    {
+      "messages": 41,
+      "senders": 1
+    },
+    {
+      "messages": 38,
+      "senders": 1
+    },
+    {
+      "messages": 36,
+      "senders": 1
+    },
+    {
+      "messages": 30,
+      "senders": 1
+    },
+    {
+      "messages": 26,
+      "senders": 2
+    },
+    {
+      "messages": 25,
+      "senders": 2
+    },
+    {
+      "messages": 24,
+      "senders": 2
+    },
+    {
+      "messages": 23,
+      "senders": 1
+    },
+    {
+      "messages": 20,
+      "senders": 1
+    },
+    {
+      "messages": 18,
+      "senders": 1
+    },
+    {
+      "messages": 17,
+      "senders": 1
+    },
+    {
+      "messages": 15,
+      "senders": 2
+    },
+    {
+      "messages": 14,
+      "senders": 1
+    },
+    {
+      "messages": 13,
+      "senders": 2
+    },
+    {
+      "messages": 12,
+      "senders": 2
+    },
+    {
+      "messages": 11,
+      "senders": 3
+    },
+    {
+      "messages": 10,
+      "senders": 3
+    },
+    {
+      "messages": 9,
+      "senders": 3
+    },
+    {
+      "messages": 8,
+      "senders": 5
+    },
+    {
+      "messages": 7,
+      "senders": 6
+    },
+    {
+      "messages": 6,
+      "senders": 13
+    },
+    {
+      "messages": 5,
+      "senders": 8
+    },
+    {
+      "messages": 4,
+      "senders": 9
+    },
+    {
+      "messages": 3,
+      "senders": 18
+    },
+    {
+      "messages": 2,
+      "senders": 50
+    },
+    {
+      "messages": 1,
+      "senders": 463
+    }
+  ]
+}

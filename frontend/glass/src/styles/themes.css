@@ -1,0 +1,179 @@
+/* DEV Glass. Cool controls, warm traffic series and neutral reading surfaces.
+   Map scales, alerts and online status retain their own semantic colours. */
+html[data-glass], html[data-glass] .site-layout, html[data-glass] .site-main {
+  color-scheme: dark;
+  --bg-base: #111417;
+  --bg-panel: rgb(26 30 35 / 71%);
+  --bg-panel-alt: rgb(235 245 250 / 6%);
+  --bg-hover: #30383d;
+  --text-primary: #f5f6f5;
+  --text-secondary: #bcc5c8;
+  --border: rgb(232 239 242 / 12%);
+  --accent: #84e1e8;
+  --traffic: #ffca9d;
+  --traffic-tint: color-mix(in srgb, var(--traffic) 10%, transparent);
+  --ukmesh-accent-ink: #0b2022;
+  --preview-corner: clamp(17px,1.45vw,28px);
+  --preview-shadow: inset 0 1px #ffffff14, 0 8px 22px -18px #000a;
+  --radius: 11px;
+  --radius-md: 12px;
+  --sky-cool: #235663;
+  --sky-warm: #5e4144;
+  --preview-canvas:
+    radial-gradient(ellipse 82% 660px at 3% 0%,var(--sky-cool),transparent 79%),
+    radial-gradient(ellipse 75% 670px at 98% 0%,var(--sky-warm),transparent 79%),var(--bg-base);
+  --bg-secondary: var(--bg-panel-alt);
+  --bg-active: var(--bg-hover);
+  --text-muted: var(--text-secondary);
+  --ukmesh-accent: var(--accent);
+  --ukmesh-text: var(--text-primary);
+  --ukmesh-muted: var(--text-secondary);
+  --ukmesh-border: var(--border);
+  --ukmesh-panel: var(--bg-panel);
+  --ukmesh-bg: var(--bg-base);
+  --ukmesh-raised: var(--bg-panel-alt);
+  --ukmesh-hover: var(--bg-hover);
+  --border-bright: color-mix(in srgb, var(--border) 78%, var(--accent));
+  --accent-dim: color-mix(in srgb, var(--accent) 11%, transparent);
+  --accent-glow: color-mix(in srgb, var(--accent) 52%, transparent);
+  --ukmesh-focus: color-mix(in srgb, var(--accent) 82%, var(--text-primary));
+  --online: #74edb0;
+  --danger: #ff8f98;
+  --radius-lg: var(--preview-corner);
+  --ukmesh-radius: var(--preview-corner);
+  color: var(--text-primary);
+  accent-color: var(--accent);
+}
+html[data-glass] .site-main { background: var(--preview-canvas); }
+html[data-glass] .site-main :is(select,option){background-color:#22272b;color:var(--text-primary)}
+html[data-glass] .site-main :is(
+  .site-stats-section, .mesh-home__activity, .mesh-home__choices, .repeater-details-card,
+  .regions-page__side, .topology-page__map, .topology-page__stats, .topology-page__hubs,
+  .tropo-page__side, .tropo-page__map, .stats-page__summary, .stats-page__chart,
+  .stats-page__observer-section, .stats-page__channel-traffic, .document-topics, .hw-card,
+  .lib-card, .owner-login
+) {
+  border-radius: var(--preview-corner);
+  box-shadow: var(--preview-shadow);
+}
+html[data-glass] .site-main .mesh-home__choices { overflow: hidden; }
+html[data-glass] .mesh-home .mesh-home__header h1 {
+  font-size: clamp(2.2rem, 3.6vw, 3.7rem);
+  line-height: 1.13;
+  letter-spacing: -.045em;
+}
+html[data-glass] .mesh-home .mesh-home__header p { line-height: 1.55; }
+html[data-glass] .mesh-home .mesh-home__header { align-items: center; }
+html[data-glass] .mesh-home :is(.mesh-home__panel-head,.site-stats-section .site-section__head) {
+  padding-inline: clamp(15px, 1.6vw, 23px);
+}
+html[data-glass] .mesh-home :is(.mesh-home__packet-readout,.mesh-home__packet-count,.site-stats-grid .site-stat) {
+  padding-inline: clamp(15px, 1.6vw, 23px);
+}
+html[data-glass] .mesh-home .mesh-home__events li { min-block-size: 47px; }
+html[data-glass] .mesh-home .mesh-home__events time { font-size: 14px; }
+html[data-glass] .site-main .stats-page__tab {
+  color: var(--text-secondary);
+  background-color: var(--bg-panel);
+  border-color: var(--border);
+}
+html[data-glass] .site-main .stats-page__tab:is(:hover,.stats-page__tab--active) {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent-glow);
+}
+html[data-glass] .site-main :is(.stats-page__chart-title,.topology-page__hubs h2) {
+  font: 580 16px/1.35 var(--font-body);
+  letter-spacing: -.025em;
+}
+html[data-glass] .site-main :is(.stats-page__stat-value,.repeater-details-card__value,.repeater-top-list__adverts) {
+  font-variant-numeric: tabular-nums;
+}
+html[data-glass] .repeater-details-card__header h2 {
+  font-size: clamp(21px, 2vw, 28px);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+}
+html[data-glass] .repeater-details-card__section h3 {
+  font: 620 18px/1.35 var(--font-body);
+  letter-spacing: -.025em;
+}
+html[data-glass] .repeater-details-card__field { min-inline-size: 0; }
+html[data-glass] .repeater-details-card__value { overflow-wrap: anywhere; }
+html[data-glass] .repeater-top-list__rank { font-size: 15px; }
+html[data-glass] .repeater-top-list__item { transition: background-color .15s, color .15s; }
+html[data-glass] .repeater-search-tools .repeater-search-box { max-width: none; }
+html[data-glass] .site-main :is(.repeater-details-card__header, .repeater-details-card__section, .repeater-activity-heading) {
+  padding: clamp(15px, 1.8vw, 24px);
+}
+html[data-glass] .site-main .repeater-details-card__grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr));
+  gap: 18px 22px;
+}
+@media (max-width: 600px) {
+  html[data-glass] .mesh-home .mesh-home__header { padding-block: 2px 14px; margin-bottom: 14px; }
+  html[data-glass] .mesh-home .site-workspace-title__actions { width: 100%; }
+  html[data-glass] .mesh-home .site-workspace-title__actions .site-btn { flex: 1 1 auto; padding-inline: 10px; }
+  html[data-glass] .site-main .repeater-search-tools .repeater-locate { flex: 1 1 auto; }
+  html[data-glass] .site-main .repeater-details-card__grid { gap: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-glass] .repeater-top-list__item { transition: none; }
+}
+
+/* Only composite two bounded gradient surfaces. The original background stays
+   available with reduced motion, on embedded tools and without :has support. */
+.sky-drift,.motion-control{display:none}
+@media (prefers-reduced-motion:no-preference){
+  html[data-glass] .site-main:has(>.sky-drift){
+    position:relative;
+    isolation:isolate;
+    background:var(--bg-base);
+  }
+  html[data-glass] .site-main:has(>.sky-drift)>.sky-drift{
+    display:block;
+    position:absolute;
+    inset:0 0 auto;
+    height:min(100%,max(975px,103vh));
+    mask-image:linear-gradient(to bottom,#000 80%,transparent);
+    overflow:hidden;
+    pointer-events:none;
+    z-index:-1;
+    contain:strict;
+  }
+  .sky-drift::before,.sky-drift::after{
+    content:"";
+    position:absolute;
+    top:0;
+    width:min(112%,2100px);
+    height:min(128%,1610px);
+    background:
+      radial-gradient(ellipse 46% 42% at 46% 48%,transparent 40%,#ffc39912 65%,transparent 91%),
+      radial-gradient(ellipse closest-side,var(--sky-warm),transparent);
+    right:max(-46%,-820px);
+    animation:warm-drift 23s ease-in-out infinite alternate;
+  }
+  .sky-drift::before{
+    background:
+      radial-gradient(ellipse 49% 43% at 42% 48%,transparent 45%,#a0edf00f 61%,transparent 76%),
+      radial-gradient(ellipse closest-side,var(--sky-cool),transparent);
+    left:max(-40%,-700px);
+    animation:cool-drift 28s ease-in-out infinite alternate;
+  }
+  @keyframes warm-drift{
+    from{transform:translate(0,-46%);opacity:.8}
+    to{transform:translate(-21%,-35%);opacity:.62}
+  }
+  @keyframes cool-drift{
+    from{transform:translate(0,-33%);opacity:.88}
+    to{transform:translate(18%,-41%);opacity:1}
+  }
+  [data-motion-paused] .sky-drift::before,[data-motion-paused] .sky-drift::after,.sky-drift[data-rest]::before,.sky-drift[data-rest]::after{animation-play-state:paused}
+  .motion-control{
+    display:flex;align-items:center;gap:10px;margin:14px 0 0;padding:12px 8px;
+    border:0;border-top:1px solid var(--border);background:none;color:var(--text-secondary);
+    width:100%;min-height:44px;cursor:pointer;font:500 13px var(--font-body);
+  }
+  .motion-control:hover{color:var(--accent)}
+}
+html[data-glass] .site-main :is(.analysis-view,.repeater-page .site-content){max-width:none}

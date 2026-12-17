@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:glass": "node scripts/glass.mjs",
+    "test:glass": "node scripts/glass.mjs test",
+    "bench:glass": "node scripts/measure-glass.mjs",
     "budget": "node scripts/check-performance-budgets.mjs && npm run budget:routes",
     "lint:css": "node scripts/check-css-structure.mjs",
     "soak:production": "node scripts/soak-production.mjs",

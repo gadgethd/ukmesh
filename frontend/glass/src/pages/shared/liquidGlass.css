@@ -1,0 +1,205 @@
+/* Keep refraction on small interactive surfaces. Large panels use a matte tint. */
+html[data-glass] .site-layout {
+  --rim: inset 0 1px 1px #ffffff40, inset 0 -1px #ffffff0c, 0 3px 8px #0002;
+  --glass-tint: linear-gradient(155deg,#ffffff14,#ffffff03 49%,#ffffff09);
+  --glass-surface: linear-gradient(145deg,#ffffff0b,transparent 55%),var(--bg-panel);
+  --glass-light: radial-gradient(ellipse 105px 68px at var(--light-x,28%) var(--light-y,-45px),#ffffff20,transparent);
+  --glass-filter: saturate(125%) blur(3px) var(--glass-refraction,brightness(1.05));
+  background: radial-gradient(ellipse 820px 630px at 6% 0,#1d343b,transparent 78%),var(--bg-base);
+}
+html[data-glass] .site-layout .site-header{
+  background:#161a1ddb;
+  backdrop-filter:saturate(120%) blur(20px);
+  border-color:var(--border);
+}
+html[data-glass] .site-layout .site-nav{
+  background:linear-gradient(to bottom,#ffffff03,transparent 50%),#15191cc4;
+  border-color:var(--border);
+}
+html[data-glass] .site-layout .site-nav__label{color:#a8b1b5}
+html[data-glass] .site-layout .site-nav__group:first-child .site-nav__label{display:none}
+@media(min-height:868px){
+  html[data-glass] .site-layout .site-nav__group+.site-nav__group{border-top:none;margin-top:clamp(8px,1.1dvh,20px)}
+}
+@media(min-width:1120px){
+  /* The owner link is already in the header on desktop. */
+  .site-nav a[href="/login"]{display:none}
+  html[data-glass] .site-layout .site-header__owner[aria-current]{
+    background:var(--glass-tint),var(--accent-dim);
+    color:var(--accent);
+  }
+}
+html[data-glass] .site-layout .site-nav__link:not([aria-current]){color:#d8dfe1}
+html[data-glass] .site-layout .site-nav__link:not([aria-current]) svg{color:#aebbbf}
+html[data-glass] .site-layout .site-nav__link{
+ position:relative;isolation:isolate;border-radius:50px;transition:color .15s;
+}
+html[data-glass] .site-layout .site-nav__link[aria-current]{
+ color:#b9f0f1;background:none;box-shadow:none
+}
+html[data-glass] .site-layout .site-nav__link[aria-current]::before{
+ content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;
+ background:var(--glass-light),var(--glass-tint),#72d6df1c;
+ box-shadow:var(--rim),inset 0 0 0 1px #b5efe913;
+ backdrop-filter:var(--glass-filter);pointer-events:none
+}
+html[data-glass] .site-layout .site-nav__link:hover:not([aria-current]){background:var(--glass-light),#ffffff0a;color:#fff}
+html[data-glass] .site-layout :is(.site-header__owner,.site-jump,.site-btn--ghost,.oh-head select,.archive-list select,.archive-paging button,.archive-menu-toggle,.site-select) {
+ background:var(--glass-tint),#181c1f4a;
+ border-radius:40px;box-shadow:var(--rim);border:1px solid #ffffff20;
+ color:var(--text-primary);
+}
+html[data-glass] .site-layout select:not([multiple]){
+ background-color:#ffffff0c;
+}
+html[data-glass] .site-layout .site-header .site-header__owner{color:var(--text-primary)}
+html[data-glass] .site-layout :is(.site-header__owner,.site-jump){
+ padding-inline:15px;min-height:38px;
+}
+html[data-glass] .site-layout .site-finder{
+ background:linear-gradient(150deg,#ffffff0c,transparent 60%),#191d20f0;
+ backdrop-filter:blur(20px) saturate(150%);box-shadow:var(--rim),0 18px 70px #0006;border-color:#dafeff24
+}
+html[data-glass] .site-layout .home-matches{
+ background:linear-gradient(145deg,#ffffff12,transparent),#171c1ff5;
+ backdrop-filter:blur(20px) saturate(145%);box-shadow:var(--rim),0 16px 44px #0004
+}
+html[data-glass] .site-layout .site-main :is(.oh-panel,.oh-readouts,.archive-body section,.atlas-rail,.forecast-deck,.ref-contact section,.ref-source .prose-section,.ref-privacy .prose-section,.owner-login,.document-topics,.stats-page__summary,.stats-page__chart,.regions-page__side,.tropo-page__side,.analysis-panel,.analysis-readouts,.analysis-status,.owner-demo__banner,.companion-task,.regional-empty){
+ border-radius:var(--preview-corner);box-shadow:var(--preview-shadow);
+ background:var(--glass-surface);border:1px solid var(--border)
+}
+html[data-glass] .site-main :is(.conditions-readings>div,.oh-start a,.lib-card,.site-stat:not(.oh-home *)){
+ border-radius:calc(var(--preview-corner) * .65);border-color:#ffffff0c;
+ background:#ffffff08;
+ box-shadow:none
+}
+html[data-glass] .site-main .oh-start a{
+ background:var(--glass-light),#ffffff08;border:1px solid #ffffff0c;
+ box-shadow:none;
+}
+html[data-glass] .site-layout :is(.home-finder input,.archive-query input){
+ border:1px solid #e9f2f329;border-radius:44px;
+ background:var(--glass-light),var(--glass-tint),#0e131660;
+ box-shadow:var(--rim);backdrop-filter:var(--glass-filter);
+}
+html[data-glass] .site-layout .site-btn--primary{
+ background:radial-gradient(ellipse 110px 60px at var(--light-x,50%) var(--light-y,-30px),#ffffffe3,transparent),linear-gradient(160deg,#b0eeef,var(--accent) 70%);
+ color:var(--ukmesh-accent-ink);border-radius:40px;border-color:#c0ffff60;
+ box-shadow:inset 0 1px 2px #fffa,inset 0 -2px 3px #16414735
+}
+html[data-glass] .site-main :is(.directory-results a[aria-current],.stats-page__tab--active,.ref-filter button[aria-pressed=true],.document-topics a[aria-current]){
+ background:var(--glass-light),var(--glass-tint),var(--accent-dim);color:#c4f3f3;
+ border-radius:var(--radius-md);box-shadow:inset 0 0 0 1px #c4f3f31f;
+ backdrop-filter:var(--glass-filter);
+}
+html[data-glass] .site-layout :is(.site-btn--ghost,.site-jump,.site-header__owner,.oh-start a,.control-button,.ref-filter button,.tropo-page__play,.tropo-page__jump,.owner-node-identity,.stats-page__tab,.document-topics a)[data-lit]{
+ background-image:var(--glass-light),var(--glass-tint);border-color:#ceefff44
+}
+html[data-glass] :is(.directory-results a,.atlas-ranking button)[data-lit]:not([aria-current],[aria-pressed=true]){background:var(--glass-light),#ffffff0a}
+@media(prefers-reduced-motion:no-preference){
+ html[data-glass]:not([data-motion-paused]) .site-layout :is(.site-btn,.site-header__owner,.site-jump,.oh-start a,.archive-paging button,.stats-page__tab){
+  transition:transform .28s cubic-bezier(.22,.85,.36,1.35),box-shadow .18s,border-color .18s;
+ }
+ html[data-glass]:not([data-motion-paused]) .site-layout :is(.site-btn,.site-header__owner,.site-jump,.oh-start a,.archive-paging button,.stats-page__tab):active:not(:disabled){transform:scale(.965);transition-duration:.085s}
+}
+@media(max-width:720px){
+ html[data-glass] .site-layout :is(.site-header__owner,.site-jump){padding-inline:11px}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ html[data-glass] .site-layout :is(.site-nav,.site-header,.site-finder,.home-matches,.site-main .oh-panel,.site-main .oh-readouts,.site-main .archive-body section){
+  background:#1d2125!important;backdrop-filter:none!important
+ }
+ html[data-glass] .site-layout :is(input,button,a,select),html[data-glass] .site-layout .site-nav__link[aria-current]::before{
+  backdrop-filter:none!important
+ }
+}
+@media not (prefers-reduced-transparency:reduce) {
+ @media (forced-colors:none){
+  html[data-glass] .site-layout :is(.site-header__owner,.site-jump,.tropo-page__play)[data-lit],html[data-glass] .site-main .radio-guides form label:focus-within {
+    backdrop-filter:var(--glass-filter)
+  }
+ }
+}
+
+/* WebKit paints a square over composited buttons on touch. Keep keyboard focus
+   and provide a pressed state that follows the shape of the actual control. */
+html[data-glass] :is(a,button,summary,label,[role="button"],[role="tab"],select) {
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-glass] .site-layout :is(.site-jump,.site-nav__link,.site-header__owner):active {
+  color: var(--accent);
+  background-color: var(--accent-dim);
+}
+html[data-glass] .site-layout :is(.site-jump,.site-nav__link,.site-header__owner):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Two equal hit targets and a single inset selection. The active element
+   stays in the same place as focus moves, including when the text wraps. */
+html[data-glass] .site-layout .site-main :is(.radio-mode,.analysis-switch,.atlas-modes) {
+  --inset: 3px;
+  position: relative;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  padding: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #09131966;
+  box-shadow: inset 0 2px 5px #0002;
+  max-width: 100%;
+}
+html[data-glass] .site-layout .site-main :is(.radio-mode,.analysis-switch,.atlas-modes)::before {
+  position: absolute;
+  content: "";
+  pointer-events: none;
+  inset-block: var(--inset);
+  inset-inline-start: var(--inset);
+  width: calc(50% - var(--inset));
+  border-radius: inherit;
+  background: var(--glass-tint), #85e0e820;
+  box-shadow: inset 0 0 0 1px #c3f8fa2e, inset 0 1px 1px #fff2, 0 1px 4px #0002;
+  z-index: -1;
+}
+html[data-glass] .site-main :is(.radio-mode,.analysis-switch,.atlas-modes):has(> :nth-child(2):is([aria-current],[aria-pressed=true]))::before {
+  transform: translateX(100%);
+}
+html[data-glass] .site-layout .site-main :is(.radio-mode,.analysis-switch,.atlas-modes) > :is(a,button) {
+  min-width: 0;
+  min-height: 36px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  font: 550 14px/1.25 var(--font-body);
+  padding: 6px 16px;
+}
+html[data-glass] .site-layout .site-main :is(.radio-mode,.analysis-switch,.atlas-modes) > :is(a,button):is([aria-current],[aria-pressed=true],:hover) {
+  color: #d0f6f6;
+}
+html[data-glass] .site-layout .site-main :is(.radio-mode,.analysis-switch,.atlas-modes) > :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  html[data-glass]:not([data-motion-paused]) .site-main :is(.radio-mode,.analysis-switch,.atlas-modes)::before {
+    transition: transform .2s cubic-bezier(.2,.7,.2,1);
+  }
+}
+@media (pointer:coarse) {
+  html[data-glass] .site-layout .site-main :is(.radio-mode,.analysis-switch,.atlas-modes) > :is(a,button) {
+    min-height: 44px;
+  }
+}
+@media (max-width:540px) {
+  html[data-glass] .site-layout .site-main .radio-mode { width: 100% }
+  html[data-glass] .site-layout .site-main .radio-mode a { font-size: 13px; padding-inline: 6px }
+  html[data-glass] .site-layout .site-main .radio-mode svg { display: none }
+}
