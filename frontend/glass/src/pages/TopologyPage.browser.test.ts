@@ -50,6 +50,12 @@ browserTest('topology preserves native layers, selection and controls across rep
       releaseRenderer();
     }
     await expect(canvas).toBeVisible(renderBudget);
+    const samples = page.locator('.topology-link-sample');
+    await expect(samples).toHaveCount(2);
+    await expect(samples.first()).toBeVisible();
+    await expect(samples.last()).toBeVisible();
+    await expect(samples.first()).toHaveCSS('background-color', 'rgb(97, 234, 255)');
+    await expect(samples.last()).toHaveCSS('background-color', 'rgb(195, 205, 211)');
     const map = await mapHandle(page);
     await expect.poll(() => map.evaluate(map =>
       Boolean(map.getLayer('topology-node') && map.isSourceLoaded('topology-nodes')),
@@ -62,6 +68,8 @@ browserTest('topology preserves native layers, selection and controls across rep
     }
     await expect(page.locator('.atlas-rail h3')).toBeVisible();
     await page.getByRole('button', { name: 'Back to bridges' }).click();
+    await expect(samples.first()).toHaveCSS('background-color', 'rgb(34, 211, 238)');
+    await expect(samples.last()).toHaveCSS('background-color', 'rgb(136, 153, 164)');
     await expect(page.locator('.atlas-rail h3')).toHaveCount(0);
     await expect(page.locator('.atlas-ranking .is-bridge').first()).toBeVisible();
     assert.deepEqual(errors, []);

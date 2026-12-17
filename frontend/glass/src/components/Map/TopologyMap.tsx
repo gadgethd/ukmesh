@@ -4,6 +4,7 @@ import { EmbeddedMap } from './EmbeddedMap.js';
 import { DEFAULT_CENTER } from './mapConfig.js';
 import {
   hasCoordinates,
+  observedLinkColour,
   buildTopologyLinksGeoJSON,
   buildTopologyNodesGeoJSON,
   type TopologyMapLink,
@@ -308,8 +309,8 @@ export function TopologyMap({
       <div className="topology-page__map-legend" aria-label="Topology map legend">
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--strong" /> Repeater</span>
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--bridge" /> Bridge</span>
-        <span><i className="topology-link-sample" /> 4+ each way</span>
-        <span><i className="topology-link-sample is-grey" /> Fewer than 4 one way</span>
+        <span><i className="topology-link-sample" style={{ backgroundColor: observedLinkColour(true, !!selectedNodeId) }} /> 4+ each way</span>
+        <span><i className="topology-link-sample" style={{ backgroundColor: observedLinkColour(false, !!selectedNodeId) }} /> Fewer than 4 one way</span>
       </div>
     </div>
   );

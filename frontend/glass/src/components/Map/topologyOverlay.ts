@@ -33,8 +33,13 @@ export function hasCoordinates(node: TopologyMapNode): node is TopologyMapNode &
     && lon >= -180 && lon <= 180;
 }
 
+export function observedLinkColour(reciprocal: boolean, selected: boolean): string {
+  if (reciprocal) return selected ? '#61eaff' : '#22d3ee';
+  return selected ? '#c3cdd3' : '#8899a4';
+}
+
 function linkColor(link: TopologyMapLink, selected: boolean): string {
-  if (link.reciprocal === false) return selected ? '#c3cdd3' : '#8899a4';
+  if (link.reciprocal !== undefined) return observedLinkColour(link.reciprocal, selected);
   if (selected) return '#f8fafc';
   if (link.strongObservations > 0) return '#22d3ee';
   if (link.pathLossDb == null) return '#70d7ef';
