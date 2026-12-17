@@ -36,6 +36,10 @@ Keep the archive outside Git. Never point it at a database export.
   Without local rasters the page requests them from the site's forecast service.
   Newer forecasts come from the service.
 
+For subsequent forecasts, publish the [DEV forecast images](../../tropo-worker/README.md#glass-on-dev)
+to the directory served at `/tropo/data/`. The client picks up a newer cycle
+on opening the forecast. The site bundle can keep its dated fallback.
+
 The server must provide the normal DEV runtime configuration, API, forecast
 and tool routes. Deploy only the DEV build at the site root. Keep the
 current tool installations intact.

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 import tropo_worker as forecast
 
 
@@ -23,7 +24,7 @@ class ForecastPublication(unittest.TestCase):
         self.meta = dict(lat0=50., lon0=-2., dlat=.25, dlon=.25, ni=2, nj=2)
         self.enterContext(patch.object(forecast, 'fetch_grib', return_value=b'fixture'))
         self.enterContext(patch.object(forecast, 'parse_grib', return_value=({}, self.meta)))
-        self.enterContext(patch.object(forecast, 'load_land_mask', return_value=self.mask))
+        self.enterContext(patch.object(forecast, 'load_land_mask', side_effect=lambda _: self.mask))
         self.enterContext(patch.object(forecast, 'compute_index', side_effect=lambda _: (self.index, self.index)))
         self.enterContext(patch.object(forecast, 'log'))
 
@@ -56,6 +57,49 @@ class ForecastPublication(unittest.TestCase):
         manifest = json.loads((self.root / 'index.json').read_text())
         self.assertEqual([step['forecast_hour'] for step in manifest['steps']], list(range(0, 121, 3)))
         self.assertTrue(all((self.root / step['file']).is_file() for step in manifest['steps']))
+
+    def test_glass_keeps_quiet_cells_visible_without_changing_land_statistics(self):
+        self.index = np.full((12, 14), 22.)
+        self.mask = np.ones_like(self.index, dtype=bool)
+        old = self.publish()
+        with patch.object(sys, 'argv', ['tropo_worker.py', '--glass', '--out', self.work,
+                                       '--hours', '0-3', '--cycle', self.cycle.isoformat()]):
+            self.assertEqual(forecast.main(), 0)
+        new = json.loads((self.root / 'index.json').read_text())
+        self.assertEqual(new['bounds'], old['bounds'])
+        self.assertEqual(len(new['steps']), 2)
+        for step, original in zip(new['steps'], old['steps']):
+            self.assertEqual({**step, 'file': original['file']}, original)
+            with Image.open(self.root / original['file']) as image:
+                self.assertEqual(image.getchannel('A').getextrema(), (0, 0))
+            with Image.open(self.root / step['file']) as image:
+                self.assertEqual(image.size, (new['width'], new['height']))
+                self.assertEqual(image.getpixel((56, 48)), (0, 207, 227, 196))
+                self.assertEqual(image.getpixel((0, 48))[3], 0)
+                self.assertTrue(0 < image.getpixel((10, 48))[3] < 196)
+
+    def test_glass_map_follows_web_mercator_and_preserves_direction(self):
+        # A linear ramp in degrees exposes the latitude at each output row.
+        latitudes = np.array([[49.], [55.5], [62.]])
+        with patch.object(forecast, 'SCALE', 1):
+            image = forecast.mercator_grid(latitudes + np.array([-1., 0., 1.]))
+        self.assertAlmostEqual(image[1, 1], 56.04310834)
+        self.assertTrue(np.all(np.diff(image, axis=0) < 0))
+        self.assertTrue(np.all(np.diff(image, axis=1) > 0))
+
+    def test_glass_sampling_preserves_thresholds_and_missing_cells(self):
+        cells = np.zeros((12, 14))
+        cells[6, 7] = 99.9
+        field = forecast.mercator_grid(cells)
+        self.assertGreaterEqual(field.min(), 0)
+        self.assertLess(field.max(), 100)
+        path = self.root / 'test.png'
+        for value, expected in [(0., (8, 52, 106, 0)), (np.nan, (8, 52, 106, 0)),
+                                (100., (239, 68, 68, 220)), (150., (217, 70, 239, 230))]:
+            with self.subTest(value=value):
+                forecast.render_glass_png(np.full_like(cells, value), str(path))
+                with Image.open(path) as image:
+                    self.assertEqual(image.getpixel((56, 48)), expected)
 
     def test_late_earlier_cycle_cannot_replace_the_published_forecast(self):
         newer = self.publish()

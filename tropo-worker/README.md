@@ -58,3 +58,17 @@ live. Test publication offline with the same Python environment:
 ```bash
 .venv/bin/python -m unittest discover -s tropo-worker -v
 ```
+
+## Glass on DEV
+
+Set `DEV_TROPO_DATA` to the DEV directory served at `/tropo/data/` and run
+the worker from the repository root.
+
+```bash
+.venv/bin/python tropo-worker/tropo_worker.py --glass --out "${DEV_TROPO_DATA:?}"
+```
+
+This option renders the model on a Web Mercator grid and shades quiet cells
+in blue. The edges fade into the basemap. The UK land figures still use
+the original grid. Omitting `--glass` preserves the existing PNG style.
+The Glass map reads the same manifest format for every cycle.

@@ -18,8 +18,8 @@ import './tropo-page.css';
 import './network-view.css';
 import './forecast.css';
 
-// The worker PNGs store the 0–39 range as transparent pixels. The preview
-// raster keeps the same index values and assigns visible shades to that band.
+// The bundled fallback and the DEV service both use the worker's --glass
+// rendering. A newer forecast uses the immutable paths from its manifest.
 const frameUrls = import.meta.glob<string>('./ukmesh/weather/*.png', { eager:true, query:'?url', import:'default' });
 function frameFile(data:TropoIndex, index:number) {
   const file = data.steps[index].file;
