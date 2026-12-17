@@ -50,6 +50,7 @@ import { registerPlannedCoverageRoutes } from './routes/plannedCoverage.js';
 import { registerOwnerRoutes } from './routes/owner.js';
 import { reconcileOwnerAuthorization } from '../owner/ownerAclReconciler.js';
 import {
+  revokeOwnerGrant,
   createOwnerSession,
   isOwnerSessionActive,
   revokeOwnerSession,
@@ -204,6 +205,7 @@ export function createApiRuntime(healthRuntime: HealthRuntime, pathResolution: R
     revokeOwnerSession,
     revokeOwnerSessionsForUsername,
     invalidateOwnerNodeIdCache,
+    revokeOwnerGrant,
     reconcileOwnerAuthorization,
     query,
     withTransaction,
@@ -268,6 +270,7 @@ export function createApiRuntime(healthRuntime: HealthRuntime, pathResolution: R
     networkFilters,
     exportLimiter: EXPORT_LIMITER,
     getPublicVisibilityGeneration,
+    requireLocalOnly,
   });
 
   assertUniqueRouteRegistry(router);

@@ -1,0 +1,10 @@
+# Optional production override for hosts sized for a seven-day in-memory index.
+# Set packetStore.retentionHours to 168 and packetStore.maxMemoryMB to 0 in
+# the public config. Leave the database retention policy unchanged.
+# The default 64 MiB mode scans retained history on every node analytics read.
+services:
+  corescope-public:
+    command: [-config-dir, /config, -db, /data/analyzer.db, -public, /public, -port, '3000', -packet-store-max-mib, '0']
+    mem_limit: 3g
+    memswap_limit: 3g
+    environment: {GOMEMLIMIT: 2304MiB}

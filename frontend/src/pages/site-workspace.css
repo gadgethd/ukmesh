@@ -28,3 +28,39 @@
 .site-page-intro > :first-child { flex: 1 1 26rem; min-inline-size: 0; }
 .site-page-intro p { margin-block: 0; max-width: 68ch; color: var(--text-secondary); }
 .site-page-summary { margin-block: 0; padding-block: 16px 0; color: var(--text-secondary); }
+
+/* Match the home page measure without narrowing the outer route or its scroll area. */
+.site-content.mesh-width {
+  padding-inline: max(var(--ukmesh-gutter), calc((100% - var(--ukmesh-content)) / 2 + var(--ukmesh-gutter)));
+}
+.mesh-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 28px;
+  padding-block: 8px 22px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border-bright);
+}
+.mesh-intro > div { flex: 1 1 26rem; min-width: 0; }
+.mesh-intro h2, .owner-login .mesh-title, .install-page__intro .mesh-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: 720 clamp(1.85rem, 3vw, 2.85rem)/1.12 var(--font-body);
+  letter-spacing: -.045em;
+  text-wrap: balance;
+  border: 0;
+  padding: 0;
+}
+.mesh-intro p {
+  max-width: 62ch;
+  margin: 9px 0 0;
+  line-height: 1.55;
+  font-size: 1rem;
+  color: var(--text-secondary);
+}
+.mesh-width button, .owner-field button, .topology-page button { font-family: var(--font-body); }
+@media (max-width: 860px) {
+  .site-content.mesh-width { padding-inline: 16px; }
+}

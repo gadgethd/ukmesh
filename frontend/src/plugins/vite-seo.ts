@@ -115,7 +115,7 @@ function generateRobotsTxt(site: SiteId, isApp: boolean): string {
     return 'User-agent: *\nDisallow: /\n';
   }
   const baseUrl = SITE_DEFAULTS[site].baseUrl;
-  return `User-agent: *\nAllow: /\n\nSitemap: ${baseUrl}/sitemap.xml\n`;
+  return `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`;
 }
 
 function generateSitemapXml(site: SiteId): string {

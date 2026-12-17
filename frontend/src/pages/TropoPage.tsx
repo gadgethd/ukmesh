@@ -83,11 +83,14 @@ export const TropoPage: React.FC = () => {
   return (
     <div className="tropo-page site-content">
       <SitePageHeader title="Tropospheric ducting" subtitle="Analysis" />
-      <div className="site-page-intro">
-        <p>
-          A five-day VHF and UHF forecast for the UK and surrounding waters, based on NOAA weather data.
-          The figures cover UK land. On the map, an index of 100 marks the ducting threshold.
-        </p>
+      <header className="mesh-intro">
+        <div>
+          <h2>Five-day radio forecast</h2>
+          <p>
+            Explore VHF and UHF conditions across the UK and surrounding waters using NOAA weather data.
+            The figures cover UK land. On the map, an index of 100 marks the ducting threshold.
+          </p>
+        </div>
         {data && (
           <div className="tropo-page__status">
             <span className={`tropo-page__badge ${statusClass}`}>
@@ -96,7 +99,7 @@ export const TropoPage: React.FC = () => {
             <span className="tropo-page__updated">Updated {formatGenerated(data.generated_at)}</span>
           </div>
         )}
-      </div>
+      </header>
 
       {error && (
         <div className="tropo-page__error" role="alert">
@@ -135,7 +138,7 @@ export const TropoPage: React.FC = () => {
               <span>model run · {formatRun(data.run)}</span>
             </div>
             <div>
-              <strong style={{ color: tier.color }}>{Math.round(step.max_index)}</strong>
+              <strong style={{ color: tier.min === 0 ? 'var(--text-primary)' : tier.color }}>{Math.round(step.max_index)}</strong>
               <span>UK land peak / 150</span>
             </div>
             <div>
@@ -208,7 +211,7 @@ export const TropoPage: React.FC = () => {
               <div className="tropo-page__meter">
                 <div>
                   <span>UK land peak index</span>
-                  <strong style={{ color: tier.color }}>{Math.round(step.max_index)}</strong>
+                  <strong style={{ color: tier.min === 0 ? 'var(--text-primary)' : tier.color }}>{Math.round(step.max_index)}</strong>
                 </div>
                 <div className="tropo-page__meter-bar" aria-hidden="true">
                   <i style={{ width: `${Math.min(100, (step.max_index / 150) * 100)}%`, background: tier.color }} />

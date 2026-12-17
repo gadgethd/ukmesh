@@ -1,13 +1,39 @@
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
+FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS source
 WORKDIR /src
-COPY package.json package-lock.json ./
+COPY third_party/beacon-web/package*.json ./
 RUN npm ci
-COPY tsconfig*.json vite.config.ts index.html channels.html ukmesh-feed.html ./
-COPY public/ public/
-COPY src/ src/
-ENV VITE_API_BASE=/api/v1 BEACON_DEV_ENV_DIR=/tmp/empty-env
+COPY third_party/beacon-web/tsconfig*.json third_party/beacon-web/vite.config.ts third_party/beacon-web/*.html ./
+COPY third_party/beacon-web/public/ public/
+COPY third_party/beacon-web/src/ src/
+ENV BEACON_DEV_ENV_DIR=/tmp/empty-env
+
+FROM source AS packets
+RUN apk add --no-cache patch
+COPY scripts/beacon-embed/browser-ui.patch /tmp/browser-ui.patch
+RUN patch --batch --fuzz=0 -p3 < /tmp/browser-ui.patch \
+    && VITE_API_BASE=/beacon/api/v1 VITE_SKIP_SPLASH=true \
+       VITE_DISABLED_TABS=Channels,Map,Nodes,Observers,Routes,Traces,Atlas,Analytics \
+       node node_modules/vite/bin/vite.js build --mode companion --base /tools/beacon/ --outDir /packets \
+    && mv /packets/index.html /packets/packets.html
+
+FROM source AS build
+ENV VITE_API_BASE=/api/v1
+# The parent UKMesh page provides navigation. Keep Beacon's privacy-aware channel panel.
+RUN sed -i -e '/<header className="ukmesh-feed-header">/,/<\/header>/d' \
+    -e '/<nav className="ukmesh-feed-views"/,/<\/nav>/d' \
+    -e 's/className="ukmesh-feed-main"/className="ukmesh-feed-main ukmesh-feed-main--embedded"/' \
+    -e 's|<h1>Feed</h1>|<h1 className="sr-only">Chats</h1>|' src/ukmesh-feed/Feed.tsx \
+    && grep -q 'ukmesh-feed-main--embedded' src/ukmesh-feed/Feed.tsx \
+    && sed -i 's/border-inline: 0;/border: 0; min-height: 0;/' src/ukmesh-feed/theme.css \
+    && sed -i 's|<title>Feed |<title>Chats |' ukmesh-feed.html
 RUN node node_modules/typescript/bin/tsc -b \
-    && node node_modules/vite/bin/vite.js build --mode companion --outDir /out \
+    && node node_modules/vite/bin/vite.js build --mode companion --outDir /out
+# The public edge requires the browser's same-origin verification cookie for
+# both readiness checks and channel reads. The proxy strips it before Beacon.
+RUN for file in src/ukmesh-feed/privacy.ts src/api/client.ts; do \
+      grep -Fq 'credentials: "omit"' "$file" || exit 1; \
+      sed -i 's/credentials: "omit"/credentials: "same-origin"/' "$file" || exit 1; \
+    done \
     && node node_modules/vite/bin/vite.js build --mode ukmesh-feed --outDir /feed
 
 FROM nginx:alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
@@ -23,5 +49,6 @@ RUN apk add --no-cache --upgrade brotli-libs=1.2.1-r0 \
     && chown -R nginx:nginx /var/cache/nginx /run
 COPY --from=build /out/ /usr/share/nginx/html/
 COPY --from=build /feed/ /srv/beacon-feed/
+COPY --from=packets /packets/ /srv/beacon-packets/
 USER 101:101
 EXPOSE 8080

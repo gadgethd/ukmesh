@@ -494,14 +494,14 @@ export function SpamPage() {
   }, [zones]);
 
   return (
-    <div className="site-content sm-page">
+    <div className="site-content mesh-width sm-page">
       <SitePageHeader title="Spam Watch" subtitle="Analysis" />
-      <div className="site-page-intro">
-        <p className="sm-sub">
-          Suspected spam incidents on the UK mesh. Incidents group similar messages and rotating sender names.
-          Details show broad areas and omit exact identities and locations.
-        </p>
-      </div>
+      <header className="mesh-intro">
+        <div>
+          <h2>Incident reports</h2>
+          <p>Spam Watch groups similar messages and rotating sender names. Reports show broad areas and omit exact identities and locations.</p>
+        </div>
+      </header>
 
       {error && (
         <div className="sm-error" role="alert">
@@ -560,7 +560,7 @@ export function SpamPage() {
       </section>
 
       {!error && incidents && (
-        <>
+        <div className={incidents.length ? undefined : "sm-empty-grid"}>
           <section className="sm-section">
             <h2>Ongoing incidents {active.length > 0 && <span className="sm-count">{active.length}</span>}</h2>
             {active.length === 0 ? (
@@ -578,7 +578,7 @@ export function SpamPage() {
               <IncidentList incidents={historical} openMapId={openMapId} setOpenMapId={setOpenMapId} />
             )}
           </section>
-        </>
+        </div>
       )}
 
       <footer className="sm-footer">

@@ -118,15 +118,20 @@ export const UKCompanionPage: React.FC = () => {
 
   useWebSocket(handleMessage, requestScope, privacyGeneration, privacyGeneration > 0);
 
-  const topCount = entries[0]?.message_count ?? 1;
+  const topCount = Math.max(1, entries[0]?.message_count ?? 1);
 
   return (
     <>
       <SitePageHeader title="Companion activity" subtitle="Analysis" />
-      <p className="site-content site-page-summary">Companion radios ranked by unique messages heard on public channels in the last 24 hours.</p>
-
-      <section className="site-section site-section--dark companion-page">
-        <div className="site-content">
+      <div className="site-content mesh-width companion-page">
+        <header className="mesh-intro">
+          <div>
+            <h2>Most active radios</h2>
+            <p>Companion radios ranked by unique messages heard on public channels in the last 24 hours.</p>
+          </div>
+          <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>Register an observer</Link>
+        </header>
+        <section aria-label="Companion radio rankings">
           {(failed || privacyGeneration < 1) && <div role="status">
             <p>{lastUpdated ? 'Showing the last activity update. The latest refresh failed.' : 'Companion activity is unavailable.'}</p>
             <button className="site-btn site-btn--ghost" type="button"
@@ -141,29 +146,29 @@ export const UKCompanionPage: React.FC = () => {
           {privacyGeneration > 0 && entries.length > 0 && (
             <>
               <div className="companion-leaderboard__legend" aria-label="Activity bars are relative to number one">
-              <span>Activity scale</span>
-              <span>100% = #1 - {topCount.toLocaleString()} msgs</span>
-            </div>
-            <div className="companion-leaderboard">
-              {entries.map((entry, i) => {
-                const barPct = Math.max(4, Math.round((entry.message_count / topCount) * 100));
-                return (
-                  <div key={entry.sender} className="companion-row">
-                    <span className="companion-row__rank">#{i + 1}</span>
-                    <div className="companion-row__main">
-                      <div className="companion-row__header">
-                        <span className="companion-row__name">{entry.sender}</span>
-                        <span className="companion-row__count">{entry.message_count.toLocaleString()} msgs</span>
+                <h3>Public messages</h3>
+                <span>Last 24 hours</span>
+              </div>
+              <ol className="companion-leaderboard" aria-label="Radios by message count" tabIndex={0}>
+                {entries.map((entry, i) => {
+                  const barPct = 100 * entry.message_count / topCount;
+                  return (
+                    <li key={entry.sender} className="companion-row">
+                      <span className="companion-row__rank">#{i + 1}</span>
+                      <div className="companion-row__main">
+                        <div className="companion-row__header">
+                          <span className="companion-row__name">{entry.sender}</span>
+                          <span className="companion-row__count">{entry.message_count.toLocaleString()} msgs</span>
+                        </div>
+                        <div className="companion-row__bar-track">
+                          <div className="companion-row__bar" style={{ width: `${barPct}%` }} />
+                        </div>
                       </div>
-                      <div className="companion-row__bar-track">
-                        <div className="companion-row__bar" style={{ width: `${barPct}%` }} />
-                      </div>
-                    </div>
-                    <span className="companion-row__last">{timeAgo(entry.last_message_at)}</span>
-                  </div>
-                );
-              })}
-            </div>
+                      <span className="companion-row__last">{timeAgo(entry.last_message_at)}</span>
+                    </li>
+                  );
+                })}
+              </ol>
             </>
           )}
           {lastUpdated && (
@@ -172,13 +177,8 @@ export const UKCompanionPage: React.FC = () => {
               Updated {timeAgo(lastUpdated.toISOString())} · refreshes every minute
             </p>
           )}
-        </div>
-      </section>
-      <section className="site-section">
-        <div className="site-content site-prose">
-          <Link className="site-btn site-btn--ghost" to={observerRegistrationLink()}>Register an observer</Link>
-        </div>
-      </section>
+        </section>
+      </div>
     </>
   );
 };

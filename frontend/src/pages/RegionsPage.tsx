@@ -15,6 +15,7 @@ import {
   confidenceFor,
   formatGeneratedAt,
   isEstablished,
+  regionPolygons,
   isRegionSummaryPayload,
   isRegionRepeatersPayload,
   isUnattributedPayload,
@@ -43,7 +44,9 @@ export const RegionsPage: React.FC = () => {
   const { privacyGeneration, regionScoping } = runtime;
   const network = site.networkFilter ?? site.network;
   const observer = site.observerId;
-  const [unnamedVisible, setUnnamedVisible] = useState(true);
+  const [focus, setFocus] = useState<{ lat: number; lon: number }>();
+  const [cities, setCities] = useState<GeoJSON.Feature[]>([]);
+  const [unnamedPreference, setUnnamedVisible] = useState<boolean>();
   const [attempt, setAttempt] = useState(0);
   const key = scopeKey({ network, observer, privacyGeneration });
   const [result, setResult] = useState<{ key: string; attempt: number; data: {
@@ -106,6 +109,19 @@ export const RegionsPage: React.FC = () => {
     () => unattributedPayload?.clusters ?? [],
     [unattributedPayload],
   );
+  function nearby(cluster: { id: string; lat: number; lon: number }) {
+    let best = 45, label = 'Unnamed ' + cluster.id.toUpperCase();
+    for (const { geometry, properties } of cities) {
+      if (geometry.type !== 'Point') continue;
+      const [lon, lat] = geometry.coordinates;
+      const distance = Math.hypot((lat! - cluster.lat) * 111, (lon! - cluster.lon) * 111 * Math.cos(cluster.lat * Math.PI / 180));
+      if (distance < best) {
+        best = distance;
+        label = 'Near ' + properties?.['name'];
+      }
+    }
+    return label;
+  }
   const stats = useMemo(() => {
     let scopedPackets = 0;
     let memberships = 0;
@@ -134,6 +150,7 @@ export const RegionsPage: React.FC = () => {
     [regions, requestedRegion],
   );
   const selectedRegion = selectedRegionData?.name ?? null;
+  const unnamedVisible = unnamedPreference ?? !selectedRegion;
   const availableRegions = selectedRegionData && !displayRegions.includes(selectedRegionData)
     ? [selectedRegionData, ...displayRegions] : displayRegions;
   const selectedRepeater = useMemo(
@@ -163,44 +180,8 @@ export const RegionsPage: React.FC = () => {
   return (
     <div className="regions-page site-content">
       <SitePageHeader title="MeshCore regions" subtitle="Network" />
-      <div className="site-page-intro">
-        <div>
-          <p>
-            Choose a region to see which repeaters have relayed its traffic. The shaded areas show where it was heard.
-          </p>
-          <details><summary>How regions are identified</summary><p>UKMesh checks public region names against the transport
-            code on received packets. Green repeaters have relayed scoped traffic. Red repeaters have no scoped relay
-            observations. Private region names stay unattributed, and region shapes exclude bridge repeaters.</p></details>
-        </div>
+      <div className="regions-page__toolbar">
         <div className="regions-page__controls">
-          <label className="regions-page__toggle">
-            <input type="checkbox" checked={shapesVisible} onChange={(event) => setShapesVisible(event.target.checked)} />
-            Region shapes
-          </label>
-          <label className="regions-page__toggle">
-            <input type="checkbox" checked={repeatersVisible} onChange={(event) => setRepeatersVisible(event.target.checked)} />
-            Repeaters
-          </label>
-          <label
-            className="regions-page__toggle"
-            title="Regions with 1-2 observed packets — may be chance matches or one-off tests"
-          >
-            <input
-              type="checkbox"
-              checked={includeLowConfidence}
-              onChange={(event) => handleLowConfidenceToggle(event.target.checked)}
-            />
-            Low-confidence regions{hiddenRegionCount > 0 ? ` (${hiddenRegionCount})` : ''}
-          </label>
-          <label className="regions-page__toggle">
-            <input
-              type="checkbox"
-              disabled={!unattributedPayload}
-              checked={Boolean(unattributedPayload) && unnamedVisible}
-              onChange={(event) => setUnnamedVisible(event.target.checked)}
-            />
-            Unnamed footprints{stats.unnamedClusters > 0 ? ` (${stats.unnamedClusters})` : ''}
-          </label>
           <label className="regions-page__toggle">Roles
             <select
               className="site-select"
@@ -239,6 +220,36 @@ export const RegionsPage: React.FC = () => {
             </select>
           </label>
         </div>
+        <div className="regions-page__layers">
+          <label className="regions-page__toggle">
+            <input type="checkbox" checked={shapesVisible} onChange={(event) => setShapesVisible(event.target.checked)} />
+            Region shapes
+          </label>
+          <label className="regions-page__toggle">
+            <input type="checkbox" checked={repeatersVisible} onChange={(event) => setRepeatersVisible(event.target.checked)} />
+            Repeaters
+          </label>
+          <label
+            className="regions-page__toggle"
+            title="Regions with 1-2 observed packets — may be chance matches or one-off tests"
+          >
+            <input
+              type="checkbox"
+              checked={includeLowConfidence}
+              onChange={(event) => handleLowConfidenceToggle(event.target.checked)}
+            />
+            Low-confidence regions{hiddenRegionCount > 0 ? ` (${hiddenRegionCount})` : ''}
+          </label>
+          <label className="regions-page__toggle">
+            <input
+              type="checkbox"
+              disabled={!unattributedPayload}
+              checked={Boolean(unattributedPayload) && unnamedVisible}
+              onChange={(event) => setUnnamedVisible(event.target.checked)}
+            />
+            Unnamed footprints{stats.unnamedClusters > 0 ? ` (${stats.unnamedClusters})` : ''}
+          </label>
+        </div>
       </div>
 
       {error && <div className="regions-page__error" role="alert">
@@ -260,39 +271,40 @@ export const RegionsPage: React.FC = () => {
 
       {summary && (
         <>
-          <div className="regions-page__stats">
-            {[
-              ['observed regions', stats.regions], ['scoped packets', compactNumber(stats.scopedPackets)],
-              ['region-capable nodes', compactNumber(stats.green)], ['no scoped relay observed', compactNumber(stats.red)],
-              ['relay memberships', compactNumber(stats.memberships)], ['unnamed footprints', unattributedPayload ? compactNumber(stats.unnamedClusters) : 'Unavailable'],
-            ].map(([label, value]) => <div key={label}><strong>{value}</strong><span>{label}</span></div>)}
-          </div>
-
           <div className="regions-page__workspace">
-            <LazyMapBoundary className="regions-page__map" label="Regional repeater map">
-            <RegionsMap
-              regions={availableRegions}
-              includeLowConfidence={includeLowConfidence}
-              repeaters={repeaters}
-              shapesVisible={shapesVisible}
-              repeatersVisible={repeatersVisible}
-              unattributed={unattributedClusters}
-              unattributedVisible={unnamedVisible}
-              roleFilter={roleFilter}
-              statusFilter={statusFilter}
-              regionFilter={selectedRegion}
-              memberIds={memberIds}
-              selectedRegion={selectedRegion}
-              selectedNodeId={selectedNodeId}
-              network={network}
-              observer={observer}
-              privacyGeneration={privacyGeneration}
-              onRegionSelect={handleRegionSelect}
-              onRepeaterSelect={handleRepeaterSelect}
-            />
-            </LazyMapBoundary>
+            <div className="regions-page__stage">
+              <LazyMapBoundary className="regions-page__map" label="Regional repeater map">
+                <RegionsMap
+                  regions={availableRegions}
+                  repeaters={repeaters}
+                  shapesVisible={shapesVisible}
+                  repeatersVisible={repeatersVisible}
+                  focus={focus}
+                  onCities={setCities}
+                  unattributed={unattributedClusters}
+                  unattributedVisible={unnamedVisible}
+                  roleFilter={roleFilter}
+                  statusFilter={statusFilter}
+                  regionFilter={selectedRegion}
+                  memberIds={memberIds}
+                  selectedRegion={selectedRegion}
+                  selectedNodeId={selectedNodeId}
+                  network={network}
+                  observer={observer}
+                  privacyGeneration={privacyGeneration}
+                  onRegionSelect={handleRegionSelect}
+                  onRepeaterSelect={handleRepeaterSelect}
+                />
+              </LazyMapBoundary>
+              <div className="regions-page__map-legend" aria-label="Regions map legend">
+                <span><i className="regions-page__legend-swatch" />Relayed traffic</span>
+                <span><i className="regions-page__legend-swatch regions-page__legend-swatch--red" />No relay seen</span>
+                <span><i className="regions-page__legend-swatch regions-page__legend-swatch--area" />Region</span>
+                <span><i className="regions-page__legend-swatch regions-page__legend-swatch--unnamed" />Unnamed</span>
+              </div>
+            </div>
 
-            <aside className="regions-page__side">
+            <aside className="regions-page__side" key={selectedNodeId ?? selectedRegion ?? ""}>
               {selectedRepeater ? (
                 <RepeaterPanel
                   repeater={selectedRepeater}
@@ -309,7 +321,8 @@ export const RegionsPage: React.FC = () => {
                 />
               ) : (
                 <>
-                  <h2>Most active regions</h2>
+                  <div className="regions-page__ranking"><h2>Most active regions</h2><span>Packets</span></div>
+                  {displayRegions.length === 0 && <p className="regions-page__note">No matching regions. Try including low-confidence regions.</p>}
                   <ol className="regions-page__list">
                     {displayRegions.slice(0, includeLowConfidence ? 50 : 15).map((region) => (
                       <li key={region.name}>
@@ -331,41 +344,48 @@ export const RegionsPage: React.FC = () => {
                   {unattributedPayload && unattributedPayload.clusters.length > 0 && (
                     <>
                       <h2>Unnamed footprints</h2>
-                      <p className="regions-page__note">
-                        {compactNumber(unattributedPayload.totals.packets)} scoped packets match no public
-                        region name. Private regions derive their transport key from stored key material, so
-                        the name cannot be recovered from traffic — these shapes show where the traffic is heard
-                        instead.
-                      </p>
+                      <p className="regions-page__note">{compactNumber(unattributedPayload.totals.packets)} packets had no matching public region name. Select a location to zoom in.</p>
                       <ol className="regions-page__list">
-                        {unattributedPayload.clusters.slice(0, 8).map((cluster) => (
+                        {unattributedClusters.map((cluster) => (
                           <li key={cluster.id}>
-                            <div
-                              className="regions-page__unnamed-row"
+                            <button type="button" onClick={() => {
+                              setUnnamedVisible(true);
+                              setFocus({ ...cluster });
+                              document.querySelector('.regions-page__map')?.scrollIntoView({ block: 'nearest' });
+                            }}
                               title={cluster.topNodes.length > 0
                                 ? cluster.topNodes.map((node) => `${node.name ?? node.nodeId.slice(0, 8)} (${node.packets})`).join(', ')
                                 : 'No located nodes'}
                             >
                               <span>
                                 <i className="regions-page__unnamed-dot" />
-                                Unnamed {cluster.id.toUpperCase()} · {cluster.nodeCount} nodes
+                                {nearby(cluster)} · {cluster.nodeCount} {cluster.nodeCount === 1 ? 'node' : 'nodes'}
                               </span>
                               <strong>{compactNumber(cluster.packets)}</strong>
-                            </div>
+                            </button>
                           </li>
                         ))}
                       </ol>
                     </>
                   )}
-                  <p className="regions-page__note">
-                    Region names are community-chosen keys, not official boundaries — shapes show where each
-                    region's scoped traffic is relayed. Low-confidence regions (1–2 observations) are hidden;
-                    use the toggle to include them. Window: last {summary.windowDays ?? 92} days
-                    {generatedLabel ? ` · refreshed ${generatedLabel}` : ''}.
-                  </p>
                 </>
               )}
             </aside>
+          </div>
+          <div className="regions-page__context">
+            <details>
+              <summary>How to read this map</summary>
+              <p>Regions can overlap. Shared relays carry less weight. Select a region to isolate it.</p>
+              <p>Amber outlines show unnamed traffic.</p>
+            </details>
+            <span>Last {summary.windowDays ?? 92} days{generatedLabel ? ` · Updated ${generatedLabel}` : ''}</span>
+          </div>
+          <div className="regions-page__stats">
+            {[
+              ['observed regions', stats.regions], ['scoped packets', compactNumber(stats.scopedPackets)],
+              ['region-capable nodes', compactNumber(stats.green)], ['no scoped relay observed', compactNumber(stats.red)],
+              ['relay memberships', compactNumber(stats.memberships)], ['unnamed footprints', unattributedPayload ? compactNumber(stats.unnamedClusters) : 'Unavailable'],
+            ].map(([label, value]) => <div key={label}><strong>{value}</strong><span>{label}</span></div>)}
           </div>
         </>
       )}
@@ -389,24 +409,9 @@ export function RepeaterPanel({ repeater, site, region, onClear }: {
       <span className={`regions-page__badge regions-page__badge--${repeater.status}`}>
         {repeater.status === 'green' ? 'Region-capable' : 'No scoped relay observed'}
       </span>
-      {repeater.status === 'green' ? (
-        regionCount > 0 ? (
-          <span>
-            Relayed {compactNumber(repeater.scopedPackets)} cryptographically scoped packets
-            across {regionCount} region{regionCount === 1 ? '' : 's'}.
-          </span>
-        ) : (
-          <span>
-            Relayed {compactNumber(repeater.scopedPackets)} cryptographically scoped packets, but no
-            single region exceeded the 10% membership floor.
-          </span>
-        )
-      ) : (
-        <span>
-          Unscoped relay evidence: {compactNumber(repeater.unscopedPackets7d)} packets in the last
-          7 days. No region-scoped traffic was observed relaying through it.
-        </span>
-      )}
+      <span>{tier
+        ? `${compactNumber(repeater.scopedPackets)} scoped packets · ${regionCount} qualifying regions`
+        : `${compactNumber(repeater.unscopedPackets7d)} unscoped packets in 7 days`}</span>
       {tier && <span className="regions-page__note">{CONFIDENCE_LABELS[tier]}</span>}
       {regionEntries.length > 0 && (
         <div className="regions-page__chips">
@@ -445,6 +450,11 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
         {compactNumber(region.packetsTotal)} scoped packets · {region.memberCount} significant relay
         members ({region.repeaterMemberCount} repeaters)
       </span>
+      <p className="regions-page__note">
+        {regionPolygons(region).length
+          ? 'Estimated from nearby relays.'
+          : 'Too little local evidence to estimate an area.'}
+      </p>
       {mapUrl && <a className="site-btn site-btn--primary" href={liveMapLink(mapUrl, { region: region.name })}>Open region on Live Map</a>}
       {topMembers.length > 0 ? (
         <>
@@ -461,13 +471,8 @@ export function RegionPanel({ region, mapUrl, onMemberSelect, onClear }: {
           </ol>
         </>
       ) : (
-        <span>No significant relay members — no repeater relayed at least 10% of this region's traffic, or its relay hops could not be attributed.</span>
+        <span>No confirmed relays reached the 10% threshold.</span>
       )}
-      <p className="regions-page__note">
-        Members are repeaters relaying at least 10% of this region's scoped packets; shapes are the
-        convex hull of their positions, excluding universal bridge repeaters that relay many regions —
-        an approximation of the region's active footprint.
-      </p>
       <button type="button" className="regions-page__clear" onClick={onClear}>Clear selection</button>
     </div>
   );

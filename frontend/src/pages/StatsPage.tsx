@@ -26,7 +26,7 @@ export function StatsPage() {
   const { privacyGeneration } = useRuntimeFeatures();
   const scope = { network, observer, privacyGeneration };
   return (
-    <div className="stats-page site-content">
+    <div className="stats-page site-content mesh-width">
       <SitePageHeader title="Network statistics" subtitle="Analysis">
         <Link className="site-btn site-btn--ghost" to="/feed/packets" aria-label="View packets" title="View packets">
           <NavigationIcon name="packets" />
@@ -35,6 +35,9 @@ export function StatsPage() {
           <NavigationIcon name="topology" />
         </Link>
       </SitePageHeader>
+      <header className="mesh-intro">
+        <div><h2>Network activity</h2><p>See how much traffic observers hear, how far packets travel and how strong the signals are.</p></div>
+      </header>
       {scopeIsReady(scope) ? <ScopedStats key={scopeKey(scope)} scope={scope} /> : (
         <div className="stats-page__request-state" role="status">
           <p>Network statistics are unavailable.</p>

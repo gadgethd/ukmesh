@@ -329,6 +329,8 @@ verification, checkpoint restart tests, and rollback. Do not delete the
 
 `GET /api/v1` is the stable discovery endpoint and links to `/api/v1/openapi.yaml`. Positioned nodes can be exported from `/api/v1/exports/nodes.csv` and `/api/v1/exports/nodes.geojson`; both formats are read-only, rate-limited, capped at 5,000 rows, network-scoped, and use the public-node redaction policy.
 
+The export routes (and `/api/v1/exports/path.gpx`) are **operator-local only**, not public downloads: every request passes `requireLocalOnly`, so it must arrive from the local network with the `OPERATOR_SITE_TOKEN` bearer (or `x-operator-token`) — use an SSH tunnel when remote access is required. Anonymous and public-proxied requests are refused before any query runs. Public node reads stay on the site's own endpoints; the site's `robots.txt` disallows `/api/`.
+
 `GET /api/activity/timeline` is bounded to a 24-hour window and 250 active node IDs per bucket. `GET /api/rf-validation` compares stored terrain-model viability with recent observed evidence and distinguishes likely mismatches, weak evidence, and explicit operator overrides.
 
 ## Public status and maintenance

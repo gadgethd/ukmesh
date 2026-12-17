@@ -13,7 +13,7 @@ const passThroughLimiter: RequestHandler = (_req, _res, next) => next();
 const TEST_COOKIE_SECRET = 'test-owner-cookie-secret-at-least-32-bytes';
 
 async function startOwnerRoutes(options: {
-  nodeIds?: string[];
+  revokeOwnerGrant?: Parameters<typeof registerOwnerRoutes>[1]['revokeOwnerGrant'];
   currentGeneration?: () => Promise<number>;
   sessionActive?: () => Promise<boolean>;
   verifyCredentials?: (username: string, password: string) => Promise<boolean>;
@@ -48,6 +48,7 @@ async function startOwnerRoutes(options: {
     }),
     isOwnerSessionActive: options.sessionActive ?? (async () => true),
     touchOwnerSession: async () => undefined,
+    revokeOwnerGrant: options.revokeOwnerGrant,
     revokeOwnerSession: async () => undefined,
     revokeOwnerSessionsForUsername: async () => undefined,
     invalidateOwnerNodeIdCache: () => undefined,
@@ -235,5 +236,30 @@ test('owner login verifies the exact password string, including surrounding whit
   } finally {
     await ownerServer.close();
     ownerServer.restore();
+  }
+});
+
+test('confirmed removal acts only on an owned key for the current account', async () => {
+  const calls: string[][] = [];
+  const server = await startOwnerRoutes({ revokeOwnerGrant: async (user, key, opts) => {
+    calls.push([user, key, opts.reason]);
+  } });
+  try {
+    const auth = await login(server.baseUrl, 'fixture');
+    const csrf = await fetch(server.baseUrl + '/owner/csrf');
+    const token = (await csrf.json() as { csrfToken: string }).csrfToken;
+    const cookie = [auth, csrf].map(r => r.headers.get('set-cookie')!.split(';')[0]).join('; ');
+    const remove = (nodeId: string, confirm: boolean) => fetch(server.baseUrl + '/owner/remove-repeater', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json', 'x-csrf-token': token },
+      body: JSON.stringify({ nodeId, confirm, mqttUsername: 'ignored' }),
+    });
+    assert.equal((await remove(NODE_ID, false)).status, 400);
+    assert.equal((await remove('AB', true)).status, 400);
+    assert.equal((await remove('B'.repeat(64), true)).status, 403);
+    assert.equal((await remove(NODE_ID, true)).status, 200);
+    assert.deepEqual(calls, [['fixture', NODE_ID, 'owner-removed']]);
+  } finally {
+    await server.close();
+    server.restore();
   }
 });

@@ -24,20 +24,34 @@ async function loadDocument(url: string, signal: AbortSignal) {
 
 export function StaticDocument({ url, title, section }: { url: string; title: string; section: string }) {
   const content = useRef<HTMLDivElement>(null);
+  const [topics, setTopics] = useState<string[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   useEffect(() => {
     const controller = new AbortController();
     void loadDocument(url, controller.signal).then(fragment => {
       if (controller.signal.aborted) return;
+      const headings = Array.from(fragment.querySelectorAll('h2'));
+      headings.forEach((heading, i) => {
+        heading.id = `topic-${i + 1}`;
+        heading.tabIndex = -1;
+      });
+      setTopics(headings.map(heading => heading.textContent ?? ''));
       content.current?.replaceChildren(fragment);
+      headings.find(heading => '#' + heading.id === location.hash)?.scrollIntoView();
       setStatus('ready');
     }).catch(() => { if (!controller.signal.aborted) setStatus('error'); });
     return () => controller.abort();
   }, [url, attempt]);
   return <div className="site-static-document" data-loading={status === 'loading' || undefined}>
     <SitePageHeader title={title} subtitle={section} />
-    <div ref={content} />
+    {topics.length > 0 && (
+      <nav className="document-topics" aria-label="On this page">
+        <strong>On this page</strong>
+        {topics.map((topic, i) => <a key={topic} href={`#topic-${i + 1}`}>{topic}</a>)}
+      </nav>
+    )}
+    <div ref={content} className="document-body" />
     {status === 'loading' && <p className="site-content site-page-summary" role="status">Loading documentation…</p>}
     {status === 'error' && <div className="site-content">
       <p role="status">Could not load this page.</p>

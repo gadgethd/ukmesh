@@ -1,19 +1,19 @@
-.tropo-page { padding-top: 16px; padding-bottom: 64px; }
+.tropo-page { max-width: 1920px; margin-inline: auto; padding-block: 20px 64px; }
 .tropo-page__status { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 0 auto; }
 .tropo-page__badge { padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--radius); font: 600 10px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
 .tropo-page__badge--quiet { color: #8aa6c4; border-color: rgba(138, 166, 196, 0.4); background: rgba(138, 166, 196, 0.08); }
 .tropo-page__badge--active { color: #ef4444; border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.08); }
 .tropo-page__badge--enhanced { color: #ffb300; border-color: rgba(255, 179, 0, 0.55); background: rgba(255, 179, 0, 0.08); }
 .tropo-page__badge--stale { color: #ef4444; border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.08); }
-.tropo-page__updated { color: var(--text-muted); font: 10px/1.3 var(--font-mono); }
+.tropo-page__updated { color: var(--text-muted); font: 13px/1.3 var(--font-mono); }
 
 .tropo-page__notice { margin-bottom: 14px; padding: 11px 14px; border: 1px solid rgba(0, 196, 255, 0.2); border-left: 3px solid var(--accent); border-radius: var(--radius); background: rgba(0, 196, 255, 0.05); color: var(--text-secondary); font-size: 12px; line-height: 1.55; }
 .tropo-page__error { display: grid; justify-items: start; gap: 8px; margin-bottom: 14px; padding: 14px; border: 1px solid #7f1d1d; border-radius: var(--radius); background: rgba(127, 29, 29, 0.12); color: #fca5a5; font-size: 14px; }
 .tropo-page__error strong { color: #fecaca; font-size: 13px; }
 
-.tropo-page__stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
-.tropo-page__stats > div { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.tropo-page__stats strong { color: var(--text-primary); font: 600 22px/1.2 var(--font-mono); overflow-wrap: anywhere; }
+.tropo-page__stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-bottom: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--border); overflow: hidden; }
+.tropo-page__stats > div { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px; background: var(--bg-panel); }
+.tropo-page__stats strong { color: var(--accent); font: 400 26px/1.2 var(--font-mono); overflow-wrap: anywhere; }
 .tropo-page__stats > div.tropo-page__stat--time strong { font-size: 15px; line-height: 1.35; }
 .tropo-page__stats span { margin-top: 4px; color: var(--text-muted); font-size: 11px; }
 
@@ -30,8 +30,8 @@
 .tropo-page__legend-row em { color: var(--text-muted); font-style: normal; font-size: 11px; }
 .tropo-page__legend p { margin: 4px 0 0; color: var(--text-muted); font-size: 11px; }
 
-.tropo-page__side { display: flex; flex-direction: column; gap: 11px; min-width: 0; padding: 18px; background: #07101d; border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.tropo-page__side h2 { margin: 0; color: var(--text-primary); font-size: 15px; }
+.tropo-page__side { display: flex; flex-direction: column; gap: 11px; min-width: 0; padding: 18px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.tropo-page__side h2 { margin: 0; color: var(--text-primary); font: 400 21px var(--font-mono); }
 .tropo-page__time-controls { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 7px; }
 .tropo-page__time-controls button { min-height: 44px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-panel-alt); color: var(--text-secondary); font: 14px var(--font-body); cursor: pointer; transition: border-color var(--transition), color var(--transition), background var(--transition); }
 .tropo-page__time-controls button:hover:not(:disabled) { border-color: var(--accent-glow); color: var(--accent); background: var(--bg-hover); }
@@ -40,7 +40,7 @@
 .tropo-page__range { width: 100%; margin: 2px 0; accent-color: var(--accent); cursor: pointer; }
 .tropo-page__time-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .tropo-page__time-label strong { color: var(--text-primary); font: 600 12px/1.3 var(--font-mono); }
-.tropo-page__time-label span { color: var(--text-muted); font: 10px var(--font-mono); white-space: nowrap; }
+.tropo-page__time-label span { color: var(--text-muted); font: 13px var(--font-mono); white-space: nowrap; }
 
 .tropo-page__meter { display: grid; gap: 6px; padding: 10px 11px; border: 1px solid var(--border); border-radius: var(--radius); background: rgba(0, 196, 255, 0.035); }
 .tropo-page__meter > div:first-child { display: flex; align-items: baseline; justify-content: space-between; }
@@ -72,7 +72,8 @@
 .tropo-page .maplibregl-popup-content strong { color: var(--text-primary); }
 
 @media (max-width: 980px) {
-  .tropo-page__workspace { grid-template-columns: 1fr; }
+  .tropo-page__workspace { grid-template-columns: minmax(0, 1fr); }
+  .tropo-page__stat--time { grid-column: span 2; }
   .tropo-page__stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tropo-page__side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
   .tropo-page__side > h2, .tropo-page__side > .tropo-page__time-controls, .tropo-page__side > .tropo-page__range, .tropo-page__side > .tropo-page__time-label, .tropo-page__side > .tropo-page__meter, .tropo-page__side > .tropo-page__jump { grid-column: 1 / -1; }
@@ -81,7 +82,7 @@
 
 @media (max-width: 640px) {
   .tropo-page__status { align-items: flex-start; }
-  .tropo-page__stats { grid-template-columns: 1fr 1fr; }
+  .tropo-page__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tropo-page__map { height: clamp(14rem, 62dvh, 40rem); }
   .tropo-page__legend { left: 10px; bottom: 10px; width: 156px; }
   .tropo-page__map-meta { top: 10px; left: 10px; }

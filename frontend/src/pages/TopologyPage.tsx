@@ -109,27 +109,33 @@ export const TopologyPage: React.FC = () => {
     return () => controller.abort();
   }, [network, observer, privacyGeneration, rfAttempt]);
 
+  const nodes = useMemo(() => (payload?.nodes ?? []).filter(node =>
+    region === 'all' || (node.region ?? 'Unknown') === region), [payload?.nodes, region]);
   const plot = useMemo(() => {
-    const nodes = (payload?.nodes ?? []).filter((node) => region === 'all' || (node.region ?? 'Unknown') === region);
     const ids = new Set(nodes.map((node) => node.nodeId));
     return {
       nodes,
       links: (payload?.links ?? []).filter((link) => ids.has(link.source) && ids.has(link.target) && (!strongOnly || link.strongObservations > 0)),
     };
-  }, [payload?.links, payload?.nodes, region, strongOnly]);
+  }, [payload?.links, nodes, strongOnly]);
   const regions = useMemo(() => [...new Set((payload?.nodes ?? []).map((node) => node.region ?? 'Unknown'))].sort(), [payload]);
 
-  const selected = payload?.nodes.find((node) => node.nodeId === selectedNodeId) ?? null;
+  const selected = nodes.find((node) => node.nodeId === selectedNodeId) ?? null;
+  const neighbours = new Set(plot.links.flatMap(({ source, target }) =>
+    source === selectedNodeId ? [target] : target === selectedNodeId ? [source] : []));
   const bridgeIds = useMemo(() => new Set(payload?.analysis.bridgeNodeIds ?? []), [payload]);
   const isolatedIds = useMemo(() => new Set(payload?.analysis.isolatedNodeIds ?? []), [payload]);
 
   return (
     <div className="topology-page site-content">
       <SitePageHeader title="Repeater topology" subtitle="Network" />
-      <div className="site-page-intro">
-        <p>
-          Repeater links observed in the last {payload?.windowDays ?? 30} days. A line shows where repeaters were heard relaying traffic.
-        </p>
+      <header className="mesh-intro">
+        <div>
+          <h2>Repeater links</h2>
+          <p>
+            Lines show where repeaters relayed traffic in the last {payload?.windowDays ?? 30} days.
+          </p>
+        </div>
         <label className="topology-page__toggle">
           <input type="checkbox" checked={strongOnly} onChange={(event) => setStrongOnly(event.target.checked)} />
           Multibyte evidence only
@@ -139,13 +145,13 @@ export const TopologyPage: React.FC = () => {
             className="site-select"
             aria-label="Filter topology by region"
             value={region}
-            onChange={(event) => setRegion(event.target.value)}
+            onChange={(event) => { setSelectedNodeId(null); setRegion(event.target.value); }}
           >
             <option value="all">All regions</option>
             {regions.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
-      </div>
+      </header>
 
       {error && <div className="topology-page__error" role="alert"><p>Could not load repeater links.</p><button type="button" className="site-btn site-btn--ghost" onClick={() => setAttempt(value => value + 1)}>Retry topology</button></div>}
       {!payload && !error && <div className="topology-page__pending"><LoadingIndicator label="Loading network topology…" variant="inline" /></div>}
@@ -164,6 +170,7 @@ export const TopologyPage: React.FC = () => {
           <div className="topology-page__workspace">
             <LazyMapBoundary className="topology-page__map" label="Geographic repeater topology map">
             <TopologyMap
+              region={region}
               nodes={plot.nodes}
               links={plot.links}
               selectedNodeId={selectedNodeId}
@@ -182,7 +189,7 @@ export const TopologyPage: React.FC = () => {
               {selected ? (
                 <div className="topology-page__selected">
                   <strong>{selected.name ?? selected.nodeId.slice(0, 12)}</strong>
-                  <span>{selected.degree} viable relationships</span>
+                  <span>{selected.region && selected.region + " · "}{selected.degree} viable relationships</span>
                   <span>{compactNumber(selected.observations)} observations</span>
                   {bridgeIds.has(selected.nodeId) && <span className="topology-page__flag">Likely bridge between network segments</span>}
                   {isolatedIds.has(selected.nodeId) && <span className="topology-page__flag">No recent viable relationships</span>}
@@ -193,9 +200,10 @@ export const TopologyPage: React.FC = () => {
                   )}
                   <button type="button" onClick={() => setSelectedNodeId(null)}>Show hub ranking</button>
                 </div>
-              ) : (
-                <ol>
-                  {payload.nodes.filter((node) => node.degree > 0).slice(0, 12).map((node) => (
+              ) : null}
+              {selected && <h3>Linked repeaters ({neighbours.size})</h3>}
+              <ol>
+                  {nodes.filter(node => selected ? neighbours.has(node.nodeId) : node.degree > 0).slice(0, selected ? nodes.length : 12).map((node) => (
                     <li key={node.nodeId}>
                       <button
                         type="button"
@@ -207,8 +215,7 @@ export const TopologyPage: React.FC = () => {
                       </button>
                     </li>
                   ))}
-                </ol>
-              )}
+              </ol>
               {payload.limited && <p className="topology-page__note">Showing the 300 strongest recent links.</p>}
             </aside>
           </div>

@@ -48,6 +48,20 @@ export const chartFixture = {
 export function publicFixture(path, query = new URLSearchParams()) {
   const recent = () => messages.map((row, index) => ({ ...row, time: new Date(Date.now() - index * 1000).toISOString() }));
   switch (path) {
+    case '/beacon/readyz': return { version: 1, generation: 1, registryVersion: 'a'.repeat(64) };
+    case '/beacon/api/v1/regions':
+    case '/beacon/api/v1/iatas':
+    case '/beacon/api/v1/scopes': return [];
+    case '/beacon/api/v1/packets': return {
+      items: recent().map((row, index) => ({
+        packetHash: index.toString(16).padStart(16, 'a'), payloadType: 5, payloadTypeName: 'GRP_TXT',
+        routeType: 1, routeTypeName: 'FLOOD', firstHeardAt: Date.parse(row.time), lastHeardAt: Date.parse(row.time),
+        observationCount: 1, summary: row.summary,
+        latestObserver: { id: 'fixture', displayName: 'Invented observer', iata: 'TST',
+          pathLength: { raw: '01', hashSize: 1, hopCount: 1 }, pathBytes: 'aa' },
+      })),
+      hasMore: false, nextCursor: null,
+    };
     case '/api/telemetry/web-vitals': return { ok: true };
     case '/api/runtime-config': return { version: 1, packetArcs: false, heatmap: false, regionScoping: true,
       privacyGeneration: 1, refreshAfterSeconds: 30 };

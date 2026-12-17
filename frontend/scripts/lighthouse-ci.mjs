@@ -90,7 +90,8 @@ try {
               const ready = route === '/regions' ? document.querySelector('.regions-page__stats strong')?.textContent === '1'
                 : route === '/' ? [...document.querySelectorAll('.mesh-home__events li')].some(row =>
                   row.querySelector('span')?.textContent === 'Channel message' && row.querySelector('time[datetime]'))
-                : route === '/feed' ? document.querySelector('main')?.textContent?.includes('Synthetic CI message')
+                : route === '/feed/packets' ? location.pathname === '/tools/beacon/packets.html'
+                  && document.querySelector('main')?.textContent?.includes('TST')
                 : route === '/stats' ? document.querySelector('.stats-page [role="tabpanel"]') !== null
                 : document.querySelector('.site-static-document .prose-section h2') !== null;
               if (!ready) return;
@@ -106,7 +107,13 @@ try {
           const seen = new Set();
           page.on('request', request => {
             const url = new URL(request.url());
-            if (url.pathname.startsWith('/api/')) {
+            if (url.pathname.startsWith('/beacon/')) {
+              const payload = publicFixture(url.pathname, url.searchParams);
+              seen.add(url.pathname);
+              if (payload === undefined) missing.add(url.pathname);
+              void request.respond({ status: payload === undefined ? 501 : 200,
+                contentType: 'application/json', body: JSON.stringify(payload ?? {}) });
+            } else if (url.pathname.startsWith('/api/')) {
               const payload = publicFixture(url.pathname, url.searchParams);
               seen.add(url.pathname);
               if (payload === undefined) missing.add(url.pathname);
@@ -126,7 +133,8 @@ try {
             onlyCategories: ['performance', 'accessibility', 'seo'] }, mode === 'desktop' ? desktopConfig : undefined, page);
           if (!result || result.lhr.runtimeError) throw new Error(result?.lhr.runtimeError?.message || 'missing Lighthouse result');
           if (missing.size) throw new Error(`unhandled CI fixtures: ${[...missing].join(', ')}`);
-          const required = route === '/regions' ? '/api/regions/summary' : null;
+          const required = route === '/regions' ? '/api/regions/summary'
+            : route === '/feed/packets' ? '/beacon/api/v1/packets' : null;
           if (required && !seen.has(required)) throw new Error(`expected populated view did not request ${required}`);
           if (!populated) {
             await writeFile(path.join(output, 'fixture-failure.html'), await page.content());
@@ -138,7 +146,7 @@ try {
             tbtMs: metric('total-blocking-time'), accessibility: lhr.categories.accessibility.score, seo: lhr.categories.seo.score };
           if (Object.values(sample).some(value => !Number.isFinite(value))) throw new Error('missing navigation metric');
           samples.push(sample);
-          await writeFile(path.join(output, `${route.slice(1) || 'home'}-${mode}-${run}.json`), result.report);
+          await writeFile(path.join(output, `${route.slice(1).replaceAll('/', '-') || 'home'}-${mode}-${run}.json`), result.report);
         } finally { await browser?.disconnect(); await chrome.kill(); }
       }
       const medians = Object.fromEntries(Object.keys(samples[0]).map(key => [key, median(samples.map(sample => sample[key]))]));

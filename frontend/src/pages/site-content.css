@@ -37,50 +37,6 @@
 }
 .site-check-steps li::marker { color: var(--accent); }
 
-/* ── Live stats ────────────────────────────────────────────────────────── */
-.site-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-}
-.site-stats-grid--6 {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-}
-.site-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  text-align: left;
-  gap: 10px;
-  min-height: 132px;
-  padding: 18px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.site-stat__value {
-  font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
-  font-size: clamp(24px, 3vw, 38px);
-  font-weight: 700;
-  color: var(--text-primary);
-  line-height: 1.1;
-}
-.site-stat__label {
-  font-size: 14px;
-  color: var(--text-secondary);
-  line-height: 1.4;
-}
-.site-stat__hash {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 11px;
-  color: var(--accent);
-  opacity: 0.7;
-  letter-spacing: 0.04em;
-  margin-top: 4px;
-}
-
 /* ── Sections ──────────────────────────────────────────────────────────── */
 .dev-status-mono {
   font-family: var(--font-mono);

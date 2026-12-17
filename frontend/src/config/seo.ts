@@ -19,7 +19,7 @@ export const SEO_META: Partial<Record<SiteId, Record<string, RouteMeta>>> = {
 export const SITE_SEO_DEFAULTS: Partial<Record<SiteId, { siteName: string; baseUrl: string; themeColor: string }>> = {
   ukmesh: {
     siteName: 'UK Mesh Network',
-    baseUrl: 'https://ukmesh.com',
+    baseUrl: 'https://www.ukmesh.com',
     themeColor: '#0a1628',
   },
 };

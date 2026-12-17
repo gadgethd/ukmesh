@@ -10,6 +10,7 @@ import {
   memberIdSet,
   regionColor,
   regionRing,
+  regionPolygons,
   regionsForDisplay,
   type RegionMember,
   type RegionSummary,
@@ -151,4 +152,22 @@ test('region snapshots accept a fresh empty database and reject malformed nested
   assert.equal(isRegionRepeatersPayload({ ...empty, repeaters: [{ regions: [] }] }), false);
   assert.equal(isUnattributedPayload({ ...empty, clusters: [] }), false);
   assert.equal(isUnattributedPayload({ ...empty, totals, clusters: [{ topNodes: [null] }] }), false);
+});
+
+test('small samples and isolated high-volume relays cannot stretch a local footprint', () => {
+  const group = [member('A', 2, 54, -1), member('B', 2, 54.1, -1), member('C', 2, 54, -1.1)];
+  assert.equal(regionRing(region(group, { packetsTotal: 9 })), null);
+  const local = regionRing(region(group));
+  assert.ok(local);
+  assert.deepEqual(regionRing(region([...group, member('X', 2, 57, -1, 99), member('Y', 2, 54.2, -1, 1)])), local);
+});
+
+test('published footprints override legacy relay hulls, including empty estimates', () => {
+  const sample = region([member('A', 2, 54, -1), member('B', 2, 54.2, -0.8), member('C', 2, 53.8, -1.4)]);
+  assert.equal(regionPolygons(sample).length, 1);
+  assert.deepEqual(regionPolygons({ ...sample, footprint: [] }), []);
+  assert.deepEqual(regionPolygons(region([], { name: 'eng-ne' })), []);
+  const payload = { generatedAt: null, windowDays: 92, regions: [{ ...sample, footprint: regionPolygons(sample) }] };
+  assert.ok(isRegionSummaryPayload(payload));
+  assert.ok(!isRegionSummaryPayload({ ...payload, regions: [{ ...sample, footprint: [[[[1,2]]]] }] }));
 });

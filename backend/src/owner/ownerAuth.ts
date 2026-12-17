@@ -2,7 +2,7 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { boundedIntegerSetting } from '../platform/config/boundedNumber.js';
 import { databaseUrlForRole } from '../platform/config/database.js';
-import { planOperatorConfiguredOwnerGrantSync } from './ownerGrantReconciliation.js';
+import { OWNER_REMOVAL_REASON, planOperatorConfiguredOwnerGrantSync } from './ownerGrantReconciliation.js';
 import { createOwnerAclArtifactStore } from './ownerAclArtifacts.js';
 
 const { Pool } = pg;
@@ -427,13 +427,19 @@ export async function upsertVerifiedOwnerGrant(
        ON CONFLICT (mqtt_username) DO UPDATE SET is_active = TRUE, updated_at = NOW()`,
       [grant.mqttUsername],
     );
-    const existing = await client.query<{ revoked_at: string | null }>(
-      `SELECT revoked_at FROM core.owner_account_nodes
+    const existing = await client.query<{ revoked_at: string | null; revocation_reason: string | null }>(
+      `SELECT revoked_at, revocation_reason FROM core.owner_account_nodes
         WHERE mqtt_username = $1 AND node_id = $2
         FOR UPDATE`,
       [grant.mqttUsername, grant.nodeId],
     );
     const wasRevoked = Boolean(existing.rows[0]?.revoked_at);
+    // A stale config plan can race a removal after the initial snapshot.
+    if (wasRevoked && options.verificationMethod === 'operator-config'
+        && existing.rows[0]?.revocation_reason === OWNER_REMOVAL_REASON) {
+      await client.query('ROLLBACK');
+      return;
+    }
     if (wasRevoked && !options.reauthorize) throw new Error('OWNER_GRANT_REAUTHORIZATION_REQUIRED');
 
     await writeVerifiedOwnerGrant(client, grant, options, wasRevoked);
@@ -527,18 +533,20 @@ export async function syncOperatorConfiguredOwnerGrants(
   const current = await ownerPool.query<{
     mqtt_username: string;
     node_id: string;
+    revocation_reason: string | null;
     revoked_at: string | Date | null;
     verification_method: string | null;
     grant_generation: string | null;
     updated_at: string | Date | null;
   }>(
-    `SELECT mqtt_username, node_id, revoked_at, verification_method, grant_generation, updated_at
+    `SELECT mqtt_username, node_id, revoked_at, revocation_reason, verification_method, grant_generation, updated_at
        FROM core.owner_account_nodes`,
   );
 
   const actions = planOperatorConfiguredOwnerGrantSync(
     normalized,
     current.rows.map((row) => ({
+      revocationReason: row.revocation_reason,
       mqttUsername: row.mqtt_username,
       nodeId: row.node_id,
       revokedAt: row.revoked_at,
@@ -577,6 +585,8 @@ export async function revokeOwnerGrant(
   const client = await ownerPool.connect();
   try {
     await client.query('BEGIN');
+    // Serialize concurrent removals so the last one sees all earlier revocations.
+    await client.query('SELECT mqtt_username FROM core.owner_accounts WHERE mqtt_username = $1 FOR UPDATE', [grant.mqttUsername]);
     const updated = await client.query<{ verification_method: OwnerGrantVerificationMethod }>(
       `UPDATE core.owner_account_nodes
           SET revoked_at = NOW(), revocation_reason = $3, updated_at = NOW()

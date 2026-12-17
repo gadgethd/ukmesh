@@ -20,7 +20,7 @@ export type SiteConfig = {
     fullMapUrl: string;
     feedUrl: string;
     fullFeedUrl: string;
-    packetFeedUrl?: string;
+    packetFeedUrl: string;
   };
 };
 
@@ -39,20 +39,21 @@ function localLinks() {
     fullMapUrl: `${base(8082)}/#/live`,
     feedUrl: `${base(8084)}/channels.html`,
     fullFeedUrl: `${base(8084)}/`,
+    packetFeedUrl: `${base(8084)}/`,
   } : undefined;
   return { appUrl: map, mapHomeUrl: map, appHomeUrl: base(useLan ? 8083 : 5173), embeddedTools };
 }
 
 const devLinks = localLinks();
-const devHttpsTools: SiteConfig['embeddedTools'] = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
-  ? {
-      mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
-      fullMapUrl: '/tools/corescope/#/live',
-      feedUrl: '/tools/beacon/channels.html',
-      fullFeedUrl: '/tools/beacon/',
-      packetFeedUrl: '/tools/beacon/packets.html',
-    }
-  : undefined;
+export const mountedTools = {
+  mapUrl: '/tools/corescope/#/live?embed=1&theme=dark&lat=54.5&lon=-3.5&zoom=6',
+  fullMapUrl: '/tools/corescope/#/live',
+  feedUrl: '/tools/beacon/channels.html',
+  fullFeedUrl: '/tools/beacon/',
+  packetFeedUrl: '/tools/beacon/packets.html',
+};
+const devHttpsTools = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
+  ? mountedTools : undefined;
 
 function envValue(key: keyof ImportMetaEnv, fallback: string): string {
   const value = String(import.meta.env[key] ?? '').trim();
@@ -77,9 +78,10 @@ const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
     footerName: 'UK Mesh Network',
     network: 'ukmesh',
     networkFilter: 'ukmesh',
-    appUrl: 'https://app.ukmesh.com',
-    appHomeUrl: 'https://ukmesh.com',
-    mapHomeUrl: 'https://app.ukmesh.com',
+    appUrl: 'https://www.ukmesh.com/live-map',
+    embeddedTools: mountedTools,
+    appHomeUrl: 'https://www.ukmesh.com',
+    mapHomeUrl: 'https://www.ukmesh.com/live-map',
     ...mqttEnrollmentDefaults,
     ...devLinks,
   },

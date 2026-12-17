@@ -4756,6 +4756,130 @@
         }
       }
     },
+    "/api/owner/remove-repeater": {
+      "post": {
+        "summary": "Create or run owner remove repeater",
+        "operationId": "post-owner-remove-repeater",
+        "tags": [
+          "owner"
+        ],
+        "x-access": "owner",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or out-of-bounds request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authentication or CSRF validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ]
+      }
+    },
     "/api/owner/session": {
       "get": {
         "summary": "Read owner session",
@@ -6378,6 +6502,26 @@
                                 }
                               },
                               "additionalProperties": false
+                            }
+                          },
+                          "footprint": {
+                            "description": "Estimated GeoJSON MultiPolygon coordinates. Empty when no local area is supported.",
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "array",
+                                "minItems": 4,
+                                "items": {
+                                  "type": "array",
+                                  "minItems": 2,
+                                  "maxItems": 2,
+                                  "items": {
+                                    "type": "number"
+                                  }
+                                }
+                              }
                             }
                           }
                         },
@@ -8564,9 +8708,9 @@
         "summary": "Read exports nodes format",
         "operationId": "get-v1-exports-nodes-format",
         "tags": [
-          "public"
+          "operator"
         ],
-        "x-access": "public",
+        "x-access": "operator",
         "parameters": [
           {
             "name": "format",
@@ -8610,6 +8754,44 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authentication or CSRF validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limit exceeded",
             "content": {
@@ -8648,7 +8830,21 @@
               }
             }
           }
-        }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:3000",
+            "description": "Local operator interface; use an SSH tunnel when remote access is required"
+          }
+        ],
+        "security": [
+          {
+            "operatorSession": []
+          },
+          {
+            "operatorToken": []
+          }
+        ]
       }
     },
     "/api/v1/exports/path.gpx": {
@@ -8656,9 +8852,9 @@
         "summary": "Read exports path gpx",
         "operationId": "get-v1-exports-path-gpx",
         "tags": [
-          "public"
+          "operator"
         ],
-        "x-access": "public",
+        "x-access": "operator",
         "parameters": [],
         "responses": {
           "200": {
@@ -8691,6 +8887,44 @@
               }
             }
           },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authentication or CSRF validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limit exceeded",
             "content": {
@@ -8729,7 +8963,21 @@
               }
             }
           }
-        }
+        },
+        "servers": [
+          {
+            "url": "http://127.0.0.1:3000",
+            "description": "Local operator interface; use an SSH tunnel when remote access is required"
+          }
+        ],
+        "security": [
+          {
+            "operatorSession": []
+          },
+          {
+            "operatorToken": []
+          }
+        ]
       }
     },
     "/api/v1/openapi.yaml": {

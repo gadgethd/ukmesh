@@ -14,6 +14,8 @@ import { ConfirmedNeighbours, type NodeLink } from '../../components/ConfirmedNe
 import { timeAgo } from '../../utils/time.js';
 import { isPublicRepeater, liveMapLink, nearestRepeaters } from '../../utils/exploreLinks.js';
 import type { MeshNode } from '../../types/domain.js';
+import { describeSignalHealth, formatHops, SIGNAL_BAND_LABEL, summarizeLinks, summarizeSignalHealth } from './repeaterSignalHealth.js';
+import { loadSiteConditions, type SiteConditions } from './siteConditions.js';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
 
 interface PacketHistory {
@@ -25,6 +27,25 @@ interface PacketHistory {
   hop_count: number;
   rssi: number;
   snr: number;
+}
+
+type Tile = [label: string, value: string];
+
+function num(value: number | null, unit: string, digits = 0): string {
+  return value === null ? 'N/A' : `${value.toFixed(digits)}${unit}`;
+}
+
+function TileGrid({ tiles }: { tiles: Tile[] }) {
+  return (
+    <div className="repeater-details-card__grid">
+      {tiles.map(([label, value]) => (
+        <div className="repeater-details-card__field" key={label}>
+          <span className="repeater-details-card__label">{label}</span>
+          <span className="repeater-details-card__value">{value}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 interface AdvertPacket {
@@ -61,7 +82,7 @@ type PublicMapPage = {
   };
 };
 const NODE_DETAIL_TTL_MS = 5 * 60_000;
-const MAP_PAGE_LIMIT = 2000;
+const MAP_PAGE_LIMIT = 1000;
 const MAP_MAX_PAGES = 100;
 function detailCache<Row>(name: string, limitMiB: number) {
   return new ScopedCache<Row[]>({
@@ -290,7 +311,9 @@ export const UKRepeaterSearchPage: React.FC = () => {
       { timeoutMs: 10_000, maxBytes: 2 * 1024 * 1024, validate: Array.isArray },
     ).then(rows => {
       if (!controller.signal.aborted) setTop({ key: detailScopeKey, rows });
-    }).catch(() => {});
+    }).catch(() => {
+      if (!controller.signal.aborted) setTop({ key: detailScopeKey, rows: [] });
+    });
     return () => controller.abort();
   }, [detailScopeKey, network, observer, runtimeFeatures.privacyGeneration]);
 
@@ -348,6 +371,27 @@ export const UKRepeaterSearchPage: React.FC = () => {
   })), [searchResults]);
 
   const prediction = useMemo(() => adverts?.length ? predictNextAdvert(adverts) : null, [adverts]);
+  const signalHealth = useMemo(() => summarizeSignalHealth(history), [history]);
+  const linkHealth = useMemo(() => summarizeLinks(links), [links]);
+
+  const hasPosition = selectedNode?.lat != null && selectedNode?.lon != null;
+  const [conditionsAttempt, setConditionsAttempt] = useState(0);
+  // Keyed by position and retry attempt so a previous site's weather can never
+  // render under a newly selected repeater.
+  const [loadedConditions, setLoadedConditions] = useState<{ key: string; value: SiteConditions | null } | null>(null);
+  const conditionsKey = hasPosition
+    ? `${selectedNode.lat},${selectedNode.lon}:${conditionsAttempt}` : null;
+  const conditions = loadedConditions && conditionsKey === loadedConditions.key
+    ? loadedConditions.value : undefined;
+  useEffect(() => {
+    if (selectedNode?.lat == null || selectedNode?.lon == null) return;
+    const key = `${selectedNode.lat},${selectedNode.lon}:${conditionsAttempt}`;
+    let cancelled = false;
+    loadSiteConditions(selectedNode.lat, selectedNode.lon)
+      .then(value => { if (!cancelled) setLoadedConditions({ key, value }); })
+      .catch(() => { if (!cancelled) setLoadedConditions({ key, value: null }); });
+    return () => { cancelled = true; };
+  }, [selectedNode?.lat, selectedNode?.lon, conditionsAttempt]);
 
   const selectNode = (node: string) => {
     if (node === selectedId) detailHeading.current?.focus();
@@ -416,7 +460,7 @@ export const UKRepeaterSearchPage: React.FC = () => {
   return (
     <>
       <section className="repeater-page">
-        <div className="site-content">
+        <div className={selectedNode ? "site-content" : "site-content repeater-directory"}>
           <SitePageHeader title="Repeater search" subtitle="Network">
             <Link className="site-btn site-btn--ghost" to="/regions" aria-label="Browse regions" title="Browse regions">
               <NavigationIcon name="regions" />
@@ -426,7 +470,8 @@ export const UKRepeaterSearchPage: React.FC = () => {
             </Link>
           </SitePageHeader>
           <div className="repeater-search-tools">
-          <Combobox
+            <span className="repeater-search-icon"><NavigationIcon name="search" /></span>
+            <Combobox
               label="Search repeaters"
               value={searchQuery}
               onValueChange={changeQuery}
@@ -462,8 +507,14 @@ export const UKRepeaterSearchPage: React.FC = () => {
                     {searchResults.length} result{searchResults.length !== 1 ? 's' : ''}
                   </div>
                 ) : null}
-          />
-            <button type="button" className="site-btn site-btn--ghost" onClick={findNearby}>Find nearby</button>
+            />
+            <button type="button" className="site-btn repeater-locate" onClick={findNearby}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" />
+                <path d="M12 1v3m0 16v3M1 12h3m16 0h3" />
+              </svg>
+              Find nearby
+            </button>
           </div>
           {currentNearby && <p className="repeater-search-feedback" role="status">{near
             ? near.length ? 'Nearest repeaters with public positions.' : 'No repeaters with public positions are available.'
@@ -496,41 +547,40 @@ export const UKRepeaterSearchPage: React.FC = () => {
                   <button type="button" className="site-btn site-btn--ghost" onClick={retryIndex}>Retry repeaters</button>
                 </div>
               ) : (
-                <div className="repeater-details-card__empty">
-                  <svg className="repeater-details-card__empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <circle cx="11" cy="11" r="8" />
-                    <path d="m21 21-4.35-4.35" />
-                  </svg>
-                  <h3>Select a repeater</h3>
-                  <p>Search for a repeater above, or pick one from the most active below.</p>
-                  {topAdverts.length > 0 ? (
-                    <div className="repeater-top-list">
-                      <p className="repeater-top-list__heading">Most adverts in the last 24 hours</p>
-                      <ol className="repeater-top-list__items">
-                        {topAdverts.map((entry, index) => (
-                          <li key={entry.node_id}>
-                            <button
-                              type="button"
-                              className="repeater-top-list__item"
-                              onClick={() => selectNode(entry.node_id)}
-                            >
-                              <span className="repeater-top-list__rank">{index + 1}</span>
-                              <span className="repeater-top-list__name">
-                                {entry.name || entry.node_id.slice(0, 16)}
-                              </span>
-                              <span className="repeater-top-list__adverts">
-                                {entry.adverts_in_window.toLocaleString()} advert{entry.adverts_in_window !== 1 ? 's' : ''}
-                                <span className={`repeater-top-list__status ${entry.is_online ? 'repeater-top-list__status--online' : 'repeater-top-list__status--offline'}`}>
-                                  {entry.is_online ? 'Online' : 'Offline'}
-                                </span>
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  ) : null}
-                </div>
+                <section className="repeater-top-list" aria-labelledby="activity-heading">
+                  <div className="repeater-activity-heading">
+                    <h2 id="activity-heading">Most active repeaters</h2>
+                    <span>Last 24 hours</span>
+                  </div>
+                  {topAdverts.length ? (
+                    <ol className="repeater-top-list__items">
+                      {topAdverts.map((entry, index) => (
+                        <li key={entry.node_id}>
+                          <button type="button" className="repeater-top-list__item" onClick={() => selectNode(entry.node_id)}>
+                            <span className="repeater-top-list__rank">{String(index + 1).padStart(2, '0')}</span>
+                            <span className="repeater-top-list__name">{entry.name || entry.node_id.slice(0, 16)}</span>
+                            <span className={entry.is_online ? 'repeater-status is-online' : 'repeater-status'}>
+                              {entry.is_online ? 'Online' : 'Offline'}
+                            </span>
+                            <span className="repeater-activity-bar" aria-hidden="true">
+                              <span style={{ width: `${100 * entry.adverts_in_window / Math.max(1, topAdverts[0].adverts_in_window)}%` }} />
+                            </span>
+                            <span className="repeater-top-list__adverts">
+                              {entry.adverts_in_window.toLocaleString()} advert{entry.adverts_in_window !== 1 ? 's' : ''}
+                            </span>
+                            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <path d="m6 3 5 5-5 5" />
+                            </svg>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="repeater-search-feedback" role="status">
+                      {top?.key === detailScopeKey ? 'No recent activity available. Search by name, code or key prefix.' : 'Loading activity…'}
+                    </p>
+                  )}
+                </section>
               )}
             </div>
           ) : (
@@ -604,6 +654,130 @@ export const UKRepeaterSearchPage: React.FC = () => {
               </div>
 
               <>
+                  <div className="repeater-details-card__section">
+                    <h3>
+                      Signal &amp; path health
+                      <span className={`repeater-signal-band repeater-signal-band--${signalHealth.band}`}>
+                        {SIGNAL_BAND_LABEL[signalHealth.band]}
+                      </span>
+                    </h3>
+                    {packetHistory.rows === undefined ? (
+                      <LoadingIndicator label="Loading signal history…" variant="inline" />
+                    ) : packetHistory.rows === null ? (
+                      <div role="status">
+                        <p>Could not load packet history.</p>
+                        <button type="button" className="site-btn site-btn--ghost" onClick={packetHistory.retry}>Retry packet history</button>
+                      </div>
+                    ) : signalHealth.samples === 0 ? (
+                      <p className="repeater-details-card__empty-msg">
+                        No packets heard from or by this repeater in the last 24 hours.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="repeater-details-card__desc">{describeSignalHealth(signalHealth)}</p>
+                        <TileGrid tiles={[
+                          ['Packets sampled', signalHealth.samples.toLocaleString()],
+                          ['Median SNR', num(signalHealth.snrMedian, ' dB', 1)],
+                          ['SNR p10', num(signalHealth.snrP10, ' dB', 1)],
+                          ['Median RSSI', num(signalHealth.rssiMedian, ' dBm')],
+                          ['RSSI p10', num(signalHealth.rssiP10, ' dBm')],
+                          ['Above 0 dB', signalHealth.strongShare === null ? 'N/A' : `${Math.round(signalHealth.strongShare * 100)}%`],
+                          ['Median hops', signalHealth.hopMedian === null ? 'N/A' : formatHops(signalHealth.hopMedian)],
+                          ['Hop p90', signalHealth.hopP90 === null ? 'N/A' : formatHops(signalHealth.hopP90)],
+                        ]} />
+                      </>
+                    )}
+
+                    {neighbours.rows === undefined ? (
+                      <LoadingIndicator label="Loading link evidence…" variant="inline" />
+                    ) : neighbours.rows === null ? (
+                      <div role="status">
+                        <p>Could not load confirmed links.</p>
+                        <button type="button" className="site-btn site-btn--ghost" onClick={neighbours.retry}>Retry confirmed links</button>
+                      </div>
+                    ) : linkHealth.total === 0 ? (
+                      <p className="repeater-details-card__empty-msg">
+                        No confirmed links recorded for this repeater yet.
+                      </p>
+                    ) : (
+                      <>
+                        <TileGrid tiles={[
+                          ['Confirmed links', String(linkHealth.total)],
+                          ['Active links (72h)', String(linkHealth.active72h)],
+                          ['Median predicted loss', num(linkHealth.medianLossDb, ' dB')],
+                        ]} />
+                        <p className="repeater-details-card__meta">
+                          Link evidence covers all recorded history; “active” means at least one recorded packet in the last 72 hours.
+                        </p>
+                      </>
+                    )}
+
+                    {(signalHealth.samples > 0 || linkHealth.total > 0) && (
+                      <details className="repeater-details-card__explain">
+                        <summary>How this is measured</summary>
+                        <p>
+                          Signal figures come from the newest 500 packets in the last 24 hours that this node either
+                          received or originated — the same rows as the Recent Packets table below. RSSI and SNR are
+                          measured by whichever node received the packet, and hop counts are what the packet carried.
+                        </p>
+                        <p>
+                          Link figures are not limited to 24 hours. An active link has at least one recorded packet in
+                          the last 72 hours; those counts are source/receiver pairs including relayed traffic, so
+                          activity does not prove traffic crossed that path directly. Predicted loss is the terrain
+                          (ITM) estimate — a lower number is an easier path, not a measured signal.
+                        </p>
+                        <p>
+                          This is what our observers actually heard, not a coverage prediction and not a score.
+                        </p>
+                      </details>
+                    )}
+                  </div>
+
+                  <div className="repeater-details-card__section">
+                    <h3>Conditions at this site</h3>
+                    {!hasPosition ? (
+                      <p className="repeater-details-card__empty-msg">
+                        This repeater has no public position, so local conditions are not shown.
+                      </p>
+                    ) : conditions === undefined ? (
+                      <LoadingIndicator label="Loading local conditions…" variant="inline" />
+                    ) : conditions === null ? (
+                      <div role="status">
+                        <p>Could not load local conditions.</p>
+                        <button type="button" className="site-btn site-btn--ghost" onClick={() => setConditionsAttempt(value => value + 1)}>
+                          Retry conditions
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <TileGrid tiles={[
+                          ['Temperature', conditions.temperatureC === null ? 'N/A'
+                            : `${conditions.temperatureC.toFixed(1)}°C${conditions.feelsLikeC === null ? ''
+                              : ` (feels ${conditions.feelsLikeC.toFixed(1)}°)`}`],
+                          ['Humidity', num(conditions.humidityPct, '%')],
+                          ['Pressure (MSL)', conditions.pressureHpa === null ? 'N/A'
+                            : `${Math.round(conditions.pressureHpa)} hPa${conditions.pressureTrendHpa === null ? ''
+                              : Math.abs(conditions.pressureTrendHpa) < 0.3 ? ' steady'
+                                : conditions.pressureTrendHpa > 0 ? ` ↑ ${conditions.pressureTrendHpa.toFixed(1)}`
+                                  : ` ↓ ${Math.abs(conditions.pressureTrendHpa).toFixed(1)}`}`],
+                          ['Wind / gust', conditions.windKmh === null ? 'N/A'
+                            : `${Math.round(conditions.windKmh)}${conditions.gustKmh === null ? '' : ` / ${Math.round(conditions.gustKmh)}`} km/h`],
+                          ['Precipitation (last hour)', num(conditions.precipitationNowMm, ' mm', 1)],
+                          ['Precipitation next 24h', num(conditions.precipitationNext24hMm, ' mm', 1)],
+                          ['Max gust next 24h', num(conditions.maxGustNext24hKmh, ' km/h')],
+                          ['Today (UTC) high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
+                            : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
+                        ]} />
+                        <p className="repeater-details-card__meta">
+                          <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>
+                          {' · '}model hour {conditions.observedAt ? timeAgo(conditions.observedAt, { empty: 'unknown' }) : 'unknown'}
+                          {' · '}modelled conditions, not site observations
+                          {' · '}<Link to="/tropo">5-day ducting forecast</Link>
+                        </p>
+                      </>
+                    )}
+                  </div>
+
                   <div className="repeater-details-card__section">
                     <h3>
                       Confirmed Neighbours {links.length > 0 && <span className="repeater-details-card__count-badge">{links.length}</span>}

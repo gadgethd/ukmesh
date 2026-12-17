@@ -12,7 +12,7 @@ import './embedded-map.css';
 import './basemap-labels.css';
 
 type Props = {
-  initialView: { lat: number; lon: number; zoom: number };
+  initialView: { lat: number; lon: number; zoom: number; minZoom?: number };
   scopeKey: string;
   onMapReady: (map: maplibre.Map | null) => void;
 };
@@ -39,7 +39,7 @@ export function EmbeddedMap({ initialView, scopeKey, onMapReady }: Props) {
     let map: maplibre.Map;
     try {
       map = new maplibre.Map({ container: container.current, style: OPENFREEMAP_STYLE_DARK,
-        center: [initialView.lon, initialView.lat], zoom: initialView.zoom, minZoom: 6, maxPitch: 0,
+        center: [initialView.lon, initialView.lat], zoom: initialView.zoom, minZoom: initialView.minZoom ?? 6, maxPitch: 0,
         transformRequest: url => ({ url: refreshBasemapMetadataUrl(url, revision) }) });
     } catch {
       setBlocked(true);

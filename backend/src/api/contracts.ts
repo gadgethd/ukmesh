@@ -186,6 +186,16 @@ const REGION_SUMMARY_SCHEMA = {
           firstSeen: { type: ['string', 'null'], format: 'date-time' },
           lastSeen: { type: ['string', 'null'], format: 'date-time' },
           members: { type: 'array', items: REGION_MEMBER_SCHEMA },
+          footprint: {
+            description: 'Estimated GeoJSON MultiPolygon coordinates. Empty when no local area is supported.',
+            type: 'array', items: {
+              type: 'array', minItems: 1, items: {
+                type: 'array', minItems: 4, items: {
+                  type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' },
+                },
+              },
+            },
+          },
         },
         additionalProperties: false,
       },
@@ -376,8 +386,6 @@ const PUBLIC_GET = [
   '/tags/recent',
   '/topology',
   '/v1',
-  '/v1/exports/nodes.:format',
-  '/v1/exports/path.gpx',
   '/v1/openapi.yaml',
 ] as const;
 
@@ -396,6 +404,10 @@ export const API_CONTRACTS: readonly ApiContract[] = [
   ...contracts('GET', ['/mqtt-enrollment/options'], 'public'),
   ...contracts('POST', ['/mqtt-enrollment/start', '/mqtt-enrollment/prove', '/mqtt-enrollment/status'], 'public'),
   ...contracts('GET', PUBLIC_GET, 'public'),
+  // Bulk exports are an operator-local tool (requireLocalOnly): not a public
+  // download. Keep their contracts beside the operator surface so the docs do
+  // not advertise them as anonymous routes.
+  ...contracts('GET', ['/v1/exports/nodes.:format', '/v1/exports/path.gpx'], 'operator'),
   ...contracts('GET', ['/local/test-diagnostics'], 'test'),
   ...contracts('GET', OWNER_GET, 'owner'),
   ...contracts('POST', ['/coverage/planned', '/observers/register', '/telemetry/frontend-error'], 'public'),
@@ -408,6 +420,7 @@ export const API_CONTRACTS: readonly ApiContract[] = [
     '/owner/logout',
     '/owner/packet-sharing',
     '/owner/public-feed',
+    '/owner/remove-repeater',
     '/owner/sessions/revoke-all',
   ], 'owner'),
   ...contracts('DELETE', ['/coverage/planned/:planId'], 'public'),

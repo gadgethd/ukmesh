@@ -1,3 +1,4 @@
+import { regionFootprints, type Footprint } from '../../regions/footprints.js';
 import { publicJson } from '../../http/publicJson.js';
 import type { Router } from 'express';
 import type { QueryResultRow } from 'pg';
@@ -31,6 +32,7 @@ export type RegionSummaryDto = {
   firstSeen: string | null;
   lastSeen: string | null;
   members: RegionMemberDto[];
+  footprint?: Footprint;
 };
 
 export type RegionRepeaterDto = {
@@ -216,8 +218,8 @@ function normalizeRegions(value: Record<string, number> | null): Record<string, 
  * Universal "bridge" repeaters are configured to relay scoped traffic for most
  * of the network's regions (the live distribution puts them at 17+ regions,
  * with a clean gap down to 11 for ordinary multi-region repeaters), so their
- * position carries no signal about any single region's footprint. Region
- * shapes exclude bridge members; member lists keep them — they are real relays.
+ * position carries less information about a single region. Downweight them
+ * for shading and preserve their actual observations in the member list.
  */
 export const BRIDGE_MIN_REGIONS = 12;
 
@@ -429,7 +431,11 @@ export function registerRegionsRoutes(router: Router, deps: RegionsRouteDeps): v
             [...filters.params],
           ),
         ]);
-        return shapeRegionSummaryPayload(run, stats.rows, members.rows);
+        const summary = shapeRegionSummaryPayload(run, stats.rows, members.rows);
+        // Only public, location-filtered members may contribute to geography.
+        const footprints = regionFootprints(summary.regions);
+        for (const region of summary.regions) region.footprint = footprints.get(region.name) ?? [];
+        return summary;
       });
     } catch (err) {
       console.error('[api] GET /regions/summary', (err as Error).message);

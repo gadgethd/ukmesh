@@ -1,3 +1,4 @@
+import { OWNER_REMOVAL_REASON } from '../../owner/ownerGrantReconciliation.js';
 import { registerMqttEnrollment } from './mqttEnrollment.js';
 import type { Request, Response, Router } from 'express';
 import { createOwnerRepository } from '../../owner/ownerRepository.js';
@@ -82,6 +83,7 @@ type OwnerRouteDeps = {
   revokeOwnerSession: RevokeOwnerSessionFn;
   revokeOwnerSessionsForUsername: RevokeOwnerSessionsForUsernameFn;
   invalidateOwnerNodeIdCache: (mqttUsername: string) => void;
+  revokeOwnerGrant?: (username: string, key: string, options: { actor: string; reason: string }) => Promise<void>;
   reconcileOwnerAuthorization?: ReconcileOwnerAuthorizationFn;
   query: QueryFn;
   withTransaction?: PacketShareTransactionFn;
@@ -649,6 +651,33 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     } catch (error) {
       console.error('[api] DELETE /owner/alert-rules/:id', (error as Error).message);
       res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  router.post('/owner/remove-repeater', csrfProtection, async (req, res) => {
+    try {
+      const owned = await deps.requireOwnerSession(req, res);
+      if (!owned) return;
+      const session = deps.getOwnerSession(req);
+      if (!session) return res.status(401).json({ error: 'Not logged in' });
+      const key = req.body?.nodeId;
+      if (req.body?.confirm !== true || typeof key !== 'string' || !/^[A-F0-9]{64}$/.test(key)) {
+        return res.status(400).json({ error: 'Confirm a single repeater key' });
+      }
+      if (!owned.includes(key)) return res.status(403).json({ error: 'Key is not linked to this account' });
+      if (!deps.revokeOwnerGrant) return res.status(503).json({ error: 'Removal unavailable' });
+      const username = session.mqttUsername;
+      await deps.revokeOwnerGrant(username, key, { actor: username, reason: OWNER_REMOVAL_REASON });
+      service.clearOwnerSession(username);
+      // The database change has committed. The periodic reconciler also retries ACL updates.
+      try {
+        await deps.reconcileOwnerAuthorization?.();
+      } catch {
+        console.warn('[owner] MQTT update pending after repeater removal');
+      }
+      return res.json({ ok: true });
+    } catch {
+      return res.status(500).json({ error: 'Could not remove repeater' });
     }
   });
 

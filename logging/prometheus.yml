@@ -108,7 +108,9 @@ scrape_configs:
       module: [http_2xx]
     static_configs:
       - targets:
-          - http://app-ukmesh:8080/
+          - http://website-ukmesh:8080/live-map
+          - http://website-ukmesh:8080/feed
+          - http://website-ukmesh:8080/feed/packets
           - http://website-ukmesh:8080/
           - http://mesh-health-check:3090/api/bootstrap
     relabel_configs: *blackbox-labels

@@ -3,11 +3,11 @@ import React from 'react';
 import { Link } from 'react-router';
 
 export const NotFoundPage: React.FC = () => (
-  <div className="site-content site-prose">
-    <section className="docs-page">
+  <div className="site-content mesh-width">
+    <section className="mesh-intro">
       <SitePageHeader title="That page is not on the mesh" subtitle="404" />
-      <p>The address may be old or mistyped. The live map, feed, and guides are still available.</p>
-      <p><Link to="/">Return to the UK Mesh home page</Link></p>
+      <div><h2>Page not found</h2><p>The address may be old or mistyped. The live map, feed, and guides are still available.</p></div>
+      <p><Link className="site-btn site-btn--primary" to="/">Return to the UK Mesh home page</Link></p>
     </section>
   </div>
 );

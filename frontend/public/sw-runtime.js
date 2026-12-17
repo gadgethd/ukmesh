@@ -150,6 +150,15 @@ export function createServiceWorkerRuntime(environment) {
   const readMetadata = async () => {
     if (metadataPromise) return metadataPromise;
     metadataPromise = (async () => {
+      // The public website skips v10. Keep the cache that actually served this origin.
+      if (policy.version === 'v11' && policy.previousAppCache === 'meshcore-app-v10') {
+        const names = await environment.caches.keys();
+        if (names.includes('meshcore-app-v9') && !names.includes(policy.previousAppCache)) {
+          for (const key of ['previousTileCache', 'previousAppCache', 'previousMetadataCache', 'previousBasemapMetadataCache']) {
+            policy[key] = policy[key].replace(/-v10$/, '-v9');
+          }
+        }
+      }
       const metadataCache = await environment.caches.open(policy.metadataCache);
       const response = await metadataCache.match(metadataUrl);
       if (response) {

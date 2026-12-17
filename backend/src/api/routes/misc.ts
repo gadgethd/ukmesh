@@ -92,7 +92,7 @@ export function registerMiscRoutes(router: Router, deps: MiscRouteDeps): void {
       name: 'limit',
       defaultValue: 200,
       min: 1,
-      max: 1000,
+      max: 200,
     });
     const raw = parseBoolean(req.query['raw'], { name: 'raw' });
     const region = parseRegionFilter(req.query['region']);

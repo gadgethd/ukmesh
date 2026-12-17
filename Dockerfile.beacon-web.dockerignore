@@ -1,0 +1,8 @@
+**
+!scripts/beacon-embed/browser-ui.patch
+!third_party/beacon-web/package*.json
+!third_party/beacon-web/tsconfig*.json
+!third_party/beacon-web/vite.config.ts
+!third_party/beacon-web/*.html
+!third_party/beacon-web/src/**
+!third_party/beacon-web/public/**

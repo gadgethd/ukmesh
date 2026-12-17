@@ -25,6 +25,7 @@ export type RegionSummary = {
   firstSeen: string | null;
   lastSeen: string | null;
   members: RegionMember[];
+  footprint?: Coordinate[][][];
 };
 
 export type RegionRepeater = {
@@ -106,6 +107,10 @@ export function isRegionSummaryPayload(value: unknown): value is RegionSummaryPa
     && value.regions.every(region => record(region) && typeof region.name === 'string'
       && count(region.memberCount) && count(region.packetsTotal) && count(region.repeaterMemberCount)
       && ['single', 'probable', 'confirmed'].some(level => level === region.confidence)
+      && (region.footprint === undefined || (Array.isArray(region.footprint)
+        && region.footprint.every(polygon => Array.isArray(polygon) && polygon.length && polygon.every(ring =>
+          Array.isArray(ring) && ring.length >= 4 && ring.every(p => Array.isArray(p) && p.length === 2
+            && hasCoordinates({ lon: p[0], lat: p[1] }))))))
       && nullableText(region.firstSeen) && nullableText(region.lastSeen)
       && Array.isArray(region.members) && region.members.every(member => isNode(member)
         && (member.role === null || count(member.role)) && count(member.packets)
@@ -177,7 +182,7 @@ export function compactNumber(value: number): string {
 
 export type Coordinate = [number, number];
 
-function hasCoordinates(member: { lat: number | null; lon: number | null }): member is { lat: number; lon: number } {
+export function hasCoordinates<T extends { lat: number | null; lon: number | null }>(member: T): member is T & { lat: number; lon: number } {
   const { lat, lon } = member;
   return lat != null && lon != null
     && Number.isFinite(lat) && Number.isFinite(lon)
@@ -197,35 +202,52 @@ export function convexHull(points: ReadonlyArray<Coordinate>): Coordinate[] {
   if (unique.length <= 2) return unique;
   const cross = (o: Coordinate, a: Coordinate, b: Coordinate): number =>
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower: Coordinate[] = [];
-  for (const point of unique) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, point) <= 0) lower.pop();
-    lower.push(point);
+  function half(sorted: Coordinate[]): Coordinate[] {
+    const result: Coordinate[] = [];
+    for (const point of sorted) {
+      while (result.length >= 2 && cross(result[result.length - 2]!, result[result.length - 1]!, point) <= 0) result.pop();
+      result.push(point);
+    }
+    result.pop();
+    return result;
   }
-  const upper: Coordinate[] = [];
-  for (let index = unique.length - 1; index >= 0; index -= 1) {
-    const point = unique[index]!;
-    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, point) <= 0) upper.pop();
-    upper.push(point);
-  }
-  lower.pop();
-  upper.pop();
-  return lower.concat(upper);
+  return half(unique).concat(half(unique.reverse()));
 }
 
-/**
- * Closed GeoJSON ring for a region: the convex hull of its resolved relay
- * members (repeater-role members preferred). Universal bridge repeaters are
- * excluded — they relay most regions' traffic, so their positions carry no
- * signal about this region's footprint. Null when fewer than three located
- * non-bridge members remain or the hull degenerates to a line.
- */
+// Older snapshots have no footprint field. An explicit empty set on a new
+// snapshot means insufficient evidence and must never revive a stale hull.
+export function regionPolygons(region: RegionSummary): Coordinate[][][] {
+  if (region.footprint) return region.footprint;
+  const ring = regionRing(region);
+  return ring ? [[ring]] : [];
+}
+
 export function regionRing(region: RegionSummary): Coordinate[] | null {
-  const located = region.members.filter((member) => member.isBridge !== true && hasCoordinates(member));
-  const repeaterMembers = located.filter((member) => member.role === 2);
-  const source = repeaterMembers.length >= 3 ? repeaterMembers : located;
-  if (source.length < 3) return null;
-  const hull = convexHull(source.map((member) => [member.lon, member.lat] as Coordinate));
+  if (region.packetsTotal < 10) return null;
+  const located = region.members.filter(hasCoordinates).filter(m => !m.isBridge && m.packets >= 3);
+  const repeaters = located.filter(m => m.role === 2);
+  const points = repeaters.length >= 3 ? repeaters : located;
+  if (points.length < 3) return null;
+  const radius = Math.min(75, 15 + 3 * Math.sqrt(region.packetsTotal));
+  let best = 0;
+  let hull: Coordinate[] = [];
+  for (const centre of points) {
+    const scale = Math.cos(centre.lat * Math.PI / 180);
+    const cluster: Coordinate[] = [];
+    let score = 0;
+    for (const m of points) {
+      const km = 111.32 * Math.hypot(m.lat - centre.lat, (m.lon - centre.lon) * scale);
+      if (km > radius) continue;
+      cluster.push([m.lon, m.lat]);
+      // Cap one busy station's influence and favour tightly grouped neighbours.
+      score += (1 + Math.min(1, m.packets / region.packetsTotal)) * (1 - 0.5 * km / radius);
+    }
+    if (score <= best || cluster.length < 3) continue;
+    const candidate = convexHull(cluster);
+    if (candidate.length < 3) continue;
+    hull = candidate;
+    best = score;
+  }
   if (hull.length < 3) return null;
   const ring = hull.map(([lon, lat]) => [Number(lon.toFixed(5)), Number(lat.toFixed(5))] as Coordinate);
   return [...ring, ring[0]!];

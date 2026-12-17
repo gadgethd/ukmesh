@@ -109,7 +109,7 @@ async function assertMaintenanceAuthority(pool: pg.Pool): Promise<void> {
     WHERE p.oid = 'ops.prune_expired_hypertable(regclass,interval)'::regprocedure
   `);
   assert.deepEqual(rows, [{
-    security_definer: true, settings: ['search_path=pg_catalog'], migration_owned: true,
+    security_definer: true, settings: ['search_path=pg_catalog', 'lock_timeout=60s'], migration_owned: true,
     worker_execute: true, api_execute: false, ingest_execute: false, public_execute_revoked: true,
   }]);
 }

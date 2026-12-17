@@ -48,6 +48,15 @@ browserTest('regions survive repeated style loads with current filters and visib
     const map = await mapHandle(page);
     await expect.poll(() => map.evaluate(map => Boolean(map.getLayer('region-repeater'))
       && map.queryRenderedFeatures({ layers: ['region-repeater'] }).length > 0), { timeout: 30_000 }).toBe(true);
+    const ukZoom = await map.evaluate(map => map.getZoom());
+    await page.getByLabel('Filter by region').selectOption('northwest');
+    await expect(page.getByRole('button', { name: 'Fit region' })).toBeVisible();
+    await expect.poll(() => map.evaluate(map => map.getZoom())).toBeGreaterThan(ukZoom);
+    await map.evaluate(map => { map.jumpTo({ center: [0, 51], zoom: 10 }); });
+    await page.getByRole('button', { name: 'Fit region' }).click();
+    await expect.poll(() => map.evaluate(map => map.getBounds().contains([-2.5, 54.4]))).toBe(true);
+    await page.getByLabel('Filter by region').selectOption('');
+    await expect.poll(() => map.evaluate(map => map.getZoom())).toBeCloseTo(ukZoom);
     await page.locator('.regions-page__controls select').nth(1).selectOption('green');
     await page.getByLabel('Region shapes', { exact: true }).uncheck();
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -158,5 +167,27 @@ browserTest('regions wait for privacy authority and clear the map when its refre
     unavailable = true;
     await expect(page.locator('.regions-page__map canvas')).toHaveCount(0, { timeout: 10_000 });
     assert.equal(summaryReads, 1, 'unavailable policy never starts another public snapshot read');
+  } finally { await browser.close(); }
+});
+
+browserTest('unnamed traffic beyond the eighth row can be located without assigning it a region', async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    await mockApi(page);
+    const clusters = Array.from({ length: 9 }, (_, i) => ({
+      id: 'u' + (i + 1), lat: i === 8 ? 51.49 : 55, lon: i === 8 ? -2.53 : -2,
+      packets: 12, nodeCount: 2, firstSeen: null, lastSeen: null, topNodes: [],
+    }));
+    await page.route('**/api/regions/unattributed*', route => route.fulfill({ json: {
+      generatedAt: null, windowDays: 92, clusters, totals: { clusters: 9, packets: 108, nodes: 18 },
+    } }));
+    await page.route('https://tiles.openfreemap.org/**', route => route.fulfill({ json: style }));
+    await page.goto(`${origin}/regions`);
+    await page.locator('.regions-page__map canvas').waitFor({ timeout: 60_000 });
+    const map = await mapHandle(page);
+    await page.getByRole('button', { name: /Near Bristol/ }).click();
+    await expect.poll(() => map.evaluate(m => m.getCenter().lat)).toBeCloseTo(51.49);
+    assert.equal(new URL(page.url()).searchParams.has('region'), false);
   } finally { await browser.close(); }
 });

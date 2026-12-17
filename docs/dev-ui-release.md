@@ -27,7 +27,7 @@ selected release. The companion cutover routes have separate controls.
 
 The primary LAN website serves CoreScope at `/live-map`, Health Check at
 `/health-check` and Beacon channels at `/feed`. The UKMesh header stays visible.
-The Packets tab opens the existing packet feed at `/feed/packets`. The tools
+The Packets tab opens the Beacon packet feed at `/feed/packets`. The tools
 keep their own origins and cookies. The LAN gateway allows their frames only
 on the bound UKMesh website. Run `bash scripts/dev-all.sh lan refresh` to
 install an updated gateway policy without restarting backend or MQTT services.
