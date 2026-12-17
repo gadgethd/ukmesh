@@ -231,7 +231,7 @@ function TopologyMapOverlay({
   }, [map, onNodeSelect]);
 
   useEffect(() => {
-    if (!map.getStyle()) return;
+    if (styleGeneration === 0 || !map.getStyle()) return;
     const linksSource = map.getSource('topology-links') as maplibregl.GeoJSONSource | undefined;
     const nodesSource = map.getSource('topology-nodes') as maplibregl.GeoJSONSource | undefined;
     linksSource?.setData(buildTopologyLinksGeoJSON(nodes, links, selectedNodeId, strongOnly));
@@ -279,7 +279,7 @@ export function TopologyMap({
         const margin = selected && width > 520 ? 92 : 35;
         map.fitBounds(bounds, {padding: { top: 48, bottom: 68, left: margin, right: margin }, maxZoom: 10, duration: 0});
       };
-      fit();
+      // Observation delivers the initial size as well as subsequent resizes.
       const observer = new ResizeObserver(fit);
       observer.observe(map.getContainer());
       return () => observer.disconnect();

@@ -296,13 +296,13 @@ function RegionsMapOverlay({
   }, [map, onRegionSelect, onRepeaterSelect]);
 
   useEffect(() => {
-    if (!map.getStyle()) return;
+    if (styleGeneration === 0 || !map.getStyle()) return;
     const areasSource = map.getSource('region-areas') as maplibregl.GeoJSONSource | undefined;
     areasSource?.setData(buildRegionAreasGeoJSON(regions, selectedRegion));
   }, [map, styleGeneration, regions, selectedRegion]);
 
   useEffect(() => {
-    if (!map.getStyle()) return;
+    if (styleGeneration === 0 || !map.getStyle()) return;
     const repeatersSource = map.getSource('region-repeaters') as maplibregl.GeoJSONSource | undefined;
     if (!repeatersSource) return;
     const filters: RegionRepeaterFilters = {
@@ -324,13 +324,13 @@ function RegionsMapOverlay({
   }, [map, styleGeneration, repeaters, roleFilter, statusFilter, regionFilter, memberIds, selectedNodeId]);
 
   useEffect(() => {
-    if (!map.getStyle()) return;
+    if (styleGeneration === 0 || !map.getStyle()) return;
     const unattributedSource = map.getSource(UNATTRIBUTED_SOURCE) as maplibregl.GeoJSONSource | undefined;
     unattributedSource?.setData(buildUnattributedGeoJSON(unattributed));
   }, [map, styleGeneration, unattributed]);
 
   useEffect(() => {
-    if (!map.getStyle()) return;
+    if (styleGeneration === 0 || !map.getStyle()) return;
     for (const [layerId, visible] of [
       [REGION_AREAS_FILL_LAYER, shapesVisible],
       [REGION_AREAS_LINE_LAYER, shapesVisible],
@@ -414,7 +414,7 @@ export function RegionsMap({
   }, [onCities]);
   useEffect(() => {
     if (!map) return;
-    fitSelection();
+    // Observation delivers the initial size as well as subsequent resizes.
     const observer = new ResizeObserver(fitSelection);
     observer.observe(map.getContainer());
     return () => observer.disconnect();

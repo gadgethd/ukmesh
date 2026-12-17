@@ -1,7 +1,7 @@
 import { SitePageHeader } from './shared/SitePageHeader.js';
 import './docs-pages.css';
 import './reference.css';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { boundedResponseText } from '../utils/api.js';
 
 const tags = new Set('A BR CODE DIV EM H1 H2 H3 LI OL P PRE SECTION SPAN STRONG UL'.split(' '));
@@ -43,15 +43,24 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
         heading.id = `topic-${i + 1}`;
         heading.tabIndex = -1;
       });
-      if(library)setCategories(headings.filter(h=>h.parentElement?.querySelector('.lib-grid')).map(h=>h.textContent??''));
+      if (library) {
+        setCategories(headings.filter(h => h.parentElement?.querySelector('.lib-grid')).map(h => h.textContent ?? ''));
+        setTotal(fragment.querySelectorAll('.lib-card').length);
+      }
       setTopics(headings.map(heading => heading.textContent ?? ''));
       content.current?.replaceChildren(fragment);
-      headings.find(heading => '#' + heading.id === location.hash)?.scrollIntoView();
       setStatus('ready');
     }).catch(() => { if (!controller.signal.aborted) setStatus('error'); });
     return () => controller.abort();
   }, [url, attempt,library]);
-  useEffect(()=>{
+  // Reveal the text and its index together. A late index above the article
+  // otherwise shifts everything a reader has already started reading.
+  useLayoutEffect(() => {
+    if (status !== 'ready' || !location.hash) return;
+    const target = document.getElementById(location.hash.slice(1));
+    if (target && content.current?.contains(target)) target.scrollIntoView();
+  }, [status, url]);
+  useLayoutEffect(()=>{
     if(!library||status!=='ready')return;
     let count=0;
     const needle=term.trim().toLowerCase();
@@ -75,12 +84,12 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
         <div><h2>Inside UK Mesh</h2><p>Open source projects and data behind the network.</p></div>
         <a href="https://github.com/gadgethd/ukmesh" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost">Source on GitHub ↗</a>
       </header>
-      <div className="ref-filter">
+      {status==='ready'&&<div className="ref-filter">
         <label>Search projects<input type="search" placeholder="Name or purpose" value={term} onChange={e=>search(e.target.value)}/></label>
         <div role="group" aria-label="Project category">{['',...categories].map(c=>
           <button key={c} aria-pressed={category===c} onClick={()=>choose(c)}>{c||'All'}</button>)}</div>
-        {status==='ready'&&<span aria-live="polite">{total} {total===1?'project':'projects'}</span>}
-      </div>
+        <span aria-live="polite">{total} {total===1?'project':'projects'}</span>
+      </div>}
       {status==='ready'&&total===0&&<div className="ref-empty"><p>No matching projects.</p>
         <button className="site-btn site-btn--ghost" onClick={()=>{search('');choose('')}}>Clear filters</button></div>}
     </>}
@@ -92,7 +101,7 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
         {topics.map((topic, i) => <a key={topic} href={`${location.pathname}#topic-${i + 1}`}>{topic}</a>)}
       </nav>
     )}
-    <div ref={content} className="document-body" />
+    <div ref={content} className="document-body" hidden={status !== 'ready'} />
     {status === 'loading' && <p className="site-content site-page-summary" role="status">Loading documentation…</p>}
     {status === 'error' && <div className="site-content">
       <p role="status">Could not load this page.</p>
