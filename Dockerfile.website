@@ -1,5 +1,5 @@
 # Build the browser module with the same pinned Go toolchain as HopReach.
-FROM golang:1.25.7-bookworm@sha256:564e366a28ad1d70f460a2b97d1d299a562f08707eb0ecb24b659e5bd6c108e1 AS hopreach-wasm
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS hopreach-wasm
 WORKDIR /src
 COPY third_party/hopreach/go.mod third_party/hopreach/go.sum ./
 RUN go mod download
