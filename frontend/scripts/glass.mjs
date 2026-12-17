@@ -4,7 +4,7 @@
  * never resolve an experimental page or any local archive inputs.
  */
 import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import { example } from '../glass/example.mjs';
 
 const frontend = fileURLToPath(new URL('../', import.meta.url));
 const command = process.argv[2] || 'build';
-if (!['build', 'test'].includes(command)) throw Error('Choose build or test');
+if (!['build', 'test', 'browser'].includes(command)) throw Error('Choose build, test or browser');
 if (process.env.VITE_BUILD_TARGET && process.env.VITE_BUILD_TARGET !== 'dev-website') {
   throw Error('Glass is a DEV website build');
 }
@@ -59,6 +59,29 @@ try {
       .filter(path => path.endsWith('.test.ts') && !path.endsWith('.browser.test.ts'))
       .map(path => join('src', path));
     run('tsx', '--test', '--test-concurrency=2', ...tests);
+  } else if (command === 'browser') {
+    // Keep the preview and mocked device tests off the running DEV site.
+    run('vite', 'build', '--base=/', '--outDir', 'dist');
+    const { preview } = await import('vite');
+    const server = await preview({ root: cwd, configFile: false, preview: { host: '127.0.0.1', port: 0 } });
+    try {
+      const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+      const suites = [
+        'src/features/mcrs/McrsFlashPage.browser.test.ts',
+        'src/features/mcrs/OwnerLink.browser.test.ts',
+        'src/pages/TopologyPage.browser.test.ts',
+      ];
+      await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...suites], {
+          cwd, stdio: 'inherit',
+          env: { ...env, UKMESH_GLASS_BROWSER: '1', UKMESH_BROWSER_TESTS: '1', UKMESH_BROWSER_BASE_URL: origin },
+        });
+        child.on('error', reject);
+        child.on('exit', code => code === 0 ? resolve() : reject(new Error('Glass browser tests failed')));
+      });
+    } finally {
+      await server.close();
+    }
   } else {
     run('vite', 'build', '--base=/', '--outDir', join(frontend, 'glass/dist'), '--emptyOutDir');
   }

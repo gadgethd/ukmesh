@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "build:glass": "node scripts/glass.mjs",
     "test:glass": "node scripts/glass.mjs test",
+    "test:glass:browser": "node scripts/glass.mjs browser",
     "bench:glass": "node scripts/measure-glass.mjs",
     "budget": "node scripts/check-performance-budgets.mjs && npm run budget:routes",
     "lint:css": "node scripts/check-css-structure.mjs",

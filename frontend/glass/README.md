@@ -12,8 +12,15 @@ From `frontend/` run the following commands.
 ```sh
 npm ci
 npm run test:glass
+npm run test:glass:browser
 npm run build:glass
 ```
+
+The browser tests use Playwright Chromium or the executable specified in
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. They build into a temporary directory,
+start a loopback preview and exercise the owner portal, flasher and topology.
+The radio, firmware and owner services are fixtures. No real accounts or
+devices are needed.
 
 Clean checkouts use a small set of example repeaters. For the deployed DEV
 version, set `UKMESH_GLASS_ARCHIVE` to the absolute directory containing
@@ -32,6 +39,21 @@ Keep the archive outside Git. Never point it at a database export.
 The server must provide the normal DEV runtime configuration, API, forecast
 and tool routes. Deploy only the DEV build at the site root. Keep the
 current tool installations intact.
+
+## DEV data and controls
+
+- The homepage locator uses the GBR feature from the repository's Natural
+  Earth boundary. Regenerate it with `node frontend/glass/generate-coastline.mjs`
+  from the repository root. The locator checks live UK positions before
+  grouping. Archived cells have already been rounded.
+- The topology view plots every pair with at least four distinct packets.
+  Cyan marks four or more packets in each direction. Grey links have fewer
+  than four in at least one direction. Selecting a repeater shows both counts.
+- Statistics opens with a labelled example. Use `/stats?source=network` for
+  the DEV network. The Spam Watch simulation and owner preview stay local.
+- Existing owners can open `/login?view=link-repeater`. The same signed-in
+  account is required throughout verification. An existing device only needs
+  proof of ownership. A new board can use the MCRS setup from this page.
 
 ## Measuring the site
 

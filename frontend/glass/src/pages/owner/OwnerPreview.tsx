@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { OwnerPacketSharingSection, OwnerPublicFeedSection } from '../../components/owner/OwnerPortalSections.js';
 import type { LastHopWindow } from '../../features/owner/model.js';
@@ -15,7 +15,6 @@ import './owner-preview.css';
 
 const panelState = { error:null, hasData:true, onRetry:()=>{} };
 const sharingState = { loading:false, saving:false, error:null };
-const sectionLink = (id:string) => location.pathname+location.search+'#owner-'+id;
 
 function ExampleMap({site}: {site:typeof sites[number]}) {
   const x=(site.lon+6.9)*43, y=(56.3-site.lat)*70;
@@ -35,6 +34,14 @@ function ExampleMap({site}: {site:typeof sites[number]}) {
 export default function OwnerPreview() {
   const [index, select] = useState(0);
   const site=sites[index];
+  const [linkStep, setLinkStep] = useState<'closed' | 'device' | 'verify' | 'linked'>('closed');
+  const linkButton = useRef<HTMLButtonElement>(null);
+  const linkTitle = useRef<HTMLHeadingElement>(null);
+  const closeLink = () => {
+    setLinkStep('closed');
+    linkButton.current?.focus();
+  };
+  useEffect(() => { if (linkStep === 'device') linkTitle.current?.focus(); }, [linkStep]);
   const [compare, setCompare] = useState<number[]>([]);
   const [range,setRange]=useState<LastHopWindow>('7d');
   const {status,telemetry,uptime,adverts}=useMemo(()=>exampleStatus(index),[index]);
@@ -64,18 +71,28 @@ export default function OwnerPreview() {
             <p>Select a repeater for details. Use + to compare signals.</p>
           </div>
           <div className="owner-head__actions">
-            <button disabled className="site-btn site-btn--primary">Link a repeater</button>
-            <Link className="site-btn site-btn--ghost" to="/flash">Become an observer</Link>
-            <Link className="site-btn site-btn--ghost" to="/health-check">Open Health Check</Link>
-            <button disabled className="site-btn site-btn--ghost">Logout</button>
+            <button type="button" ref={linkButton} className="site-btn site-btn--primary"
+              aria-expanded={linkStep !== 'closed'} onClick={() => linkStep === 'closed' ? setLinkStep('device') : closeLink()}>
+              Link a repeater
+            </button>
           </div>
         </div>
-        <nav className="owner-field__sections" aria-label="Owner portal sections">
-          <a href={sectionLink('overview')}>Overview</a>
-          <a href={sectionLink('links')}>Telemetry and links</a>
-          <a href={sectionLink('activity')}>Packet activity</a>
-          <a href={sectionLink('access')}>Access and sharing</a>
-        </nav>
+        {linkStep !== 'closed' && <section className="owner-link-repeater owner-link-example" aria-labelledby="example-link-title">
+          <div className="owner-head">
+            <h3 id="example-link-title" ref={linkTitle} tabIndex={-1}>Link a repeater</h3>
+            <button type="button" className="site-btn site-btn--ghost" onClick={closeLink}>Close</button>
+          </div>
+          <div role="status">
+            {linkStep === 'device' && <p>Try linking an example repeater. This preview uses no USB connection and saves nothing to your account.</p>}
+            {linkStep === 'verify' && <p>Example repeater connected. Your own device would now sign a challenge to verify that you control it.</p>}
+            {linkStep === 'linked' && <p><strong>Example repeater linked</strong> · Awaiting first report</p>}
+          </div>
+          <div className="owner-head__actions">
+            {linkStep === 'device' && <button type="button" className="site-btn site-btn--primary" onClick={() => setLinkStep('verify')}>Connect example repeater</button>}
+            {linkStep === 'verify' && <button type="button" className="site-btn site-btn--primary" onClick={() => setLinkStep('linked')}>Verify and link example</button>}
+            <Link className="site-btn site-btn--ghost" to="/login?view=link-repeater">Sign in to link your repeater</Link>
+          </div>
+        </section>}
         <div role="group" aria-label="Preview repeaters">
           <h2>Active at archive time ({sites.length})</h2>
           <div className="owner-node-identities">

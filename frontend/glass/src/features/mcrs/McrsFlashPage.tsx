@@ -2,6 +2,7 @@ import { SitePageHeader } from '../../pages/shared/SitePageHeader.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
+import { DeviceEnrollmentForm } from '../../components/DeviceEnrollmentForm.js';
 import { boards, loadFirmware, loadFirmwareCatalog } from './firmware.js';
 import { checkDevFirmware, checkDevice, readPublicKey, readWifiStatus, signChallenge, withMcrsConsole } from './serial.js';
 import { writeMqttSettings, writeRepeaterSettings, type RepeaterSettings } from './settings.js';
@@ -22,7 +23,20 @@ export function McrsFlashPage() {
   return <Flasher manual={mode === 'manual'} />;
 }
 
-function Flasher({ manual }: { manual: boolean }) {
+function ExistingObserverNote() {
+  return <div className="existing-observer">
+    <h3>Already a UK Mesh observer?</h3>
+    <p>Skip this setup. Use <Link to="/login?view=link-repeater">Link a repeater in the owner portal</Link> instead.
+      Once verified, the repeater is added to your existing account automatically.</p>
+  </div>;
+}
+
+export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
+  manual: boolean;
+  owner?: string;
+  onBusyChange?: (busy: boolean) => void;
+  onReturnToOwner?: () => void;
+}) {
   const [stage, setStage] = useState(0);
   const [settings, setSettings] = useState(emptySettings);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadFirmwareCatalog>>>();
@@ -39,6 +53,9 @@ function Flasher({ manual }: { manual: boolean }) {
   const serial = window.top === window && window.isSecureContext && navigator.serial ? navigator.serial : undefined;
   const board = boards.find(item => item.id === boardId);
   const firmware = board && catalog?.[board.id];
+  // A board started in the portal is always tied to that signed-in owner.
+  // The public registration form may offer account creation on a guest session.
+  const Registration = owner ? DeviceEnrollmentForm : ObserverRegistrationForm;
 
   useEffect(() => {
     if (manual || catalog) return;
@@ -61,6 +78,7 @@ function Flasher({ manual }: { manual: boolean }) {
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setError('');
+    onBusyChange?.(true);
     try {
       await action();
     } catch (e) {
@@ -68,6 +86,7 @@ function Flasher({ manual }: { manual: boolean }) {
         : e instanceof Error ? e.message : 'The operation did not finish. Try again.');
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
 
@@ -132,7 +151,8 @@ function Flasher({ manual }: { manual: boolean }) {
   const update = (key: keyof RepeaterSettings, value: string) =>
     setSettings(current => ({ ...current, [key]: key === 'iata' ? value.toUpperCase() : value }));
 
-  return <div className="site-content mcrs-page">
+  return <div className={owner ? 'mcrs-page mcrs-owner' : 'site-content mcrs-page'}>
+    {owner ? <p>Setting up a new repeater for <strong>{owner}</strong>.</p> : <>
     <SitePageHeader title="Become an observer" subtitle="Radio setup" />
     <header className="mcrs-header">
       <div>
@@ -147,6 +167,7 @@ function Flasher({ manual }: { manual: boolean }) {
         <NavigationIcon name="register"/>Register observer
       </Link>
     </nav>
+    </>}
     {manual ? <div className="radio-register">
       <div><ObserverRegistrationForm /></div>
       <aside>
@@ -154,16 +175,18 @@ function Flasher({ manual }: { manual: boolean }) {
         <p>Have your observer’s 64-character public key ready. Keep the private key on your device.</p>
         <p>Use the same device to sign the verification challenge.</p>
         <Link to="/docs#topic-4">Troubleshoot MQTT</Link>
-        <Link to="/login">Open owner portal</Link>
+        <ExistingObserverNote />
       </aside>
     </div> : <>
       {!serial && <p className="mcrs-notice" role="status">USB setup needs a desktop browser with Web Serial, such as Chrome or Edge. You can use manual enrollment if your observer is already configured.</p>}
       <ol className="mcrs-steps" aria-label="Repeater setup progress">
-        {stages.map((label, index) => <li key={label} data-complete={index < stage || undefined} aria-current={index === stage ? 'step' : undefined}>{label}</li>)}
+        {stages.map((label, index) => <li key={label} data-complete={index < stage || undefined} aria-current={index === stage ? 'step' : undefined}>
+          {owner && index === 3 ? 'Link repeater' : label}
+        </li>)}
       </ol>
       <section className="mcrs-panel" aria-labelledby="mcrs-stage-title">
         <h2 id="mcrs-stage-title" ref={stageTitle} tabIndex={-1}>
-          {['Choose your board', 'Configure the repeater', 'Confirm Wi-Fi connectivity', 'Register your observer'][stage]}
+          {['Choose your board', 'Configure the repeater', 'Confirm Wi-Fi connectivity', owner ? 'Verify this repeater' : 'Register your observer'][stage]}
         </h2>
 
         {stage === 0 && <>
@@ -197,6 +220,7 @@ function Flasher({ manual }: { manual: boolean }) {
           <section className="mcrs-details mcrs-usb-help"><h3>USB connection help</h3>
             <p>Close other serial tools. If the bootloader does not respond, hold PRG, tap RST and then release PRG. Choose the USB serial port again.</p>
             <p>Use an image for your exact board. LoRa boards without Wi-Fi need a separate observer bridge.</p>
+            {!owner && <ExistingObserverNote />}
           </section>
         </>}
 
@@ -260,7 +284,7 @@ function Flasher({ manual }: { manual: boolean }) {
 
         {stage === 3 && <>
           <p>Wi-Fi connected. Keep the USB cable plugged in while the repeater proves its identity and receives its MQTT settings.</p>
-          <ObserverRegistrationForm device={{
+          <Registration ownerUsername={owner} onReturnToOwner={onReturnToOwner} device={{
             publicKey,
             reconnect: connectConsole,
             sign: digest => withMcrsConsole(port.current!, async command => {
