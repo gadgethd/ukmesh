@@ -20,7 +20,7 @@ import { isPublicRepeater } from './publicRepeater.js';
 import { liveMapLink, nearestRepeaters } from '../../utils/exploreLinks.js';
 import type { MeshNode } from '../../types/domain.js';
 import { describeSignalHealth, formatHops, SIGNAL_BAND_LABEL, summarizeLinks, summarizeSignalHealth } from './repeaterSignalHealth.js';
-import { loadSiteConditions, type SiteConditions } from './siteConditions.js';
+import { loadSiteConditions, weatherSourceTime, type SiteConditions } from './siteConditions.js';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
 
 interface PacketHistory {
@@ -223,6 +223,7 @@ const Directory: React.FC = () => {
   const [searchAttempt, setSearchAttempt] = useState(0);
   const lookup = useNodeLookup(searchQuery, publicScope, searchAttempt);
   const [showResults, setShowResults] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [indexAttempt, setIndexAttempt] = useState(0);
   const [index, setIndex] = useState<{ key: string; attempt: number; nodes: MeshNode[] | null }>();
   const currentIndex = index?.key === detailScopeKey && index.attempt === indexAttempt ? index.nodes : undefined;
@@ -240,7 +241,11 @@ const Directory: React.FC = () => {
 
   useEffect(() => {
     if (navigation !== 'REPLACE') setSearchQuery(urlQuery);
-    if (navigation === 'POP') setShowResults(Boolean(urlQuery) && !nodeKey);
+    if (navigation === 'POP') {
+      setShowResults(Boolean(urlQuery) && !nodeKey);
+      // Let the combobox release its accessibility overlay on Back/Forward.
+      if (nodeKey) searchInput.current?.blur();
+    }
   }, [navigation, urlQuery, nodeKey]);
 
   useEffect(() => {
@@ -338,11 +343,12 @@ const Directory: React.FC = () => {
   useEffect(() => {
     if (selectedNode?.lat == null || selectedNode?.lon == null) return;
     const key = `${selectedNode.lat},${selectedNode.lon}:${conditionsAttempt}`;
-    let cancelled = false;
-    loadSiteConditions(selectedNode.lat, selectedNode.lon)
-      .then(value => { if (!cancelled) setLoadedConditions({ key, value }); })
-      .catch(() => { if (!cancelled) setLoadedConditions({ key, value: null }); });
-    return () => { cancelled = true; };
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(11_000)]);
+    loadSiteConditions(selectedNode.lat, selectedNode.lon, { signal })
+      .then(value => { if (!controller.signal.aborted) setLoadedConditions({ key, value }); })
+      .catch(() => { if (!controller.signal.aborted) setLoadedConditions({ key, value: null }); });
+    return () => controller.abort();
   }, [selectedNode?.lat, selectedNode?.lon, conditionsAttempt]);
 
   const selectNode = (node: string) => {
@@ -359,9 +365,13 @@ const Directory: React.FC = () => {
     const nextQuery = query.slice(0, 160);
     setSearchQuery(nextQuery);
     const next = new URLSearchParams(params);
+    // A new search clears the old selection. Back still opens its original URL.
+    next.delete('node');
     if (nextQuery) next.set('q', nextQuery);
     else next.delete('q');
-    setParams(next, { replace: true });
+    if (!next.size) next.set('directory', '1');
+    setParams(next, { replace: !params.has('node') });
+    pendingFocus.current = undefined;
     setNearby(undefined);
     locationRequest.current += 1;
     setShowResults(Boolean(nextQuery.trim()));
@@ -426,6 +436,7 @@ const Directory: React.FC = () => {
             <span className="repeater-search-icon"><NavigationIcon name="search" /></span>
             <Combobox
               label="Search repeaters"
+              inputRef={searchInput}
               value={searchQuery}
               onValueChange={changeQuery}
               onSelectionChange={selectNode}
@@ -709,12 +720,11 @@ const Directory: React.FC = () => {
                           ['Precipitation next 24h', num(conditions.precipitationNext24hMm, ' mm', 1)],
                           ['Max gust next 24h', num(windMph(conditions.maxGustNext24hKmh) ?? null, ' mph')],
                           ['Today (UTC) high / low', conditions.todayHighC === null || conditions.todayLowC === null ? 'N/A'
-                            : `${conditions.todayHighC.toFixed(1)}° / ${conditions.todayLowC.toFixed(1)}°`],
+                            : `${conditions.todayHighC.toFixed(1)}°C / ${conditions.todayLowC.toFixed(1)}°C`],
                         ]} />
                         <p className="repeater-details-card__meta">
                           <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>
-                          {' · '}model hour {conditions.observedAt ? timeAgo(conditions.observedAt, { empty: 'unknown' }) : 'unknown'}
-                          {' · '}modelled conditions, not site observations
+                          {' · '}Modelled conditions · {weatherSourceTime(conditions.observedAt)}
                           {' · '}<Link to="/tropo">5-day ducting forecast</Link>
                         </p>
                       </>

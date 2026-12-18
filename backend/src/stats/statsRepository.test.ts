@@ -66,6 +66,7 @@ test('a projection that exceeds its row or database resource budget uses the pag
       backfillQuery: async <T extends QueryResultRow>(text: string, params?: unknown[]): Promise<{ rows: T[] }> => {
         if (text.includes('projection_budget')) {
           assert.match(text, /LIMIT 64001/);
+          assert.ok(text.includes("p.time >= $2::timestamptz - INTERVAL '168 hours'"));
           assert.equal(params?.at(-1), 12);
           projections++;
           if (reason === 'database limit') throw Object.assign(new Error('fixture resource limit'), { code: '53400' });
@@ -285,8 +286,8 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   assert.equal(calls.filter((sql) => sql.includes('FROM mesh.packet_hourly_stats')).length, 1);
   const aggregateSql = calls.find((sql) => sql.includes('FROM mesh.packet_hourly_stats'));
   assert.ok(aggregateSql);
-  assert.match(aggregateSql, /p\.time > \$\d+::timestamptz/);
-  assert.match(aggregateSql, /p\.time <= \$\d+::timestamptz/);
+  assert.match(aggregateSql, /p\.time >= \$\d+::timestamptz/);
+  assert.doesNotMatch(aggregateSql, /p\.time <= \$\d+::timestamptz/);
   assert.doesNotMatch(aggregateSql, /p\.time < .* OR p\.time >=/);
   assert.match(aggregateSql, /SELECT \* FROM rollup_24h\s+UNION ALL\s+SELECT \* FROM raw_24h/);
   assert.equal(
@@ -473,6 +474,7 @@ test('summary shares one scoped identity read and retains its result rows', asyn
   assert.equal(identityReads[0].text.includes('FROM core.node_identity_nodes'), false,
     'shared counts must avoid the wide canonical view');
   assert.deepEqual(identityReads[0].params, ['ukmesh']);
+  assert.match(identityReads[0].text, /json_build_array\(lat, lon, last_seen::text, advert_count/);
   assert.deepEqual(result.staleCount.rows, [{ count: '3' }]);
   assert.deepEqual(result.mapNodeCount.rows, [{ count: '8' }]);
   assert.deepEqual(result.totalNodeCount.rows, [{ count: '12' }]);
@@ -565,4 +567,35 @@ test('consolidated chart responses enforce the budget on each logical result', a
     if (previousConcurrency === undefined) delete process.env.STATS_DB_QUERY_CONCURRENCY;
     else process.env.STATS_DB_QUERY_CONCURRENCY = previousConcurrency;
   }
+});
+
+test('channel counts apply public visibility, receiver aliases and the exact chart cutoff', async () => {
+  const calls: Array<{ text: string; params?: unknown[] }> = [];
+  const repository = createStatsRepository({
+    networkFilters,
+    query: async (text, params) => { calls.push({ text, params }); return { rows: [] }; },
+  });
+  const end = '2026-03-29T01:00:00.000Z';
+  const receiver = 'B'.repeat(64);
+  await repository.fetchChannelTraffic('test', receiver, end);
+  assert.equal(calls.length, 1);
+  const { text, params } = calls[0];
+  assert.deepEqual(params, ['test', receiver, end]);
+  assert.ok(text.includes("p.time >= $3::timestamptz - INTERVAL '24 hours'"));
+  assert.ok(text.includes('p.time < $3::timestamptz'));
+  assert.ok(text.includes(networkFilters('test', receiver).packetsAlias('p')));
+  assert.match(text, /p\.visibility_ok IS TRUE AND p\.is_private IS NOT TRUE/);
+  assert.match(text, /cached_visibility\.visibility_generation = current_visibility\.generation/);
+  assert.doesNotMatch(text, /NOW\(\)/);
+});
+
+test('international reporting uses seven elapsed days through daylight saving changes', async () => {
+  const calls: string[] = [];
+  const repository = createStatsRepository({
+    networkFilters,
+    query: async text => { calls.push(text); return { rows: [] }; },
+  });
+  await repository.fetchStatsSummary('test', undefined);
+  const query = calls.find(text => text.includes('AS inventory_as_of'));
+  assert.ok(query?.includes("last_seen > NOW() - INTERVAL '168 hours'"));
 });

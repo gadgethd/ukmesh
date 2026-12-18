@@ -4,80 +4,36 @@
       <section class="prose-section">
         <h2>Radio settings &amp; profile</h2>
         <p>
-          The UK network uses the <strong>EU/UK Narrow</strong> radio profile. This sits in the
-          869.4&ndash;869.65&thinsp;MHz sub-band, which is licence-exempt up to <strong>27&thinsp;dBm ERP
-          (500&thinsp;mW)</strong> with a 10% duty cycle limit under Ofcom IR2030 / ERC Recommendation 70-03.
-          Staying on this profile keeps you legal and compatible with every other node on the network.
-        </p>
-        <div class="prose-facts prose-facts--3x2">
-          <div class="prose-fact">
-            <span class="prose-fact__value">869.618</span>
-            <span class="prose-fact__label">Frequency (MHz)</span>
-          </div>
-          <div class="prose-fact">
-            <span class="prose-fact__value">62.5</span>
-            <span class="prose-fact__label">Bandwidth (kHz)</span>
-          </div>
-          <div class="prose-fact">
-            <span class="prose-fact__value">SF8</span>
-            <span class="prose-fact__label">Spreading factor</span>
-          </div>
-          <div class="prose-fact">
-            <span class="prose-fact__value">CR8</span>
-            <span class="prose-fact__label">Coding rate (default)</span>
-          </div>
-          <div class="prose-fact">
-            <span class="prose-fact__value">27 dBm</span>
-            <span class="prose-fact__label">Regulatory ERP max</span>
-          </div>
-          <div class="prose-fact">
-            <span class="prose-fact__value">10%</span>
-            <span class="prose-fact__label">Duty cycle limit</span>
-          </div>
-        </div>
-
-        <h3>Fixed parameters — do not change</h3>
-        <p>
-          Frequency (869.618&thinsp;MHz), bandwidth (62.5&thinsp;kHz), and spreading factor (SF8)
-          are <strong>fixed for network compatibility</strong>. LoRa modulation is orthogonal across
-          spreading factors — a node running SF9 cannot demodulate SF8 packets, and vice versa.
-          Changing the SF doesn't give you a stronger signal; it disconnects you from the entire UK
-          network. The same applies to bandwidth and frequency: they must match exactly.
+          Ask your <strong>local mesh group</strong> which radio profile they use before you transmit.
+          Nearby groups can use different settings. If you’re unsure who to ask,
+          <a href="/contact">ask the UK Mesh community</a> for the group covering your area.
         </p>
 
-        <h3>Coding rate — the one parameter you can adjust</h3>
+        <h3>Match your local profile</h3>
         <p>
-          Coding rate (CR) is adjustable without breaking compatibility. MeshCore uses LoRa explicit
-          header mode, which embeds the CR value in every packet header — the receiver decodes
-          whatever CR the sender used, automatically.
+          Open <strong>Configure Radio</strong> in the MeshCore app. Make a note of your current settings
+          so you can restore them. Compare the frequency (MHz), bandwidth (kHz), spreading factor (SF)
+          and coding rate (CR) with the values your group provides.
         </p>
         <p>
-          The network default is <strong>CR8 (4/8)</strong>, the most robust setting: maximum forward
-          error correction at the cost of slightly longer packets. <strong>CR5 (4/5)</strong> gives
-          the shortest airtime with the least error correction. CR6 and CR7 sit in between.
-        </p>
-        <p>
-          For most users, stay on CR8. If you are experimenting on a strong short-range link you might
-          try CR5; if a marginal long-range path is dropping packets, CR8 gives the best chance of
-          recovery. CR is set in the MeshCore app under the radio configuration.
+          The app’s <a href="https://github.com/meshcore-dev/MeshCore/blob/main/docs/radio_presets.md" target="_blank" rel="noopener noreferrer">MeshCore presets</a>
+          are suggestions. Check the values even if the preset name mentions your area.
+          If they differ, confirm the settings with the group before saving.
         </p>
 
-        <h3>TX power and antenna gain</h3>
+        <h3>Check power and airtime</h3>
         <p>
-          The MeshCore app sets TX power in <strong>dBm</strong>. Most supported hardware (Heltec,
-          LILYGO, Mesh Node) caps at around 20–22&thinsp;dBm. The regulatory limit of 27&thinsp;dBm
-          is an ERP figure — <em>effective radiated power</em>, referenced to a half-wave dipole.
+          Check the conditions for your equipment and frequency band in
+          <a href="https://www.ofcom.org.uk/spectrum/radio-equipment/short-range-devices?language=en" target="_blank" rel="noopener noreferrer">Ofcom’s short-range device guidance and IR2030</a>.
+          Look for the limits on radiated power and airtime. Antenna gain and cable loss affect how
+          much power your installation radiates, so check your equipment specifications too.
         </p>
+
+        <h3>Test with someone nearby</h3>
         <p>
-          Antenna gain adds directly to your ERP. A 3&thinsp;dBi antenna at 20&thinsp;dBm TX produces
-          roughly 21.5&thinsp;dBm ERP. A 6&thinsp;dBi antenna at the same TX power pushes around
-          23.5&thinsp;dBm ERP. This is well within the 27&thinsp;dBm limit, but if you use a
-          high-gain antenna (&gt;8&thinsp;dBi) you should reduce TX power accordingly to stay legal.
-        </p>
-        <p>
-          Higher power is rarely the answer. A well-elevated antenna at 17&ndash;20&thinsp;dBm
-          will consistently outperform a ground-level node running maximum power, and reduces
-          unnecessary interference for nearby nodes.
+          Save your settings and check them again after the radio reconnects. Agree on a channel
+          with someone in the group, send one short message and ask for a reply. If they don’t
+          hear you, compare settings and try another position before changing the power.
         </p>
       </section>
 
@@ -152,10 +108,8 @@
             unique — your callsign, location, or a short handle.
           </li>
           <li>
-            <strong>Set your advert interval to 168 hours (1 week).</strong> The absolute minimum
-            is 24 hours. The network map is built from live packet traffic, not adverts — frequent
-            adverts waste airtime and congest the shared channel with no benefit. A fixed repeater
-            has no reason to advertise more than once a week.
+            <strong>Keep adverts infrequent.</strong> Ask your local mesh group what interval works
+            for your type of radio. Each advert uses airtime on a shared channel.
           </li>
           <li>
             <strong>Direct messages over group messages where appropriate.</strong> Group messages
@@ -197,11 +151,9 @@
           <pre>journalctl -u mctomqtt -f</pre>
         </div>
         <p>
-          Confirm your MQTT credentials are correct in the config file and that the broker hostname
-          is <code>mqtt.ukmesh.com</code> on port <code>443</code> with WebSockets and TLS enabled.
-          Your node may also take up to one advert interval to appear on the map after first
-          connecting — if your advert interval is set to 168 hours, the position won't update until
-          the next advert fires or the node sends a traceroute.
+          Compare the broker address, connection settings and MQTT credentials with the details
+          supplied when you registered this observer. Check the time of the most recent reception.
+          A new position may take until the next advert to appear on the map.
         </p>
 
         <h3>Node visible on feed but showing wrong position</h3>
@@ -220,7 +172,7 @@
         <ul>
           <li>Your IATA code is set and recognised (e.g. <strong>MME</strong>, <strong>NCL</strong>, <strong>MAN</strong>) — unknown codes are rejected by the broker</li>
           <li>The broker logs show a successful CONNECT and no ACL-denied messages</li>
-          <li>The node's advert interval — if set to 168 hours and the node just connected, you may need to trigger a manual advert or traceroute to seed the position</li>
+          <li>Whether the observer has heard an advert from the radio since it connected</li>
         </ul>
 
         <h3>USB stability / serial watchdog restarting</h3>

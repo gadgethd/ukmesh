@@ -114,3 +114,22 @@ test('chart snapshot store rejects invalid scope keys before querying', async ()
   await assert.rejects(loadStoredChartSnapshot(query, '../private', 7), /scope is invalid/);
   assert.equal(calls, 0);
 });
+
+test('explicit reception cutoffs reject missing, repeated, stale and mismatched bins', () => {
+  const windowEnd = '2026-07-30T11:20:00Z';
+  const packetsPerHour = Array.from({ length: 25 }, (_, i) => ({
+    hour: new Date(Date.parse('2026-07-29T11:00:00Z') + i * 3_600_000).toISOString(), count: i === 0 ? 2 : 0,
+  }));
+  const snapshot = { ...payload().snapshot, windowEnd };
+  const data = { snapshot, packetsPerHour, summary: { totalPackets24h: 2 } };
+  const valid = (candidate: unknown) => validateChartSnapshotPayload(candidate, 'ukmesh', 3600_000, NOW, 7);
+  assert.ok(valid(data));
+  for (const value of [false, null, 'invalid', '2026-07-30T11:59:59Z', '2026-07-29T11:20:00Z']) {
+    assert.equal(valid({ ...data, snapshot: { ...snapshot, windowEnd: value } }), null);
+  }
+  assert.equal(valid({ ...data, packetsPerHour: packetsPerHour.slice(1) }), null);
+  assert.equal(valid({ ...data, packetsPerHour: [packetsPerHour[1], ...packetsPerHour.slice(1)] }), null);
+  assert.equal(valid({ ...data, summary: { totalPackets24h: 0 } }), null);
+  assert.ok(valid({ ...data, snapshot: { ...snapshot, windowEnd: '2026-07-30T11:00:00Z' },
+    packetsPerHour: packetsPerHour.slice(0, 24) }));
+});

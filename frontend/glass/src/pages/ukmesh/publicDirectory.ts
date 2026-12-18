@@ -8,6 +8,17 @@ export const directory=[...original.map((site,id)=>({...site,id})),...others].ma
 export const byBookmark=new Map(directory.map(site=>[site.index,site]));
 export const byLastHeard=directory.slice().sort((a,b)=>b.lastHeard.localeCompare(a.lastHeard)||b.total-a.total||a.name.localeCompare(b.name,'en-GB'));
 export const byName=directory.slice().sort((a,b)=>a.name.localeCompare(b.name,'en-GB',{numeric:true}));
+
+// The directory landing page can suggest a site. A bookmark must match exactly,
+// even when the original record has since been withdrawn.
+export function resolveRecord(params: URLSearchParams) {
+  const ids = params.getAll('record');
+  if (!ids.length) return params.size === 0 ? byLastHeard[0] : undefined;
+  if (ids.length !== 1 || params.has('node') || !/^(0|[1-9]\d*)$/.test(ids[0])) return undefined;
+  const id = Number(ids[0]);
+  return Number.isSafeInteger(id) ? byBookmark.get(id) : undefined;
+}
+
 export const matchRecords=(query:string,list=byLastHeard)=>{
   const parts=query.trim().toLowerCase().split(/\s+/);
   return query.trim()?list.filter(row=>parts.every(part=>row.name.toLowerCase().includes(part))):list;

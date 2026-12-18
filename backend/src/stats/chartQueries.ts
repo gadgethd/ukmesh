@@ -201,6 +201,8 @@ export function createChartQueries(
     return { clause: `s.network IS DISTINCT FROM 'test'` };
   }
 
+  // Every received observation belongs to exactly one half-open time window.
+  // Rollup hours are already [hour, hour + 1h). Match them at both raw edges.
   function chartWindowBounds(asOf: Date): {
     asOf: Date;
     start24h: Date;
@@ -253,7 +255,7 @@ export function createChartQueries(
            p.time, p.network, p.packet_type, p.hop_count, p.route_type,
            p.transport_codes, p.region_scope
          FROM mesh.packets p
-         WHERE p.time > ${start24hParam}::timestamptz
+         WHERE p.time >= ${start24hParam}::timestamptz
            AND p.time < ${fullStart24hParam}::timestamptz
            ${filters.packetsAlias('p')}
          UNION ALL
@@ -262,13 +264,13 @@ export function createChartQueries(
            p.transport_codes, p.region_scope
          FROM mesh.packets p
          WHERE p.time >= ${fullEndParam}::timestamptz
-           AND p.time <= ${asOfParam}::timestamptz
+           AND p.time < ${asOfParam}::timestamptz
            ${filters.packetsAlias('p')}
        ),
        raw_24h AS (
          SELECT
            network,
-           date_trunc('hour', time) AS hour,
+           date_trunc('hour', time, 'UTC') AS hour,
            COALESCE(packet_type, -1) AS packet_type,
            COALESCE(hop_count, -1) AS hop_count,
            COALESCE(route_type, -1) AS route_type,
@@ -297,7 +299,7 @@ export function createChartQueries(
            p.time, p.network, p.packet_type, p.hop_count, p.route_type,
            p.transport_codes, p.region_scope
          FROM mesh.packets p
-         WHERE p.time > ${start7dParam}::timestamptz
+         WHERE p.time >= ${start7dParam}::timestamptz
            AND p.time < ${fullStart7dParam}::timestamptz
            ${filters.packetsAlias('p')}
          UNION ALL
@@ -306,13 +308,13 @@ export function createChartQueries(
            p.transport_codes, p.region_scope
          FROM mesh.packets p
          WHERE p.time >= ${fullEndParam}::timestamptz
-           AND p.time <= ${asOfParam}::timestamptz
+           AND p.time < ${asOfParam}::timestamptz
            ${filters.packetsAlias('p')}
        ),
        raw_7d AS (
          SELECT
            network,
-           date_trunc('hour', time) AS hour,
+           date_trunc('hour', time, 'UTC') AS hour,
            COALESCE(packet_type, -1) AS packet_type,
            COALESCE(hop_count, -1) AS hop_count,
            COALESCE(route_type, -1) AS route_type,
@@ -334,13 +336,13 @@ export function createChartQueries(
        ),
        hour_buckets AS (
          SELECT generate_series(
-           date_trunc('hour', ${start24hParam}::timestamptz),
-           ${fullEndParam}::timestamptz,
+           date_trunc('hour', ${start24hParam}::timestamptz, 'UTC'),
+           date_trunc('hour', ${asOfParam}::timestamptz - INTERVAL '1 microsecond', 'UTC'),
            INTERVAL '1 hour'
          ) AS hour
        ),
        day_counts AS (
-         SELECT date_trunc('day', hour) AS day, SUM(packet_count)::bigint AS count
+         SELECT date_trunc('day', hour, 'UTC') AS day, SUM(packet_count)::bigint AS count
            FROM scoped_7d
           GROUP BY 1
        ),
@@ -449,32 +451,32 @@ export function createChartQueries(
            NULLIF(TRIM(p.transport_codes), '') AS transport_code,
            NULLIF(TRIM(p.region_scope), '') AS region_scope
          FROM mesh.packets p
-         WHERE p.time > ${start7dParam}::timestamptz
-           AND p.time <= ${asOfParam}::timestamptz
+         WHERE p.time >= ${start7dParam}::timestamptz
+           AND p.time < ${asOfParam}::timestamptz
            ${filters.packetsAlias('p')}
        ),
        hour_counts AS (
-         SELECT date_trunc('hour', s.time) AS hour, COUNT(*)::bigint AS count
+         SELECT date_trunc('hour', s.time, 'UTC') AS hour, COUNT(*)::bigint AS count
          FROM scoped s
-         WHERE s.time > ${start24hParam}::timestamptz
+         WHERE s.time >= ${start24hParam}::timestamptz
          GROUP BY 1
        ),
        hour_buckets AS (
          SELECT generate_series(
-           date_trunc('hour', ${start24hParam}::timestamptz),
-           date_trunc('hour', ${asOfParam}::timestamptz),
+           date_trunc('hour', ${start24hParam}::timestamptz, 'UTC'),
+           date_trunc('hour', ${asOfParam}::timestamptz - INTERVAL '1 microsecond', 'UTC'),
            INTERVAL '1 hour'
          ) AS hour
        ),
        day_counts AS (
-         SELECT date_trunc('day', time) AS day, COUNT(*)::bigint AS count
+         SELECT date_trunc('day', time, 'UTC') AS day, COUNT(*)::bigint AS count
          FROM scoped
          GROUP BY 1
        ),
        packet_types AS (
          SELECT s.packet_type, COUNT(*)::bigint AS count
          FROM scoped s
-         WHERE s.time > ${start24hParam}::timestamptz
+         WHERE s.time >= ${start24hParam}::timestamptz
          GROUP BY s.packet_type
        ),
        hop_counts AS (
@@ -487,13 +489,13 @@ export function createChartQueries(
          SELECT COALESCE(s.route_type::text, 'Unknown') AS route_type,
                 COUNT(*)::bigint AS count
          FROM scoped s
-         WHERE s.time > ${start24hParam}::timestamptz
+         WHERE s.time >= ${start24hParam}::timestamptz
          GROUP BY s.route_type
        ),
        transport_counts AS (
          SELECT s.transport_code, s.region_scope, COUNT(*)::bigint AS count
          FROM scoped s
-         WHERE s.time > ${start24hParam}::timestamptz
+         WHERE s.time >= ${start24hParam}::timestamptz
            AND s.transport_code IS NOT NULL
          GROUP BY s.transport_code, s.region_scope
          ORDER BY count DESC, region_scope ASC, transport_code ASC
@@ -569,19 +571,20 @@ export function createChartQueries(
                 NULLIF(TRIM(p.transport_codes), '') AS transport_code,
                 NULLIF(TRIM(p.region_scope), '') AS region_scope
          FROM mesh.packets p
-         WHERE p.time > NOW() - INTERVAL '7 days'
+         WHERE p.time >= NOW() - INTERVAL '168 hours'
+           AND p.time < NOW()
            ${filters.packetsAlias('p')}
        ),
        hour_counts AS (
          SELECT time_bucket('1 hour', p.time) AS bucket, COUNT(*)::int AS count
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.time >= NOW() - INTERVAL '24 hours'
          GROUP BY 1
        ),
        hour_buckets AS (
          SELECT generate_series(
-           date_trunc('hour', NOW() - INTERVAL '24 hours'),
-           date_trunc('hour', NOW()),
+           date_trunc('hour', NOW() - INTERVAL '24 hours', 'UTC'),
+           date_trunc('hour', NOW() - INTERVAL '1 microsecond', 'UTC'),
            INTERVAL '1 hour'
          ) AS bucket
        ),
@@ -593,7 +596,7 @@ export function createChartQueries(
        packet_types AS (
          SELECT p.packet_type, COUNT(*) AS count
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.time >= NOW() - INTERVAL '24 hours'
          GROUP BY p.packet_type
        ),
        hop_counts AS (
@@ -605,13 +608,13 @@ export function createChartQueries(
        route_counts AS (
          SELECT COALESCE(p.route_type::text, 'Unknown') AS route_type, COUNT(*) AS count
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.time >= NOW() - INTERVAL '24 hours'
          GROUP BY p.route_type
        ),
        transport_counts AS (
          SELECT p.transport_code, p.region_scope, COUNT(*) AS count
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.time >= NOW() - INTERVAL '24 hours'
            AND p.transport_code IS NOT NULL
          GROUP BY p.transport_code, p.region_scope
          ORDER BY count DESC, region_scope ASC, transport_code ASC
@@ -665,25 +668,19 @@ export function createChartQueries(
     return unpackChartCounts(result.rows[0]);
   }
 
-  // Radio distinct counts and packet totals share one 7-day scan with the
-  // source identity alias join. The alias relation's source_node_id primary
-  // key makes the join 1:1, so COUNT(*) totals equal the original unjoined
-  // counts exactly.
+  // Radio counts use the same cutoff as reception counts. Only known source
+  // identities contribute here. Reception totals come from their own bins.
   async function fetchRadiosAndTotals(
     network: string | undefined,
     observer: string | undefined,
     queryFn: QueryFn,
   ): Promise<{
-    total_24h: string;
-    total_7d: string;
     unique_radios_24h: string;
     radios_per_hour: QueryResultRow[];
     radios_per_day: QueryResultRow[];
   }> {
     const filters = networkFilters(network, observer);
     const result = await queryFn<{
-      total_24h: string;
-      total_7d: string;
       unique_radios_24h: string;
       radios_per_hour: QueryResultRow[];
       radios_per_day: QueryResultRow[];
@@ -695,21 +692,22 @@ export function createChartQueries(
          FROM mesh.packets p
          LEFT JOIN core.node_identity_aliases src_alias
            ON src_alias.source_node_id = UPPER(BTRIM(p.src_node_id))
-         WHERE p.time > NOW() - INTERVAL '7 days'
+         WHERE p.time >= NOW() - INTERVAL '168 hours'
+           AND p.time < NOW()
            ${filters.packetsAlias('p')}
        ),
        hour_counts AS (
          SELECT time_bucket('1 hour', p.time) AS bucket,
                 COUNT(DISTINCT p.src_id)::int AS count
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.time >= NOW() - INTERVAL '24 hours'
            AND p.src_node_id IS NOT NULL
          GROUP BY 1
        ),
        hour_buckets AS (
          SELECT generate_series(
-           date_trunc('hour', NOW() - INTERVAL '24 hours'),
-           date_trunc('hour', NOW()),
+           date_trunc('hour', NOW() - INTERVAL '24 hours', 'UTC'),
+           date_trunc('hour', NOW() - INTERVAL '1 microsecond', 'UTC'),
            INTERVAL '1 hour'
          ) AS bucket
        ),
@@ -721,10 +719,8 @@ export function createChartQueries(
          GROUP BY 1
        )
        SELECT
-         (SELECT COUNT(*)::text FROM scoped WHERE time > NOW() - INTERVAL '24 hours') AS total_24h,
-         (SELECT COUNT(*)::text FROM scoped) AS total_7d,
          (SELECT COUNT(DISTINCT src_id)::text FROM scoped
-           WHERE time > NOW() - INTERVAL '24 hours' AND src_node_id IS NOT NULL) AS unique_radios_24h,
+           WHERE time >= NOW() - INTERVAL '24 hours' AND src_node_id IS NOT NULL) AS unique_radios_24h,
          COALESCE((
            SELECT jsonb_agg(
              jsonb_build_object('hour', b.bucket, 'count', COALESCE(h.count, 0))
@@ -743,8 +739,6 @@ export function createChartQueries(
     );
     const row = result.rows[0];
     return {
-      total_24h: row?.total_24h ?? '0',
-      total_7d: row?.total_7d ?? '0',
       unique_radios_24h: row?.unique_radios_24h ?? '0',
       radios_per_hour: chartRows('radios_per_hour', row?.radios_per_hour),
       radios_per_day: chartRows('radios_per_day', row?.radios_per_day),
@@ -772,7 +766,8 @@ export function createChartQueries(
          FROM (
            SELECT p.path_hashes
            FROM mesh.packets p
-           WHERE p.time > NOW() - INTERVAL '24 hours'
+           WHERE p.time >= NOW() - INTERVAL '24 hours'
+             AND p.time < NOW()
              AND COALESCE(array_length(p.path_hashes, 1), 0) > 0
              ${filters.packetsAlias('p')}
          ) p
@@ -844,7 +839,8 @@ export function createChartQueries(
          SELECT p.time, p.packet_hash, p.rx_node_id, p.rssi, p.snr,
                 COALESCE(NULLIF(TRIM(UPPER(p.iata)), ''), 'UNK') AS iata
          FROM mesh.packets p
-         WHERE p.time > NOW() - INTERVAL '7 days'
+         WHERE p.time >= NOW() - INTERVAL '168 hours'
+           AND p.time < NOW()
            ${filters.packetsAlias('p')}
        ),
        receivers AS MATERIALIZED (
@@ -873,7 +869,7 @@ export function createChartQueries(
        region_summary AS (
          SELECT
            iata,
-           COUNT(packet_hash) FILTER (WHERE observer_group = 0 AND last_seen > NOW() - INTERVAL '24 hours') AS packets_24h,
+           COUNT(packet_hash) FILTER (WHERE observer_group = 0 AND last_seen >= NOW() - INTERVAL '24 hours') AS packets_24h,
            COUNT(packet_hash) FILTER (WHERE observer_group = 0) AS packets_7d,
            COUNT(observer_id) FILTER (WHERE observer_group = 1 AND last_seen > NOW() - INTERVAL '1 minute') AS active_observers,
            COUNT(observer_id) FILTER (WHERE observer_group = 1) AS observers,
@@ -889,7 +885,7 @@ export function createChartQueries(
        per_packet AS (
          SELECT packet_hash, COUNT(DISTINCT rx_id)::int AS observer_count
          FROM scoped
-         WHERE time > NOW() - INTERVAL '24 hours'
+         WHERE time >= NOW() - INTERVAL '24 hours'
            AND packet_hash IS NOT NULL
            AND rx_id IS NOT NULL
          GROUP BY packet_hash
@@ -911,7 +907,7 @@ export function createChartQueries(
            COUNT(p.rssi)::text AS rssi_samples,
            COUNT(p.snr)::text AS snr_samples
          FROM scoped p
-         WHERE p.time > NOW() - INTERVAL '24 hours'
+         WHERE p.time >= NOW() - INTERVAL '24 hours'
            AND (p.rssi IS NOT NULL OR p.snr IS NOT NULL)
        )
        SELECT
@@ -1044,8 +1040,8 @@ export function createChartQueries(
     const multibyteSummarySql = (factSource: 'mesh.multibyte_path_facts' | 'projected') => `WITH multibyte AS MATERIALIZED (
          SELECT f.observation_id, f.packet_hash, f.observed_at, f.fully_decoded, f.decoded_hops
          FROM ${factSource} f
-         WHERE f.observed_at > ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '24 hours'
-           AND f.observed_at <= ${multibyteCutoffPlaceholder}::timestamptz
+         WHERE f.observed_at >= ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '24 hours'
+           AND f.observed_at < ${multibyteCutoffPlaceholder}::timestamptz
            AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
            ${filters.packetsAlias('f')}
        ),
@@ -1115,17 +1111,17 @@ export function createChartQueries(
 
     const multibyteTrendSql = (factSource: 'mesh.multibyte_path_facts' | 'projected') => `WITH buckets AS (
          SELECT generate_series(
-           date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '7 days'),
-           date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz),
-           INTERVAL '1 day'
+           date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '168 hours', 'UTC'),
+           date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '1 microsecond', 'UTC'),
+           INTERVAL '24 hours'
          ) AS day
        ), counts AS (
          SELECT time_bucket('1 day', f.observed_at) AS day,
                 COUNT(*)::text AS multibyte_count,
                 COUNT(*) FILTER (WHERE f.fully_decoded IS TRUE)::text AS fully_decoded_count
          FROM ${factSource} f
-         WHERE f.observed_at > ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '7 days'
-           AND f.observed_at <= ${multibyteCutoffPlaceholder}::timestamptz
+         WHERE f.observed_at >= ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '168 hours'
+           AND f.observed_at < ${multibyteCutoffPlaceholder}::timestamptz
            AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
            ${filters.packetsAlias('f')}
          GROUP BY 1
@@ -1247,8 +1243,6 @@ export function createChartQueries(
       pathHashPartsPromise.then((parts) => ({ rows: parts.prefix_collisions })),
       radiosTotalsPromise.then((parts) => ({
         rows: [{
-          total_24h: parts.total_24h,
-          total_7d: parts.total_7d,
           unique_radios_24h: parts.unique_radios_24h,
         }],
       })),
@@ -1274,6 +1268,7 @@ export function createChartQueries(
     });
 
     const response = {
+      windowEnd: aggregateAsOf.toISOString(),
       phResult,
       pdResult,
       rhResult,

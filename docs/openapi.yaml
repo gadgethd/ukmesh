@@ -7763,7 +7763,7 @@
     },
     "/api/stats": {
       "get": {
-        "summary": "Read stats",
+        "summary": "Read the public node inventory and legacy receiver statistics",
         "operationId": "get-stats",
         "tags": [
           "public"
@@ -7777,7 +7777,47 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "additionalProperties": true
+                  "additionalProperties": true,
+                  "properties": {
+                    "packetsDay": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Legacy 24-hour count requiring a receiver ID. Use the charts summary for all eligible packet receptions and its exact cutoff."
+                    },
+                    "internationalAsOf": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Query time for the node inventory and one-hour international count."
+                    },
+                    "internationalStatus": {
+                      "type": "string",
+                      "enum": [
+                        "reported",
+                        "below-threshold"
+                      ],
+                      "description": "Reporting requires at least 20 accumulated adverts across eligible nodes heard in the last seven days. Below that, the legacy numeric zero is a placeholder."
+                    },
+                    "internationalNodes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Eligible public nodes heard within one hour. Monitored European land areas cover Ireland, the Netherlands, Belgium, Germany, Denmark, France, Spain, Italy, Sweden, Norway, Finland and Poland. UK and Crown dependency exclusions use uk-operational-v1. A 250 m allowance applies to generalised coastlines, excluding land borders."
+                    },
+                    "internationalLastCountry": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "internationalLastSeen": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -7910,6 +7950,11 @@
                           "type": "string",
                           "format": "date-time"
                         },
+                        "windowEnd": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Exclusive UTC cutoff for reception and radio bins. Older snapshots may only identify publication time."
+                        },
                         "scope": {
                           "type": "string"
                         },
@@ -7931,7 +7976,8 @@
                       "properties": {
                         "totalPackets24h": {
                           "type": "number",
-                          "minimum": 0
+                          "minimum": 0,
+                          "description": "Sum of the hourly bins. Each admitted reception counts once even if the receiver is unknown. A packet can have multiple receptions."
                         },
                         "totalPackets7d": {
                           "type": "number",
@@ -8005,8 +8051,19 @@
                     },
                     "packetsPerHour": {
                       "type": "array",
+                      "description": "UTC hours intersecting [windowEnd − 24 hours, windowEnd). The first and last bins may be partial.",
                       "items": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "hour": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "count": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
                       }
                     },
                     "packetsPerDay": {

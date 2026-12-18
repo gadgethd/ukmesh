@@ -426,6 +426,27 @@ export const API_CONTRACTS: readonly ApiContract[] = [
   ...contracts('DELETE', ['/coverage/planned/:planId'], 'public'),
   ...contracts('DELETE', ['/owner/alert-rules/:id'], 'owner'),
 ].map((contract): ApiContract => {
+  if (contract.path === '/stats') {
+    return {
+      ...contract,
+      summary: 'Read the public node inventory and legacy receiver statistics',
+      responseSchema: {
+        type: 'object', additionalProperties: true,
+        properties: {
+          packetsDay: { type: 'integer', minimum: 0,
+            description: 'Legacy 24-hour count requiring a receiver ID. Use the charts summary for all eligible packet receptions and its exact cutoff.' },
+          internationalAsOf: { type: ['string', 'null'], format: 'date-time',
+            description: 'Query time for the node inventory and one-hour international count.' },
+          internationalStatus: { type: 'string', enum: ['reported', 'below-threshold'],
+            description: 'Reporting requires at least 20 accumulated adverts across eligible nodes heard in the last seven days. Below that, the legacy numeric zero is a placeholder.' },
+          internationalNodes: { type: 'integer', minimum: 0,
+            description: 'Eligible public nodes heard within one hour. Monitored European land areas cover Ireland, the Netherlands, Belgium, Germany, Denmark, France, Spain, Italy, Sweden, Norway, Finland and Poland. UK and Crown dependency exclusions use uk-operational-v1. A 250 m allowance applies to generalised coastlines, excluding land borders.' },
+          internationalLastCountry: { type: ['string', 'null'] },
+          internationalLastSeen: { type: ['string', 'null'] },
+        },
+      },
+    };
+  }
   if (contract.path === '/stats/charts') {
     return {
       ...contract,
@@ -442,10 +463,13 @@ export const API_CONTRACTS: readonly ApiContract[] = [
         properties: {
           snapshot: { type: 'object', required: ['status', 'generatedAt', 'scope', 'visibilityGeneration'], properties: {
             status: { const: 'complete', type: 'string' }, generatedAt: { type: 'string', format: 'date-time' },
+            windowEnd: { type: 'string', format: 'date-time',
+              description: 'Exclusive UTC cutoff for reception and radio bins. Older snapshots may only identify publication time.' },
             scope: { type: 'string' }, visibilityGeneration: { type: 'integer', minimum: 1 },
           } },
           summary: { type: 'object', required: ['totalPackets24h', 'totalPackets7d', 'uniqueRadios24h', 'peakHour', 'peakHourCount'],
-            properties: { totalPackets24h: { type: 'number', minimum: 0 }, totalPackets7d: { type: 'number', minimum: 0 },
+            properties: { totalPackets24h: { type: 'number', minimum: 0,
+              description: 'Sum of the hourly bins. Each admitted reception counts once even if the receiver is unknown. A packet can have multiple receptions.' }, totalPackets7d: { type: 'number', minimum: 0 },
               uniqueRadios24h: { type: 'number', minimum: 0 }, peakHour: { type: ['string', 'null'] }, peakHourCount: { type: 'number', minimum: 0 } } },
           representation: { type: 'object', required: ['sections', 'scope', 'visibilityGeneration'], additionalProperties: false,
             properties: { sections: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true,
@@ -453,7 +477,10 @@ export const API_CONTRACTS: readonly ApiContract[] = [
             scope: { type: 'object', required: ['network', 'observer'], additionalProperties: false,
               properties: { network: { type: 'string' }, observer: { type: ['string', 'null'] } } },
             visibilityGeneration: { type: 'integer', minimum: 1 } } },
-          packetsPerHour: { type: 'array', items: { type: 'object' } }, packetsPerDay: { type: 'array', items: { type: 'object' } },
+          packetsPerHour: { type: 'array',
+            description: 'UTC hours intersecting [windowEnd − 24 hours, windowEnd). The first and last bins may be partial.',
+            items: { type: 'object', properties: { hour: { type: 'string', format: 'date-time' },
+              count: { type: 'integer', minimum: 0 } } } }, packetsPerDay: { type: 'array', items: { type: 'object' } },
           radiosPerHour: { type: 'array', items: { type: 'object' } }, radiosPerDay: { type: 'array', items: { type: 'object' } },
           packetTypes: { type: 'array', items: { type: 'object' } }, channelTraffic: { type: 'array', items: { type: 'object' } },
           routeTypes: { type: 'array', items: { type: 'object' } }, transportCodes: { type: 'array', items: { type: 'object' } },

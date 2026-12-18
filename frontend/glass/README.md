@@ -18,8 +18,10 @@ npm run build:glass
 
 The browser tests use Playwright Chromium or the executable specified in
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. They build into a temporary directory,
-start a loopback preview and exercise the owner portal, flasher, topology and
-forecast. The forecast test holds back the map download and checks the
+start a loopback preview and run every `*.browser.test.ts` suite in the Glass
+overlay plus the shared MCRS flasher suite. They cover source changes, failed
+refreshes, repeater bookmarks and the owner portal as well as the maps.
+The forecast test holds back the map download and checks the
 timeline, touch controls and device rotation. The radio, firmware and owner
 services are fixtures. No real accounts or devices are needed.
 
@@ -47,15 +49,21 @@ current tool installations intact.
 
 ## DEV data and controls
 
-- The homepage locator uses the GBR feature from the repository's Natural
-  Earth boundary. Regenerate it with `node frontend/glass/generate-coastline.mjs`
-  from the repository root. The locator checks live UK positions before
-  grouping. Archived cells have already been rounded.
+- The locator and international count classify unrounded positions against
+  the same UK geometry. Regenerate the adapters with
+  `node scripts/generate-shared-contracts.mjs` at the repository root.
+  `node frontend/glass/generate-coastline.mjs` redraws only the simplified
+  outline. The archive already groups sites into approximate areas.
 - The topology view plots every pair with at least four distinct packets.
   Cyan marks four or more packets in each direction. Grey links have fewer
   than four in at least one direction. Selecting a repeater shows both counts.
-- Statistics opens with a labelled example. Use `/stats?source=network` for
-  the DEV network. The Spam Watch simulation and owner preview stay local.
+- Home and Statistics default to DEV network data. Packet receptions count
+  observations, including copies heard by different receivers. Both views
+  sum the same UTC intervals up to the chart snapshot cutoff. Zero, no
+  report and a failed refresh have separate states.
+- Choose each Home archive explicitly. The chart link carries the source
+  and cutoff to Statistics. To test examples directly, open
+  `/stats?source=example`. The Spam Watch simulation and owner preview stay local.
 - Existing owners can open `/login?view=link-repeater`. The same signed-in
   account is required throughout verification. An existing device only needs
   proof of ownership. A new board can use the MCRS setup from this page.

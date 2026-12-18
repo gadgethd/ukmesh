@@ -67,10 +67,47 @@ export function generate(publicData, link, lua, initialStateCodec = '') {
   return outputs;
 }
 
+export function encodeRing(ring) {
+  if (ring.length < 4 || String(ring[0]) !== String(ring.at(-1))) throw Error('Invalid boundary ring');
+  const previous = [0, 0];
+  return ring.slice(0, -1).flat().map((value, i) => {
+    const microdegrees = Math.round(value * 1e6);
+    if (!Number.isSafeInteger(microdegrees) || microdegrees / 1e6 !== value) {
+      throw Error('Review boundary coordinate precision');
+    }
+    const delta = microdegrees - previous[i % 2];
+    previous[i % 2] = microdegrees;
+    return delta;
+  }).join(' ');
+}
+
+// The UK admission boundary is independent of the simplified Home SVG.
+export function generateBoundary(geojson, runtime) {
+  const encode = features => literal(features.flatMap(({ geometry }) => {
+    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    return polygons.flat().map(encodeRing);
+  }));
+  const uk = geojson.features.filter(f => f.properties.adm0_a3 === 'GBR');
+  const dependencies = geojson.features.filter(f => ['JEY', 'GGY', 'IMN'].includes(f.properties.adm0_a3));
+  if (uk.length !== 1 || dependencies.length !== 3
+    || geojson.features.some(f => f.properties.operational_boundary_version !== 'uk-operational-v1')) {
+    throw Error('Review operational boundary version');
+  }
+  const common = banner + runtime + '\nexport const unitedKingdom = boundary(' + encode(uk) + ');\n';
+  return [
+    ['frontend/glass/src/pages/ukmesh/ukBoundary.generated.ts', common],
+    ['backend/src/contracts/ukBoundary.generated.ts', common
+      + 'export const crownDependencies = boundary(' + encode(dependencies) + ');\n'],
+  ];
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const outputs = generate(json('public-data.json'), json('link-v3.json'),
     fs.readFileSync(path.join(root, 'contracts/link-v3-admit.lua'), 'utf8'),
     fs.readFileSync(path.join(root, 'contracts/initial-state-columns.ts'), 'utf8'));
+  const boundary = JSON.parse(fs.readFileSync(path.join(root, 'rf-coverage/boundaries/uk-operational-v1.geojson'), 'utf8'));
+  const runtime = fs.readFileSync(path.join(root, 'contracts/uk-boundary.ts'), 'utf8');
+  for (const [name, content] of generateBoundary(boundary, runtime)) outputs.set(name, content);
   const stale = [];
   for (const [name, content] of outputs) {
     const file = path.join(root, name);

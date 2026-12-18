@@ -43,6 +43,13 @@ type CacheEntry = { expires: number; value: SiteConditions };
 
 const cache = new Map<string, CacheEntry>();
 
+const weatherTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+export function weatherSourceTime(observedAt: string | null): string {
+  return observedAt ? weatherTime.format(new Date(observedAt)) + ' UTC' : 'Model time unavailable';
+}
+
 function asNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -105,7 +112,8 @@ function next24(values: unknown[], times: unknown[], start: number): number[] | 
     const value = asNumber(values[index]);
     const previous = hourMs(times[index - 1]);
     const current = hourMs(times[index]);
-    if (value === null || !Number.isFinite(previous) || !Number.isFinite(current)) return null;
+    // Negative totals and gusts are invalid, including numeric missing-data flags.
+    if (value === null || value < 0 || !Number.isFinite(previous) || !Number.isFinite(current)) return null;
     if (current - previous !== 3_600_000) return null;
     out.push(value);
   }
