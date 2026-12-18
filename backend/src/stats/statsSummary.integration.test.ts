@@ -8,6 +8,9 @@ import { networkFilters } from '../platform/query/networkFilters.js';
 import { convergePacketVisibility } from '../privacy/convergence.js';
 import { readPublicResponseGeneration } from '../privacy/responseGeneration.js';
 import { createStatsRepository } from './statsRepository.js';
+import { createStatsService } from './statsService.js';
+import { persistEntriesCore } from '../db/packetBatch.js';
+import { buildPacketBatchInput } from '../db/packetInput.js';
 import type { DatabaseQueryFn } from '../db/contracts.js';
 
 const endpoint = process.env['TEST_SAMPLE_DATABASE_URL'];
@@ -98,10 +101,50 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     const tied = (await repository.fetchStatsSummary('ukmesh', undefined)).internationalCount.rows[0];
     assert.equal(tied?.count_connected, '4');
     assert.equal(tied?.total_adverts, '45');
-    // The original SQL selects each coordinate independently on last_seen ties.
-    // Preserve that contract instead of imposing a new row or node-id ordering.
-    assert.ok([50.95, 52.52].includes(tied?.last_lat));
-    assert.ok([4.35, 13.405].includes(tied?.last_lon));
+    assert.deepEqual([tied?.last_lat, tied?.last_lon], [50.95, 4.35], 'both coordinates belong to the same node on ties');
+
+    await t.test('public geography excludes the full UK and distinguishes 19 adverts, 20 and measured zero', async t => {
+      await client.query('SAVEPOINT geography');
+      const now = (await client.query('SELECT NOW() AS cutoff')).rows[0].cutoff.toISOString();
+      const statsCache = new Map();
+      const service = createStatsService({
+        statsCache, statsCacheTtlMs: 60_000, chartsCache: new Map(), chartsCacheTtlMs: 60_000,
+        chartsInflight: new Map(), repository, getPublicVisibilityGeneration: async () => 1, maskDecodedPathNodes: () => [],
+      });
+      t.after(service.close);
+      await client.query(`INSERT INTO core.nodes(node_id, name, network, role, lat, lon, last_seen, advert_count)
+        SELECT lpad(i::text, 64, '0'), name, 'geography', 2, lat, lon, NOW() - age::interval, adverts
+        FROM (VALUES
+          (31, 'Belfast', 54.6, -5.93, '1 minute', 100),
+          (32, 'Dublin', 53.35, -6.26, '2 minutes', 4),
+          (33, 'Cork', 51.9, -8.47, '3 minutes', 5),
+          (34, 'Western Ireland', 53.27, -9.05, '4 minutes', 5),
+          (35, 'French coast', 50.95, 1.85, '5 minutes', 5),
+          (36, 'Edinburgh', 55.95, -3.19, '6 minutes', 100),
+          (37, 'Orkney', 58.98, -2.96, '7 minutes', 100),
+          (38, 'Shetland', 60.8, -.85, '8 minutes', 100),
+          (39, 'London', 51.5, -.1, '9 minutes', 100),
+          (40, 'Jersey', 49.19, -2.1, '1 minute', 100),
+          (41, 'Guernsey', 49.46, -2.54, '1 minute', 100),
+          (42, 'Private 🚫', 53.35, -6.26, '1 minute', 100),
+          (43, 'Future', 53.35, -6.26, '-1 minute', 100),
+          (44, 'South coast UK', 50.72, -1.88, '1 minute', 100)
+        ) AS data(i, name, lat, lon, age, adverts)`);
+      const read = async () => {
+        statsCache.clear();
+        const result = await service.getStatsSummary('geography', undefined) as Record<string, unknown>;
+        assert.equal(result.internationalAsOf, now);
+        assert.ok(!Object.hasOwn(result, 'total_adverts') && !Object.hasOwn(result, 'last_lat'));
+        return [result.internationalStatus, result.internationalNodes, result.internationalLastCountry,
+          result.internationalLastSeen == null ? null : Date.parse(String(result.internationalLastSeen))];
+      };
+      assert.deepEqual(await read(), ['below-threshold', 0, null, null]);
+      await client.query("UPDATE core.nodes SET advert_count = 5 WHERE network = 'geography' AND name = 'Dublin'");
+      assert.deepEqual(await read(), ['reported', 4, 'Ireland', Date.parse(now) - 120_000]);
+      await client.query("UPDATE core.nodes SET last_seen = NOW() - INTERVAL '1 hour' WHERE network = 'geography' AND advert_count = 5");
+      assert.deepEqual(await read(), ['reported', 0, 'France', Date.parse(now) - 3600_000]);
+      await client.query('ROLLBACK TO SAVEPOINT geography');
+    });
 
     // Identity changes above advance policy and can queue rematerialization.
     // Construct the chart fixture under the same ready policy as the worker.
@@ -110,6 +153,59 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
     await convergePacketVisibility(pool, { apply: true, expectedGeneration: policy.rows[0].generation });
     await client.query('BEGIN');
     const generation = await readPublicResponseGeneration((sql, params) => client.query(sql, params));
+
+    await t.test('admitted receptions reconcile across receivers, replays, partial UTC hours and the UK clock change', async t => {
+      await client.query('SAVEPOINT receptions');
+      await client.query("SET LOCAL TIME ZONE 'Europe/London'");
+      const end = Date.parse('2026-10-25T02:15:00Z');
+      t.mock.timers.enable({ apis: ['Date'], now: end });
+      const query: DatabaseQueryFn = (sql, params) => client.query(sql, params);
+      const receive = (id: number, at: string, rxNodeId?: string) => ({
+        input: { ...buildPacketBatchInput({
+          packetHash: 'same-payload', network: 'receptions',
+          topic: 'meshcore/LHR/fixture/packets', packetType: 5, hopCount: 0, routeType: 1,
+          rawHex: '00', rxNodeId, srcNodeId: key('2'),
+        }), time: new Date(at) },
+        observationId: '00000000-0000-4000-8000-' + String(id).padStart(12, '0'),
+      });
+      const a = key('3'), b = key('4');
+      const first = receive(100, '2026-10-25T00:59:59Z', a);
+      await persistEntriesCore([
+        first, first, receive(101, '2026-10-25T00:59:59Z', b),
+        receive(102, '2026-10-25T01:00:00Z', a),
+        receive(103, '2026-10-25T02:01:00Z'),
+        receive(104, '2026-10-24T02:15:00Z', a),
+        receive(105, '2026-10-24T02:14:59Z', b),
+        receive(106, '2026-10-25T02:15:00Z', b),
+        receive(107, '2026-10-25T03:00:00Z', a),
+      ], query, true, work => work(query));
+      await persistEntriesCore([receive(100, '2026-10-25T01:00:02Z', a)], query, true, work => work(query));
+      const charts = await repository.fetchChartsData('receptions', undefined, generation);
+      assert.equal(charts.windowEnd, new Date(end).toISOString());
+      assert.equal(charts.phResult.rows.length, 25);
+      assert.equal(charts.rhResult.rows.length, 25);
+      assert.equal(charts.sumResult.rows[0]?.unique_radios_24h, '1');
+      const counts = (rows: typeof charts.phResult.rows) =>
+        rows.filter(row => Number(row.count)).map(row => [new Date(row.hour).toISOString(), Number(row.count)]);
+      assert.deepEqual(counts(charts.phResult.rows), [
+        ['2026-10-24T02:00:00.000Z', 1],
+        ['2026-10-25T00:00:00.000Z', 2],
+        ['2026-10-25T01:00:00.000Z', 1],
+        ['2026-10-25T02:00:00.000Z', 1],
+      ]);
+      const scoped = await repository.fetchChartsData('receptions', a, generation);
+      assert.equal(scoped.phResult.rows.reduce((sum, row) => sum + Number(row.count), 0), 3);
+      const rollups = createStatsRepository({ query, networkFilters, aggregateReadsEnabled: true });
+      const aggregate = await rollups.fetchChartsData('receptions', undefined, generation);
+      assert.deepEqual(counts(aggregate.phResult.rows), counts(charts.phResult.rows));
+      t.mock.timers.setTime(Date.parse('2026-10-25T03:00:00Z'));
+      const aligned = await repository.fetchChartsData('receptions', undefined, generation);
+      assert.equal(aligned.phResult.rows.length, 24);
+      assert.equal(aligned.rhResult.rows.length, 24);
+      assert.equal(aligned.phResult.rows.reduce((sum, row) => sum + Number(row.count), 0), 5);
+      assert.deepEqual(counts((await rollups.fetchChartsData('receptions', undefined, generation)).phResult.rows), counts(aligned.phResult.rows));
+      await client.query('ROLLBACK TO SAVEPOINT receptions');
+    });
 
     await client.query(`INSERT INTO mesh.packets(time, packet_hash, network, topic, rx_node_id, iata)
       SELECT NOW() - age::interval, packet_hash, 'ukmesh', topic, observer, iata

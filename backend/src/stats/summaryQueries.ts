@@ -2,6 +2,7 @@ import { publicMapBasePredicate, publicMapFreshPredicate } from '../nodes/public
 import { UKMESH_NETWORKS } from '../networks.js';
 import { nodeEffectiveLastSeenSql } from '../nodes/presence.js';
 import { publicIdentityNodeSourceSql } from '../nodes/identitySource.js';
+import { internationalAreaSql, internationalSummary } from './international.js';
 import type { StatsRepositoryDeps, QueryFn } from './statsQueryBudget.js';
 
 export function createSummaryQueries(query: QueryFn, networkFilters: StatsRepositoryDeps['networkFilters']) {
@@ -171,23 +172,10 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
                  AND lat != 0 AND lon != 0
                  AND last_seen > NOW() - INTERVAL '7 days'
                  AND (name IS NULL OR name NOT LIKE '%🚫%')
-                 AND NOT (lat >= 49.8 AND lat <= 60.9 AND lon >= -8.7 AND lon <= 1.8)
-                 AND (
-                   (lat >= 50.75 AND lat <= 53.60 AND lon >= 3.35 AND lon <= 7.22) OR
-                   (lat >= 49.50 AND lat <= 51.51 AND lon >= 2.54 AND lon <= 6.41) OR
-                   (lat >= 47.27 AND lat <= 55.07 AND lon >= 5.87 AND lon <= 15.04) OR
-                   (lat >= 54.56 AND lat <= 57.75 AND lon >= 8.07 AND lon <= 15.20) OR
-                   (lat >= 51.44 AND lat <= 55.39 AND lon >= -10.48 AND lon <= -5.34) OR
-                   (lat >= 41.33 AND lat <= 51.12 AND lon >= -5.14 AND lon <= 9.56)  OR
-                   (lat >= 35.92 AND lat <= 43.79 AND lon >= -9.30 AND lon <= 4.29)  OR
-                   (lat >= 36.62 AND lat <= 47.10 AND lon >= 6.61 AND lon <= 18.52)  OR
-                   (lat >= 55.34 AND lat <= 69.06 AND lon >= 11.12 AND lon <= 24.17) OR
-                   (lat >= 57.98 AND lat <= 71.19 AND lon >= 4.50 AND lon <= 31.10)  OR
-                   (lat >= 59.81 AND lat <= 70.09 AND lon >= 19.09 AND lon <= 31.59) OR
-                   (lat >= 46.37 AND lat <= 54.84 AND lon >= 14.12 AND lon <= 24.15)
-                 )
+                 AND last_seen <= NOW()
+                 AND (${internationalAreaSql})
              )
-             SELECT
+             SELECT NOW() AS inventory_as_of,
                (SELECT COUNT(*) FROM scoped_nodes nodes
                 WHERE ${publicMapBasePredicate('nodes')}
                   AND ${nodeEffectiveLastSeenSql('nodes')}
@@ -199,11 +187,11 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
                (SELECT COUNT(*) FROM scoped_nodes nodes
                 WHERE (name IS NULL OR name NOT LIKE '%🚫%')
                   AND (role IS NULL OR role != 4)) AS total_node_count,
-               COUNT(*) FILTER (WHERE last_seen > NOW() - INTERVAL '1 hour') AS count_connected,
-               SUM(advert_count) AS total_adverts,
-               MAX(last_seen)::text AS last_seen_at,
-               (SELECT lat FROM intl ORDER BY last_seen DESC LIMIT 1) AS last_lat,
-               (SELECT lon FROM intl ORDER BY last_seen DESC LIMIT 1) AS last_lon
+               -- No node IDs or names. Send the backend only anonymous,
+               -- in-scope public candidates, never the entire directory.
+               json_agg(json_build_array(lat, lon, last_seen::text, advert_count,
+                   last_seen > NOW() - INTERVAL '1 hour')
+                 ORDER BY last_seen DESC, lat, lon) AS candidates
              FROM intl`, filters.params),
       longestHopResult(),
       query(`SELECT COUNT(DISTINCT COALESCE(src_alias.canonical_node_id, UPPER(BTRIM(p.src_node_id)))) AS count
@@ -220,13 +208,7 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
     const staleCount = countResult('stale_count');
     const mapNodeCount = countResult('map_node_count');
     const totalNodeCount = countResult('total_node_count');
-    const internationalCount = { rows: nodeRow ? [{
-      count_connected: nodeRow['count_connected'],
-      total_adverts: nodeRow['total_adverts'],
-      last_seen_at: nodeRow['last_seen_at'],
-      last_lat: nodeRow['last_lat'],
-      last_lon: nodeRow['last_lon'],
-    }] : [] };
+    const internationalCount = { rows: nodeRow ? [internationalSummary(nodeRow.candidates ?? [])] : [] };
 
     return {
       mqttCount,
@@ -237,6 +219,7 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
       longestHopCount,
       nodesDayCount,
       internationalCount,
+      internationalAsOf: nodeRow?.inventory_as_of ? new Date(nodeRow.inventory_as_of).toISOString() : null,
     };
   }
 

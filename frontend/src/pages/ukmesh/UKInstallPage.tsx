@@ -31,7 +31,7 @@ export const UKInstallPage: React.FC = () => {
         <h2 className="mesh-title">Set up your radio</h2>
         <p>Get a handheld on air, connect an observer to UK Mesh, or check what your existing radio is reporting.</p>
         <nav aria-label="Setup guides" className="install-page__guides">
-          <a href="#companion-radio"><strong>Set up a companion radio</strong><span>Install firmware and configure UK radio settings.</span></a>
+          <a href="#companion-radio"><strong>Set up a companion radio</strong><span>Install firmware and match your local radio profile.</span></a>
           <a href="#mqtt-observer"><strong>Connect an MQTT observer</strong><span>Find broker settings and enrollment steps.</span></a>
           {hasMcrsFlasher() && <Link to="/flash"><strong>Flash a repeater</strong><span>Install MCRS, connect Wi-Fi and register over USB.</span></Link>}
           <Link to="/health-check"><strong>Troubleshoot a connection</strong><span>Find out which observers heard your radio.</span></Link>
@@ -127,18 +127,14 @@ export const UKInstallPage: React.FC = () => {
                 Set the <strong>device role</strong> to <em>Client</em> for a handheld companion node.
               </li>
               <li>
-                Set the radio to the UK network configuration:
-                <br />
-                <strong>Profile:</strong> EU/UK Narrow &nbsp;|&nbsp;
-                <strong>Freq:</strong> 869.618 MHz &nbsp;|&nbsp;
-                <strong>BW:</strong> 62.5 kHz &nbsp;|&nbsp;
-                <strong>SF8 / CR8</strong>
+                Ask your local mesh group which radio profile they use.
+                {' '}<Link to="/docs#topic-1">Check the radio settings</Link> against theirs before transmitting.
               </li>
               <li>
-                Leave the channel set to the default <strong>Public</strong> channel.
+                Choose the channel agreed with your group.
               </li>
               <li>
-                Add your <strong>GPS coordinates</strong> so the network can place you on the map.
+                Decide whether to share a location before announcing your radio.
               </li>
             </ol>
           </section>
@@ -149,10 +145,9 @@ export const UKInstallPage: React.FC = () => {
               Get on the network
             </h3>
             <p>
-              If your node is on and configured to the Public channel, and within range of any
-              UK Mesh repeater, you should be able to send and receive messages straight away.
-              Send a message in the Public channel. If it shows <strong>"Heard X Repeats"</strong> instead
-              of just "Sent", you are on the network.
+              Send a short message to someone nearby and ask for a reply.
+              If the app reports a repeat, your radio heard a relay.
+              A reply confirms that messages travelled in both directions.
             </p>
             <p>
               Check the{' '}

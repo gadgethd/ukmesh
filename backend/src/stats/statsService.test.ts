@@ -802,3 +802,38 @@ test('a queued chart refresh resolves generation after admission and publishes o
     await Promise.allSettled([first, ...(second ? [second] : [])]);
   }
 });
+
+test('the published summary uses the exact reception bins and query cutoff even when publication is later', async t => {
+  const end = Date.parse('2026-10-25T02:15:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: end + 10_000 });
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    hour: new Date(Date.parse('2026-10-24T02:00:00Z') + i * 3_600_000).toISOString(),
+    count: String(i === 0 ? 1 : i === 23 ? 3 : i === 24 ? 2 : 0),
+  }));
+  const service = createStatsService({
+    statsCache: new Map(), statsCacheTtlMs: 60_000, chartsCache: new Map(),
+    chartsCacheTtlMs: 60_000, chartsInflight: new Map(), getPublicVisibilityGeneration: async () => 1,
+    maskDecodedPathNodes: () => [],
+    repository: {
+      loadChartSnapshot: async () => null,
+      saveChartSnapshot: async () => true,
+      fetchChannelTraffic: async () => ({ rows: [] }),
+      fetchChartsData: async () => ({
+        ...emptyChartsData(),
+        windowEnd: new Date(end).toISOString(),
+        phResult: { rows },
+        pdResult: { rows: [{ day: '2026-10-24', count: '7' }, { day: '2026-10-25', count: '5' }] },
+        sumResult: { rows: [{ unique_radios_24h: '4', total_24h: '99', total_7d: '100' }] },
+      }),
+    } as unknown as StatsRepository,
+  });
+  t.after(service.close);
+  const result = await service.getCharts('ukmesh', undefined) as {
+    snapshot: { windowEnd: string; generatedAt: string };
+    summary: Record<string, unknown>;
+  };
+  assert.equal(result.snapshot.windowEnd, '2026-10-25T02:15:00.000Z');
+  assert.equal(result.snapshot.generatedAt, '2026-10-25T02:15:10.000Z');
+  assert.deepEqual(result.summary, { totalPackets24h: 6, totalPackets7d: 12, uniqueRadios24h: 4,
+    peakHour: '2026-10-25T01:00:00.000Z', peakHourCount: 3 });
+});

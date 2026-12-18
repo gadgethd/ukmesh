@@ -1,50 +1,95 @@
 import { useState } from 'react';
 import type { ChartData } from '../components/stats/StatsPrimitives.js';
-import { fetchJson, uncachedEndpoint, withScopeParams } from '../utils/api.js';
-import { scopeKey, type PublicScope } from '../utils/scope.js';
-import { isChartSnapshot, statsGeneratedAt } from '../pages/statsState.js';
+import { fetchJson, statsEndpoint, uncachedEndpoint, withScopeParams } from '../utils/api.js';
+import { scopeIsReady, scopeKey, type PublicScope } from '../utils/scope.js';
+import { isChartSnapshot } from '../pages/statsState.js';
+import { cutoff, isCount, isOverview, matchesNetwork, type OverviewData } from '../pages/statsWindow.js';
 import { useVisibilityPoll } from './useVisibilityPoll.js';
 
 const STATS_REFRESH_MS = 5 * 60 * 1_000;
 const STATS_TIMEOUT_MS = 15_000;
 
-export function useStatsPageData(scope: PublicScope) {
-  const [data, setData] = useState<ChartData | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(true);
-  const key = scopeKey(scope);
+type Result<T> = { key: string; data?: T; failed: boolean; checkedAt?: number };
 
-  const refreshCharts = useVisibilityPoll(async (signal) => {
+function useNetworkData<T>(scope: PublicScope, path: string, validate: (value: unknown) => value is T) {
+  const [result, setResult] = useState<Result<T>>();
+  const [refreshing, setRefreshing] = useState(false);
+  const key = scopeKey(scope);
+  const current = result?.key === key ? result : undefined;
+  const ready = scopeIsReady(scope);
+
+  const reload = useVisibilityPoll(async signal => {
     setRefreshing(true);
     const payload = await fetchJson<unknown>(
-      uncachedEndpoint(withScopeParams('/api/stats/charts', scope)),
+      uncachedEndpoint(path),
       { cache: 'no-store', signal },
       { timeoutMs: STATS_TIMEOUT_MS, maxBytes: 8 * 1024 * 1024 },
     );
     if (signal.aborted) return;
-    if (!isChartSnapshot(payload, scope.privacyGeneration)) {
-      setData(null);
-      throw new Error('Chart snapshot is missing or out of date');
+    if (!validate(payload)) {
+      // A different visibility generation must invalidate any prior figures.
+      if (payload && typeof payload === 'object' && 'snapshot' in payload && !matchesNetwork(payload, scope)) {
+        setResult({ key, failed: true });
+      }
+      throw new Error('Invalid statistics response');
     }
-    setData(payload);
-    setLoadError(null);
+    setResult({ key, data: payload, checkedAt: Date.now(), failed: false });
     setRefreshing(false);
   }, {
-    scopeKey: key, intervalMs: STATS_REFRESH_MS, timeoutMs: STATS_TIMEOUT_MS,
+    scopeKey: key,
+    enabled: ready,
+    intervalMs: STATS_REFRESH_MS,
+    timeoutMs: STATS_TIMEOUT_MS,
     onError: () => {
-      setLoadError('The latest chart update failed');
+      setResult(prior => ({ ...(prior?.key === key ? prior : {}), key, failed: true }));
       setRefreshing(false);
     },
   });
 
   return {
-    data,
-    loading: !data && refreshing,
+    data: current?.data,
+    checkedAt: current?.checkedAt,
+    loading: ready && !current,
     refreshing,
-    loadError,
-    lastUpdatedAt: data ? statsGeneratedAt(data) : null,
-    reload: refreshCharts,
+    failed: !ready || !!current?.failed,
+    reload: ready ? reload : () => window.location.reload(),
   };
 }
 
+// The headline and the hourly chart must be drawn from the same cached response.
+export function useOverviewData(scope: PublicScope) {
+  return useNetworkData(scope, withScopeParams('/api/stats/charts?sections=overview', scope),
+    (payload): payload is OverviewData => isOverview(payload, scope));
+}
+export type OverviewResult = ReturnType<typeof useOverviewData>;
+
+export function useStatsPageData(scope: PublicScope) {
+  const result = useNetworkData(scope, withScopeParams('/api/stats/charts', scope),
+    (payload): payload is ChartData & OverviewData =>
+      isOverview(payload, scope) && isChartSnapshot(payload, scope.privacyGeneration)
+      && isCount(payload.summary.totalPackets7d) && isCount(payload.summary.peakHourCount));
+  return { ...result, windowEnd: result.data ? cutoff(result.data) : undefined };
+}
 export type StatsPageData = ReturnType<typeof useStatsPageData>;
+
+type Inventory = {
+  totalNodes: number;
+  longestHop?: number;
+  internationalAsOf?: string;
+  internationalNodes?: number;
+  internationalStatus?: 'reported' | 'below-threshold';
+};
+
+function isInventory(value: unknown): value is Inventory {
+  const data = value as Inventory | null;
+  return isCount(data?.totalNodes) && (data.longestHop == null || isCount(data.longestHop))
+    && (data.internationalAsOf == null || Number.isFinite(Date.parse(data.internationalAsOf)))
+    && (data.internationalStatus == null || data.internationalStatus === 'below-threshold'
+      || (data.internationalStatus === 'reported' && isCount(data.internationalNodes)));
+}
+
+export function useInventory(scope: PublicScope) {
+  const result = useNetworkData(scope, statsEndpoint(scope), isInventory);
+  const asOf = result.data?.internationalAsOf;
+  return { ...result, asOf: asOf ? Date.parse(asOf) : result.checkedAt };
+}

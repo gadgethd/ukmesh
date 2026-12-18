@@ -24,6 +24,8 @@
  min-height:calc(var(--usable-height) - 2 * var(--page-y));
 }
 .archive-detail{min-width:0;display:grid;gap:var(--gap);grid-template-rows:auto minmax(min-content,1fr)}
+.archive-unavailable{align-self:start}
+.archive-unavailable button{margin-top:var(--gap)}
 .archive-body section {
  min-width:0;padding:var(--space);border:1px solid var(--border);
  border-radius:var(--preview-corner);box-shadow:var(--preview-shadow);background:var(--bg-panel);
@@ -77,7 +79,7 @@
 .weather-instruments .conditions-wind :is(dd,dt){font-size:var(--body)}
 .weather-instruments .conditions-ribbon{min-height:0;flex:1;margin-block:5px}
 .forecast-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-top:clamp(9px,1.3dvh,20px);border-top:1px solid var(--border)}
-.forecast-values div{padding-inline:clamp(10px,1.6vw,30px);border-left:1px solid var(--border)}
+.forecast-values div{display:grid;grid-row:span 2;grid-template-rows:subgrid;padding-inline:clamp(10px,1.6vw,30px);border-left:1px solid var(--border)}
 .forecast-values div:first-child{padding-left:0;border:0}
 .forecast-values div:last-child{padding-right:0}
 .forecast-values dd{font-size:clamp(17px,1.25vw,23px);font-weight:540;margin-top:2px}
@@ -140,7 +142,6 @@
  .weather-instruments .conditions-readings strong{white-space:normal}
  .archive-plot{min-height:160px}
  .forecast-values div{padding-inline:7px}
- .forecast-values dt{min-height:35px}
  .forecast-values dd{font-size:16px}
  .history-head h3{font-size:17px}
  .archive-query input{font-size:16px;padding-left:36px;padding-right:7px}

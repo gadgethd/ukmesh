@@ -2,10 +2,9 @@ import { useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { Tab, TabList, TabPanel, Tabs } from '../components/ui/Tabs.js';
 import { channelLabel } from '../components/stats/StatsPrimitives.js';
-import type { StatsPageData } from '../hooks/useStatsPageData.js';
+import type { StatsPageData, useInventory } from '../hooks/useStatsPageData.js';
 import { Readouts, TrafficHistory, utcTime } from './AnalyticsPanel.js';
 import { exampleStatistics } from './statisticsExample.js';
-import { StatisticsArchive } from './StatisticsArchive.js';
 
 const sections = [
   ['overview','Overview'],['traffic','Traffic'],['paths','Paths'],['signal','Signal'],
@@ -25,15 +24,47 @@ function Breakdown({title, rows}: {title:string; rows:[string,number][]}) {
   </section>;
 }
 
-export function StatsContent({ snapshot }: { snapshot?: StatsPageData }) {
-  const data = snapshot ? snapshot.data : exampleStatistics;
-  const { loading, refreshing, loadError, lastUpdatedAt, reload } = snapshot ?? {};
+type InventoryResult = ReturnType<typeof useInventory>;
+type ContentProps =
+  | { example: true; snapshot?: never; inventory?: never }
+  | { example?: false; snapshot: StatsPageData; inventory: InventoryResult };
+
+function InternationalNodes({ inventory }: { inventory: InventoryResult }) {
+  const { data, failed, asOf, loading, refreshing, reload } = inventory;
+  const reported = data?.internationalStatus === 'reported';
+  const below = data?.internationalStatus === 'below-threshold';
+  return <section className="analysis-panel stats-international">
+    <h3>International nodes heard · 1h</h3>
+    <p role="status">
+      <strong>{reported ? data.internationalNodes?.toLocaleString('en-GB')
+        : below ? 'Below reporting threshold' : loading ? 'Checking…' : 'Count unavailable'}</strong>
+      {asOf != null && ' · ' + utcTime(asOf)}
+      {failed && data && ' · Refresh failed'}
+    </p>
+    {(failed || (!loading && !reported && !below)) &&
+      <button type="button" className="site-btn site-btn--ghost" disabled={refreshing} onClick={reload}>Retry count</button>}
+    <details>
+      <summary>Which nodes count?</summary>
+      <p>We count public nodes heard in the last hour in Belgium, Denmark, Finland, France, Germany,
+        Italy, the Netherlands, Norway, Poland, the Republic of Ireland, Spain and Sweden.
+        Only European locations qualify. A reply from the node isn’t required.</p>
+      <p>To report a count, eligible nodes heard in the last seven days must have at least 20 recorded
+        adverts between them across their full history.</p>
+    </details>
+  </section>;
+}
+
+export function StatsContent({ example, snapshot, inventory }: ContentProps) {
+  const data = example ? exampleStatistics : snapshot.data;
+  const { loading, refreshing, failed, windowEnd, reload } = snapshot ?? {};
   const [params, setParams] = useSearchParams();
   const active = sections.find(([key])=>key===params.get('tab'))?.[0] ?? 'overview';
+  const fromHome = Date.parse(params.get('asOf') ?? '');
+  const changed = windowEnd != null && Number.isFinite(fromHome) && windowEnd !== fromHome;
   if (loading) return <LoadingIndicator label="Loading network statistics…" variant="block"/>;
   if (!data) return <section className="analysis-panel" role="alert">
     <h2>Statistics unavailable</h2>
-    <p>{loadError ?? 'The network did not return a snapshot.'}</p>
+    <p>Couldn’t load the DEV network snapshot.</p>
     <button type="button" className="site-btn site-btn--ghost" onClick={reload}>Retry</button>
   </section>;
   const { summary, pathHashes:paths, signalSummary:signal } = data;
@@ -41,8 +72,11 @@ export function StatsContent({ snapshot }: { snapshot?: StatsPageData }) {
   return <>
     {snapshot && <div className="analysis-head">
       <div>
-        <p role={loadError?'alert':'status'}>{loadError ? loadError+'. ' : ''}
-          {lastUpdatedAt ? 'Snapshot from '+utcTime(lastUpdatedAt) : 'Snapshot time unavailable'}
+        <p role={failed ? 'alert' : 'status'}>
+          {failed && 'Refresh failed. '}
+          {windowEnd != null && <>DEV network · 24h to <time dateTime={new Date(windowEnd).toISOString()}>{utcTime(windowEnd)}</time>
+            {changed && (windowEnd > fromHome ? ' · Newer snapshot than Home' : ' · Older snapshot than Home')}
+          </>}
         </p>
       </div>
       <button type="button" className="site-btn site-btn--ghost" disabled={refreshing} onClick={reload}>
@@ -51,8 +85,8 @@ export function StatsContent({ snapshot }: { snapshot?: StatsPageData }) {
     </div>}
     <div className="analysis-body">
       <Readouts values={[
-        ['Packets · 24h',summary.totalPackets24h],['Packets · 7 days',summary.totalPackets7d],
-        ['Radios heard · 24h',summary.uniqueRadios24h],['Peak hour · packets',summary.peakHourCount],
+        ['Packet receptions · 24h',summary.totalPackets24h],['Receptions · 7 days',summary.totalPackets7d],
+        ['Active radios · 24h',summary.uniqueRadios24h],['Peak hour · receptions',summary.peakHourCount],
       ]}/>
       <Tabs selectedKey={active} onSelectionChange={key=>{
         const next = new URLSearchParams(params);
@@ -66,12 +100,12 @@ export function StatsContent({ snapshot }: { snapshot?: StatsPageData }) {
         </TabList>
         <TabPanel id={active} className="stats-page__tabpanel">
           {active==='overview' && <>
-            {summary.totalPackets7d ? <TrafficHistory data={data}/> :
-              <p className="analysis-empty">No packets recorded on this network in the last seven days.</p>}
-            {!summary.totalPackets24h && <StatisticsArchive/>}
+            {summary.totalPackets7d ? <TrafficHistory data={data} windowEnd={windowEnd}/> :
+              <p className="analysis-empty">No receptions recorded on this network in the last seven days.</p>}
+            {inventory && <InternationalNodes inventory={inventory}/>}
           </>}
           {active==='traffic' && <>
-            <p className="analysis-note">Packet totals in the 24 hours before this snapshot.</p>
+            <p className="analysis-note">Receptions in the last 24 hours. A packet heard by two receivers counts twice.</p>
             <div className="analysis-matrix">
               <Breakdown title="Packet types" rows={data.packetTypes.map(row=>[row.label,row.count])}/>
               <Breakdown title="Route types" rows={data.routeTypes.map(row=>[row.label,row.count])}/>
@@ -83,11 +117,11 @@ export function StatsContent({ snapshot }: { snapshot?: StatsPageData }) {
             <Breakdown title="Hop widths · 24h" rows={[
               ['1 byte',paths.last24hHops.one_byte],['2 bytes',paths.last24hHops.two_byte],['3 bytes',paths.last24hHops.three_byte],
             ]}/>
-            <Breakdown title="Multibyte packets · 24h" rows={[
+            <Breakdown title="Multibyte receptions · 24h" rows={[
               ['Total',paths.multibytePackets24h],['Fully decoded',paths.fullyDecodedMultibyte24h],
             ]}/>
-            <Breakdown title="Packet hops · 7 days" rows={data.hopDistribution.filter(row=>row.count>0).map(row=>[row.hops+(row.hops===1?' hop':' hops'),row.count])}/>
-            <Breakdown title="Fully decoded · 7 days" rows={data.pathDecodeTrend.map(row=>[new Date(row.day).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),row.fullyDecoded])}/>
+            <Breakdown title="Receptions by hops · 7 days" rows={data.hopDistribution.filter(row=>row.count>0).map(row=>[row.hops+(row.hops===1?' hop':' hops'),row.count])}/>
+            <Breakdown title="Fully decoded · 7 days" rows={data.pathDecodeTrend.map(row=>[new Date(row.day).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}),row.fullyDecoded])}/>
           </div>}
           {active==='signal' && <div className="analysis-matrix">
             {([

@@ -31,9 +31,10 @@ export function UKInstallPage() {
           <p>If prompted, enter the six digits shown on the radio. For a radio without a screen, use the pairing code supplied with it. Wait for the app to show your connected device.</p>
         </li>
         <li>
-          <h3>Check your settings</h3>
+          <h3>Match your local radio profile</h3>
           <p>Open <strong>Configure Radio</strong>. Choose a display name you’re happy to share. Check whether you want to share a location before announcing your radio.</p>
-          <p>Match the radio profile to the one your local mesh uses, then save. If the radio restarts, let the app reconnect and check that your changes are still there.</p>
+          <p>Ask your local mesh group which profile they use. Match the radio settings to theirs, then save. If the radio restarts, let the app reconnect and check your changes.</p>
+          <Link to="/docs#topic-1">Which radio settings should I check? →</Link>
         </li>
         <li>
           <h3>Check you can be heard</h3>

@@ -203,7 +203,7 @@ export function createChartService(
     visibilityGeneration: number,
   ): Promise<unknown> {
     const {
-      phResult, pdResult, rhResult, rdResult,
+      windowEnd, phResult, pdResult, rhResult, rdResult,
       ptResult, hdResult, pcResult, sumResult, orSummaryResult, orSeriesResult,
       pathHashWidthsResult, multibyteSummaryResult, observerDiversityResult, signalSummaryResult,
       routeTypesResult, transportCodesResult, pathDecodeTrendResult,
@@ -263,7 +263,11 @@ export function createChartService(
     const multibyteRow = multibyteSummaryResult.rows[0];
     const latestFullyDecodedNodes = maskDecodedPathNodes(multibyteRow?.latest_fully_decoded_nodes);
     const longestFullyDecodedNodes = maskDecodedPathNodes(multibyteRow?.longest_fully_decoded_nodes);
-    const totalPackets24h = Number((sumResult.rows[0] as any).total_24h ?? 0);
+    // The ingest ledger admits each observation ID once. Distinct receptions
+    // of a packet (even without an identified receiver) contribute separately.
+    // Summing these exact bins avoids a race with a second scan during intake.
+    const totalPackets24h = phResult.rows.reduce((sum, row) => sum + Number(row.count), 0);
+    const totalPackets7d = pdResult.rows.reduce((sum, row) => sum + Number(row.count), 0);
     const channelTrafficRows = await getChannelTraffic(
       network,
       observer,
@@ -280,6 +284,7 @@ export function createChartService(
         schemaVersion: CHART_SNAPSHOT_SCHEMA_VERSION,
         scopeKind: observer ? 'observer' : 'network',
         generatedAt: new Date().toISOString(),
+        windowEnd,
         scope: network ?? 'ukmesh',
         visibilityGeneration,
       },
@@ -365,8 +370,8 @@ export function createChartService(
       }),
       summary: {
         totalPackets24h,
-        totalPackets7d: Number((sumResult.rows[0] as any).total_7d),
-        uniqueRadios24h: Number((sumResult.rows[0] as any).unique_radios_24h),
+        totalPackets7d,
+        uniqueRadios24h: Number(sumResult.rows[0]?.unique_radios_24h ?? 0),
         peakHour: peakRow ? fmtHour((peakRow as any).hour) : null,
         peakHourCount: peakRow ? Number((peakRow as any).count) : 0,
       },

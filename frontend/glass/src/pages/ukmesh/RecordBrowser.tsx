@@ -1,19 +1,18 @@
 import { windMph } from '../../utils/ukUnits.js';
 import {isPublicRepeater} from './publicRepeater.js';
-import {useState,useLayoutEffect,useEffect,useRef} from 'react';
+import {useState,useLayoutEffect,useEffect,useRef,type RefObject} from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {SitePageHeader} from '../shared/SitePageHeader.js';
 import {NavigationIcon} from '../shared/SiteNavigation.js';
 import {SiteConditionsReadings} from './Readings.js';
-import {cachedConditions,loadSiteConditions,type SiteConditions} from './siteConditions.js';
-import {byBookmark,byLastHeard,byName,matchRecords,type RecordSite,totalReceptions} from './publicDirectory.js';
+import {cachedConditions,loadSiteConditions,weatherSourceTime,type SiteConditions} from './siteConditions.js';
+import {resolveRecord,byLastHeard,byName,matchRecords,type RecordSite,totalReceptions} from './publicDirectory.js';
 import {useNodeLookup} from '../../hooks/useNodeNameSearch.js';
 import {getCurrentSite} from '../../config/site.js';
 import {useRuntimeFeatures} from '../../config/runtimeFeatures.js';
 import './archive.css';
 
 const clock=(i:number)=>new Date(Date.UTC(2026,11,13,15,30+i*5)).toISOString().slice(11,16);
-const weatherTime=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 function Conditions({site}:{site:RecordSite}){
   const [data,set]=useState<SiteConditions|null|undefined>(()=>cachedConditions(site.lat,site.lon));
   const [attempt,retry]=useState(0);
@@ -37,6 +36,7 @@ function Conditions({site}:{site:RecordSite}){
     document.addEventListener('visibilitychange',read);
     return ()=>{clearTimeout(initial);clearInterval(timer);request?.abort();document.removeEventListener('visibilitychange',read)};
   },[site,attempt]);
+  const missing=data?'N/A':'—';
   return <section className="archive-weather" aria-busy={data===undefined}>
     <header className="archive-title">
       <div>
@@ -53,11 +53,11 @@ function Conditions({site}:{site:RecordSite}){
       <SiteConditionsReadings conditions={data??undefined}/>
     </div>
     <dl className="forecast-values">{[
-      ['Rain & snow · 24h',data?.precipitationNext24hMm==null?'—':data.precipitationNext24hMm.toFixed(1)+' mm'],
-      ['Peak gust · 24h',data?.maxGustNext24hKmh==null?'—':windMph(data.maxGustNext24hKmh)+' mph'],
-      ['Cloud now',data?.cloudPct==null?'—':Math.round(data.cloudPct)+'%']
+      ['Rain & snow · next 24h',data?.precipitationNext24hMm==null?missing:data.precipitationNext24hMm.toFixed(1)+' mm'],
+      ['Peak gust · next 24h',data?.maxGustNext24hKmh==null?missing:windMph(data.maxGustNext24hKmh)+' mph'],
+      ['Cloud now',data?.cloudPct==null?missing:Math.round(data.cloudPct)+'%']
      ].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-    <p className="weather-source"><a href="https://open-meteo.com/" rel="noreferrer" target="_blank">Open-Meteo</a> · {data===null?'Weather unavailable':'Modelled conditions'}{data?.observedAt?' · '+weatherTime.format(new Date(data.observedAt))+' UTC':''}</p>
+    <p className="weather-source"><a href="https://open-meteo.com/" rel="noreferrer" target="_blank">Open-Meteo</a> · {data===null?'Weather unavailable':'Modelled conditions'}{data?' · '+weatherSourceTime(data.observedAt):''}</p>
   </section>
 }
 
@@ -74,12 +74,15 @@ function Activity({site}:{site:RecordSite}){
  </section>
 }
 
-function Finder({selected}:{selected:number}){
- const [search,query]=useState('');
+function Finder({selected,search,query,input}:{
+ selected:number|undefined;
+ search:string;
+ query:(value:string)=>void;
+ input:RefObject<HTMLInputElement|null>;
+}){
  const [alphabetical,sort]=useState(false);
- const input=useRef<HTMLInputElement>(null);
  const {privacyGeneration}=useRuntimeFeatures();
- const {nodes}=useNodeLookup(search.trim().length>=2?search:'',{network:getCurrentSite().networkFilter,privacyGeneration});
+ const {nodes,status}=useNodeLookup(search.trim().length>=2?search:'',{network:getCurrentSite().networkFilter,privacyGeneration});
  const live=nodes.filter(isPublicRepeater);
  const matches=matchRecords(search,alphabetical?byName:byLastHeard);
  const list=useRef<HTMLDivElement>(null);
@@ -107,12 +110,12 @@ function Finder({selected}:{selected:number}){
  const change=(value:string)=>{query(value);jump(0);expand(true)};
  useEffect(()=>{
    const visit=()=>{
-     const id=Number(new URLSearchParams(location.search).get('record')??byLastHeard[0].index);
+     const id=resolveRecord(new URLSearchParams(location.search))?.index;
      query('');sort(false);jump(Math.max(0,byLastHeard.findIndex(item=>item.index===id)));
    };
    window.addEventListener('popstate',visit);
    return ()=>window.removeEventListener('popstate',visit);
- },[]);
+ },[query]);
  return <section className="archive-list" data-expanded={expanded}>
    <div className="directory-heading">
      <label htmlFor="find-site">Find a repeater</label>
@@ -153,7 +156,10 @@ function Finder({selected}:{selected:number}){
     {page.map((s,offset)=><Link key={s.index} aria-current={selected===s.index?'true':undefined} to={'/repeater?record='+s.index}
        onClick={e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){move(start+offset);expand(false);if(s.index===selected)e.preventDefault()}}}>
        <span>{s.name}</span><time title="Last heard · UTC">{s.lastHeard}</time></Link>)}
-    {!matches.length&&!live.length&&<div className="no-repeaters"><p>No matching repeaters.</p><button onClick={()=>{change('');input.current?.focus()}}>Clear search</button></div>}
+    {!matches.length&&!live.length&&<div className="no-repeaters">
+      <p role="status">{status==='loading'?'Searching…':status==='error'?'No archive matches. DEV search unavailable.':'No matching repeaters.'}</p>
+      <button onClick={()=>{change('');input.current?.focus()}}>Clear search</button>
+    </div>}
    </div>
    <div className="archive-paging">
      <span>{matches.length?start+1:0}–{start+page.length} of {matches.length} · UTC</span>
@@ -165,15 +171,23 @@ function Finder({selected}:{selected:number}){
 
 export function RecordBrowser(){
  const [params]=useSearchParams();
- const index=Number(params.get('record')??-1);
- const site=byBookmark.get(index)??byLastHeard[0];
+ const [search,query]=useState('');
+ const input=useRef<HTMLInputElement>(null);
+ const requested=resolveRecord(params);
+ // A search may hide the current site. Don't keep unrelated weather on screen
+ // or automatically select a different repeater as the user types.
+ const site=requested && matchRecords(search,[requested])[0];
  return <div className="record-browser">
   <SitePageHeader title="Repeaters" subtitle="UK Mesh · DEV"/>
   <div className="archive-body">
-    <Finder selected={site.index}/>
-    <div className="archive-detail">
+    <Finder selected={site?.index} search={search} query={query} input={input}/>
+    {site?<div className="archive-detail">
       <Conditions site={site} key={site.index}/><Activity site={site}/>
-    </div>
+    </div>:<section className="archive-unavailable" aria-live="polite">
+      <h2>{requested?'Select a repeater':'This repeater is unavailable'}</h2>
+      <p>Search by name or callsign and choose a repeater to see its details.</p>
+      <button type="button" className="site-btn site-btn--ghost" onClick={()=>input.current?.focus()}>Find a repeater</button>
+    </section>}
   </div>
  </div>
 }

@@ -285,8 +285,8 @@ test('canonical charts coalesce six high-volume dimensions into one maintained a
   assert.equal(calls.filter((sql) => sql.includes('FROM mesh.packet_hourly_stats')).length, 1);
   const aggregateSql = calls.find((sql) => sql.includes('FROM mesh.packet_hourly_stats'));
   assert.ok(aggregateSql);
-  assert.match(aggregateSql, /p\.time > \$\d+::timestamptz/);
-  assert.match(aggregateSql, /p\.time <= \$\d+::timestamptz/);
+  assert.match(aggregateSql, /p\.time >= \$\d+::timestamptz/);
+  assert.doesNotMatch(aggregateSql, /p\.time <= \$\d+::timestamptz/);
   assert.doesNotMatch(aggregateSql, /p\.time < .* OR p\.time >=/);
   assert.match(aggregateSql, /SELECT \* FROM rollup_24h\s+UNION ALL\s+SELECT \* FROM raw_24h/);
   assert.equal(
@@ -473,6 +473,7 @@ test('summary shares one scoped identity read and retains its result rows', asyn
   assert.equal(identityReads[0].text.includes('FROM core.node_identity_nodes'), false,
     'shared counts must avoid the wide canonical view');
   assert.deepEqual(identityReads[0].params, ['ukmesh']);
+  assert.match(identityReads[0].text, /json_build_array\(lat, lon, last_seen::text, advert_count/);
   assert.deepEqual(result.staleCount.rows, [{ count: '3' }]);
   assert.deepEqual(result.mapNodeCount.rows, [{ count: '8' }]);
   assert.deepEqual(result.totalNodeCount.rows, [{ count: '12' }]);

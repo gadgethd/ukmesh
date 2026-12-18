@@ -71,6 +71,27 @@ export function validateChartSnapshotPayload(
   ) {
     return null;
   }
+  // V4 snapshots written before windowEnd only have a publication time.
+  // Validate the explicit window whenever present, including imported snapshots.
+  if (metadata['windowEnd'] !== undefined) {
+    const end = metadata['windowEnd'];
+    if (typeof end !== 'string') return null;
+    const endMs = Date.parse(end);
+    if (!Number.isFinite(endMs) || endMs > generatedAtMs
+      || (!options.allowExpired && nowMs - endMs > maxAgeMs)) return null;
+    const hourMs = 3_600_000;
+    const startHour = Math.floor(endMs / hourMs) - 24;
+    const rows = record['packetsPerHour'];
+    if (!Array.isArray(rows) || rows.length !== Math.ceil(endMs / hourMs) - startHour) return null;
+    let total = 0;
+    for (const [index, row] of rows.entries()) {
+      if (typeof row?.hour !== 'string' || Date.parse(row.hour) !== (startHour + index) * hourMs
+        || !Number.isSafeInteger(row?.count) || row.count < 0) return null;
+      total += row.count;
+    }
+    const summary = record['summary'] as Record<string, unknown> | null;
+    if (!Number.isSafeInteger(total) || summary?.['totalPackets24h'] !== total) return null;
+  }
   let encoded: string;
   try {
     encoded = JSON.stringify(record);

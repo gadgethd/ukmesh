@@ -102,7 +102,7 @@ export function createStatsService(deps: StatsServiceDeps) {
       totalNodeCount,
       longestHopCount,
       nodesDayCount,
-      internationalCount,
+      internationalCount, internationalAsOf,
     } = await repository.fetchStatsSummary(network, observer);
 
     const intlRow = (internationalCount.rows[0] as any);
@@ -123,6 +123,10 @@ export function createStatsService(deps: StatsServiceDeps) {
       totalNodes: Number((totalNodeCount.rows[0] as any)?.count ?? 0),
       longestHop: Number((longestHopCount.rows[0] as any)?.count ?? 0),
       longestHopHash: ((longestHopCount.rows[0] as any)?.hash as string | undefined) ?? null,
+      // Keep legacy numeric responses stable. New clients only present a
+      // measured zero when this scope has sufficient public evidence.
+      internationalStatus: intlConfirmed ? 'reported' : 'below-threshold',
+      internationalAsOf,
       internationalNodes: intlConfirmed ? Number(intlRow?.count_connected ?? 0) : 0,
       internationalLastSeen: intlConfirmed ? ((intlRow?.last_seen_at as string | null) ?? null) : null,
       internationalLastCountry: intlCountry,

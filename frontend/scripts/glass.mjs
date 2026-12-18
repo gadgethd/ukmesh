@@ -66,11 +66,13 @@ try {
     const server = await preview({ root: cwd, configFile: false, preview: { host: '127.0.0.1', port: 0 } });
     try {
       const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+      // The shared flasher also runs in Glass. Other shared suites target the
+      // regular site, so discover additional journeys in the overlay only.
       const suites = [
         'src/features/mcrs/McrsFlashPage.browser.test.ts',
-        'src/features/mcrs/OwnerLink.browser.test.ts',
-        'src/pages/TopologyPage.browser.test.ts',
-        'src/pages/TropoPage.browser.test.ts',
+        ...readdirSync(join(frontend, 'glass/src'), { recursive: true })
+          .filter(path => path.endsWith('.browser.test.ts'))
+          .sort().map(path => join('src', path)),
       ];
       await new Promise((resolve, reject) => {
         const child = spawn(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...suites], {
