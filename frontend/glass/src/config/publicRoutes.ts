@@ -61,7 +61,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     path: '/stats',
     component: 'stats',
     title: 'Network Statistics — UK Mesh Network',
-    description: 'Explore network totals, packet traffic, paths and signal quality on UK Mesh.',
+    description: 'Explore network totals, packet receptions, paths and signal quality on UK Mesh.',
     sitemap: true,
   },
   {
@@ -145,7 +145,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     path: '/tropo',
     component: 'tropo',
     title: 'Tropospheric Ducting Forecast — UK Mesh Network',
-    description: 'Five-day NOAA GFS forecast of tropospheric ducting potential over the UK, with a 3-hourly map, ducting index, and strongest-window guidance.',
+    description: 'Five-day NOAA GFS forecast of tropospheric ducting potential over the UK, with a three-hourly map, the UK land index and the next forecast peak.',
     sitemap: true,
   },
   { path: '/about', redirectTo: '/', sitemap: false },

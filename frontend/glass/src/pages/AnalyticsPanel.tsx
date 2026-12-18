@@ -1,5 +1,6 @@
 import { useState, type PointerEvent, type ReactNode } from 'react';
-import { archivedTraffic, hourLabel, utcClock, utcDay } from './statsWindow.js';
+import { useSearchParams } from 'react-router';
+import { archivedTraffic, dayLabel, hourLabel, utcClock, utcDay } from './statsWindow.js';
 import type { Statistics } from './statisticsExample.js';
 
 export function Readouts({ values }: { values: [string, number | string][] }) {
@@ -50,12 +51,14 @@ type HistoryProps = {
 };
 
 function HistoryPlot({title, series, daily, radio, end, children}: HistoryProps) {
+  const [params] = useSearchParams();
   const [cursor, setCursor] = useState<string>();
+  const linkedHour = daily ? undefined : params.get('hour');
   const peak = Math.max(0,...series.map(r=>r.count));
-  const selected = series.findIndex(point => point.stamp === cursor);
+  const selected = series.findIndex(point => point.stamp === (cursor ?? linkedHour));
   const index = selected >= 0 ? selected : series.findIndex(point => point.count === peak);
   const point = series[index];
-  const readout = point && (daily ? utcDay(Date.parse(point.stamp)) + ' UTC' : hourLabel(point.stamp, end));
+  const readout = point && (daily ? dayLabel(point.stamp, end) : hourLabel(point.stamp, end));
   function choose(index: number) {
     setCursor(series[Math.max(0, Math.min(series.length - 1, index))].stamp);
   }
@@ -89,6 +92,6 @@ function HistoryPlot({title, series, daily, radio, end, children}: HistoryProps)
         </div>;
       })}
     </div>:<p role="status">{series.length ? 'No '+label+' recorded during these '+(daily?'seven days.':'24 hours.') : 'No '+(daily?'daily':'hourly')+' breakdown is available for this snapshot.'}</p>}
-    {peak>0 && <p>{point.count===peak && 'Peak · '}{readout} · {point.count.toLocaleString('en-GB')} {label}</p>}
+    {(peak>0 || selected >= 0) && <p>{peak > 0 && point.count===peak && 'Peak · '}{readout} · {point.count.toLocaleString('en-GB')} {label}</p>}
   </section>;
 }

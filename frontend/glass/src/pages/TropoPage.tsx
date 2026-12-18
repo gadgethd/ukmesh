@@ -2,17 +2,10 @@ import { SitePageHeader } from './shared/SitePageHeader.js';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import bundled from './ukmesh/weather/index.json';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
+import { TROPO_TIERS, formatGenerated, formatValid, tierFor, type TropoIndex, type TropoStep } from './tropoModel.js';
 import {
-  TROPO_TIERS,
-  bestStep,
-  formatGenerated,
-  formatValid,
-  formatValidShort,
-  initialStepIndex,
-  stalenessHours,
-  tierFor,
-  type TropoIndex,
-} from './tropoModel.js';
+  PLAY_INTERVAL_MS, advanceFrame, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback,
+} from './forecastTimeline.js';
 import './tropo-page.css';
 import './network-view.css';
 import './forecast.css';
@@ -29,13 +22,19 @@ function frameFile(data:TropoIndex, index:number) {
   return (data.run === bundled.run && frameUrls['./ukmesh/weather/'+file.split('/').pop()]) || '/tropo/data/'+file;
 }
 const FORECAST_URL = '/tropo/data/index.json';
-const PLAY_INTERVAL_MS = Math.round(1400 / 1.5);
+const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric' });
+const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' });
+
+function axisLabel(step: TropoStep) {
+  const date = new Date(step.valid);
+  return day.format(date) + ' · ' + time.format(date);
+}
 
 export const TropoPage: React.FC = () => {
-  const [data, setData] = useState<TropoIndex>(bundled);
-  const [selected, setSelected] = useState(() => initialStepIndex(bundled));
-  const [opacity,setOpacity]=useState(85);
-  const [playing, setPlaying] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const [timeline, update] = useState(() => startTimeline(bundled, now));
+  const { data, step, playing, notice } = timeline;
+  const [opacity, setOpacity] = useState(85);
   const legend = useRef<HTMLDetailsElement>(null);
 
   useLayoutEffect(() => {
@@ -55,38 +54,53 @@ export const TropoPage: React.FC = () => {
       })
       .then((payload) => {
         if (controller.signal.aborted) return;
-        if (!Array.isArray(payload.steps) || payload.steps.length === 0) {
-          throw new Error('The forecast manifest contains no steps.');
-        }
-        if (payload.run <= bundled.run) return;
-        setData(payload);
-        setSelected(initialStepIndex(payload));
+        const received = Date.now();
+        setNow(received);
+        update(current => replaceRun(current, payload, received));
       })
       .catch(() => { /* Keep the dated model and staleness indicator. */ });
     return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    if (!playing || !data) return undefined;
-    const timer = window.setInterval(() => {
-      setSelected((current) => (current + 1) % data.steps.length);
-    }, PLAY_INTERVAL_MS);
+    if (!playing) return;
+    const timer = window.setInterval(() => update(advanceFrame), PLAY_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [playing, data]);
 
-  const step = data?.steps[selected] ?? null;
-  const best = useMemo(() => bestStep(data), [data]);
-  const stale = data ? stalenessHours(data.generated_at) > 12 : false;
-  const tier = step ? tierFor(step.max_index) : TROPO_TIERS[0];
-  const setStep = (next: number) => {
-    if (!data) return;
-    setPlaying(false);
-    setSelected(Math.max(0, Math.min(data.steps.length - 1, next)));
-  };
+  // Refresh exactly when a frame passes or the 12-hour freshness window ends.
+  // Also re-check the clock when a background tab becomes visible again.
+  useEffect(() => {
+    const change = () => setNow(Date.now());
+    const valid = data.steps.find(frame => Date.parse(frame.valid) >= now);
+    const staleAt = Date.parse(data.generated_at) + 12 * 3_600_000;
+    const at = Math.min(valid ? Date.parse(valid.valid) : Infinity, staleAt >= now ? staleAt : Infinity);
+    const timer = Number.isFinite(at)
+      ? window.setTimeout(change, Math.min(2_147_483_647, Math.max(1, at - Date.now() + 1))) : undefined;
+    document.addEventListener('visibilitychange', change);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', change);
+    };
+  }, [data, now]);
 
-  if(!step)return null;
-  const peak=Math.round(step.max_index);
-  const date=(iso:string)=>new Date(iso).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',timeZone:'UTC'});
+  const { runPeak, nextPeak, ceiling, expired, stale } = useMemo(() => forecastSummary(data, now), [data, now]);
+  const frames = data.steps;
+  const last = frames.length - 1;
+  const selected = frames.indexOf(step);
+  const tier = tierFor(step.max_index);
+  const peak = step.max_index.toFixed(1);
+  const playLabel = playing ? 'Pause' : selected === last || expired ? 'Replay' : 'Play';
+  const choose = (frame: TropoStep) => update(current => selectFrame(current, frame));
+  const jump = (frame: TropoStep, label: string) => (
+    <button type="button" onClick={() => choose(frame)} className="forecast-best">
+      <span>{label}<strong>{frame.max_index.toFixed(1)}</strong></span>
+      <time dateTime={frame.valid}>{formatValid(frame.valid)}</time>
+    </button>
+  );
+  const status = expired ? 'Forecast expired' : stale ? 'Stale forecast' : '';
+  const valueText = formatValid(step.valid) + ', UK peak index ' + peak + ', ' + tier.shortLabel
+    + ', frame ' + (selected + 1) + ' of ' + frames.length;
   return <div className="forecast-view">
     <SitePageHeader title="Tropospheric ducting" subtitle="Analysis"/>
     <div className="forecast-scene">
@@ -94,7 +108,7 @@ export const TropoPage: React.FC = () => {
         <TropoMap bounds={data.bounds} imageUrl={frameFile(data,selected)} opacity={opacity/100}/>
       </LazyMapBoundary>
       <aside className="forecast-key">
-        <div className="forecast-index">
+        <div className="forecast-index" id="forecast-peak">
           <div><h2>UK peak index</h2><strong>{peak}<small> / 150</small></strong></div>
           <span style={{color:tier.min?tier.color:'var(--accent)'}}>{tier.shortLabel}</span>
         </div>
@@ -113,27 +127,57 @@ export const TropoPage: React.FC = () => {
     </div>
     <div className="forecast-deck">
       <div className="forecast-readout">
-        <strong>{formatValid(step.valid)}</strong>
+        <div className="forecast-time" id="forecast-when">
+          <strong><time dateTime={step.valid}>{formatValid(step.valid)}</time></strong>
+          {status && <span>{status}</span>}
+        </div>
         <div className="forecast-buttons">
-          <button type="button" disabled={!selected} aria-label="Previous forecast step" onClick={()=>setStep(selected-1)}>‹</button>
-          <button className="tropo-page__play" type="button" title="Play at 1.5× speed" onClick={()=>setPlaying(!playing)}>
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d={playing?'M2 1h4v12H2zm7 0h4v12H9z':'M2 1v12l11-6z'}/></svg>{playing?'Pause':'Play'}</button>
-          <button type="button" disabled={selected===data.steps.length-1} aria-label="Next forecast step" onClick={()=>setStep(selected+1)}>›</button>
+          <button type="button" disabled={!selected} aria-label="Previous forecast step" onClick={() => choose(frames[selected-1])}>‹</button>
+          <button className="tropo-page__play" type="button" disabled={!last}
+            title={playing ? 'Pause playback' : playLabel + ' at 1.5× speed'}
+            onClick={() => {
+              const clicked = Date.now();
+              update(current => togglePlayback(current, clicked));
+            }}>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+              <path d={playing?'M2 1h4v12H2zm7 0h4v12H9z':'M2 1v12l11-6z'}/>
+            </svg>{playLabel}
+          </button>
+          <button type="button" disabled={selected===last} aria-label="Next forecast step" onClick={() => choose(frames[selected+1])}>›</button>
         </div>
       </div>
-      <div className="forecast-plot">
-        {data.steps.map((s,i)=><button key={s.valid} type="button" aria-pressed={i===selected}
-          onClick={()=>setStep(i)} title={formatValid(s.valid)+' · Peak '+Math.round(s.max_index)}
-          aria-label={formatValid(s.valid)+' · Peak '+Math.round(s.max_index)}>
-          <i style={{height:Math.max(4,100*s.max_index/Math.max(1,best?.max_index??1))+'%',backgroundColor:s.max_index<40?'var(--accent)':tierFor(s.max_index).color}}/>
-          {(i===0||s.valid.slice(11,13)==="00")&&i<data.steps.length-2&&<span>{date(s.valid)}</span>}
-        </button>)}
+      <div className="forecast-plot" style={{ '--frames': frames.length } as React.CSSProperties}>
+        <div className="forecast-bars" aria-hidden="true">
+          {[0, 40, ...(ceiling > 40 ? [ceiling] : [])].map(mark =>
+            <span key={mark} className="forecast-tick" style={{ bottom: (100 * mark / ceiling) + '%' }}>
+              <b>{mark}</b>
+            </span>)}
+          {frames.map(frame => (
+            <div key={frame.valid} className="forecast-bar" data-selected={frame===step} data-past={Date.parse(frame.valid)<now}>
+              <i style={{
+                height: (100 * frame.max_index / ceiling) + '%',
+                backgroundColor: frame.max_index < 40 ? 'var(--accent)' : tierFor(frame.max_index).color,
+              }}/>
+            </div>
+          ))}
+        </div>
+        {/* Chromium can expose only the native frame number as valuetext. Link the visible readings as well. */}
+        <input type="range" aria-label="Forecast time" aria-valuetext={valueText} aria-describedby="forecast-when forecast-peak"
+          min={0} max={last} step={1} value={selected} onChange={event => choose(frames[event.currentTarget.valueAsNumber])}/>
+        <div className="forecast-dates" aria-hidden="true">
+          <span>{axisLabel(frames[0])}</span>
+          {last > 1 && <span>{axisLabel(frames[Math.floor(last / 2)])}</span>}
+          {last > 0 && <span>{axisLabel(frames[last])}</span>}
+        </div>
       </div>
-      {best&&<button className="forecast-best" type="button" onClick={()=>setStep(best.index)}>
-        <span>Strongest window ↗</span><strong>{formatValidShort(best.valid)} UTC</strong>
-      </button>}
+      <div className="forecast-peaks">
+        {nextPeak && jump(nextPeak, nextPeak === runPeak ? 'Next peak · run peak' : 'Next peak')}
+        {runPeak !== nextPeak && jump(runPeak, Date.parse(runPeak.valid) < now ? 'Run peak · past' : 'Run peak')}
+      </div>
     </div>
-    <footer><span>{data.model} · {data.cycle}</span><span>Updated {formatGenerated(data.generated_at)}</span>
-      {stale&&<b>Stale forecast</b>}</footer>
+    <footer>
+      <span>{data.model} · {data.cycle}</span><span>Updated {formatGenerated(data.generated_at)}</span>
+      <span className="ui-visually-hidden" role="status">{notice}</span>
+    </footer>
   </div>;
 };

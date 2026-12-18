@@ -4,10 +4,10 @@ import { chromium } from 'playwright';
 const base = new URL(process.env.BASE || 'http://127.0.0.1:4173');
 if (!['dev.ukmesh.com', 'localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('Choose DEV or a local preview');
 const routes = {
-  '/': '.oh-trace button', '/live-map': 'iframe', '/feed': 'iframe', '/feed/packets': 'iframe',
+  '/': '.oh-trace input[type=range]', '/live-map': 'iframe', '/feed': 'iframe', '/feed/packets': 'iframe',
   '/repeater': '.archive-history', '/regions': '.mesh-atlas canvas', '/topology': '.mesh-atlas canvas',
   '/install': '.companion-setup', '/flash': '.mcrs-usb-help', '/health-check': 'iframe', '/docs': '#topic-2',
-  '/hopreach': 'iframe', '/stats': '.analysis-readouts', '/tropo': '.forecast-plot button', '/companion': '.analysis-switch',
+  '/hopreach': 'iframe', '/stats': '.analysis-readouts', '/tropo': '.forecast-plot input[type=range]', '/companion': '.analysis-switch',
   '/spam': '.scenario', '/login': '.owner-preview-button', '/login?view=preview': '.owner-demo',
   '/contact': '.ref-contact', '/open-source': '.lib-card', '/privacy': '#topic-5',
 };
