@@ -69,8 +69,8 @@
   gap:clamp(14px,2vw,28px);padding:10px 16px
 }
 .forecast-deck button{font:inherit;cursor:pointer;color:inherit;background:transparent;border:0;padding:0}
-.forecast-deck button:disabled{opacity:.45;cursor:default}
-.forecast-deck button:hover:not(:disabled){border-color:var(--accent)}
+.forecast-deck button:is(:disabled,[aria-disabled=true]){opacity:.45;cursor:default}
+.forecast-deck button:hover:not(:disabled,[aria-disabled=true]){border-color:var(--accent)}
 .forecast-readout{min-inline-size:175px}
 .forecast-time{display:grid;gap:2px}
 .forecast-time span{color:#ffd77e;font-size:.92em}

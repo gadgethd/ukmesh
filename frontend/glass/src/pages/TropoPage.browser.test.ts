@@ -48,7 +48,7 @@ browserTest('forecast controls stay separate on touch screens and refit after a 
       await Promise.all([page.waitForRequest(chunk), page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' })]);
       const slider = page.getByRole('slider', { name: 'Forecast time' });
       await expect(slider).toBeVisible({ timeout: 15_000 });
-      await slider.fill('20');
+      await slider.fill('21');
       await expect(page.getByText('Loading forecast map…')).toBeVisible();
       await expect(page.locator('.forecast-scene canvas')).toHaveCount(0);
     } finally {
@@ -125,7 +125,7 @@ browserTest('a republished cycle uses its own layer through slow basemap tiles a
     const panel = page.locator('.tropo-map');
     await expect(page.locator('.forecast-view')).toHaveAttribute('data-refresh', 'ready');
     await expect(panel).toHaveAttribute('data-basemap', 'loading');
-    await slider.fill('12');
+    await slider.fill('13');
     const chosen = page.locator('.forecast-time time');
     await expect(chosen).toHaveAttribute('datetime', corrected.steps[12].valid);
     await expect(page.locator('.forecast-index strong')).toContainText('38.7');
@@ -148,7 +148,7 @@ browserTest('a republished cycle uses its own layer through slow basemap tiles a
     await page.getByRole('button', { name: 'Retry layer' }).click();
     await expect(panel).toHaveAttribute('data-frame', 'ready');
     await expect.poll(drawn).toContain('/tropo/data/' + corrected.steps[13].file);
-    await expect(slider).toHaveValue('13');
+    await expect(slider).toHaveValue('14');
   } finally {
     release();
     await browser.close();
@@ -189,17 +189,17 @@ browserTest('failed and empty updates leave a usable timeline without WebGL and 
     await expect(page.getByText('Forecast expired')).toBeVisible();
     await expect(page.locator('.forecast-update')).toContainText('Update failed');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-    await slider.fill('20');
+    await slider.fill('21');
     await retry.tap();
     await expect(page.locator('.forecast-update')).toContainText('No new frames');
-    await expect(slider).toHaveValue('20');
+    await expect(slider).toHaveValue('21');
     await retry.tap();
-    await expect(slider).toHaveValue('18');
+    await expect(slider).toHaveValue('19');
     await expect(page.locator('.forecast-time time')).toHaveText(formatValid(bundled.steps[20].valid));
     await page.evaluate(() => sessionStorage.setItem('allow-webgl', '1'));
     await page.getByRole('button', { name: 'Retry map' }).tap();
     await expect(panel).toHaveAttribute('data-frame', 'ready', { timeout: 20_000 });
-    await expect(slider).toHaveValue('18');
+    await expect(slider).toHaveValue('19');
     expect(attempts).toBe(3);
     expect(errors).toEqual([]);
   } finally {
@@ -249,13 +249,13 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
           page.waitForRequest('**/tropo/data/index.json'),
           page.getByRole('button', { name: 'Check for updates' }).click(),
         ]);
-        await slider.fill('20');
+        await slider.fill('21');
         const chosen = formatValid(bundled.steps[20].valid);
         await expect(page.locator('.forecast-time time')).toHaveText(chosen);
         release();
         await expect(page.locator('.forecast-view footer')).toContainText('new cycle');
         await expect(page.locator('.forecast-time time')).toHaveText(chosen);
-        await expect(slider).toHaveValue('18');
+        await expect(slider).toHaveValue('19');
         await expect(slider).toHaveAttribute('aria-valuetext', chosen + ', UK peak index 10.0, Normal, frame 19 of 41');
         await expect(page.locator('.forecast-bar').nth(18)).toHaveAttribute('data-selected', 'true');
         await expect(page.locator('.forecast-view footer [role=status]')).toBeEmpty();
@@ -269,6 +269,7 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
         const session = await page.context().newCDPSession(page);
         const tree = await session.send('Accessibility.getFullAXTree');
         const node = tree.nodes.find(n => n.role?.value === 'slider' && n.name?.value === 'Forecast time');
+        expect(node?.value?.value).toBe(19);
         expect(node?.description?.value).toContain(chosen);
         expect(node?.description?.value).toContain(mobile ? 'Peak' : 'UK peak index');
         expect(node?.description?.value).toContain('10.0');
@@ -279,17 +280,17 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
         const run = page.getByRole('button', { name: /Run peak · past/ });
         const next = page.getByRole('button', { name: /Next peak/ });
         await run.click();
-        await expect(slider).toHaveValue('3');
+        await expect(slider).toHaveValue('4');
         await next.click();
-        await expect(slider).toHaveValue('8');
+        await expect(slider).toHaveValue('9');
         await expect(page.locator('.forecast-index strong')).toContainText('21.4');
         await slider.press('Tab');
         await expect(next).toBeFocused();
         if (mobile) {
           await page.getByRole('button', { name: 'Next forecast step' }).tap();
-          await expect(slider).toHaveValue('9');
+          await expect(slider).toHaveValue('10');
           await page.getByRole('button', { name: 'Previous forecast step' }).tap();
-          await expect(slider).toHaveValue('8');
+          await expect(slider).toHaveValue('9');
         }
       } finally {
         release();
@@ -325,21 +326,39 @@ browserTest('one time control reviews every frame and announces a missing timest
       release();
       const notice = page.locator('.forecast-view footer [role=status]');
       await expect(notice).toContainText('Showing ' + formatValid(newer.steps[0].valid));
-      await expect(slider).toHaveValue('0');
+      await expect(slider).toHaveValue('1');
       await expect(slider).toBeFocused();
       await slider.press('ArrowRight');
       await expect(notice).toBeEmpty();
       await slider.press('Home');
       for (const [i, frame] of newer.steps.entries()) {
         if (i) await slider.press('ArrowRight');
-        await expect(slider).toHaveValue(String(i));
+        await expect(slider).toHaveValue(String(i + 1));
         await expect(page.locator('.forecast-time time')).toHaveText(formatValid(frame.valid));
       }
       await slider.press('ArrowLeft');
-      await expect(slider).toHaveValue('39');
-      await slider.press('End');
       await expect(slider).toHaveValue('40');
+      await slider.press('End');
+      await expect(slider).toHaveValue('41');
       await expect(page.getByRole('button', { name: /Next peak/ })).toHaveCount(0);
+      await expect(notice).toBeEmpty();
+      for (const [key, direction, position] of [['ArrowLeft', 'Next', 41], ['ArrowRight', 'Previous', 1]] as const) {
+        if (position === 1) await slider.press('Home');
+        await slider.press(key);
+        const button = page.getByRole('button', { name: direction + ' forecast step' });
+        await button.press('Enter');
+        await expect(button).toBeFocused();
+        await expect(button).toBeDisabled();
+        await page.keyboard.press('Enter');
+        await expect(slider).toHaveValue(String(position));
+        await expect(notice).toContainText(formatValid(newer.steps[position - 1].valid));
+        await expect(notice).toContainText('UK peak index');
+        await expect(notice).toContainText('frame ' + position + ' of 41');
+      }
+      await page.locator('.forecast-buttons .tropo-page__play').click();
+      await expect(notice).toBeEmpty();
+      await expect(slider).not.toHaveValue('1');
+      await expect(notice).toBeEmpty();
     } finally {
       release();
       render();

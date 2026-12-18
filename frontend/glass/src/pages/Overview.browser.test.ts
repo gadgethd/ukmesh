@@ -78,10 +78,12 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(hour).toHaveCount(1);
     await hour.press('Home');
     await expect(hour).toHaveAttribute('aria-valuetext','17 Dec · 17:35–18:00 UTC · Partial, 0 receptions, 1 of 25');
+    await expect(hour).toHaveAccessibleDescription('0 receptions 17 Dec · 17:35–18:00 UTC · Partial');
     await hour.press('ArrowRight');
     await expect(hour).toHaveAttribute('aria-valuetext','17 Dec · 18:00–19:00 UTC, 0 receptions, 2 of 25');
     await hour.press('End');
     await expect(hour).toHaveAttribute('aria-valuetext','18 Dec · 17:00–17:35 UTC · Partial, 0 receptions, 25 of 25');
+    await expect(hour).toHaveAccessibleDescription('0 receptions 18 Dec · 17:00–17:35 UTC · Partial');
     const destination = new URL(await statistics.evaluate(node => (node as HTMLAnchorElement).href));
     assert.equal(destination.searchParams.get('source'), 'network');
     assert.equal(destination.searchParams.get('asOf'), asOf);
@@ -108,6 +110,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await hour.fill('13');
     const exact = '6 Dec · 18:00–19:00 UTC';
     await expect(hour).toHaveAttribute('aria-valuetext',exact + ', 21,030 receptions, 13 of 24');
+    await expect(hour).toHaveAccessibleDescription('21,030 receptions ' + exact);
     await expect(page.locator('.oh-total b')).toHaveText('254,198');
     await expect(page.locator('.oh-total')).toContainText('receptions in 24h');
     await expect(page.locator('.oh-hour')).toContainText('21,030 receptions');
@@ -128,6 +131,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(source).toHaveValue('archive');
     await expect(page.locator('.analysis-history h3')).toContainText('254,198 receptions');
     await expect(page.locator('.analysis-plot')).toHaveAttribute('aria-valuetext',exact + ' · 21,030 receptions');
+    await expect(page.locator('.analysis-plot')).toHaveAccessibleDescription(/6 Dec · 18:00–19:00 UTC · 21,030 receptions$/);
     await expect(page.locator('.stats-page')).toContainText('6–7 Dec 2026 · 06:00–06:00 UTC');
     await expect(page.locator('.stats-international')).toHaveCount(0);
     await page.goBack();
@@ -145,6 +149,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await page.getByLabel('Reporting window').selectOption('day');
     await page.locator('.analysis-plot').press('End');
     await expect(page.locator('.analysis-plot')).toHaveAttribute('aria-valuetext', '7 Dec · 00:00–8 Dec · 00:00 UTC · 200,930 receptions');
+    await expect(page.locator('.analysis-plot')).toHaveAccessibleDescription(/7 Dec · 00:00–8 Dec · 00:00 UTC · 200,930 receptions$/);
     state.international = 'reported';
     await source.selectOption('network');
     await expect(page.locator('.stats-international strong')).toHaveText('0');
@@ -238,6 +243,11 @@ browserTest('Home reading order follows the visible cards and hourly steps work 
     await previous.tap();
     await expect(hour).toHaveValue('24');
     await expect(page.locator('.oh-time-controls [role=status]')).toContainText('18 Dec · 16:00–17:00 UTC, 0 receptions');
+    const session = await page.context().newCDPSession(page);
+    const tree = await session.send('Accessibility.getFullAXTree');
+    const slider = tree.nodes.find(n => n.role?.value === 'slider' && n.name?.value === 'Inspect hourly receptions');
+    assert.equal(slider?.description?.value, '0 receptions 18 Dec · 16:00–17:00 UTC');
+    await session.detach();
     await next.tap();
     await expect(hour).toHaveValue('25');
     await expect(next).toHaveAttribute('aria-disabled','true');
