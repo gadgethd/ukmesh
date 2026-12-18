@@ -1,0 +1,109 @@
+import React, { useState } from 'react';
+import { useRuntimeFeatures } from '../config/runtimeFeatures.js';
+import { useVisibilityPoll } from '../hooks/useVisibilityPoll.js';
+import { fetchJson, statsEndpoint, uncachedEndpoint } from '../utils/api.js';
+import { scopeKey } from '../utils/scope.js';
+
+import { useFlash } from '../hooks/useFlash.js';
+
+type SiteStats = {
+  packetsDay: number;
+  nodesDay?: number;
+  longestHop?: number;
+  totalNodes: number;
+  internationalNodes: number;
+  internationalLastSeen: string | null;
+  internationalLastCountry: string | null;
+};
+
+type LiveStatsSectionProps = {
+  network?: string;
+  observer?: string;
+};
+
+function readCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error('Invalid network count');
+  }
+  return value;
+}
+
+function optionalCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseSiteStats(value: unknown): SiteStats {
+  if (!isRecord(value)) throw new Error('Stats response was not an object');
+  return {
+    packetsDay: readCount(value['packetsDay']),
+    nodesDay: optionalCount(value['nodesDay']),
+    longestHop: optionalCount(value['longestHop']),
+    totalNodes: readCount(value['totalNodes']),
+    internationalNodes: readCount(value['internationalNodes']),
+    internationalLastSeen: typeof value['internationalLastSeen'] === 'string'
+      ? value['internationalLastSeen']
+      : null,
+    internationalLastCountry: typeof value['internationalLastCountry'] === 'string'
+      ? value['internationalLastCountry']
+      : null,
+  };
+}
+
+const countFormat = new Intl.NumberFormat('en-GB');
+
+const StatCard: React.FC<{ value: number | undefined; label: string; unit?: string; children?: React.ReactNode }> = ({
+  value,
+  label,
+  unit,
+  children,
+}) => {
+  const flash = useFlash(value ?? 0);
+  return (
+    <div className="site-stat">
+      <span className={`site-stat__value${flash ? ' tick-flash' : ''}`}>
+        {value == null ? '—' : countFormat.format(value)}{value != null && unit && <small> {unit}</small>}
+      </span>
+      <span className="site-stat__label">{label}</span>
+      {children}
+    </div>
+  );
+};
+
+export const LiveStatsSection: React.FC<LiveStatsSectionProps> = ({ network, observer }) => {
+  const { privacyGeneration } = useRuntimeFeatures();
+  const key = scopeKey({ network, observer, privacyGeneration });
+  const [snapshot, setSnapshot] = useState<{ key: string; stats?: SiteStats; failed: boolean }>();
+  const current = snapshot?.key === key ? snapshot : undefined;
+  const stats = current?.stats;
+  const retry = useVisibilityPoll(async (signal) => {
+    const payload = await fetchJson<unknown>(
+      uncachedEndpoint(statsEndpoint({ network, observer })),
+      { cache: 'no-store', signal },
+      { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 },
+    );
+    if (signal.aborted) return;
+    setSnapshot({ key, stats: parseSiteStats(payload), failed: false });
+  }, {
+    scopeKey: key,
+    enabled: privacyGeneration > 0,
+    intervalMs: 5 * 60_000,
+    timeoutMs: 15_000,
+    onError: () => setSnapshot(prior => ({ key, stats: prior?.key === key ? prior.stats : undefined, failed: true })),
+  });
+
+  return <section className="oh-stats" aria-label="Current DEV network">
+    <div className="oh-readouts" aria-busy={!current && privacyGeneration > 0}>
+      <StatCard label="Nodes recorded" value={stats?.totalNodes}/>
+      <StatCard label="Packets · 24h" value={stats?.packetsDay}/>
+      <StatCard label="Active radios · 24h" value={stats?.nodesDay}/>
+      <StatCard label="Longest path · 30d" value={stats?.longestHop} unit="hops"/>
+      <StatCard label="International contacts" value={stats?.internationalNodes}/>
+    </div>
+    {(current?.failed||privacyGeneration<1) && <div role="status">{stats?'Showing previous counts.':'Network counts unavailable.'}
+      <button className="site-btn" onClick={()=>privacyGeneration<1?window.location.reload():retry()}>Retry</button></div>}
+  </section>;
+};

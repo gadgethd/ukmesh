@@ -5,12 +5,17 @@ import { browserLane, browserLaunchOptions } from '../../../test/browserLane.js'
 
 const { browserTest, origin } = browserLane('MCRS_BROWSER_TESTS', 'MCRS_BROWSER_BASE_URL', 'http://127.0.0.1:4179');
 const expect = baseExpect.configure({ timeout: 20_000 });
+const glass = process.env['UKMESH_GLASS_BROWSER'] === '1';
 const revision = 'abcdef12' + '3'.repeat(32);
 const key = 'AB'.repeat(32);
 const digest = '4'.repeat(64);
 const signature = '5'.repeat(128);
 
 async function fixture(page: Page) {
+  if (glass) {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+  }
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -98,10 +103,23 @@ for (const expectedOwner of [null, 'fixture-owner']) {
 
       await installSerialFixture(page);
 
-      await page.goto(origin + '/install#mqtt-registration');
-      await page.getByRole('link', { name: 'Open the MCRS flasher' }).click();
-      await expect(page).toHaveURL(/\/flash$/);
-      await expect(page).toHaveTitle(/MCRS repeater flasher/);
+      if (glass && expectedOwner) {
+        await page.route('**/api/owner/session', route => route.fulfill({ json: {
+          ok: true, mqttUsername: expectedOwner, dashboard: { nodes: [] },
+        } }));
+        await page.goto(origin + '/login?view=link-repeater');
+        await page.getByRole('button', { name: 'Set up a new board' }).click();
+        await expect(page.getByRole('navigation', { name: 'Observer setup method' })).toHaveCount(0);
+        await expect(page.getByRole('heading', { name: 'Already a UK Mesh observer?' })).toHaveCount(0);
+      } else if (glass) {
+        await page.goto(origin + '/flash');
+        await expect(page.getByRole('heading', { name: 'Already a UK Mesh observer?' })).toBeVisible();
+      } else {
+        await page.goto(origin + '/install#mqtt-registration');
+        await page.getByRole('link', { name: 'Open the MCRS flasher' }).click();
+        await expect(page).toHaveURL(/\/flash$/);
+        await expect(page).toHaveTitle(/MCRS repeater flasher/);
+      }
       assert.equal(await page.evaluate(() => !!Reflect.get(window, 'mcrsFixture')), true, 'Serial fixture installed');
       assert.equal(await page.evaluate(() => !!navigator.serial), true);
       await expect(page.getByRole('button', { name: 'Flash MCRS', exact: true })).toBeDisabled();
@@ -119,7 +137,7 @@ for (const expectedOwner of [null, 'fixture-owner']) {
       await page.getByRole('button', { name: 'Save settings and reboot' }).click();
       await page.getByRole('button', { name: 'Check Wi-Fi', exact: true }).click();
       await expect(page.getByRole('alert')).toContainText('Wi-Fi has no IP address yet');
-      assert.equal(requests.length, 0);
+      assert.deepEqual(requests.map(r => r.action), glass && expectedOwner ? ['options'] : []);
       await page.evaluate(() => { Reflect.get(window, 'mcrsFixture').wifi = true; });
       await page.getByRole('button', { name: 'Check Wi-Fi', exact: true }).click();
       if (expectedOwner) {
@@ -158,14 +176,14 @@ browserTest('MCRS flasher is readable on a narrow unsupported browser and offers
     await fixture(page);
     await page.addInitScript({ content: "Object.defineProperty(navigator, 'serial', { value: undefined })" });
     await page.goto(origin + '/flash');
-    await expect(page.getByRole('heading', { name: 'MCRS repeater flasher' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: glass ? 'Choose your board' : 'MCRS repeater flasher' })).toBeVisible();
     await expect(page.getByText(/USB setup needs a desktop browser/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Flash MCRS', exact: true })).toBeDisabled();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const accessibility = await new AxeBuilder({ page }).include('.mcrs-page').analyze();
     assert.deepEqual(accessibility.violations.map(issue => issue.id), []);
-    await page.getByRole('link', { name: 'Manual enrollment for existing observers' }).click();
-    await expect(page.getByRole('heading', { name: 'Register observer' })).toBeVisible();
+    await page.getByRole('link', { name: glass ? 'Register observer' : 'Manual enrollment for existing observers' }).click();
+    await expect(page.getByRole('heading', { name: glass ? 'Before you start' : 'Register observer' })).toBeVisible();
   } finally {
     await browser.close();
   }

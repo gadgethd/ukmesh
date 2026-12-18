@@ -52,6 +52,9 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
   const [existingPassword, setExistingPassword] = useState('');
   const [mqttApplied, setMqttApplied] = useState(false);
   const publicKey = device?.publicKey;
+  // A previous device may still have a valid verification cookie. For a new
+  // manual owner link, only poll against the key submitted for this attempt.
+  const statusKey = publicKey ?? (linkOnly && key ? key.trim().toUpperCase() : undefined);
   const expectedOwner = ownerUsername ?? null;
   const applyMqtt = device?.applyMqtt;
   const mqttReady = step === 'ready' || step === 'waiting' || step === 'receiving';
@@ -60,6 +63,10 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
+    if (linkOnly && !publicKey) {
+      setStep('start');
+      return;
+    }
     const controller = new AbortController();
     deviceStatus(publicKey, expectedOwner, false, controller.signal).then(r => {
       if (controller.signal.aborted) return;
@@ -74,7 +81,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
       }
     });
     return () => controller.abort();
-  }, [expectedOwner, publicKey]);
+  }, [expectedOwner, publicKey, linkOnly]);
   useEffect(() => {
     if (linkOnly && linked) return;
     if (step !== 'configuring' && step !== 'ready' && step !== 'waiting') return;
@@ -82,7 +89,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const r = await deviceStatus(publicKey, expectedOwner, false, controller.signal);
+        const r = await deviceStatus(statusKey, expectedOwner, false, controller.signal);
         if (controller.signal.aborted) return;
         if (r.state) setStep(r.state);
         if (r.username) setCredentials(previous => ({ ...previous, username: r.username }));
@@ -90,14 +97,14 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
         if (controller.signal.aborted) return;
         setError((e as Error).message);
         if (e instanceof EnrollmentError && e.status === 401) { setSignInRequired(true); setStep('start'); return; }
-        if (e instanceof EnrollmentError && (e.status === 410 || e.status === 422 || (publicKey && e.status === 409))) { setStep('start'); setCredentials({}); return; }
+        if (e instanceof EnrollmentError && (e.status === 410 || e.status === 422 || (statusKey && e.status === 409))) { setStep('start'); setCredentials({}); return; }
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     };
     timer = setTimeout(poll, 5000);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [expectedOwner, linked, linkOnly, publicKey, step]);
-  if (signInRequired) return <p role="alert">Your owner session changed. <Link to="/login">Open the owner dashboard to sign in.</Link></p>;
+  }, [expectedOwner, linked, linkOnly, statusKey, step]);
+  if (signInRequired) return <p role="alert">Your owner session changed. <Link reloadDocument to="/login">Open the owner dashboard to sign in.</Link></p>;
   if (linkOnly && linked) return <div className="observer-registration">
     <p role="status">Repeater linked to <strong>{ownerUsername}</strong>.</p>
     <Link className="site-btn site-btn--primary" to="/login" onClick={onReturnToOwner}>Open owner dashboard</Link>
@@ -107,7 +114,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
     setBusy(true); setError('');
     try {
       if (step === 'start') {
-        const r = await post('start', { publicKey: publicKey ?? key.trim(), expectedOwner, handle: ownerUsername ? undefined : handle });
+        const r = await post('start', { publicKey: statusKey ?? key.trim(), expectedOwner, handle: ownerUsername ? undefined : handle });
         setDigest(r.digest!); setStep('challenge');
       } else if (step === 'challenge') {
         const signature = device ? await device.sign(digest) : sig.trim();
@@ -118,7 +125,9 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
         setCredentials(r); setStep(r.state ?? 'configuring');
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(ownerUsername && e instanceof EnrollmentError && e.status === 409
+        ? 'Check the signature and that this repeater is available to link to your account.'
+        : (e as Error).message);
       if (e instanceof EnrollmentError && e.status === 401) setSignInRequired(true);
       if (e instanceof EnrollmentError && (e.status === 422 || e.status === 410)) {
         setStep('start');
@@ -139,7 +148,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
         onChange={e => { e.target.setCustomValidity(''); setHandle(e.target.value); setError(''); }} aria-describedby="mqtt-username-help" /></label>
       <p id="mqtt-username-help">Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens.</p></>}
       {publicKey ? <p>Connected repeater <code>{publicKey.slice(0, 12)}</code></p>
-        : <label>Device public key<input required value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>}
+        : <label>Device public key<input required readOnly={busy} value={key} maxLength={64} pattern="[0-9A-Fa-f]{64}" onChange={e => setKey(e.target.value)} /></label>}
       <button className="site-btn site-btn--primary" disabled={busy}>Get verification challenge</button></>}
     {step === 'challenge' && device && <>
       <p>Keep the repeater plugged in. It signs the challenge over USB to prove ownership.</p>
@@ -155,7 +164,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
       <label>Device signature<input required value={sig} pattern="[0-9A-Fa-f]{128}" maxLength={128} autoComplete="off" onChange={e => setSig(e.target.value)} /></label>
       <button className="site-btn site-btn--primary" disabled={busy}>Verify ownership</button></>}
     {step === 'configuring' && <p role="status">{linkOnly ? 'Linking the repeater to your dashboard…' : 'Configuring broker access…'}</p>}
-    {linked && <p role="status">Repeater linked. <Link to="/login">Open owner dashboard</Link></p>}
+    {linked && <p role="status">Repeater linked. <Link to="/login" onClick={onReturnToOwner}>Open owner dashboard</Link></p>}
     {step === 'available' && <button className="site-btn site-btn--primary" disabled={busy}>{ownerUsername ? 'Continue to MQTT setup' : 'Show MQTT settings'}</button>}
     {mqttReady && <>
       <dl className="enrollment-credentials">

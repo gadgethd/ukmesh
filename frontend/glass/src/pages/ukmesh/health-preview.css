@@ -1,0 +1,155 @@
+/* This stylesheet belongs to the embedded Health Check document only. */
+html[data-health-glass] { color-scheme: dark; background: var(--ukmesh-bg); }
+html[data-health-glass] #ui-theme-toggle { display:none }
+html[data-health-glass] body[data-layout] {
+  position: relative;
+  isolation:isolate;
+  --panel:var(--ukmesh-panel);
+  --panel-soft:var(--ukmesh-raised);
+  --line:var(--ukmesh-border);
+  --radius-lg:var(--ukmesh-radius);
+  background:transparent;
+  color:var(--ukmesh-text);
+  line-height:1.5;
+}
+html[data-health-glass] body[data-layout]::before,
+html[data-health-glass] body[data-layout]::after {
+  content:'';
+  display:block;
+  position:fixed;
+  top:-120px;
+  left:-200px;
+  width:min(940px,100vw);
+  height:600px;
+  z-index:-1;
+  pointer-events:none;
+  background:radial-gradient(ellipse closest-side, #235663 0%, transparent 100%);
+  opacity:.66;
+  filter:none;
+}
+html[data-health-glass] body[data-layout]::after {
+  left:auto;
+  right:-160px;
+  top:0;
+  background:radial-gradient(ellipse closest-side, #5e4144 0%, transparent 100%);
+}
+@media(prefers-reduced-motion:no-preference){
+  html[data-health-glass] body[data-layout]::before {
+    animation:check-drift 18s ease-in-out alternate infinite;
+  }
+  html[data-health-glass] body[data-layout]::after {
+    animation:check-drift 24s ease-in-out alternate-reverse infinite;
+  }
+}
+@keyframes check-drift {from {transform:translate(-4%,0)} to {transform:translate(22%,15%)}}
+html[data-health-glass] body[data-layout] .noc-shell {
+  width:100%;
+  max-width:none;
+  margin:0;
+  padding:clamp(16px,2.2vw,36px);
+  gap:18px;
+}
+html[data-health-glass] .check-header {
+  align-items:center;
+  gap:10px 24px;
+}
+html[data-health-glass] .check-header .eyebrow {color:var(--accent);font-size:12px;letter-spacing:.1em}
+html[data-health-glass] .check-description {max-width:none;color:var(--muted-strong)}
+html[data-health-glass] .check-header .transport-status {font-size:14px;line-height:1.45}
+html[data-health-glass] .control-utility-actions:has(> :not(#ui-theme-toggle,.hidden,[hidden])) {justify-self:end}
+html[data-health-glass] .control-utility-actions:not(:has(> :not(#ui-theme-toggle,.hidden,[hidden]))) {display:none}
+html[data-health-glass] .check-steps {
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:var(--ukmesh-radius);
+  gap:0;
+  overflow:hidden;
+}
+html[data-health-glass] .check-steps li {
+  padding:14px 18px;
+  border:0;
+  min-width:0;
+  font-weight:530;
+  overflow-wrap:anywhere;
+}
+html[data-health-glass] .check-steps li+li {border-left:1px solid var(--line)}
+html[data-health-glass] .check-steps li[aria-current] {
+  background:color-mix(in srgb,var(--accent) 10%, transparent);
+  color:var(--text);
+}
+html[data-health-glass] .check-steps [aria-current] .step-number {background:var(--accent);color:#041b26}
+html[data-health-glass] body .panel {overflow-wrap:anywhere;min-width:0;padding:clamp(15px,1.7vw,26px)}
+html[data-health-glass] .panel .health-pocket {
+  padding:18px;
+  align-self:stretch;
+  border:1px solid var(--line);
+  background:linear-gradient(135deg,var(--panel-soft),transparent);
+}
+html[data-health-glass] .panel .session-code-row {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+html[data-health-glass] body[data-layout] .panel #session-code {
+  padding:12px 14px;overflow-wrap:anywhere;
+  margin:0;
+  text-align:left;
+  font-size:clamp(22px,2.4vw,34px);
+  letter-spacing:-.025em;
+  border:0;
+  background:none;
+}
+html[data-health-glass] .panel .session-code-actions {gap:10px;flex-wrap:wrap}
+html[data-health-glass] .panel .control-button {
+  border:1px solid var(--line);
+  background:var(--ukmesh-raised);
+  color:var(--text);
+  font-size:14px;
+  font-weight:550;
+  box-shadow:none;
+  padding:10px 16px;
+}
+html[data-health-glass] .panel .primary-button:not(:disabled) {background:var(--accent);color:#082330}
+html[data-health-glass] .panel .control-button:hover:not(:disabled) {border-color:var(--accent)}
+html[data-health-glass] .panel .score-selection-note {line-height:1.5;color:var(--muted)}
+html[data-health-glass] .panel .metric-label {font-size:13px;color:var(--muted)}
+html[data-health-glass] .panel .metric-card {background:transparent;border:0;padding:0}
+@media(max-width:760px) {
+  html[data-health-glass] .check-steps li {padding:10px;font-size:13px}
+  html[data-health-glass] .check-header {display:flex;flex-direction:column;align-items:flex-start}
+  html[data-health-glass] .panel .session-code-actions .control-button {flex:1 1 auto;padding:10px}
+  html[data-health-glass] .panel .health-pocket {padding:12px}
+  html[data-health-glass] .panel .health-pocket__content {flex-wrap:wrap}
+  html[data-health-glass] .panel .score-ring {width:82px;height:82px}
+}
+html[data-health-glass] body[data-page-mode="app"] .check-header .brand-copy,
+html[data-health-glass] body[data-page-mode="app"] #transport-status.waiting {display:none}
+html[data-health-glass] body[data-page-mode="app"] .check-header {
+  display:flex;flex-wrap:wrap;justify-content:space-between;padding:0;
+}
+html[data-health-glass] .check-header .check-description {margin:0;font-size:16px}
+html[data-health-glass] .check-header #transport-status.offline {color:#ff9f99}
+html[data-health-glass] body[data-layout] {
+  --accent:var(--ukmesh-accent);
+  --ukmesh-radius:22px;
+  --ukmesh-border:#eff2f324;
+  --ukmesh-raised:#ffffff0e;
+  --ukmesh-panel:#1c2024c9;
+  --line:#ffffff1f;
+}
+html[data-health-glass] body[data-layout] :is(.panel,.check-steps) {
+  background:linear-gradient(140deg,#e2faff14,#adccfa03 60%),#1c2024bf;
+  border:1px solid #ffffff1c;
+  border-radius:22px;
+  backdrop-filter:none;
+  box-shadow:inset 0 1px #fff4,inset 0 -2px 4px #0003,0 12px 32px -20px #000c;
+}
+html[data-health-glass][data-motion-paused] body[data-layout]::before,
+html[data-health-glass][data-motion-paused] body[data-layout]::after{animation-play-state:paused}
+html[data-health-glass] body .panel :is(.control-button,.primary-button){
+ border-radius:30px;
+ background-image:radial-gradient(ellipse 100px 62px at var(--light-x,30%) var(--light-y,-18px),#f6ffff38,transparent);
+ box-shadow:inset 0 1px 1px #fff5,inset 0 -1px 1px #d7f3ff26,0 4px 12px -6px #0006;
+ backdrop-filter:saturate(145%) blur(3px) var(--glass-refraction,brightness(1.05));
+}
+html[data-health-glass] .panel .control-button:enabled:active{transform:scale(.975)}
+html[data-health-glass] select:not([multiple]):not([size]){
+ appearance:none;padding-inline-end:36px!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' stroke='%23c0d4e2' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.7'/%3E%3C/svg%3E")!important;
+ background-position:right 13px center!important;background-size:15px 15px!important;background-repeat:no-repeat!important;
+}

@@ -1,0 +1,52 @@
+import { lazy, Suspense, useState } from 'react';
+
+const SimulationMap = lazy(() => import('./SimulationMap.js').then(module => ({ default: module.SimulationMap })));
+
+// Local UI examples only. No incident IDs, names, API calls, sockets or persisted state.
+const examples=[
+  {zone:'Area A',confidence:90,variants:3,volume:[1,2,1,3,4,5],reason:'Repeated links appeared under three different names.'},
+  {zone:'Area B',confidence:38,variants:2,volume:[1,0,1,1,0,2],reason:'Similar wording appeared twice. This could be an ordinary conversation.'},
+];
+export function SpamSimulation({showLow}:{showLow:boolean}){
+  const [selection,select]=useState(0);
+  const [visible,setVisible]=useState(true);
+  const areas=showLow?examples:examples.slice(0,1);
+  const active=showLow?selection:0;
+  const record=areas[active];
+  const total=record.volume.reduce((n,v)=>n+v,0);
+  return <section className="analysis-archive scenario" aria-label="Spam Watch simulation">
+    <header className="analysis-head">
+      <div><span className="analysis-kicker">Simulation · Example data only</span>
+        <h2>Simulated active incident</h2></div>
+      <button className="site-btn site-btn--ghost" type="button" aria-expanded={visible} onClick={()=>setVisible(!visible)}>
+        {visible?'Hide simulation':'Show simulation'}</button>
+    </header>
+    {visible && <div className="analysis-split">
+      <Suspense fallback={<div className="scenario-map" aria-busy="true"/>}>
+        <SimulationMap showLow={showLow} active={active} select={select}/>
+      </Suspense>
+      <div className="analysis-panel">
+        <div className="analysis-head scenario-heading">
+          {showLow && <div className="analysis-switch" role="group" aria-label="Simulated areas">
+            {areas.map((a,i)=><button type="button" key={a.zone} aria-pressed={i===active} onClick={()=>select(i)}>{a.zone}</button>)}
+          </div>}
+          <span className="scenario-badge">Active</span>
+        </div>
+        <div aria-live="polite">
+          <h3>{record.zone} · {record.confidence}% confidence</h3>
+          <p>{record.reason}</p>
+          <dl className="scenario-values">
+            <div><dt>Messages</dt><dd>{total}</dd></div>
+            <div><dt>Sender names</dt><dd>{record.variants}</dd></div>
+            <div><dt>Channel</dt><dd>Public</dd></div>
+          </dl>
+          <details><summary>Message timeline · 30 min</summary>
+            <ol>{record.volume.map((count,i)=><li key={i}><span>{5*i}–{5*i+5} min</span>
+              <span><i style={{width:20*count+'%'}}/></span><b>{count}</b></li>)}</ol>
+          </details>
+          <p className="analysis-note">The shaded areas are fictional. No real report was filed.</p>
+        </div>
+      </div>
+    </div>}
+  </section>;
+}

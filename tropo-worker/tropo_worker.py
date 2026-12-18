@@ -45,6 +45,9 @@ BBOX = {"north": 62.0, "south": 49.0, "west": -12.0, "east": 5.0}
 LAND_BOUNDARY = Path(__file__).with_name("uk-boundary.geojson")
 FORECAST_HOURS = tuple(range(0, 121, 3))
 SCALE = 8  # PNG upscale factor for smooth rendering
+# Glass also interpolates between pixels in MapLibre. Four samples per
+# model cell keep playback smooth without shipping the larger legacy grid.
+GLASS_SCALE = 4
 
 # Colour stops: (index, (r, g, b, a))
 COLOUR_STOPS = (
@@ -58,6 +61,22 @@ COLOUR_STOPS = (
     (130, (217, 70, 239, 245)),
     (150, (217, 70, 239, 245)),
 )
+
+# The DEV map distinguishes quiet weather from missing coverage. These
+# colours share the forecast legend's thresholds. Only zero is invisible.
+GLASS_STOPS = np.array([
+    (0, 8, 52, 106, 0),
+    (5, 28, 91, 192, 96),
+    (12, 15, 141, 229, 176),
+    (22, 0, 207, 227, 196),
+    (39, 91, 240, 225, 201),
+    (40, 0, 196, 255, 210),
+    (55, 34, 197, 94, 210),
+    (70, 251, 191, 36, 213),
+    (85, 255, 159, 67, 215),
+    (100, 239, 68, 68, 220),
+    (115, 217, 70, 239, 230),
+])
 
 
 def log(message: str) -> None:
@@ -205,6 +224,41 @@ def colour_lut() -> np.ndarray:
     return lut
 
 
+def mercator_grid(index: np.ndarray) -> np.ndarray:
+    """Sample the regular GFS grid at the centres of the map image pixels."""
+    rows, cols = index.shape
+    height, width = rows * GLASS_SCALE, cols * GLASS_SCALE
+    # MapLibre stretches an image linearly in Web Mercator. Recover the
+    # latitude at each display row before interpolating south-to-north data.
+    north, south = np.deg2rad([BBOX["north"], BBOX["south"]])
+    top, bottom = np.arcsinh(np.tan([north, south]))
+    lat = np.arctan(np.sinh(top + (bottom - top) * (np.arange(height) + 0.5) / height))
+    y = ((lat - south) / (north - south) * (rows - 1))[:, None]
+    x = (np.arange(width) + 0.5) * (cols - 1) / width
+    y0, x0 = y.astype(int), x.astype(int)
+    y1, x1 = np.minimum(y0 + 1, rows - 1), np.minimum(x0 + 1, cols - 1)
+    # Bilinear sampling keeps each value within its neighbours' range,
+    # which prevents ringing from crossing a ducting threshold.
+    dx, dy = x - x0, y - y0
+    lower = index[y0, x0] * (1 - dx) + index[y0, x1] * dx
+    upper = index[y1, x0] * (1 - dx) + index[y1, x1] * dx
+    return lower * (1 - dy) + upper * dy
+
+
+def render_glass_png(index: np.ndarray, path: str) -> None:
+    values = mercator_grid(index)
+    values[~np.isfinite(values)] = 0
+    rgba = np.stack([np.interp(values, GLASS_STOPS[:, 0], channel)
+                     for channel in GLASS_STOPS.T[1:]], axis=-1)
+    # Fade the outer grid cells into the basemap at the model boundary.
+    height, width = values.shape
+    y, x = np.ogrid[:height, :width]
+    edge = np.minimum(np.minimum(x, width - 1 - x) / 15, np.minimum(y, height - 1 - y) / 8)
+    t = np.minimum(edge, 1)
+    rgba[:, :, 3] *= t * t * (3 - 2 * t)
+    Image.fromarray(np.rint(rgba).astype(np.uint8)).save(path, optimize=True)
+
+
 def render_png(index: np.ndarray, path: str) -> None:
     height, width = index.shape
     # GFS rows run south -> north (row 0 = 49N); map images need north at the top.
@@ -274,7 +328,8 @@ def peak_location(index: np.ndarray, meta: dict[str, float], mask: np.ndarray | 
     return {"lat": round(float(lat), 3), "lon": round(float(lon), 3)}
 
 
-def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
+def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool = False) -> None:
+    render, scale = (render_glass_png, GLASS_SCALE) if glass else (render_png, SCALE)
     os.makedirs(out_dir, exist_ok=True)
     staging = tempfile.mkdtemp(prefix=".staging-", dir=out_dir)
     generation = "forecast-" + uuid.uuid4().hex
@@ -301,9 +356,9 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
             pct_strong = float((land_index >= 85).mean() * 100.0)
             pct_ducting = float((land_index >= 100).mean() * 100.0)
             file_name = f"step-{offset:03d}.png"
-            render_png(index, os.path.join(staging, file_name))
-            png_width = int(index.shape[1] * SCALE)
-            png_height = int(index.shape[0] * SCALE)
+            render(index, os.path.join(staging, file_name))
+            png_width = int(index.shape[1] * scale)
+            png_height = int(index.shape[0] * scale)
             steps.append({
                 "index": offset,
                 "forecast_hour": forecast_hour,
@@ -369,6 +424,7 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "..", "tropo-data"))
+    parser.add_argument("--glass", action="store_true", help="Render Web Mercator images for the DEV Glass map")
     parser.add_argument("--cycle", help="explicit cycle, e.g. 2026-11-27T12:00:00Z")
     parser.add_argument("--hours", help="forecast hours, e.g. 0-72:3 (default: 0-120:3)")
     args = parser.parse_args()
@@ -384,7 +440,7 @@ def main() -> int:
         cycle = dt.datetime.fromisoformat(args.cycle.replace("Z", "+00:00"))
     else:
         cycle = pick_cycle()
-    run(os.path.abspath(args.out), cycle, hours)
+    run(os.path.abspath(args.out), cycle, hours, glass=args.glass)
     return 0
 
 

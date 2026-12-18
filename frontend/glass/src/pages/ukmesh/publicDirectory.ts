@@ -1,0 +1,14 @@
+import original from './records.json';
+import others from './repeater-directory.json';
+
+export type RecordSite = typeof original[number];
+export const totalReceptions=(site:RecordSite)=>site.counts.reduce((sum,value)=>sum+value,0);
+// Preserve bookmarks even if an entry is withdrawn.
+export const directory=[...original.map((site,id)=>({...site,id})),...others].map(({id,...site})=>({...site,index:id,total:totalReceptions(site)}));
+export const byBookmark=new Map(directory.map(site=>[site.index,site]));
+export const byLastHeard=directory.slice().sort((a,b)=>b.lastHeard.localeCompare(a.lastHeard)||b.total-a.total||a.name.localeCompare(b.name,'en-GB'));
+export const byName=directory.slice().sort((a,b)=>a.name.localeCompare(b.name,'en-GB',{numeric:true}));
+export const matchRecords=(query:string,list=byLastHeard)=>{
+  const parts=query.trim().toLowerCase().split(/\s+/);
+  return query.trim()?list.filter(row=>parts.every(part=>row.name.toLowerCase().includes(part))):list;
+};

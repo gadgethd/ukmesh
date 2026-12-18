@@ -1,0 +1,245 @@
+:is(.topology-page,.regions-page,.tropo-page).site-content {
+  max-width: none;
+  margin-inline:auto;
+  padding-block:clamp(12px,1.8vw,28px) 52px;
+  font-variant-numeric:tabular-nums;
+}
+:is(.topology-page,.regions-page,.tropo-page) .mesh-intro h2 {
+  font:620 clamp(24px,2.3vw,36px)/1.16 var(--font-body);
+  color:var(--text-primary);
+  letter-spacing:-.045em;
+}
+:is(.topology-page,.regions-page,.tropo-page) .mesh-intro p {
+  color:var(--text-secondary);
+  font-size:15px;
+  margin-top:6px;
+  max-width:74ch;
+}
+.network-window {font-size:14px;color:var(--text-secondary)}
+.network-tool summary {display:flex;align-items:center;gap:12px}
+.network-tool summary svg {color:var(--accent);flex:none}
+.network-guide,.tropo-page .tropo-page__error {
+  padding:16px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-lg);
+  background:var(--bg-panel);
+  color:var(--text-primary);
+  font-size:14px;
+}
+.network-guide h3 {font:600 20px/1.25 var(--font-body);letter-spacing:-.035em;margin:0 0 5px}
+.network-guide {padding:clamp(15px,2.5vw,32px)}
+.network-guide p {color:var(--text-secondary);max-width:65ch;margin:0 0 20px}
+.network-guide>div {display:grid;grid-template-columns:115px minmax(185px,28%) 1fr;gap:10px;align-items:center;padding:14px 0;border-top:1px solid var(--border);font-size:14px}
+.network-guide>div span:first-child {border-left:5px solid;padding-left:12px;font:17px var(--font-mono)}
+.network-guide>div span:last-child {color:var(--text-secondary)}
+.network-guide a {color:var(--accent);display:inline-block;padding:14px 0 0}
+.tropo-page .tropo-page__error strong {color:var(--text-primary);font-size:17px}
+.tropo-page .tropo-page__error p {margin:0;color:var(--text-secondary)}
+.network-timeline {height:82px;display:flex;gap:2px;align-items:end;border-bottom:1px solid var(--border)}
+.network-timeline span {flex:1;border-radius:2px 2px 0 0;max-height:100%;opacity:.8}
+.network-timeline .current {outline:2px solid var(--text-primary);opacity:1}
+.network-scale {display:block;grid-column:1/-1;background:var(--bg-panel-alt);height:4px;border-radius:3px}
+.network-scale span {display:block;height:100%;max-width:100%;background:var(--accent);border-radius:inherit}
+.topology-page .topology-page__hubs li button {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;font-size:14px;padding-block:10px}
+.topology-page .topology-page__hubs li strong {font-size:15px}
+.topology-page .topology-page__validation-head>p,.topology-page .topology-page__validation-table [role=row],.tropo-page .tropo-page__tips,.tropo-page .tropo-page__source,.tropo-page .tropo-page__meter span {font-size:13px;line-height:1.55}
+.topology-page .topology-page__validation-stats strong {color:var(--accent);font:550 23px var(--font-body)}
+.topology-page .topology-page__validation-table [role=cell]{overflow-wrap:anywhere}
+:is(.topology-page__stats,.regions-page__stats,.tropo-page__stats)>div strong{font:560 26px/1.2 var(--font-body);letter-spacing:-.04em}
+.network-tool {height:calc(100dvh - var(--site-topbar));display:flex;flex-direction:column;min-height:550px}
+.network-tool .site-tool-frame {flex:1;height:auto;min-height:440px}
+.network-tool details {border-bottom:1px solid var(--border);background:var(--bg-panel)}
+.network-tool summary {padding:10px var(--ukmesh-gutter);cursor:pointer;min-height:54px;font-size:14px;list-style:none}
+.network-tool summary::-webkit-details-marker {display:none}
+.network-tool summary b {margin-left:auto;color:var(--accent);font-size:13px;white-space:nowrap}
+.network-tool summary b::after {content:' +'}
+.network-tool details[open] b::after {content:' –'}
+.network-tool ol {display:grid;grid-template-columns:repeat(3,1fr);gap:28px;list-style-position:inside;padding:16px var(--ukmesh-gutter);margin:0;background:var(--bg-panel-alt);color:var(--text-secondary);font-size:14px;line-height:1.5}
+.network-tool li::marker {color:var(--accent);font-weight:650}
+@media(max-width:980px){
+  .network-timeline {grid-column:1/-1}
+  .network-split {grid-template-columns:minmax(0,1fr) minmax(295px,44%)}
+}
+@media(max-width:760px){
+  .network-tool ol {grid-template-columns:1fr;gap:10px}
+  .network-guide>div {grid-template-columns:82px 1fr}
+  .network-guide>div span:last-child {grid-column:1/-1}
+  .network-tool summary {font-size:13px;gap:7px}
+  .network-tool summary b {font-size:12px}
+}
+/* Embedded tools need opaque panels when placed over maps. */
+html[data-glass] .network-tool {
+  --ukmesh-panel:#1c2024;
+  --ukmesh-raised:#272c31;
+  --ukmesh-border:#383e43;
+}
+
+:is(.topology-page,.regions-page).site-content {padding:var(--page-y) var(--page-x)}
+.mesh-atlas {
+  --rail:var(--directory-width);
+  display:grid;
+  grid-template-columns:var(--rail) minmax(0,1fr);
+  grid-template-rows:100%;
+  gap:var(--page-gap);
+}
+.mesh-topology {grid-template-columns:minmax(0,1fr) var(--rail)}
+.mesh-atlas :is(.topology-page__map,.regions-page__map,.map-area) {height:100%;min-height:0;min-width:0}
+.mesh-atlas :is(.topology-page__map,.regions-page__map,.atlas-rail) {
+  border-radius:var(--radius-lg);
+  border:1px solid var(--border);
+  box-shadow:var(--preview-shadow);
+}
+.mesh-atlas .topology-page__map-legend {font:13px/1.45 var(--font-body);bottom:36px;color:#dbe5ed}
+.mesh-atlas .topology-page__map-legend span {display:grid;grid-template-columns:18px auto;column-gap:6px;align-items:center}
+.mesh-atlas .topology-page__map-legend i {justify-self:center;margin:0}
+.mesh-atlas .topology-link-sample {width:18px;height:3px;border-radius:2px}
+.mesh-atlas .topology-page__legend-swatch--strong {width:9px;height:9px}
+.atlas-rail {
+  display:flex;flex-direction:column;min-height:0;min-width:0;
+  gap:16px;padding:clamp(14px,1.5vw,24px);background:var(--bg-panel);
+  overflow:auto;color:var(--text-primary);
+}
+.atlas-rail h2 {margin:0 0 6px;font:620 clamp(19px,1.32vw,22px)/1.2 var(--font-body);letter-spacing:-.04em}
+.atlas-rail h3 {font:600 18px var(--font-body);overflow-wrap:anywhere;margin:0}
+.atlas-rail :is(time,small),.atlas-label,.atlas-stats,.atlas-filter {font:13px/1.5 var(--font-body);color:var(--text-secondary)}
+.atlas-filter {display:grid;gap:6px}
+.atlas-filter select {width:100%;min-height:42px}
+.atlas-layers {display:grid;gap:8px;font-size:14px}
+.atlas-layers label {display:flex;align-items:center;gap:8px;cursor:pointer;min-height:26px}
+.atlas-layers input {width:17px;height:17px;margin:0}
+.atlas-label,.atlas-stats {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.atlas-stats {padding-block:14px;border-block:1px solid var(--border)}
+.atlas-stats strong {display:block;color:var(--text-primary);font:550 24px var(--font-body);letter-spacing:-.04em}
+.atlas-modes {display:flex;gap:6px}
+.atlas-modes button,.atlas-ranking button {font:500 14px/1.45 var(--font-body);border:none;background:none;color:inherit;cursor:pointer;padding:10px 4px}
+.atlas-modes button {flex:1;border-radius:var(--radius);border:1px solid var(--border)}
+.atlas-ranking {min-height:130px;overflow:auto;scrollbar-width:thin}
+.mesh-topology .atlas-ranking {flex:1}
+.atlas-ranking button {display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;width:100%;text-align:left;align-items:center;overflow-wrap:anywhere;border-top:1px solid var(--border)}
+.atlas-rail button:is(:hover,[aria-pressed=true]) {background:var(--accent-dim);color:var(--accent)}
+.atlas-ranking i {display:block;border-radius:50%;width:8px;height:8px;background:#22d3ee}
+.atlas-ranking .is-bridge {background:#fbbf24}
+.atlas-ranking small {display:block}
+.atlas-ranking b {color:inherit;font-weight:550}
+html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
+@media(max-width:940px) {
+  .mesh-atlas {height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto}
+  .mesh-atlas :is(.topology-page__map,.regions-page__map) {height:clamp(350px,54dvh,600px);grid-row:1}
+  .mesh-topology .atlas-ranking {flex:none;max-height:360px}
+  .mesh-topology .topology-page__map-legend {font-size:12px;right:auto;left:12px}
+  .atlas-layers {display:flex;flex-wrap:wrap;gap:8px 18px}
+}
+.tropo-page .forecast-run {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;color:var(--text-secondary);font-size:14px;margin-bottom:16px}
+.forecast-run strong {color:var(--text-primary);font-size:17px}
+.forecast-run .tropo-page__badge {font-size:12px}
+.tropo-page .tropo-page__workspace {grid-template-columns:minmax(0,1fr) clamp(330px,28vw,430px);gap:16px}
+.tropo-page .tropo-page__map {height:auto;min-height:max(560px,calc(100dvh - var(--site-topbar) - 108px))}
+.tropo-page .tropo-page__side {display:flex;align-items:stretch;gap:12px;padding:clamp(16px,1.6vw,26px)}
+.tropo-page .tropo-page__side h2 {font:600 22px/1.2 var(--font-body);letter-spacing:-.035em}
+.tropo-page .tropo-page__map-meta {font-size:12px}
+.tropo-page .tropo-page__side .tropo-page__legend {
+  position:static;box-shadow:none;gap:6px;font:14px/1.4 var(--font-body);
+  width:auto;background:none;border:none;border-top:1px solid var(--border);
+  padding:16px 0 0;border-radius:0;
+}
+.tropo-page .tropo-page__legend strong {font:600 17px var(--font-body);letter-spacing:-.015em;text-transform:none}
+.tropo-page .tropo-page__legend-row {grid-template-columns:56px 1fr auto}
+.tropo-page .tropo-page__legend-row i {width:100%}
+.tropo-page .tropo-page__legend-row em,.tropo-page .tropo-page__meter span {font-size:13px}
+.tropo-page .tropo-page__side small {color:var(--text-secondary);line-height:1.5;margin-top:auto}
+.tropo-page .tropo-page__range {min-height:28px}
+.tropo-page .tropo-peak {animation-iteration-count:2}
+.tropo-page .map-fallback-label {color:#f4f8ff;font:550 12px var(--font-body);text-shadow:0 1px 3px #021325,0 0 4px #061424;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.tropo-page .tropo-peak{animation:none}}
+@media(max-width:980px){
+  .tropo-page .tropo-page__workspace {grid-template-columns:minmax(0,1fr)}
+  .tropo-page .tropo-page__map {min-height:clamp(365px,57dvh,550px)}
+}
+
+/* Keep the map and its controls in the same viewport, including the first visit. */
+.mesh-check .network-tool {height:var(--usable-height)}
+.mesh-atlas .atlas-filter select {min-width:0;max-width:100%}
+.atlas-filters {display:grid;gap:12px}
+.mesh-regions .atlas-layers {display:flex;gap:4px 16px;flex-wrap:wrap}
+.mesh-regions .atlas-layers label {font-size:13px}
+.mesh-regions .atlas-ranking {flex:1;min-height:110px}
+.mesh-regions .atlas-rail {gap:clamp(9px,1.5dvh,18px)}
+.mesh-regions .atlas-ranking button {padding-block:clamp(6px,1dvh,11px)}
+.mesh-regions .atlas-rail>.site-btn {flex:none}
+.mesh-regions .atlas-rail>[role=status] {font-size:14px;color:var(--text-secondary)}
+@media(min-width:941px) {
+ .mesh-atlas {height:max(520px,calc(var(--usable-height) - 2 * var(--page-y)))}
+}
+@media(max-height:820px) and (min-width:941px) {
+ .mesh-regions .atlas-rail {padding:14px;gap:9px}
+ .mesh-regions .atlas-filters {gap:9px}
+ .mesh-regions .atlas-filter {gap:3px}
+ .mesh-regions .atlas-filter select {min-height:35px;height:35px;padding-block:4px}
+ .mesh-regions .atlas-stats {padding-block:8px}
+ .mesh-regions .atlas-ranking button {padding-block:7px}
+ .mesh-regions .atlas-ranking small {display:none}
+}
+@media(max-width:940px) {
+ .mesh-regions .atlas-ranking {flex:auto}
+}
+@media(min-width:981px) {
+ .tropo-page.site-content {display:flex;flex-direction:column;padding-block:16px;min-height:var(--usable-height)}
+ .tropo-page .tropo-page__workspace {flex:1}
+ .tropo-page .tropo-page__map {min-height:420px}
+ .tropo-page .forecast-run {margin-bottom:12px}
+ .tropo-page .tropo-page__side {gap:clamp(8px,1.4dvh,20px)}
+ .tropo-page .network-timeline {flex:1;min-height:45px;max-height:calc(65px + 11dvh)}
+}
+@media(min-width:981px) and (max-height:859px) {
+ .tropo-page .tropo-page__side {gap:7px;padding:14px 18px}
+ .tropo-page .tropo-page__side .tropo-page__legend {gap:4px;padding-top:10px;font-size:13px}
+ .tropo-page .tropo-page__meter {padding:8px 10px}
+ .tropo-page .tropo-page__range {min-height:20px}
+ .tropo-page .tropo-page__side h2 {font-size:19px}
+}
+.mesh-atlas .maplibregl-ctrl-attrib {
+  background:#071825e8 !important;
+  color:#c9dae5;
+  font:11px/1.45 var(--font-body);
+  max-width:calc(100% - 20px);
+}
+.mesh-atlas .maplibregl-ctrl-attrib :is(a,.maplibregl-ctrl-attrib-inner) {color:#c9dae5!important}
+.mesh-atlas .maplibregl-ctrl-attrib a:hover {color:white!important}
+.mesh-atlas .maplibregl-ctrl-attrib-button {filter:invert(1)}
+.mesh-atlas .maplibregl-ctrl-attrib-inner {padding-block:3px}
+.mesh-atlas .maplibregl-popup-content {
+  background:#0a1c2f;
+  color:#eaf8ff;
+  border:1px solid #6dacc45c;
+  padding:8px 12px;
+  border-radius:10px;
+  font:500 13px/1.4 var(--font-body);
+}
+.mesh-atlas .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {border-top-color:#0a1c2f}
+@media(max-width:940px){
+  .mesh-atlas .topology-page__map:has(>.embedded-map) {display:flex;flex-direction:column}
+  .mesh-atlas .topology-page__map>.embedded-map {flex:1;min-height:0}
+  .mesh-topology .topology-page__map-legend {position:static;border-radius:0;border-width:1px 0 0;display:flex;flex-wrap:wrap;gap:4px 18px;max-width:none;background:#102638;padding:8px 12px}
+}
+
+.atlas-search {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--text-primary);
+  background: #10171a6b;
+  font: 14px var(--font-body);
+}
+.atlas-search::placeholder { color: var(--text-secondary) }
+.mesh-atlas .atlas-rail { gap: 12px; padding: var(--panel-inset) }
+.mesh-atlas .atlas-ranking { flex: 1 1 160px; min-height: 112px }
+.mesh-atlas .atlas-ranking button small { font-size: 12px; font-variant-numeric: tabular-nums }
+@media(max-width:940px) {
+  .mesh-atlas .atlas-ranking { flex: 0 1 auto; max-height: 340px }
+}
+@media(max-height:780px) and (min-width:941px) {
+  .mesh-atlas .atlas-rail { gap: 8px; padding: 12px }
+  .mesh-atlas .atlas-stats { padding-block: 8px }
+}
