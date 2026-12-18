@@ -8,9 +8,8 @@
 // can be extended as new regions appear.
 //
 // The list covers every region name observed on the ukmesh corpus plus the
-// wider vocabulary used by neighbouring networks (CoreScope, ScotMesh). Order
-// is normalised to sorted() at module load so probing is deterministic: if two
-// names ever produced the same transport code the earlier name wins.
+// wider vocabulary used by neighbouring networks (CoreScope, ScotMesh). Sorting
+// stabilises the cache namespace. Ambiguous matches remain unattributed.
 
 const OBSERVED_AND_CANDIDATE_NAMES = `
 yorkshire northwest eng-ne eng-yh eng-yorkshire gb uk ren durham eng-tyneside-admin
@@ -32,7 +31,7 @@ shropshire-admin derbyshire-admin nottinghamshire-admin leicestershire-admin
 worcestershire-admin warwickshire-admin hertfordshire-admin bedfordshire-admin
 buckinghamshire-admin oxfordshire-admin berkshire-admin hampshire-admin surrey-admin
 kent-admin sussex-admin essex-admin sw-admin
-sco wls iom fif hig tay edi noc cen gla fal dun per inv sti ioi-admin europe global
+sco sco-admin eu wls iom fif hig tay edi noc cen gla fal dun per inv sti ioi-admin europe global
 `;
 
 export const REGION_NAMES: readonly string[] = [

@@ -250,6 +250,7 @@ async function main(): Promise<void> {
       path,
       hopCount,
       pathHashSizeBytes,
+      routeType,
     ) => {
       if (leaseLost) throw new Error('LINK_REBUILD_LEASE_LOST');
       const jobId = await waitForAdmission(
@@ -260,6 +261,7 @@ async function main(): Promise<void> {
           path,
           hopCount,
           pathHashSizeBytes,
+          routeType,
           generation,
         ),
         waiter,

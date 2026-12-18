@@ -1,3 +1,4 @@
+import { BRIDGE_MIN_REGIONS } from '../../regions/memberShare.js';
 import { regionFootprints, type Footprint } from '../../regions/footprints.js';
 import { publicJson } from '../../http/publicJson.js';
 import type { Router } from 'express';
@@ -214,14 +215,7 @@ function normalizeRegions(value: Record<string, number> | null): Record<string, 
   return regions;
 }
 
-/**
- * Universal "bridge" repeaters are configured to relay scoped traffic for most
- * of the network's regions (the live distribution puts them at 17+ regions,
- * with a clean gap down to 11 for ordinary multi-region repeaters), so their
- * position carries less information about a single region. Downweight them
- * for shading and preserve their actual observations in the member list.
- */
-export const BRIDGE_MIN_REGIONS = 12;
+export { BRIDGE_MIN_REGIONS };
 
 export function shapeRegionSummaryPayload(
   run: RunRow | null,

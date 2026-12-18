@@ -1,3 +1,4 @@
+import { observedPath } from './observedPath.js';
 import { Redis } from 'ioredis';
 import { getRedisPublisherOptions, getRedisUrl } from '../platform/config/redis.js';
 import { RedisPublicationGate, RedisPublicationUnavailableError } from './publicationGate.js';
@@ -74,10 +75,11 @@ export function queueLinkJob(
   pathHashes: string[],
   hopCount: number | undefined,
   pathHashSizeBytes: number | undefined,
+  routeType: number | null | undefined,
   generation?: string,
 ): Promise<LinkQueueAdmission | null> {
   if (admissionClosed) return Promise.resolve({ status: 'worker_unavailable', jobId: null });
-  if (!pathHashes.length || (pathHashSizeBytes ?? 1) <= 1) return Promise.resolve(null);
+  if (!observedPath(routeType, pathHashes, hopCount, pathHashSizeBytes)) return Promise.resolve(null);
   const publisher = getPublisher();
   const bytes = Buffer.byteLength(JSON.stringify([packetHash, rxNodeId, srcNodeId, pathHashes, generation]));
   return boundedAdmission(publisher, bytes, async () => {

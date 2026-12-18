@@ -39,7 +39,7 @@ export function createRegionDecodeCache(file: string | undefined, names: readonl
     } catch { disable(); }
   }
   const statements = open();
-  const namespace = createHash('sha256').update(JSON.stringify([1, names, channelSecrets])).digest();
+  const namespace = createHash('sha256').update(JSON.stringify([2, names, channelSecrets])).digest();
   const ordinals = new Map(names.map((name, i) => [name, i + 1]));
   return {
     resolve(raw: string): string | null {
