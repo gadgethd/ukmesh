@@ -43,6 +43,8 @@ USER_AGENT = "ukmesh-tropo/1.0 (ukmesh.com; amateur radio non-commercial)"
 LEVELS = (1000, 975, 950, 925, 900, 850)
 BBOX = {"north": 62.0, "south": 49.0, "west": -12.0, "east": 5.0}
 LAND_BOUNDARY = Path(__file__).with_name("uk-boundary.geojson")
+GLASS_BOUNDARY = Path(__file__).resolve().parents[1] / "rf-coverage/boundaries/uk-operational-v1.geojson"
+GLASS_INDEX_BASIS = "UK land cells (Natural Earth 1:10m GBR boundary)"
 FORECAST_HOURS = tuple(range(0, 121, 3))
 SCALE = 8  # PNG upscale factor for smooth rendering
 # Glass also interpolates between pixels in MapLibre. Four samples per
@@ -158,17 +160,33 @@ def parse_grib(data: bytes) -> tuple[dict[tuple[int, str], np.ndarray], dict[str
                     level = int(eccodes.codes_get(gid, "level"))
                     ni = int(eccodes.codes_get(gid, "Ni"))
                     nj = int(eccodes.codes_get(gid, "Nj"))
+                    grid = {
+                        "lat0": float(eccodes.codes_get(gid, "latitudeOfFirstGridPointInDegrees")),
+                        "lon0": float(eccodes.codes_get(gid, "longitudeOfFirstGridPointInDegrees")),
+                        "dlat": float(eccodes.codes_get(gid, "jDirectionIncrementInDegrees")),
+                        "dlon": float(eccodes.codes_get(gid, "iDirectionIncrementInDegrees")),
+                        "ni": ni,
+                        "nj": nj,
+                    }
+                    # Rows must run west to east, starting at the southern edge.
+                    if int(eccodes.codes_get(gid, "scanningMode")) != 64:
+                        raise ValueError("unsupported GRIB scanning mode")
+                    if meta and grid != meta:
+                        raise ValueError("GRIB fields use different grids")
+                    # The PNG projection and manifest use BBOX. A shifted or
+                    # cropped run can be internally consistent but misregistered.
+                    if (eccodes.codes_get(gid, "gridType") != "regular_ll"
+                            or grid["lat0"] != BBOX["south"]
+                            or grid["lon0"] not in (BBOX["west"], BBOX["west"] + 360)
+                            or grid["dlat"] != 0.25 or grid["dlon"] != 0.25
+                            or BBOX["south"] + (nj - 1) * grid["dlat"] != BBOX["north"]
+                            or BBOX["west"] + (ni - 1) * grid["dlon"] != BBOX["east"]
+                            or eccodes.codes_get(gid, "latitudeOfLastGridPointInDegrees") != BBOX["north"]
+                            or eccodes.codes_get(gid, "longitudeOfLastGridPointInDegrees") % 360 != BBOX["east"]):
+                        raise ValueError("GRIB grid does not match requested 0.25 degree forecast bounds")
+                    meta = grid
                     values = np.asarray(eccodes.codes_get_values(gid), dtype=np.float64)
                     fields[(level, short_name)] = values.reshape(nj, ni)
-                    if not meta:
-                        meta = {
-                            "lat0": float(eccodes.codes_get(gid, "latitudeOfFirstGridPointInDegrees")),
-                            "lon0": float(eccodes.codes_get(gid, "longitudeOfFirstGridPointInDegrees")),
-                            "dlat": float(eccodes.codes_get(gid, "jDirectionIncrementInDegrees")),
-                            "dlon": float(eccodes.codes_get(gid, "iDirectionIncrementInDegrees")),
-                            "ni": ni,
-                            "nj": nj,
-                        }
                 finally:
                     eccodes.codes_release(gid)
     finally:
@@ -270,27 +288,30 @@ def render_png(index: np.ndarray, path: str) -> None:
     Image.fromarray(rgba, mode="RGBA").save(path, optimize=True)
 
 
-def point_in_ring(lon: float, lat: float, ring: list[list[float]]) -> bool:
-    """Ray-cast a point against one polygon ring (lon/lat degrees)."""
-    inside = False
-    previous = len(ring) - 1
-    for current in range(len(ring)):
-        x_current, y_current = ring[current][0], ring[current][1]
-        x_previous, y_previous = ring[previous][0], ring[previous][1]
-        if (y_current > lat) != (y_previous > lat):
-            crossing = (x_previous - x_current) * (lat - y_current) / (y_previous - y_current) + x_current
-            if lon < crossing:
-                inside = not inside
-        previous = current
-    return inside
+def ring_mask(lons: np.ndarray, lats: np.ndarray, ring: list[list[float]]) -> np.ndarray:
+    """Count coastline crossings once per grid row, even on the detailed coast."""
+    result = np.zeros((len(lats), len(lons)), dtype=bool)
+    x, y = np.asarray(ring).T
+    x0, y0 = np.roll(x, 1), np.roll(y, 1)
+    for row in np.flatnonzero((lats >= y.min()) & (lats < y.max())):
+        lat = lats[row]
+        edges = (y > lat) != (y0 > lat)
+        crossings = x[edges] + (x0[edges] - x[edges]) * (lat - y[edges]) / (y0[edges] - y[edges])
+        result[row] = np.searchsorted(np.sort(crossings), lons, side="right") % 2
+    return result
 
 
-def load_land_mask(meta: dict[str, float]) -> np.ndarray:
+def load_land_mask(meta: dict[str, float], *, glass: bool = False) -> np.ndarray:
     """Rasterise UK land at GFS grid-cell centres (row 0 = south)."""
-    with open(LAND_BOUNDARY, encoding="utf-8") as handle:
+    with open(GLASS_BOUNDARY if glass else LAND_BOUNDARY, encoding="utf-8") as handle:
         boundary = json.load(handle)
-    rings: list[list[list[float]]] = []
+    lats = meta["lat0"] + np.arange(int(meta["nj"])) * meta["dlat"]
+    lons = (meta["lon0"] + np.arange(int(meta["ni"])) * meta["dlon"] + 180.0) % 360.0 - 180.0
+    mask = np.zeros((len(lats), len(lons)), dtype=bool)
     for feature in boundary.get("features", []):
+        # The operational RF boundary also contains three Crown Dependencies.
+        if glass and feature["properties"].get("adm0_a3") != "GBR":
+            continue
         geometry = feature.get("geometry") or {}
         if geometry.get("type") == "Polygon":
             polygons = [geometry["coordinates"]]
@@ -299,28 +320,19 @@ def load_land_mask(meta: dict[str, float]) -> np.ndarray:
         else:
             continue
         for polygon in polygons:
-            rings.append(polygon[0])
-    if not rings:
-        raise ValueError("UK boundary contains no polygons")
-    width = int(meta["ni"])
-    height = int(meta["nj"])
-    mask = np.zeros((height, width), dtype=bool)
-    for row in range(height):
-        lat = meta["lat0"] + row * meta["dlat"]
-        for column in range(width):
-            lon = (meta["lon0"] + column * meta["dlon"] + 180.0) % 360.0 - 180.0
-            mask[row, column] = any(point_in_ring(lon, lat, ring) for ring in rings)
+            land = ring_mask(lons, lats, polygon[0])
+            for hole in polygon[1:]:
+                land &= ~ring_mask(lons, lats, hole)
+            mask |= land
     if not mask.any():
         raise ValueError("UK land mask is empty")
     return mask
 
 
-def peak_location(index: np.ndarray, meta: dict[str, float], mask: np.ndarray | None = None) -> dict[str, float]:
-    if mask is not None and mask.any():
-        search = np.where(mask, index, -np.inf)
-    else:
-        search = index
-    row, column = np.unravel_index(int(np.nanargmax(search)), index.shape)
+def peak_location(index: np.ndarray, meta: dict[str, float], mask: np.ndarray) -> dict[str, float]:
+    if mask.shape != index.shape or not mask.any():
+        raise ValueError("invalid UK land mask for peak location")
+    row, column = np.unravel_index(np.where(mask, index, -np.inf).argmax(), index.shape)
     lat = meta["lat0"] + row * meta["dlat"]
     lon = meta["lon0"] + column * meta["dlon"]
     if lon > 180:
@@ -335,6 +347,7 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
     generation = "forecast-" + uuid.uuid4().hex
     steps = []
     land_mask = None
+    grid = None
     png_width = 0
     png_height = 0
     started = dt.datetime.now(dt.timezone.utc)
@@ -344,9 +357,16 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             data = fetch_grib(cycle, forecast_hour)
             fields, meta = parse_grib(data)
             index, duct = compute_index(fields)
+            if index.shape != (meta["nj"], meta["ni"]) or duct.shape != index.shape:
+                raise ValueError(f"forecast fields do not match grid at f{forecast_hour:03d}")
             if land_mask is None:
-                land_mask = load_land_mask(meta)
+                grid = meta.copy()
+                land_mask = load_land_mask(meta, glass=glass)
                 log(f"UK land mask: {int(land_mask.sum())} of {land_mask.size} grid cells")
+            elif meta != grid:
+                raise ValueError(f"forecast grid changed at f{forecast_hour:03d}")
+            if land_mask.shape != index.shape:
+                raise ValueError("UK land mask does not match forecast grid")
             land_valid = land_mask & np.isfinite(index) & np.isfinite(duct)
             if not land_valid.any():
                 raise ValueError(f"no valid UK land observations at f{forecast_hour:03d}")
@@ -380,7 +400,7 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             "cycle": f"{cycle:%H}Z",
             "model": "NOAA GFS 0.25°",
             "bounds": BBOX,
-            "index_basis": "UK land cells (Natural Earth 1:50m United Kingdom boundary)",
+            "index_basis": GLASS_INDEX_BASIS if glass else "UK land cells (Natural Earth 1:50m United Kingdom boundary)",
             "land_cells": int(land_mask.sum()) if land_mask is not None else 0,
             "width": png_width,
             "height": png_height,
@@ -388,6 +408,8 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             "source": "NOAA/NCEP GFS",
             "attribution": "Forecast data: NOAA/NCEP GFS (public domain). Boundary: Natural Earth (public domain). Basemap: OpenStreetMap contributors.",
         }
+        if glass:
+            manifest["index_scope"] = "GBR-land"
         if not steps:
             raise ValueError("no forecast hours selected")
         with open(os.path.join(staging, "index.json"), "w", encoding="utf-8") as handle:

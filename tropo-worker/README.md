@@ -40,20 +40,27 @@ The index is 0–150:
 - `100` — physical ducting threshold (`dM/dz <= 0`)
 - `150` — very strong duct (`dM/dz <= -55 N/km`)
 
-Headline `max_index`, `peak_duct`, `pct_strong` and `pct_ducting` are computed
-over UK land grid cells only, using the bundled Natural Earth 1:50m United
-Kingdom boundary (`uk-boundary.geojson`, public domain). The PNG shading still
-covers the full forecast area, including surrounding waters. GFS rows run
-south-to-north; PNGs are flipped north-up for the map overlay.
+The worker tests the centre of each original GFS grid cell against the UK
+land boundary. The manifest's `land_cells` counts those centres. At each
+forecast time, `max_index`, its `peak` coordinates, `peak_duct` and both
+percentages use only land cells with finite index and duct strength values.
+The percentages `pct_strong` and `pct_ducting` give the share of valid
+samples reaching an index of 85 and 100 respectively. The north-up PNG
+shows the entire forecast, including surrounding seas and other countries.
+
+The default worker and supplied timer use the bundled Natural Earth 1:50m
+United Kingdom boundary (`uk-boundary.geojson`, 527 cells on this GFS grid).
 
 GFS data is public domain under NOAA's NODD terms. Attribution is requested
 and NOAA endorsement must not be implied. Natural Earth is public domain.
 
 The worker switches `index.json` after publishing the complete set of forecast
 images. Each manifest names its own image directory. Completed runs keep
-earlier sets for seven days so an open page can finish fetching them. If a
-forecast step has no valid UK land observations, the previous manifest stays
-live. Test publication offline with the same Python environment:
+earlier sets for seven days so an open page can finish fetching them. Every
+field must cover 49°–62° N and 12° W–5° E on a regular 0.25° grid, with
+rows running west to east from the southern edge. A grid mismatch or a step
+with no valid UK land observations leaves the previous forecast live.
+Run the offline checks in the same Python environment.
 
 ```bash
 .venv/bin/python -m unittest discover -s tropo-worker -v
@@ -68,7 +75,15 @@ the worker from the repository root.
 .venv/bin/python tropo-worker/tropo_worker.py --glass --out "${DEV_TROPO_DATA:?}"
 ```
 
-This option renders the model on a Web Mercator grid and shades quiet cells
-in blue. The edges fade into the basemap. The UK land figures still use
-the original grid. Omitting `--glass` preserves the existing PNG style.
-The Glass map reads the same manifest format for every cycle.
+Glass uses only the `GBR` feature of the pinned Natural Earth 1:10m file
+[`uk-operational-v1.geojson`](../rf-coverage/boundaries/uk-operational-v1.geojson).
+Deploy that file with the worker in its repository location. The UK mask
+includes Northern Ireland and island samples such as Orkney and Shetland.
+It excludes the Isle of Man, Jersey and Guernsey. Small islands can fall
+between centres on this 0.25° grid.
+
+For a new Glass run, verify `index_scope` is `GBR-land`, `index_basis` is
+`UK land cells (Natural Earth 1:10m GBR boundary)` and `land_cells` is 535
+on the standard 69 × 53 grid. Regenerate forecasts from GFS fields to
+update old peaks. The Web Mercator image uses interpolation, blue shading
+for quiet cells and a fade at the edges only for display.
