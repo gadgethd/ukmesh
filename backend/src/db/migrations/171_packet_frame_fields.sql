@@ -1,4 +1,4 @@
--- 170_packet_frame_fields.sql
+-- 171_packet_frame_fields.sql
 -- Unencrypted L1 wire metadata derived from raw_hex at ingest and backfill.
 -- Additive nullable columns only; old code and the public.packets view ignore
 -- them, and no existing visibility/privacy predicate changes.
