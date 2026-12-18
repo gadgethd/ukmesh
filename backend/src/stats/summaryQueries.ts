@@ -58,13 +58,16 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
       GROUP BY 1 ORDER BY 1`, filters.params);
   }
 
-  async function fetchChannelTraffic(network: string | undefined, observer: string | undefined) {
-    const filters = networkFilters(network, observer, { includePrivacy: false });
+  async function fetchChannelTraffic(network: string | undefined, observer: string | undefined, windowEnd: string) {
+    // Match the public reception chart, even when its preparation finishes in a later hour.
+    const filters = networkFilters(network, observer);
+    const cutoff = `$${filters.params.length + 1}::timestamptz`;
     return query<{ channel: string; count: string; total_count: string }>(`
       WITH group_summaries AS (
         SELECT COALESCE(p.payload->>'_summary', '') AS summary, COUNT(*) AS observations
         FROM mesh.packets p
-        WHERE p.time > NOW() - INTERVAL '24 hours'
+        WHERE p.time >= ${cutoff} - INTERVAL '24 hours'
+          AND p.time < ${cutoff}
           AND p.packet_type = 5
           ${filters.packetsAlias('p')}
         GROUP BY 1
@@ -97,7 +100,7 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
       FROM channel_counts
       ORDER BY channel_counts.count DESC, channel ASC
       LIMIT 12
-    `, filters.params);
+    `, [...filters.params, windowEnd]);
   }
 
   async function fetchStatsSummary(network: string | undefined, observer: string | undefined) {
@@ -170,7 +173,7 @@ export function createSummaryQueries(query: QueryFn, networkFilters: StatsReposi
                FROM scoped_nodes nodes
                WHERE lat IS NOT NULL AND lon IS NOT NULL
                  AND lat != 0 AND lon != 0
-                 AND last_seen > NOW() - INTERVAL '7 days'
+                 AND last_seen > NOW() - INTERVAL '168 hours'
                  AND (name IS NULL OR name NOT LIKE '%🚫%')
                  AND last_seen <= NOW()
                  AND (${internationalAreaSql})

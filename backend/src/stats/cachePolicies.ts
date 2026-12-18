@@ -1,19 +1,6 @@
 import { defineCachePolicy } from '../cache/policy.js';
 
 export const STATS_CACHE_POLICIES = Object.freeze({
-  channelTrafficCache: defineCachePolicy({
-    id: 'stats_channel',
-    source: 'src/stats/chartService.ts',
-    disposition: 'bounded-cache',
-    name: 'stats_channel',
-    maxEntries: 64,
-    maxWeight: 2_097_152,
-    ttlMs: 3_600_000,
-    scope: 'network + visibility generation; observer responses are not cached',
-    invalidation: 'generation check + TTL',
-    negativeCaching: 'empty completed response',
-    singleFlight: 'channelTrafficInflight',
-  }),
   observerActivityCache: defineCachePolicy({
     id: 'stats_observer',
     source: 'src/stats/statsService.ts',

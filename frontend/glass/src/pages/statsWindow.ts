@@ -11,7 +11,7 @@ export const archivedTraffic = {
 };
 
 export type OverviewData = Pick<ChartData, 'packetsPerHour'> & {
-  snapshot: ChartData['snapshot'] & { scope: string; scopeKind: 'network'; windowEnd?: string };
+  snapshot: ChartData['snapshot'] & { scope: string; scopeKind: 'network'; windowEnd: string };
   summary: Pick<ChartData['summary'], 'totalPackets24h' | 'uniqueRadios24h'>;
 };
 
@@ -20,8 +20,7 @@ export function isCount(value: unknown): value is number {
 }
 
 export function cutoff(data: OverviewData) {
-  // Archived v4 responses only have a generation timestamp.
-  return Date.parse(data.snapshot.windowEnd ?? data.snapshot.generatedAt);
+  return Date.parse(data.snapshot.windowEnd);
 }
 
 export function matchesNetwork(value: unknown, scope: PublicScope) {
@@ -37,7 +36,7 @@ export function isOverview(value: unknown, scope: PublicScope): value is Overvie
   const end = cutoff(data);
   const published = Date.parse(snapshot.generatedAt);
   if (snapshot.status !== 'complete' || typeof snapshot.generatedAt !== 'string' || !Number.isFinite(published)
-    || (snapshot.windowEnd !== undefined && typeof snapshot.windowEnd !== 'string')
+    || typeof snapshot.windowEnd !== 'string'
     || !Number.isFinite(end) || end > published || !isCount(summary?.totalPackets24h) || !isCount(summary.uniqueRadios24h)
     || !Array.isArray(rows) || !rows.length || rows.length > 25) return false;
   // A rolling 24 h interval normally intersects 25 UTC buckets. On the exact

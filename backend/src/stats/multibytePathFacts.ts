@@ -209,7 +209,7 @@ function multibyteFactSourceSql(range: FactRange | 'chart', cutoff = '$2::timest
     SELECT (SELECT COUNT(*) FROM required_prefixes) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE}
       AND (SELECT COUNT(*) FROM required_receivers) <= ${INDEXED_LOOKUP_LIMIT_PER_PAGE} AS enabled
   ), ` : '';
-  const input = chart ? multibyteFactInputSql(`${cutoff} - INTERVAL '7 days'`, cutoff) : MULTIBYTE_FACT_INPUT;
+  const input = chart ? multibyteFactInputSql(`${cutoff} - INTERVAL '168 hours'`, cutoff) : MULTIBYTE_FACT_INPUT;
   const columns = chart
     ? 'p.observation_id, p.time, p.packet_hash, p.network, p.rx_node_id, p.src_node_id, p.topic, p.topic_prefix, p.path_hashes, p.path_hash_size_bytes'
     : 'p.*';
