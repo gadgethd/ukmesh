@@ -149,6 +149,44 @@ async function stepRange(page, selector) {
   }, { selector, old });
 }
 
+// The archive's first scope and the clean-checkout example both have a
+// footprint. The example keeps the same totals when selected, so verify the
+// rendered selected geometry as well as the unique points and the readout.
+export function scopeRendered({map, value}) {
+  if (new URLSearchParams(location.search).get('region') !== value ||
+      document.querySelector('[aria-label="Filter by region"]')?.value !== value ||
+      !map.getLayer('region-areas-fill') || !map.getLayer('region-repeater') ||
+      !map.isSourceLoaded('region-areas') || !map.isSourceLoaded('region-repeaters') ||
+      !map.getCanvas().checkVisibility({opacityProperty:true, visibilityProperty:true})) return false;
+  const shapes = map.queryRenderedFeatures({layers:['region-areas-fill']});
+  if (!shapes.length || !shapes.every(({properties}) =>
+    properties.region === value && properties.selected === true)) return false;
+  const {members, packets} = shapes[0].properties;
+  const points = map.queryRenderedFeatures({layers:['region-repeater']});
+  const count = new Set(points.map(point => point.properties.node_id)).size;
+  const [total, areas] = document.querySelectorAll('.mesh-regions .atlas-stats strong');
+  const format = new Intl.NumberFormat('en-GB').format;
+  return count > 0 && count === members && total?.innerText === format(packets) + ' packets' &&
+    areas?.innerText === format(count) + ' of ' + format(members);
+}
+
+// Leaflet retains scaled tiles from the previous zoom while the new layer
+// downloads. The saved zoom changes on moveend, before those tiles arrive.
+export function zoomRendered(before) {
+  const zoom = JSON.parse(localStorage.getItem('live-map-view') || '{}').zoom;
+  if (!Number.isFinite(zoom) || (before.zoom != null && zoom <= before.zoom)) return false;
+  const map = document.querySelector('#liveMap');
+  const bounds = map.getBoundingClientRect();
+  return [...map.querySelectorAll('.leaflet-tile-pane img.leaflet-tile-loaded')].some(tile => {
+    const level = tile.closest('.leaflet-tile-container');
+    if (!level || before.levels.has(level) || !tile.complete || !tile.naturalWidth ||
+        !tile.checkVisibility({opacityProperty:true, visibilityProperty:true})) return false;
+    const box = tile.getBoundingClientRect();
+    return box.width === tile.offsetWidth && box.height === tile.offsetHeight &&
+      box.right > bounds.left && box.left < bounds.right && box.bottom > bounds.top && box.top < bounds.bottom;
+  });
+}
+
 export async function performTask(page, task) {
   const frame = page.frameLocator('.site-tool-frame');
   switch (task) {
@@ -195,8 +233,9 @@ export async function performTask(page, task) {
       const select = page.getByLabel('Filter by region');
       const value = await select.locator('option').nth(1).getAttribute('value');
       await select.selectOption(value);
-      await page.waitForFunction(value => new URLSearchParams(location.search).has('region') &&
-        document.querySelector('[aria-label="Filter by region"]').value === value, value);
+      const map = await mapHandle(page);
+      try { await page.waitForFunction(scopeRendered, { map, value }, { polling: 50 }); }
+      finally { await map.dispose(); }
       return;
     }
     case 'filter':
@@ -205,15 +244,15 @@ export async function performTask(page, task) {
       await page.locator('.lib-card:visible').filter({hasNotText:'MQTT.js'}).first().waitFor({state:'hidden'});
       return;
     case 'zoom': {
-      const tiles = frame.locator('#liveMap .leaflet-tile-pane img.leaflet-tile-loaded');
-      const previous = await tiles.first().evaluate(() => JSON.parse(localStorage.getItem('live-map-view') || '{}').zoom);
-      await frame.locator('#liveMap .leaflet-control-zoom-in').click();
       const doc = await (await page.locator('iframe.site-tool-frame').elementHandle()).contentFrame();
-      await doc.waitForFunction(before => {
-        const zoom = JSON.parse(localStorage.getItem('live-map-view') || '{}').zoom;
-        return Number.isFinite(zoom) && (before == null || zoom > before) &&
-          [...document.querySelectorAll('#liveMap .leaflet-tile-pane img.leaflet-tile-loaded')].some(image => image.naturalWidth > 0);
-      }, previous);
+      const previous = await doc.evaluateHandle(() => ({
+        zoom: JSON.parse(localStorage.getItem('live-map-view') || '{}').zoom,
+        levels: new Set(document.querySelectorAll('#liveMap .leaflet-tile-container')),
+      }));
+      try {
+        await frame.locator('#liveMap .leaflet-control-zoom-in').click();
+        await doc.waitForFunction(zoomRendered, previous);
+      } finally { await previous.dispose(); }
       return;
     }
     case 'packets': {

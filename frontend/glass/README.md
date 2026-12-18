@@ -101,6 +101,9 @@ Keep the browser, host load, archive, consent and network profile consistent.
 Record the revision, browser version and date alongside the JSON lines.
 The script stops on HTTP 429. A missing result, error, unexpected overflow
 or incomplete map requires investigation. Keep failures in the report.
+The lab records page errors, HTTP errors and failed connections by category.
+Requests cancelled by the browser are counted separately in `aborted`.
+Closing the test context ends collection.
 Do not replace failed visits with successful reruns.
 
 - Times are milliseconds from navigation, except for action duration. Compare

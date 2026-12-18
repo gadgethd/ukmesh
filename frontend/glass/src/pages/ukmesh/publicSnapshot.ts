@@ -3,15 +3,30 @@ import { fetchJson } from '../../utils/api.js';
 type PublicMapPage = {
   nodes: MeshNode[];
   page: {
-    snapshot: string;
-    nextCursor: string | null;
+    snapshot?: string;
+    nextCursor?: string | null;
     complete: boolean;
-    returned: number;
-    rowLimit: number;
+    returned?: number;
+    rowLimit?: number;
   };
 };
 const MAP_PAGE_LIMIT = 1000;
 const MAP_MAX_PAGES = 100;
+
+// A complete single page can omit paging metadata. Never turn a broken page
+// into a smaller directory (or a reported zero) by dropping invalid rows.
+function validPage(value: unknown): value is PublicMapPage {
+  const { nodes, page } = (value ?? {}) as Partial<PublicMapPage>;
+  if (!Array.isArray(nodes) || nodes.length > MAP_PAGE_LIMIT || typeof page?.complete !== 'boolean') return false;
+  const { returned, rowLimit, snapshot, complete, nextCursor } = page;
+  if (returned !== undefined && returned !== nodes.length) return false;
+  if (rowLimit !== undefined && (!Number.isSafeInteger(rowLimit) || rowLimit < 1 || rowLimit < nodes.length)) return false;
+  if (snapshot !== undefined && (typeof snapshot !== 'string' || !snapshot.trim())) return false;
+  if (!nodes.every(node => typeof node?.node_id === 'string' && node.node_id.trim().length > 0)) return false;
+  if (complete) return nextCursor == null;
+  return !!snapshot && nodes.length > 0 && typeof nextCursor === 'string' && nextCursor.trim().length > 0;
+}
+
 export async function loadCompleteNodeSnapshot(
   signal: AbortSignal,
   network: string,
@@ -32,22 +47,20 @@ export async function loadCompleteNodeSnapshot(
     if (observer) params.set('observer', observer);
     if (snapshot) params.set('snapshot', snapshot);
     if (cursor) params.set('cursor', cursor);
-    const payload = await fetchJson<PublicMapPage>(
+    const payload = await fetchJson<unknown>(
       `/api/nodes/map?${params}`,
       { signal, cache: 'no-store' },
       { timeoutMs: 20_000, maxBytes: 12 * 1024 * 1024 },
     );
-    if (!payload || !Array.isArray(payload.nodes) || !payload.page) {
+    if (!validPage(payload)) {
       throw new Error('Repeater index returned an invalid page');
     }
     if (snapshot && payload.page.snapshot !== snapshot) {
       throw new Error('Repeater index snapshot changed while paging');
     }
-    snapshot = payload.page.snapshot;
+    snapshot = payload.page.snapshot ?? null;
     for (const node of payload.nodes) {
-      if (node && typeof node.node_id === 'string') {
-        nodes.set(node.node_id, { ...node, public_key: node.node_id });
-      }
+      nodes.set(node.node_id, { ...node, public_key: node.node_id });
     }
     if (payload.page.complete) return [...nodes.values()];
     if (!payload.page.nextCursor || seenCursors.has(payload.page.nextCursor)) {

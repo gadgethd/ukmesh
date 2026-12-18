@@ -70,8 +70,20 @@ async function measure(browser, profile, route, run) {
   page.setDefaultTimeout(25_000);
   let phase = 'navigation';
   let requests = 0;
+  const requestKind = url => url.origin !== base.origin ? 'provider'
+    : url.pathname.startsWith('/api/') ? 'api' : 'site';
   page.on('request', () => { requests++; });
   page.on('pageerror', () => row.errors.push('script'));
+  // Network failures can end before an HTTP status exists. Don't record
+  // request URLs, which can include the user's viewport or search terms.
+  const onFailed = request => {
+    if (request.failure()?.errorText === 'net::ERR_ABORTED') {
+      row.aborted = (row.aborted || 0) + 1;
+      return;
+    }
+    row.errors.push([requestKind(new URL(request.url())), 'network']);
+  };
+  page.on('requestfailed', onFailed);
   page.on('response', response => {
     if (response.status() < 400) return;
     const url = new URL(response.url());
@@ -79,8 +91,7 @@ async function measure(browser, profile, route, run) {
     const optional = local && response.status() === 404 && optional404.get(url.pathname);
     if (optional) row.optional.push(optional);
     else if (!(local && response.status() === 401 && url.pathname.startsWith('/api/owner/'))) {
-      const kind = local ? url.pathname.startsWith('/api/') ? 'api' : 'site' : 'provider';
-      row.errors.push([kind, response.status()]);
+      row.errors.push([requestKind(url), response.status()]);
     }
     if (response.status() === 429) row.rateLimited = true;
   });
@@ -123,6 +134,7 @@ async function measure(browser, profile, route, run) {
       return document.querySelector('.weather-retry') ? 'weather-retry' : undefined;
     }).catch(() => undefined);
   } finally {
+    page.off('requestfailed', onFailed);
     await context.close();
   }
   return row;

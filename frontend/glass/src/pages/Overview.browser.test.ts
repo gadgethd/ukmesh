@@ -94,6 +94,12 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(page.locator('.analysis-head [role=status]')).toContainText('Stale snapshot');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
     await expect(page.locator('.stats-international')).toContainText('Below reporting threshold');
+    const countRules = page.locator('.stats-international details');
+    await countRules.locator('summary').click();
+    await expect(countRules).toContainText('250 metres');
+    await expect(countRules).toContainText('20 recorded adverts');
+    await expect(countRules).toContainText('the UK and Crown dependencies');
+    await countRules.locator('summary').click();
     await expect(page.locator('.stats-page')).not.toContainText('200,930');
     await expect(page.locator('.analysis-archive')).toHaveCount(0);
     await page.goBack();
