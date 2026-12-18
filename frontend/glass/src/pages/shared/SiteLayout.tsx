@@ -57,7 +57,14 @@ export function SiteLayout({ brandName }: SiteLayoutProps) {
 
   return (
     <div className="site-layout">
-      <a href={location.pathname+location.search+"#site-main"} className="ui-skip-link">Skip to content</a>
+      <a href={pathname + search + '#site-main'} className="ui-skip-link" onClick={event => {
+        // Skipping the navigation must preserve the selected repeater or guide.
+        if (!mainRef.current || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        mainRef.current.focus({ preventScroll: true });
+        mainRef.current.scrollTop = 0;
+        window.scrollTo(0, 0);
+      }}>Skip to content</a>
       <header className="site-header">
         <div className="site-header__inner">
           <Link to="/" className="site-header__brand" aria-label={`${brandName} home`}>

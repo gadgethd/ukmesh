@@ -1,5 +1,10 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from relay_archive import adjacent, flood, prefix_index
+from unittest.mock import patch
+
+from relay_archive import adjacent, aggregate, flood, prefix_index
 
 
 class EvidenceTest(unittest.TestCase):
@@ -28,6 +33,37 @@ class EvidenceTest(unittest.TestCase):
         self.assertNotIn('AA0011', lookup)
         self.assertEqual(list(adjacent([lookup.get(p) for p in ('BB0011', 'AA0011', 'CC0011')])), [])
         self.assertEqual(list(adjacent(['A', 'A', None, 'B', 'C'])), [('B', 'C')])
+
+    def test_pair_totals_deduplicate_receivers_and_exclude_conflicting_directions(self):
+        nodes = []
+        for index, prefix in enumerate(['123456', 'ABCDEF', 'BB0011']):
+            key = prefix.ljust(64, '0')
+            nodes.append(dict(node_id=key, public_key=key, name=f'Relay {index}', role='2',
+                              lat=str(51 + index), lon='-1', network='ukmesh', last_mqtt_observer_seen_at=''))
+        packets = []
+
+        def hear(packet_hash, path):
+            packets.append(dict(self.row, packet_hash=packet_hash, route_type='1', path=path,
+                                time=str(len(packets)), network='ukmesh', rx_node_id=f'RX{len(packets)}',
+                                src_node_id='', raw_hex='1582' + path.replace('>', '') + packet_hash))
+
+        for packet in ('01', '01', '02', '03'):
+            hear(packet, '123456>ABCDEF')
+        for packet in ('03', '04'):
+            hear(packet, 'ABCDEF>123456')
+        # Four receptions of only three distinct packets cannot create a pair.
+        for packet in ('05', '06', '07', '07'):
+            hear(packet, '123456>BB0011')
+
+        inputs = dict(nodes=nodes, packets=packets, raw_packets=packets)
+        with TemporaryDirectory() as directory, \
+                patch('relay_archive.rows', side_effect=lambda _, name: inputs[name]), \
+                patch('relay_archive.region_model', return_value=[]), patch('builtins.print'):
+            aggregate(None, Path(directory))
+            graph = json.loads((Path(directory) / 'repeater-paths.json').read_text())
+        # Hash 03 contributes once to the total and to neither direction.
+        self.assertEqual(graph['edges'], [[0, 1, 4, 2, 1]])
+        self.assertEqual([n['name'] for n in graph['nodes']], ['Relay 0', 'Relay 1'])
 
 
 if __name__ == '__main__':

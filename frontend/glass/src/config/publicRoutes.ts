@@ -117,7 +117,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     path: '/topology',
     component: 'topology',
     title: 'Repeater Topology — UK Mesh Network',
-    description: 'Explore recent viable repeater relationships, highly connected relay hubs, and observed MeshCore network topology across the UK.',
+    description: 'Explore observed MeshCore repeater links, packet counts by direction and bridges in a dated sample.',
     sitemap: true,
   },
   {
@@ -138,7 +138,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = [
     path: '/regions',
     component: 'regions',
     title: 'Regions — UK Mesh Network',
-    description: 'MeshCore region scoping on the UK mesh: which regions carry scoped flood traffic, the repeaters relaying it, and their observed regional footprints.',
+    description: 'Compare packet totals for MeshCore scopes and the relay areas observed in a dated UK Mesh sample.',
     sitemap: true,
   },
   {

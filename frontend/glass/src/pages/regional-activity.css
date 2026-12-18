@@ -1,0 +1,74 @@
+.mesh-regions .atlas-rail > header,
+.regional-selection {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:4px 8px;
+  align-items:center;
+}
+.mesh-regions .atlas-rail > header h2 {margin:0}
+.mesh-regions .atlas-rail > header time,.regional-selection small {grid-column:1/-1}
+.mesh-regions .atlas-rail > header button,.regional-selection button,.regional-methods summary {
+  background:none;
+  border:none;
+  color:var(--accent);
+  font:540 13px/1.5 var(--font-body);
+  cursor:pointer;
+  min-height:30px;
+  padding:4px 0;
+}
+.mesh-regions .atlas-rail > header button {grid-column:2;grid-row:1}
+.mesh-regions .atlas-stats > div:last-child {text-align:right}
+.mesh-regions .atlas-stats strong {margin-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mesh-regions .atlas-stats small {letter-spacing:normal}
+.mesh-regions .atlas-rail .regional-methods {
+  font:13px/1.5 var(--font-body);
+  border-top:1px solid var(--border);
+  color:var(--text-secondary);
+}
+.regional-methods p {margin:8px 0 0}
+.regional-selection {font-size:14px}
+.regional-key {
+  position:absolute;
+  bottom:36px;
+  left:12px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 14px;
+  max-width:calc(100% - 24px);
+  border:1px solid var(--border);
+  border-radius:var(--radius-md);
+  background:#0a1925ed;
+  padding:7px 12px;
+  color:#dbe5ed;
+  pointer-events:none;
+  font:13px/1.4 var(--font-body);
+}
+.regional-key strong {font-weight:580}
+.regional-key span {display:inline-flex;align-items:center;gap:6px}
+.regional-key span::before {
+  content:'';
+  width:9px;
+  height:9px;
+  border-radius:50%;
+  background:#22c55e;
+}
+.regional-key .regional-unscoped::before {background:#ef4444}
+.mesh-regions .regional-show {
+  position:absolute;
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+  background:#0a1925;
+}
+@media(max-width:940px) {
+  .mesh-regions .atlas-rail > header button,.regional-selection button,.regional-methods summary,
+  .mesh-regions .atlas-layers label,.mesh-regions .atlas-filter select {min-height:44px}
+}
+@media(max-width:560px) {
+  .regional-key {padding:6px 9px;gap:2px 12px;font-size:12px}
+  .regional-key strong {flex-basis:100%}
+}
+@media(max-width:365px) {
+  .mesh-regions .atlas-rail > header h2 {font-size:18px}
+  .mesh-regions .atlas-stats strong {font-size:21px}
+}

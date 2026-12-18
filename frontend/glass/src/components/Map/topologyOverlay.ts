@@ -77,6 +77,7 @@ export function buildTopologyLinksGeoJSON(
           target: link.target,
           observations,
           strong_observations: Number(link.strongObservations) || 0,
+          limited: link.reciprocal === false,
           color: linkColor(link, selected),
           width: Math.min(5.5, 0.9 + strength * 3.2),
           opacity: selected ? 0.96 : selectedNodeId ? 0.08 : 0.34 + strength * 0.42,
@@ -106,7 +107,8 @@ export function buildTopologyNodesGeoJSON(
         name: node.name,
         // The vector tile font has no emoji glyphs. Keep the full
         // station name available in the text list and tooltip.
-        label: node.name?.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0F\u200D\u20E3\uFFFD]/gu, '').trim() || node.nodeId.slice(0, 8),
+        label: node.name?.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\uFE0F\u200D\u20E3\uFFFD]/gu, '')
+          .trim().replace(/\s+(?:repeater|rpt)$/i, '') || 'Repeater',
         degree: Math.max(0, Number(node.degree) || 0),
         observations: Math.max(0, Number(node.observations) || 0),
         selected: node.nodeId === selectedNodeId,
