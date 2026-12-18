@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as maplibregl from './maplibre.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
 import { DEFAULT_CENTER } from './mapConfig.js';
+import { minimumEachWay } from '../../pages/ukmesh/archivedTopology.js';
 import {
   hasCoordinates,
   observedLinkColour,
@@ -13,6 +14,7 @@ import {
 
 const TOPOLOGY_LINK_HALO_LAYER = 'topology-links-halo';
 const TOPOLOGY_LINK_LAYER = 'topology-links';
+const TOPOLOGY_LIMITED_LAYER = 'topology-links-limited';
 const TOPOLOGY_NODE_HIT_LAYER = 'topology-node-hit';
 const TOPOLOGY_NODE_HALO_LAYER = 'topology-node-halo';
 const TOPOLOGY_NODE_LAYER = 'topology-node';
@@ -72,6 +74,9 @@ function TopologyMapOverlay({
   onNodeSelect,
 }: TopologyMapOverlayProps): null {
   const [styleGeneration, setStyleGeneration] = useState(0);
+  // Changing a selection updates the current route, never the native map controls.
+  const select = useRef(onNodeSelect);
+  useLayoutEffect(() => { select.current = onNodeSelect; }, [onNodeSelect]);
   useEffect(() => {
     const install = () => {
       if (!map.getStyle()) return;
@@ -93,15 +98,19 @@ function TopologyMapOverlay({
           'line-opacity': ['get', 'halo_opacity'],
         },
       });
-      addTopologyLayer(map, {
-        ...topologyLinkLayerBase,
-        id: TOPOLOGY_LINK_LAYER,
-        paint: {
-          'line-color': ['get', 'color'],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 4, ['*',0.46,['get', 'width']], 8, ['*',0.76,['get','width']], 11, ['get','width']],
-          'line-opacity': ['get', 'opacity'],
-        },
-      });
+      for (const limited of [true, false]) {
+        addTopologyLayer(map, {
+          ...topologyLinkLayerBase,
+          id: limited ? TOPOLOGY_LIMITED_LAYER : TOPOLOGY_LINK_LAYER,
+          filter: ['==', ['get', 'limited'], limited],
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 4, ['*',0.46,['get', 'width']], 8, ['*',0.76,['get','width']], 11, ['get','width']],
+            'line-opacity': ['get', 'opacity'],
+            ...(limited && { 'line-dasharray': [3, 2.5] }),
+          },
+        });
+      }
       addTopologyLayer(map, {
         id: TOPOLOGY_NODE_HIT_LAYER,
         type: 'circle',
@@ -191,13 +200,17 @@ function TopologyMapOverlay({
 
     const handleNodeClick = (event: maplibregl.MapLayerMouseEvent) => {
       const nodeId = event.features?.[0]?.properties?.['node_id'];
-      if (typeof nodeId === 'string' && nodeId.length > 0) onNodeSelect(nodeId);
+      if (typeof nodeId === 'string' && nodeId.length > 0) select.current(nodeId);
     };
     const tip = new maplibregl.Popup({ closeButton: false, offset: 12, focusAfterOpen: false });
     const handlePointerEnter = (event: maplibregl.MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = 'pointer';
       const props = event.features?.[0]?.properties;
-      if (props) tip.setLngLat(event.lngLat).setText(`${props['name'] || props['label']} · ${props['degree']} links`).addTo(map);
+      if (props) {
+        const note = props['bridge'] ? ' · Bridge in this sample' : '';
+        const links = props['degree'] === 1 ? 'link' : 'links';
+        tip.setLngLat(event.lngLat).setText(`${props['name'] || props['label']} · ${props['degree']} ${links}${note}`).addTo(map);
+      }
     };
     const handlePointerLeave = () => { map.getCanvas().style.cursor = ''; tip.remove(); };
     map.on('click', TOPOLOGY_NODE_HIT_LAYER, handleNodeClick);
@@ -221,6 +234,7 @@ function TopologyMapOverlay({
           TOPOLOGY_NODE_HALO_LAYER,
           TOPOLOGY_NODE_HIT_LAYER,
           TOPOLOGY_LINK_LAYER,
+          TOPOLOGY_LIMITED_LAYER,
           TOPOLOGY_LINK_HALO_LAYER,
         ]) {
           if (map.getLayer(layerId)) map.removeLayer(layerId);
@@ -229,7 +243,7 @@ function TopologyMapOverlay({
         if (map.getSource('topology-links')) map.removeSource('topology-links');
       } catch { /* EmbeddedMap owns final map teardown */ }
     };
-  }, [map, onNodeSelect]);
+  }, [map]);
 
   useEffect(() => {
     if (styleGeneration === 0 || !map.getStyle()) return;
@@ -308,9 +322,9 @@ export function TopologyMap({
       )}
       <div className="topology-page__map-legend" aria-label="Topology map legend">
         <span><i className="topology-page__legend-swatch topology-page__legend-swatch--strong" /> Repeater</span>
-        <span><i className="topology-page__legend-swatch topology-page__legend-swatch--bridge" /> Bridge</span>
-        <span><i className="topology-link-sample" style={{ backgroundColor: observedLinkColour(true, !!selectedNodeId) }} /> 4+ each way</span>
-        <span><i className="topology-link-sample" style={{ backgroundColor: observedLinkColour(false, !!selectedNodeId) }} /> Fewer than 4 one way</span>
+        <span><i className="topology-page__legend-swatch topology-page__legend-swatch--bridge" /> Bridge in this sample</span>
+        <span><i className="topology-link-sample" style={{ backgroundColor: observedLinkColour(true, !!selectedNodeId) }} /> {minimumEachWay}+ packets each way</span>
+        <span><i className="topology-link-sample is-limited" style={{ backgroundColor: observedLinkColour(false, !!selectedNodeId) }} /> Under {minimumEachWay} in at least one direction</span>
       </div>
     </div>
   );

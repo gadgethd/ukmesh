@@ -6,7 +6,8 @@ import traffic from './relay-areas.json';
 // main regional map contributed to the named footprints. No station IDs.
 export const regions: RegionSummary[] = snapshot.filter(row => row.packetsTotal >= 4).map(row => ({
   ...row, confidence: 'confirmed', memberCount: row.members.length, repeaterMemberCount: row.members.length,
-  firstSeen: null, lastSeen: null, footprint: row.footprint as RegionSummary['footprint'],
+  // The archive only draws an outline if the evidence builder supplied one.
+  firstSeen: null, lastSeen: null, footprint: (row.footprint ?? []) as RegionSummary['footprint'],
   members: row.members.map(member => ({...member, name: null})),
 }));
 
@@ -28,7 +29,7 @@ for (const region of regions) {
 }
 export const roleOptions = {
   members: 'Named scopes',
-  shared: 'Shared by regions',
+  shared: 'Shared across scopes',
   all: 'All relay areas',
 };
 export const statusOptions = {
@@ -51,4 +52,19 @@ export function filterAreas(region: string | undefined, role: AreaRole, status: 
     if (status === 'other') return !area.scopedPackets;
     return true;
   });
+}
+
+// The archive assigns a packet to a single unambiguous named scope. Several
+// relay areas may have forwarded it, so never sum their counts for the total.
+const namedPackets = regions.reduce((sum, region) => sum + region.packetsTotal, 0);
+const namedAreas = filterAreas(undefined, 'members', 'all').length;
+const sharedAreas = filterAreas(undefined, 'shared', 'all').length;
+export const overlap = { namedAreas, sharedAreas };
+
+export function scopeEvidence(region: RegionSummary | undefined, role: AreaRole, status: AreaStatus) {
+  return {
+    packets: region?.packetsTotal ?? namedPackets,
+    areaTotal: region?.members.length ?? (role === 'all' ? cells.size : namedAreas),
+    areas: filterAreas(region?.name, role, status),
+  };
 }

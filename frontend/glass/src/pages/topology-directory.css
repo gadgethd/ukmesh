@@ -1,0 +1,55 @@
+.mesh-topology .topology-link-sample.is-limited,
+.topology-directory .pair-class[data-limited=true]::before {
+  mask-image:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 8px);
+}
+.topology-directory .atlas-ranking {
+  overscroll-behavior:contain;
+  scroll-padding-block:3px;
+}
+.topology-directory .atlas-ranking .topology-result {
+  display:grid;align-items:center;grid-template-columns:10px minmax(0,1fr) auto;
+  gap:4px 8px;min-height:44px;padding:9px 5px;
+  border-top:1px solid var(--border);text-decoration:none;overflow-wrap:anywhere;
+  color:var(--text-primary);font:500 14px/1.4 var(--font-body);
+}
+.topology-directory .topology-result:is(:hover,:focus-visible) {
+  background:var(--accent-dim);color:var(--accent);
+}
+.topology-directory :is(.topology-result,h3):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.topology-directory h3:focus-visible {outline-offset:3px}
+.topology-directory .atlas-ranking i.is-bridge {border-radius:2px;transform:rotate(45deg)}
+.topology-directory .topology-selected small span {color:#ffd77e}
+.topology-directory .pair-evidence {
+  grid-column:2/-1;display:flex;align-items:baseline;gap:2px 12px;flex-wrap:wrap;
+  font-size:12px;color:var(--text-secondary);
+}
+.topology-directory .pair-evidence b {color:var(--text-primary)}
+.topology-directory .pair-class {display:inline-flex;align-items:center;gap:5px;margin-left:auto}
+.topology-directory .pair-class::before {
+  content:"";width:18px;height:3px;border-radius:2px;background:#61eaff;
+}
+.topology-directory .pair-class[data-limited=true]::before {background:#c3cdd3}
+.topology-paging {
+  display:flex;align-items:center;gap:6px;
+  color:var(--text-secondary);font-size:13px;
+}
+.topology-paging span {margin-right:auto}
+.topology-paging button {
+  width:36px;height:36px;border:1px solid var(--border);border-radius:50%;
+  color:var(--text-primary);background:var(--bg-panel-alt);font:500 22px/1 var(--font-body);cursor:pointer;
+}
+.topology-paging button:disabled {opacity:.45;cursor:default}
+.topology-method {font-size:13px;line-height:1.5;color:var(--text-secondary)}
+.topology-method summary {cursor:pointer;color:var(--accent);padding-block:4px}
+.topology-method p {margin:6px 0 0}
+.topology-directory>p[role=status] {margin:0;color:#ffd77e;font-size:14px}
+@media (pointer:coarse) {
+  .topology-paging button {width:44px;height:44px}
+  .topology-directory .atlas-search {font-size:16px;min-height:44px}
+  .topology-method summary {padding-block:12px}
+}
+@media (max-width:940px) {
+  .mesh-topology .topology-directory .atlas-ranking {max-height:none;overflow:visible}
+  .topology-directory :is(h3,.topology-result) {scroll-margin-top:80px}
+  .mesh-topology .topology-page__map-legend {gap:3px 14px}
+}

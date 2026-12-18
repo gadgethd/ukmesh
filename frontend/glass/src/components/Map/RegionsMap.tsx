@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import * as maplibregl from './maplibre.js';
 import { loadFallbackCities } from './basemapFallback.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
+import { useCommittedRef } from '../../hooks/useCommittedRef.js';
 import { hasCoordinates, regionPolygons } from '../../features/regions/model.js';
 import {
   buildRegionAreasGeoJSON,
@@ -42,6 +43,7 @@ type RegionsMapProps = {
   privacyGeneration: number;
   onRegionSelect: (region: string) => void;
   onRepeaterSelect: (nodeId: string) => void;
+  onShowLayers?: () => void;
 };
 
 type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration' | 'onCities'> & {
@@ -99,6 +101,10 @@ function RegionsMapOverlay({
   onRepeaterSelect,
 }: RegionsMapOverlayProps): null {
   const [styleGeneration, setStyleGeneration] = useState(0);
+  // A URL change can replace the navigation callbacks. Do not tear down
+  // the map layers and controls just to attach new handlers.
+  const selectArea = useCommittedRef(onRepeaterSelect);
+  const selectRegion = useCommittedRef(onRegionSelect);
   useEffect(() => {
     const install = () => {
       // A replacement style can still be fetching when this effect mounts.
@@ -246,13 +252,13 @@ function RegionsMapOverlay({
 
     const handleRepeaterClick = (event: maplibregl.MapLayerMouseEvent) => {
       const nodeId = event.features?.[0]?.properties?.['node_id'];
-      if (typeof nodeId === 'string' && nodeId.length > 0) onRepeaterSelect(nodeId);
+      if (typeof nodeId === 'string' && nodeId.length > 0) selectArea.current(nodeId);
     };
     const handleAreaClick = (event: maplibregl.MapLayerMouseEvent) => {
       // A repeater dot sitting inside a shape must win over the shape itself.
       if (map.queryRenderedFeatures(event.point, { layers: [REGION_REPEATER_HIT_LAYER] }).length > 0) return;
       const region = event.features?.[0]?.properties?.['region'];
-      if (typeof region === 'string' && region.length > 0) onRegionSelect(region);
+      if (typeof region === 'string' && region.length > 0) selectRegion.current(region);
     };
     const handlePointerEnter = () => { map.getCanvas().style.cursor = 'pointer'; };
     const handlePointerLeave = () => { map.getCanvas().style.cursor = ''; };
@@ -293,7 +299,7 @@ function RegionsMapOverlay({
         if (map.getSource(UNATTRIBUTED_SOURCE)) map.removeSource(UNATTRIBUTED_SOURCE);
       } catch { /* EmbeddedMap owns final map teardown */ }
     };
-  }, [map, onRegionSelect, onRepeaterSelect]);
+  }, [map, selectArea, selectRegion]);
 
   useEffect(() => {
     if (styleGeneration === 0 || !map.getStyle()) return;
@@ -370,21 +376,26 @@ export function RegionsMap({
   privacyGeneration,
   onRegionSelect,
   onRepeaterSelect,
+  onShowLayers,
 }: RegionsMapProps): React.ReactElement {
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const handleMapReady = useCallback((nextMap: maplibregl.Map | null) => setMap(nextMap), []);
   const selected = regions.find(region => region.name === selectedRegion);
   const node = repeaters.find(repeater => repeater.nodeId === selectedNodeId);
+  const hasShape = selected ? Boolean(selected.footprint?.length)
+    : regions.some(region => !region.name.endsWith('-admin') && region.footprint?.length);
+  const showKey = network === 'ukmesh-archive' && repeatersVisible && repeaters.length > 0;
+  const hidden = !showKey && !(shapesVisible && hasShape) && (!shapesVisible || !repeatersVisible);
   const fitSelection = useCallback(() => {
     if (!map) return;
     const bounds = new maplibregl.LngLatBounds();
     if (node && hasCoordinates(node)) {
       bounds.extend([node.lon, node.lat]);
-    } else if (selected) {
+    } else if (selected && (shapesVisible || network !== 'ukmesh-archive')) {
       const areas = regionPolygons(selected);
       if (areas.length) {
         for (const [outer] of areas) for (const point of outer!) bounds.extend(point);
-      } else {
+      } else if (network !== 'ukmesh-archive') {
         for (const member of selected.members) {
           if (hasCoordinates(member)) bounds.extend([member.lon, member.lat]);
         }
@@ -407,8 +418,8 @@ export function RegionsMap({
       bounds.extend([-8.7, 49.8]);
       bounds.extend([2, 60.9]);
     }
-    map.fitBounds(bounds, { padding: { top: 36, bottom: 58, left: 28, right: 28 }, maxZoom: network === 'ukmesh-archive' ? 9 : node ? 12 : 10, duration: 0 });
-  }, [map, selected, node, network, regions, repeaters, shapesVisible, repeatersVisible]);
+    map.fitBounds(bounds, { padding: { top: 48, bottom: showKey ? 86 : 58, left: 28, right: 28 }, maxZoom: network === 'ukmesh-archive' ? 9 : node ? 12 : 10, duration: 0 });
+  }, [map, selected, node, network, regions, repeaters, shapesVisible, repeatersVisible, showKey]);
   useEffect(() => {
     void loadFallbackCities().then(data => onCities(data.features)).catch(() => {});
   }, [onCities]);
@@ -454,6 +465,13 @@ export function RegionsMap({
           {node ? 'Centre on area' : selected ? 'Fit region' : network === 'ukmesh-archive' ? 'Fit map' : 'Fit UK'}
         </button>
       )}
+      {showKey && <div className="regional-key">
+        <strong>Observed relay areas</strong>
+        {repeaters.some(area => area.scopedPackets > 0) && <span>Scoped traffic</span>}
+        {repeaters.some(area => !area.scopedPackets) && <span className="regional-unscoped">Unscoped only</span>}
+      </div>}
+      {hidden && onShowLayers &&
+        <button type="button" className="site-btn site-btn--ghost regional-show" onClick={onShowLayers}>Show layers</button>}
     </div>
   );
 }
