@@ -23,16 +23,20 @@ function charts(count = 0, end = asOf) {
 }
 
 async function mockDev(page: Page, firstVisit = false) {
-  const state = { failed:false, pending:Promise.resolve(), chart:charts(), international:'below-threshold', overviewRequests:0 };
+  const state = { failed:false, pending:Promise.resolve(), chart:charts(), international:'below-threshold',
+    overviewRequests:0, fullRequests:0, generation:1 };
   if (!firstVisit) await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1','1'));
   await page.route('**/*', async route => {
     const {pathname, searchParams, hostname} = new URL(route.request().url());
     if (hostname !== '127.0.0.1') return route.abort();
     if (!pathname.startsWith('/api/')) return route.continue();
     if (pathname === '/api/runtime-config') return route.fulfill({ json: {
-      version:1, packetArcs:false, heatmap:false, privacyGeneration:1, refreshAfterSeconds:300,
+      version:1, packetArcs:false, heatmap:false, privacyGeneration:state.generation, refreshAfterSeconds:300,
     }});
-    if (pathname === '/api/stats/charts' && searchParams.get('sections') === 'overview') state.overviewRequests++;
+    if (pathname === '/api/stats/charts') {
+      if (searchParams.get('sections') === 'overview') state.overviewRequests++;
+      else state.fullRequests++;
+    }
     await state.pending;
     if (state.failed) return route.fulfill({status:503, json:{}});
     if (pathname === '/api/stats/charts') return route.fulfill({json:state.chart});
@@ -101,6 +105,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(countRules).toContainText('250 metres');
     await expect(countRules).toContainText('20 recorded adverts');
     await expect(countRules).toContainText('the UK and Crown dependencies');
+    await expect(countRules).toContainText('zero latitude or longitude');
     await countRules.locator('summary').click();
     await expect(page.locator('.stats-page')).not.toContainText('200,930');
     await expect(page.locator('.analysis-archive')).toHaveCount(0);
@@ -155,6 +160,53 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(page.locator('.stats-international strong')).toHaveText('0');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
   } finally { release?.(); await browser.close(); }
+});
+
+browserTest('fast Back and source changes reuse only recent charts in the same privacy generation', {timeout:60_000}, async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({serviceWorkers:'block', reducedMotion:'reduce'});
+    await page.clock.setFixedTime(new Date(asOf));
+    const state = await mockDev(page);
+    const home = page.locator('.oh-total b');
+    const stats = page.locator('.analysis-readouts dd').first();
+    const source = page.getByLabel('Statistics source');
+    await page.goto(origin,{waitUntil:'domcontentloaded'});
+    await expect(home).toHaveText('0');
+    state.chart = charts(41);
+    for (let i = 0; i < 3; i++) {
+      await page.locator('.oh-traffic a').click();
+      await expect(stats).toHaveText('41');
+      await source.selectOption('archive');
+      await expect(page.locator('.analysis-history h3')).toContainText('254,198 receptions');
+      await source.selectOption('network');
+      await expect(stats).toHaveText('41');
+      await page.goBack();
+      await expect(home).toHaveText('41');
+    }
+    assert.deepEqual([state.overviewRequests,state.fullRequests],[1,1]);
+
+    await page.clock.setFixedTime(new Date(Date.parse(asOf) + 31_000));
+    state.chart = charts(42);
+    await page.locator('.oh-traffic a').click();
+    await expect(stats).toHaveText('42');
+    assert.equal(state.fullRequests,2);
+    await source.selectOption('archive');
+    state.generation = 2;
+    state.chart = charts(12);
+    state.chart.snapshot.visibilityGeneration = 2;
+    const changed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/runtime-config');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', {configurable:true, value:'hidden'});
+      document.dispatchEvent(new Event('visibilitychange'));
+      Reflect.deleteProperty(document, 'visibilityState');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await (await changed).finished();
+    await source.selectOption('network');
+    await expect(stats).toHaveText('12');
+    assert.equal(state.fullRequests,3);
+  } finally { await browser.close(); }
 });
 
 browserTest('Failed requests never show an archive and retries keep dates and network scope intact', {timeout:60_000}, async () => {
