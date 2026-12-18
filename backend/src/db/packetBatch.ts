@@ -328,8 +328,9 @@ export async function persistEntriesCore(
     'int', 'uuid', 'timestamptz', 'text', 'text', 'text', 'text', 'text', 'text',
     'int', 'int', 'int', 'double precision', 'double precision', 'text', 'text',
     'text', 'int', 'text[]', 'int', 'text', 'text', 'text', 'bigint', 'boolean', 'boolean', 'jsonb',
-    'text', 'text', 'text', 'int', 'int',
+    'text', 'text', 'text', 'text', 'text', 'text', 'int', 'int',
   ];
+  if (casts.length !== columnsPerRow) throw new Error('PACKET_BATCH_CAST_MISMATCH');
   const params: unknown[] = [];
   const values = entries.map(({ input: packet, observationId }, rowIndex) => {
     const offset = rowIndex * columnsPerRow;
