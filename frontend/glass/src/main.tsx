@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
+import { preconnect } from 'react-dom';
 import { LoadingIndicator } from './components/LoadingIndicator.js';
 import { AppErrorBoundary } from './components/app/AppErrorBoundary.js';
 import {
@@ -36,6 +37,10 @@ const isAppDomain = appOnly || (!websiteOnly && (!appHostname || hostname === ap
 if (isAppDomain) document.title = 'MeshCore Analytics';
 
 async function bootstrap(): Promise<void> {
+  // Avoid opening a third-party connection on pages that do not need tiles.
+  if (/^\/(regions|topology|tropo)\/?$/.test(location.pathname)) {
+    preconnect('https://tiles.openfreemap.org', { crossOrigin: 'anonymous' });
+  }
   // Client error capture must be installed before any module can throw.
   if (buildSite !== 'dev' && !devWebsite) installProductionAnalytics();
   if (!isAppDomain && buildSite !== 'dev') installPublicWebVitals(window.location.pathname);
@@ -47,7 +52,7 @@ async function bootstrap(): Promise<void> {
 
   ReactDOM.createRoot(root).render(
     <React.StrictMode>
-      <AppErrorBoundary>
+      <AppErrorBoundary reportErrors={buildSite !== 'dev' && !devWebsite}>
         <Suspense fallback={<LoadingIndicator label="Loading..." variant="overlay" />}>
           {isAppDomain && App ? <App /> : PublicWebsite ? <PublicWebsite /> : null}
         </Suspense>

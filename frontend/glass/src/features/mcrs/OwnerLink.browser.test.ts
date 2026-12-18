@@ -11,10 +11,10 @@ const publicKey = 'AB'.repeat(32);
 const digest = '4'.repeat(64);
 const signature = '5'.repeat(128);
 
-type Session = 'valid' | 'mismatch' | 'expired';
+type Session = 'valid' | 'mismatch' | 'expired' | 'signed-out' | 'proof-conflict' | 'status-conflict';
 async function mockOwner(page: Page, session: Session) {
   let linked = false;
-  let signedOut = false;
+  let signedOut = session === 'signed-out';
   let sessionReads = 0;
   const ownerRequests: string[] = [];
   const proof: Array<{ action: string; body: unknown }> = [];
@@ -53,13 +53,17 @@ async function mockOwner(page: Page, session: Session) {
       case 'GET /api/owner/packet-sharing':
         return route.fulfill({ json: { nodeId: publicKey, featureEnabled: true, enabled: false, destinations: [] } });
       case 'GET /api/mqtt-enrollment/options':
-        return route.fulfill({ json: { enabled: true, existingOwner: true, ownerUsername: session === 'mismatch' ? 'different-owner' : expectedOwner } });
+        return route.fulfill({ json: { enabled: true, existingOwner: !signedOut,
+          ownerUsername: signedOut ? null : session === 'mismatch' ? 'different-owner' : expectedOwner } });
       case 'POST /api/mqtt-enrollment/start':
       case 'POST /api/mqtt-enrollment/prove':
       case 'POST /api/mqtt-enrollment/status': {
         const action = pathname.split('/').pop()!;
         proof.push({ action, body: request.postDataJSON() });
         if (action === 'start') return route.fulfill({ json: { digest } });
+        if ((action === 'prove' && session === 'proof-conflict') || (action === 'status' && session === 'status-conflict')) {
+          return route.fulfill({ status: 409, body: 'Conflict' });
+        }
         if (action === 'prove') {
           if (session === 'expired') {
             signedOut = true;
@@ -89,6 +93,7 @@ function ownerTest(name: string, session: Session, test: (page: Page, mock: Awai
     const browser = await chromium.launch({ ...browserLaunchOptions(), args: ['--disable-gpu'] });
     try {
       const page = await browser.newPage({
+        isMobile: session === 'signed-out', hasTouch: session === 'signed-out',
         serviceWorkers: 'block', reducedMotion: 'reduce', viewport: { width: session === 'expired' ? 390 : 1280, height: 900 },
       });
       page.setDefaultTimeout(20_000);
@@ -128,7 +133,7 @@ const proofRequests = [
 ownerTest('the isolated preview leads to manual proof and a refreshed owner dashboard', 'valid', async (page, mock) => {
   await page.goto(origin + '/login?view=preview');
   const main = page.getByRole('main');
-  const preview = main.getByRole('button', { name: 'Link a repeater', exact: true });
+  const preview = main.getByRole('button', { name: 'Try linking', exact: true });
   await expect(preview).toBeEnabled();
   await expect(main.getByRole('navigation', { name: 'Owner portal sections' })).toHaveCount(0);
   await expect(main.getByRole('link', { name: /Health Check|Become an observer/i })).toHaveCount(0);
@@ -154,7 +159,7 @@ ownerTest('the isolated preview leads to manual proof and a refreshed owner dash
   assert.deepEqual(mock.proof, [...proofRequests, { action: 'status', body: { publicKey, expectedOwner } }]);
 });
 
-ownerTest('USB help leads to manual proof and an expired session requires a fresh sign-in', 'expired', async (page, mock) => {
+ownerTest('returning owners reach manual proof and an expired session requires a fresh sign-in', 'expired', async (page, mock) => {
   await page.goto(origin + '/flash');
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Already a UK Mesh observer?' })).toBeVisible();
@@ -185,6 +190,59 @@ ownerTest('USB help leads to manual proof and an expired session requires a fres
   await expect(linking).toHaveCount(0);
   assert.deepEqual(mock.proof, proofRequests);
 });
+
+ownerTest('mobile owners see their account route before both setup methods and keep linking intent through sign-in', 'signed-out', async (page, mock) => {
+  const main = page.getByRole('main');
+  const link = main.getByRole('link', { name: 'Link a repeater in the owner portal' });
+  const methods = main.getByRole('navigation', { name: 'Observer setup method' });
+  for (const [width, height] of [[320, 568], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const path of ['/flash', '/flash?mode=manual']) {
+      await page.goto(origin + path);
+      await expect(link).toHaveCount(1);
+      if (path === '/flash') {
+        await expect(page.locator('#mcrs-board + .mcrs-usb-help')).toContainText('USB connection help');
+      } else {
+        await expect(main.getByLabel('Choose your MQTT username')).toBeVisible();
+      }
+      await expect(link).toBeInViewport({ ratio: 1 });
+      await expect(link).toHaveAttribute('href', linkPath);
+      const box = (await link.boundingBox())!;
+      expect(box.y + box.height).toBeLessThan((await methods.boundingBox())!.y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await link.click();
+      await expect(page).toHaveURL(origin + linkPath);
+      const purpose = main.getByRole('heading', { name: 'Link a repeater' });
+      await expect(purpose).toBeInViewport();
+      const credentials = main.getByLabel('MQTT username', { exact: true });
+      expect((await purpose.boundingBox())!.y).toBeLessThan((await credentials.boundingBox())!.y);
+    }
+  }
+  await main.getByLabel('MQTT username', { exact: true }).fill(expectedOwner);
+  await main.getByLabel('MQTT password', { exact: true }).fill('fixture-password');
+  await main.getByRole('button', { name: 'Login', exact: true }).click();
+  await expect(linkingPanel(page).getByRole('button', { name: 'Enter proof manually' })).toBeVisible();
+  await expect(page).toHaveURL(origin + linkPath);
+  // Only the two visits to the public manual setup form check for a resumable session.
+  // Signing in must never start a challenge or claim a device on its own.
+  assert.deepEqual(mock.proof, [
+    { action: 'status', body: { expectedOwner: null } },
+    { action: 'status', body: { expectedOwner: null } },
+  ]);
+});
+
+for (const conflict of ['proof-conflict', 'status-conflict'] as const) {
+  ownerTest('a linking conflict keeps account ownership private at ' + conflict, conflict, async (page, mock) => {
+    await page.goto(origin + linkPath);
+    const linking = await submitProof(page);
+    const alert = linking.getByRole('alert');
+    await expect(alert).toContainText(conflict === 'proof-conflict' ? 'Check the signature' : 'Check My repeaters');
+    await expect(alert).not.toContainText(/another username|already registered|different-owner/i);
+    await expect(linking.getByText(/Repeater linked to/)).toHaveCount(0);
+    assert.deepEqual(mock.proof.map(step => step.action), conflict === 'proof-conflict'
+      ? ['start', 'prove'] : ['start', 'prove', 'status']);
+  });
+}
 
 ownerTest('a different owner in enrollment options blocks linking before proof', 'mismatch', async (page, mock) => {
   await page.goto(origin + linkPath);

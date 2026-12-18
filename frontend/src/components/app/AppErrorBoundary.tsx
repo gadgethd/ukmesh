@@ -3,7 +3,7 @@ import { postTelemetry } from '../../telemetry/clientErrors.js';
 
 type State = { error: Error | null };
 
-export class AppErrorBoundary extends React.Component<React.PropsWithChildren, State> {
+export class AppErrorBoundary extends React.Component<React.PropsWithChildren<{ reportErrors?: boolean }>, State> {
   state: State = { error: null };
 
   static getDerivedStateFromError(error: Error): State {
@@ -11,6 +11,7 @@ export class AppErrorBoundary extends React.Component<React.PropsWithChildren, S
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    if (this.props.reportErrors === false) return;
     postTelemetry({
       kind: 'crash',
       message: error.message,
@@ -24,7 +25,7 @@ export class AppErrorBoundary extends React.Component<React.PropsWithChildren, S
       <main className="app-error" role="alert">
         <span className="app-error__mark" aria-hidden="true">◈</span>
         <h1>This view could not be loaded</h1>
-        <p>The problem has been recorded. Reload the page to reconnect and request fresh network data.</p>
+        <p>Reload the page to reconnect and request fresh network data.</p>
         <button type="button" onClick={() => window.location.reload()}>Reload page</button>
       </main>
     );

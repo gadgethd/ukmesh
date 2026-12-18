@@ -2,31 +2,18 @@
 <div class="site-content site-prose">
     <div class="privacy-summary">
       <p>
-        This page explains what data the site collects, why, how long it is kept,
-        and how to exercise your rights. Both the browser diagnostics and the mesh
-        packet database are processed under the lawful basis of
-        <strong>legitimate interest</strong> (reliability, bug fixing, and operating
-        the network) — the full assessment is in the project repository.
+        This notice covers the UK Mesh development site. It uses a test network,
+        dated public records and labelled examples. Embedded services can have
+        different privacy settings.
       </p>
     </div>
 
     <section class="prose-section">
       <h2>Error diagnostics</h2>
       <p>
-        The site automatically records errors that happen in your browser so we can
-        find and fix faults. When an error occurs we store:
-      </p>
-      <ul>
-        <li>a truncated error message and stack trace,</li>
-        <li>the page path you were on (no query string),</li>
-        <li>your browser type, and</li>
-        <li>a pseudonymous hash of your IP address, rather than the address itself.</li>
-      </ul>
-      <p>
-        Diagnostic records omit account IDs, query strings and cookie contents.
-        Error text can contain contextual information. Our retention policy for
-        diagnostics is <strong>30 days</strong>. Add <code>?telemetry=off</code> to
-        the page URL to disable browser diagnostic and performance reports.
+        The DEV website does not automatically send browser error messages or
+        stack traces to UK Mesh. If you report a problem, please remove private
+        details from screenshots and logs before sharing them.
       </p>
     </section>
 
@@ -67,15 +54,20 @@
     <section class="prose-section">
       <h2>Performance reports</h2>
       <p>
-        Public pages report a small set of loading, layout and interaction timings
-        for fixed page categories. These reports omit account and node identifiers,
-        cookies, referrers and interaction details, and contribute to aggregate
-        performance metrics. The same telemetry opt-out applies.
+        Automatic browser performance reports are disabled on this development site.
+        UK Mesh tests page speed separately in controlled browser sessions.
+        Ordinary requests for pages and data still reach the servers that provide them.
       </p>
     </section>
 
     <section class="prose-section">
       <h2>Browser storage and login</h2>
+      <p>
+        The repeater finder remembers your filter in this tab while you browse results.
+        It checks the archive on your device. From two characters, it also sends
+        your text to UK Mesh in a request header to look for live matches.
+        The finder keeps your text out of the page address and performance reports.
+      </p>
       <p>
         Preferences and saved local views use browser storage. Owner login uses
         a secure session cookie on HTTPS and a separate cookie that protects
@@ -91,10 +83,29 @@
         Under the UK GDPR you can request access to, correction of, or deletion of
         personal data we hold about you. Include enough information to help us
         locate relevant records without sending passwords or private keys.
-        Routine diagnostic expiry follows the 30-day retention policy.
       </p>
       <p>
-        Contact: <a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a>
+        Contact <a href="mailto:ukmesh@proton.me">ukmesh@proton.me</a>
+      </p>
+    </section>
+
+    <section class="prose-section">
+      <h2>Maps and weather</h2>
+      <p>
+        Interactive maps request tiles and labels from
+        <a href="https://openfreemap.org/privacy/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>.
+        Some maps can also use <a href="https://osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> tiles.
+        Tile requests reveal which area and zoom level you are viewing.
+      </p>
+      <p>
+        For site conditions, the browser requests a forecast from
+        <a href="https://open-meteo.com/en/terms" target="_blank" rel="noopener noreferrer">Open-Meteo</a>.
+        UK Mesh rounds the public repeater’s latitude and longitude to two decimal
+        places first. The weather request omits its name, your search and the page address.
+        Your browser can reuse a forecast for 15 minutes.
+      </p>
+      <p>
+        These services receive your IP address when your browser connects to them.
       </p>
     </section>
   </div>

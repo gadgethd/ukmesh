@@ -21,3 +21,23 @@ test('invalid positions retain the UK view', () => {
   const source = '/tools/corescope/#/live?embed=1&lat=54';
   assert.equal(mountedMap(source, '?map=98,,12&node=bad'), source);
 });
+
+test('browser-only repeater bookmarks keep the exact viewport inside the map fragment', () => {
+  const node = 'c'.repeat(64);
+  const hash = '#?' + new URLSearchParams({ node, map: '55.12345,-2.98765,13', unrelated: 'ignored' });
+  for (const source of ['/tools/corescope/#/live', '/tools/corescope/#/live?embed=1&lat=54']) {
+    const url = new URL(mountedMap(source, '', hash), 'https://dev.ukmesh.com');
+    assert.equal(url.search, '');
+    const params = new URLSearchParams(url.hash.split('?')[1]);
+    assert.deepEqual(['node', 'lat', 'lon', 'zoom'].map(key => params.get(key)), [node, '55.12345', '-2.98765', '13']);
+    assert.equal(params.has('unrelated'), false);
+    const legacy = mountedMap(source, '?map=53,1,9', hash);
+    assert.equal(legacy, mountedMap(source, '?map=53,1,9'));
+    assert.equal(mountedMap(source, '', '#?map=95,1,9&node=bad'), source);
+    assert.equal(mountedMap(source, '', hash + '&node=' + node), source);
+    assert.equal(mountedMap(source, '', hash + '&map=1,2,3'), source);
+    assert.equal(mountedMap(source, '', '#/live?' + hash.slice(2)), source);
+  }
+  assert.equal(mountedMap('/external', '', hash), '/external');
+  assert.equal(mountedMap('/tool/#/other', '', hash), '/tool/#/other');
+});

@@ -43,7 +43,7 @@ function OwnerAccount() {
     <SitePageHeader title={dashboard ? 'Repeater owner dashboard' : 'Login'} subtitle="Owner portal" />
     <div className="site-content site-prose site-prose--wide owner-field">
       {loading ? <LoadingIndicator label="Checking login session…" variant="block" /> : !dashboard ? (
-        <div className="radio-access">
+        <div className={linkingRepeater ? 'radio-access radio-access--link' : 'radio-access'}>
           <div className="radio-access__info">
             {linkingRepeater ? <>
               <h2>Link a repeater</h2>

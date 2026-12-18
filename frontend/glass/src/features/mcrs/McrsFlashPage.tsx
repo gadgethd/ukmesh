@@ -26,8 +26,7 @@ export function McrsFlashPage() {
 function ExistingObserverNote() {
   return <div className="existing-observer">
     <h3>Already a UK Mesh observer?</h3>
-    <p>Skip this setup. Use <Link to="/login?view=link-repeater">Link a repeater in the owner portal</Link> instead.
-      Once verified, the repeater is added to your existing account automatically.</p>
+    <p>Skip this setup. <Link to="/login?view=link-repeater">Link a repeater in the owner portal</Link> to add it to your existing account after verification.</p>
   </div>;
 }
 
@@ -157,8 +156,9 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
     <header className="mcrs-header">
       <div>
         <h2>Become an observer</h2>
-        <p>Set up a repeater over USB or register an existing repeater or Linux bridge for MQTT access.</p>
+        <p>Set up a repeater over USB or register a configured observer for MQTT.</p>
       </div>
+      <ExistingObserverNote />
     </header>
     <nav className="radio-mode" aria-label="Observer setup method">
       <Link to="/flash" preventScrollReset aria-current={!manual ? 'page' : undefined}><NavigationIcon name="flash"/>Flash a repeater</Link>
@@ -175,7 +175,6 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
         <p>Have your observer’s 64-character public key ready. Keep the private key on your device.</p>
         <p>Use the same device to sign the verification challenge.</p>
         <Link to="/docs#topic-4">Troubleshoot MQTT</Link>
-        <ExistingObserverNote />
       </aside>
     </div> : <>
       {!serial && <p className="mcrs-notice" role="status">USB setup needs a desktop browser with Web Serial, such as Chrome or Edge. You can use manual enrollment if your observer is already configured.</p>}
@@ -190,7 +189,7 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
         </h2>
 
         {stage === 0 && <>
-          <form className="mcrs-fields" onSubmit={startFlash}>
+          <form className="mcrs-fields mcrs-board" onSubmit={startFlash}>
             <p>Connect an 868 MHz Heltec board with a USB data cable and attach its antenna. Check the model printed on the board before flashing.</p>
             {catalogError && <p role="status">DEV firmware is unavailable right now. Reload to retry or use manual enrollment for an existing observer.</p>}
             {!catalog && !catalogError && <p role="status">Checking available firmware…</p>}
@@ -201,6 +200,12 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
               <option value="">Choose your board</option>
               {boards.filter(item => catalog?.[item.id]).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
+            <section className="mcrs-details mcrs-usb-help">
+              <h3>USB connection help</h3>
+              <p>Close other serial tools. If the bootloader does not respond, hold PRG, tap RST and release PRG.
+                Choose the USB serial port again.</p>
+              <p>LoRa boards without Wi-Fi need a separate observer bridge.</p>
+            </section>
             {firmware && <>
               <p className="mcrs-help">DEV firmware <code>{firmware.revision.slice(0, 12)}</code> combines MCRS USB enrollment and verified MQTT TLS.</p>
               <label className="mcrs-confirm">
@@ -217,11 +222,6 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
               <progress id="mcrs-write-progress" value={progress} max={100} />
             </div>}
           </form>
-          <section className="mcrs-details mcrs-usb-help"><h3>USB connection help</h3>
-            <p>Close other serial tools. If the bootloader does not respond, hold PRG, tap RST and then release PRG. Choose the USB serial port again.</p>
-            <p>Use an image for your exact board. LoRa boards without Wi-Fi need a separate observer bridge.</p>
-            {!owner && <ExistingObserverNote />}
-          </section>
         </>}
 
         {stage === 1 && <>

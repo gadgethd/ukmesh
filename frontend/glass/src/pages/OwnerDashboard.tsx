@@ -14,6 +14,8 @@ import { OwnerMapView } from './owner/OwnerMapView.js';
 import { OwnerPanel, OwnerPanelState } from './owner/OwnerPanelState.js';
 import { OwnerReadingRegion } from './owner/OwnerReadingRegion.js';
 import { OwnerHeardNeighbors } from './owner/OwnerHeardNeighbors.js';
+import { OwnerPriority } from './owner/OwnerPriority.js';
+import { reportStatus } from './owner/reportStatus.js';
 import { OwnerSummary } from './owner/OwnerSummary.js';
 import { OwnerStatusFields } from './owner/OwnerStatusFields.js';
 
@@ -37,6 +39,13 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
   const selectedPending = dashboard?.nodes.some(node => node.node_id === selectedNodeId && node.pending);
   const now = Date.now();
   const nodes = dashboard?.nodes ?? [];
+  const selected = nodes.find(node => node.node_id === selectedNodeId);
+  const late = nodes.filter(node => node.node_id !== selectedNodeId && !node.pending
+    && reportStatus(node.last_seen, now) !== 'recent');
+  const choose = (id: string) => {
+    setSelectedNodeId(id);
+    if (compareNodeIds.length) setCompareNodeIds([]);
+  };
   const active = nodes.filter(node => activeRepeater(node, now));
   const inactive = nodes.filter(node => node.role === 2 && !node.pending && !activeRepeater(node, now));
   const other = nodes.filter(node => node.role !== 2 || node.pending);
@@ -97,13 +106,11 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
         <button type="button" className="owner-node-identity__view"
           aria-label={`View ${node.name ?? 'unnamed node'}`}
           aria-pressed={node.node_id === selectedNodeId}
-          onClick={() => {
-            setSelectedNodeId(node.node_id);
-            if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
-          }}>
+          onClick={() => choose(node.node_id)}>
           {node.name ?? (node.pending ? 'New repeater' : 'Unnamed node')}
         </button>
-        <span>{node.pending ? 'Awaiting first report' : activeRepeater(node, now) ? 'Active' : node.role === 2 ? 'Inactive' : nodeRoleLabel(node.role)}</span>
+        <span>{node.pending ? 'Pending' : reportStatus(node.last_seen, now) === 'overdue' ? 'Report overdue'
+          : reportStatus(node.last_seen, now) === 'unknown' ? 'No report' : nodeRoleLabel(node.role)}</span>
       </div>
       <div className="owner-key">
         <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No reports'}</span>
@@ -126,215 +133,223 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
   if (!dashboard) return null;
   return <>
     <section className="prose-section owner-field__overview" id="owner-overview">
-      <div className="owner-head">
-        <div>
-          <h2 className="radio-owner-title">My repeaters</h2>
-          <p className="prose-note">{!nodes.length ? 'No repeaters are linked to this account yet.'
-            : canCompare ? 'Select a repeater for details. Use + to compare signals.' : null}</p>
-        </div>
-        <div className="owner-head__actions">
-          {canLinkRepeater && <Link className="site-btn site-btn--primary" to="?view=link-repeater">Link a repeater</Link>}
-          <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
-        </div>
-      </div>
+      {selected ? <OwnerPriority
+        name={selected.name ?? (selected.pending ? 'New repeater' : 'Unnamed node')}
+        report={live ? live.ownerNode.last_seen : selected.last_seen} pending={selected.pending}
+        alerts={live?.alerts} error={livePanelState.error} onRetry={livePanelState.onRetry}
+        accountWarning={!!dashboard.mqttDiagnostic}
+        change={live && <div className="owner-change">
+          {live.packetsSent24h.toLocaleString('en-GB')} sent · {live.packetsReceived24h.toLocaleString('en-GB')} received · 24h
+        </div>}
+        other={late.length > 0 && <button type="button" className="owner-other" onClick={() => choose(late[0].node_id)}>
+          {late.length > 1 ? late.length + ' others without recent reports · ' : 'No recent report · '}
+          Check {late[0].name ?? 'another repeater'} →
+        </button>}
+      /> : <h2 className="radio-owner-title">My repeaters</h2>}
+      {!nodes.length && <p className="prose-note">No repeaters are linked to this account yet.</p>}
       {dashboard.mqttDiagnostic ? (
         <div className="prose-note" role="status">
           <strong>Recent MQTT publish denial</strong>
           <p>{dashboard.mqttDiagnostic.message}</p>
-          <p>Last observed: {fmtTs(dashboard.mqttDiagnostic.observedAt)}. This warning expires 15 minutes after the last denial.</p>
+          <p>Last observed {fmtTs(dashboard.mqttDiagnostic.observedAt)}. This warning expires 15 minutes after the last denial.</p>
           <Link to="/docs#topic-4">MQTT troubleshooting</Link>
         </div>
       ) : null}
-      <div role="group" aria-label="Owned repeater identities">
-        {nodes.length > 0 && <h2>Active · last 14 days ({active.length})</h2>}
-        {active.length > 0 && <div className="owner-node-identities">{active.map(card)}</div>}
-        {inactive.length > 0 && <details open={!active.length}>
-          <summary>Inactive repeaters ({inactive.length})</summary>
-          <div className="owner-node-identities">{inactive.map(card)}</div>
-        </details>}
-        {other.length > 0 && <details open={other.some(node => node.pending)}>
-          <summary>Other devices and pending keys ({other.length})</summary>
-          <div className="owner-node-identities">{other.map(card)}</div>
-        </details>}
+      <div className="owner-commands">
+        {canLinkRepeater && <Link className="site-btn site-btn--primary" to="?view=link-repeater">Link a repeater</Link>}
+        <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
       </div>
-      {removeError && <p role="alert">{removeError}</p>}
+      {nodes.length > 0 && <details className="owner-disclosure owner-manage">
+        <summary>My repeaters ({nodes.length}){canCompare && <span>Select a radio or use + to compare signals</span>}</summary>
+        <div role="group" aria-label="Owned repeater identities">
+          <h2>Active · last 14 days ({active.length})</h2>
+          {active.length > 0 && <div className="owner-node-identities">{active.map(card)}</div>}
+          {inactive.length > 0 && <details open={!active.length}>
+            <summary>Inactive repeaters ({inactive.length})</summary>
+            <div className="owner-node-identities">{inactive.map(card)}</div>
+          </details>}
+          {other.length > 0 && <details open={other.some(node => node.pending)}>
+            <summary>Other devices and pending keys ({other.length})</summary>
+            <div className="owner-node-identities">{other.map(card)}</div>
+          </details>}
+        </div>
+        {removeError && <p role="alert">{removeError}</p>}
+      </details>}
+      <details className="owner-disclosure owner-share">
+        <summary>Access and sharing{selected && <span>{selected.name ?? 'Selected repeater'} · Account feed</span>}</summary>
+        <section id="owner-access">
+          {isPacketSharingOwner(ownerSessionKey) ? (
+            <OwnerPacketSharingSection
+              settings={packetSharing}
+              loading={packetSharingLoading}
+              saving={packetSharingSaving}
+              error={packetSharingError}
+              selectedDestinationIds={packetSharingDestinationIds}
+              hasDraft={packetSharingHasDraft}
+              onRetry={retryPacketSharing}
+              onDestination={changePacketSharingDestination}
+            />
+          ) : null}
+          <OwnerPublicFeedSection
+            settings={publicFeed}
+            loading={publicFeedLoading}
+            saving={publicFeedSaving}
+            error={publicFeedError}
+            onEnabled={savePublicFeed}
+            draftEnabled={publicFeedDraft}
+            onRetry={retryPublicFeed}
+          />
+        </section>
+      </details>
       {!selectedNodeId ? null : selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
-      <OwnerPanelState label="Live summary" {...livePanelState}>
-      <OwnerSummary metrics={[
-          [nodeRoleLabel(live?.ownerNode.role ?? null), live?.ownerNode.name ?? 'Unnamed'],
-          ['Last Seen', fmtTs(live?.ownerNode.last_seen ?? null)],
-          ['Network', live?.ownerNode.network ?? '-'], ['IATA', live?.ownerNode.iata ?? '-'],
-          ['Adverts', live?.ownerNode.advert_count ?? 0],
-          ['Direct Senders (24h)', live?.incomingPeers.length ?? 0], ['Viable Links', viableLinkCount],
-          ['Strongest Link', strongestLink?.peer_name ?? '-'], ['Best Path Loss', formatPathLoss(strongestLink?.itm_path_loss_db ?? null)],
-          ['Adverts (24h)', (live?.advertTrend24h ?? []).reduce((sum, point) => sum + point.adverts, 0)],
-          ['Packets Sent (24h)', live?.packetsSent24h ?? 0], ['Packets Received (24h)', live?.packetsReceived24h ?? 0],
-      ]} />
-      </OwnerPanelState>}
+      <details className="owner-disclosure">
+        <summary>Network summary{live && <span>{live.incomingPeers.length} direct senders · {viableLinkCount} viable links</span>}</summary>
+        <OwnerPanelState label="Live summary" {...livePanelState}>
+          <OwnerSummary metrics={[
+            [nodeRoleLabel(live?.ownerNode.role ?? null), live?.ownerNode.name ?? 'Unnamed'],
+            ['Last Seen', fmtTs(live?.ownerNode.last_seen ?? null)],
+            ['Network', live?.ownerNode.network ?? '-'], ['IATA', live?.ownerNode.iata ?? '-'],
+            ['Adverts', live?.ownerNode.advert_count ?? 0],
+            ['Direct Senders (24h)', live?.incomingPeers.length ?? 0], ['Viable Links', viableLinkCount],
+            ['Strongest Link', strongestLink?.peer_name ?? '-'], ['Best Path Loss', formatPathLoss(strongestLink?.itm_path_loss_db ?? null)],
+            ['Adverts (24h)', (live?.advertTrend24h ?? []).reduce((sum, point) => sum + point.adverts, 0)],
+            ['Packets Sent (24h)', live?.packetsSent24h ?? 0], ['Packets Received (24h)', live?.packetsReceived24h ?? 0],
+          ]} />
+        </OwnerPanelState>
+      </details>}
     </section>
 
     {selectedNodeId && !selectedPending && <>
-    <section className="owner-panel owner-telemetry-panel" id="owner-links">
-      <div className="owner-panel__head">
-        <div>
-          <h2>Node Telemetry</h2>
-          <p className="prose-note">Battery level and rolling radio utilisation from MQTT status samples over the last 24 hours.</p>
+      <section className="owner-panel owner-telemetry-panel" id="owner-links">
+        <div className="owner-panel__head">
+          <div>
+            <h2>Node Telemetry</h2>
+            <p className="prose-note">Battery level and rolling radio utilisation from MQTT status samples over the last 24 hours.</p>
+          </div>
         </div>
-      </div>
-      <div className="owner-telemetry-strip">
-        <OwnerPanelState label="Node telemetry" {...livePanelState}>
-        {TELEMETRY_SERIES.map((series) => (
-          <TelemetryMiniChart
-            key={series.key}
-            title={series.title}
-            stroke={series.stroke}
-            suffix={series.suffix}
-            points={live?.telemetry24h ?? []}
-            metric={series.key}
-            meta={series.meta}
-          />
-        ))}
-        <TelemetryStatCard
-          title="Uptime"
-          value={formatUptime(latestTelemetry?.uptimeSecs ?? null)}
-          meta={latestTelemetry?.uptimeSecs == null ? 'No telemetry yet' : `${latestTelemetry.uptimeSecs}s reported`}
-        />
+        <div className="owner-telemetry-strip">
+          <OwnerPanelState label="Node telemetry" {...livePanelState}>
+            {TELEMETRY_SERIES.map((series) => (
+              <TelemetryMiniChart
+                key={series.key}
+                title={series.title}
+                stroke={series.stroke}
+                suffix={series.suffix}
+                points={live?.telemetry24h ?? []}
+                metric={series.key}
+                meta={series.meta}
+              />
+            ))}
+            <TelemetryStatCard
+              title="Uptime"
+              value={formatUptime(latestTelemetry?.uptimeSecs ?? null)}
+              meta={latestTelemetry?.uptimeSecs == null ? 'No telemetry yet' : `${latestTelemetry.uptimeSecs}s reported`}
+            />
+          </OwnerPanelState>
+          <OwnerPanelState label="RX strength" hasData={lastHopResult?.scope === lastHopViewScope} error={lastHopError} onRetry={retryLastHop}>
+            <LastHopStrengthChart nodeId={selectedNodeId} points={lastHopStrength} timeWindow={lastHopWindow} onTimeWindowChange={setLastHopWindow} isPassiveRepeater={live !== null && (live.incomingPeers.length === 0 && live.recentPackets.length === 0 && live.heardBy.length > 0)} compareSeries={compareChartSeries} />
+          </OwnerPanelState>
+        </div>
+      </section>
+
+      <section className="owner-panel owner-status-panel">
+        <div className="owner-panel__head">
+          <div>
+            <h2>Node status</h2>
+            <p className="prose-note">Latest diagnostics from this repeater.</p>
+          </div>
+          <span className="owner-status-panel__sample">{live ? (live.status?.sampled_at ? fmtTs(live.status.sampled_at) : 'No sample') : '—'}</span>
+        </div>
+        <OwnerPanelState label="Node status" {...livePanelState}>
+          <OwnerStatusFields status={live?.status ?? null} />
         </OwnerPanelState>
-        <OwnerPanelState label="RX strength" hasData={lastHopResult?.scope === lastHopViewScope} error={lastHopError} onRetry={retryLastHop}>
-        <LastHopStrengthChart nodeId={selectedNodeId} points={lastHopStrength} timeWindow={lastHopWindow} onTimeWindowChange={setLastHopWindow} isPassiveRepeater={live !== null && (live.incomingPeers.length === 0 && live.recentPackets.length === 0 && live.heardBy.length > 0)} compareSeries={compareChartSeries} />
-        </OwnerPanelState>
+      </section>
+
+      <div className="owner-dashboard-grid owner-visuals">
+        <OwnerPanel className="prose-section owner-panel owner-panel--map" label="Direct Sender Map" {...livePanelState}>
+          <div className="owner-map-wrap">
+            <OwnerMapView ownerCoord={ownerCoord} peers={mapPeers} allPoints={mapPoints} />
+          </div>
+        </OwnerPanel>
+
+        <OwnerPanel className="prose-section owner-panel owner-panel--trend" label="Advert Trend" {...livePanelState}>
+          {(live?.advertTrend24h ?? []).some((point) => point.adverts > 0)
+            ? <TrendBars points={live?.advertTrend24h ?? []} />
+            : <p className="prose-note">No adverts observed in the last 24 hours.</p>}
+        </OwnerPanel>
+
       </div>
-    </section>
+      <details className="owner-disclosure owner-reports">
+        <summary>Links, neighbours and packets{live && <span>{live.linkHealth.length} RF links · {live.recentPackets.length} recent packets</span>}</summary>
+        <div className="owner-dashboard-grid" id="owner-activity">
+          <OwnerPanel className="prose-section owner-panel owner-panel--links" label="RF Link Health" {...livePanelState}>
+            <OwnerReadingRegion className="owner-list" label="RF Link Health">
+              {(live?.linkHealth ?? []).map((link) => (
+                <article key={link.peer_node_id} className="owner-list__row">
+                  <div className="owner-list__primary">
+                    <strong>{link.peer_name ?? link.peer_node_id}</strong>
+                    <span>{link.peer_network ?? '-'}</span>
+                  </div>
+                  <div className="owner-list__metrics">
+                    <span>{linkBadge(link)}</span>
+                    <span>{formatPathLoss(link.itm_path_loss_db)}</span>
+                    <span>{link.owner_to_peer}/{link.peer_to_owner}</span>
+                    <span>{link.observed_count} obs</span>
+                  </div>
+                </article>
+              ))}
+              {(live?.linkHealth ?? []).length === 0 ? (
+                <p className="prose-note">No link health results yet.</p>
+              ) : null}
+            </OwnerReadingRegion>
+          </OwnerPanel>
 
-    <section className="owner-panel owner-status-panel">
-      <div className="owner-panel__head">
-        <div>
-          <h2>Node status</h2>
-          <p className="prose-note">Latest diagnostics from this repeater.</p>
+          {peerGroups.map(({ label, peers, empty, description }) => <OwnerPanel key={label} className="prose-section owner-panel owner-panel--senders"
+            label={label} description={description} {...livePanelState}>
+            <OwnerReadingRegion className="owner-list" label={label}>
+              {peers.map(peer => <article key={peer.node_id} className="owner-list__row">
+                <div className="owner-list__primary">
+                  <strong>{peer.name ?? peer.node_id}</strong><span>{peer.network ?? '-'} · {peer.iata ?? '-'}</span>
+                </div>
+                <div className="owner-list__metrics">
+                  <span>{peer.packets_24h} / 24h</span>
+                  {description && <><span>{peer.packets_7d} / 7d</span><span>{peer.best_hops != null ? `${peer.best_hops} hops` : '-'}</span></>}
+                  <span>{formatCompactTs(peer.last_seen)}</span>
+                </div>
+              </article>)}
+              {peers.length === 0 && <p className="prose-note">{empty}</p>}
+            </OwnerReadingRegion>
+          </OwnerPanel>)}
+
+          <OwnerPanel className="prose-section owner-panel owner-panel--neighbors" label="Heard neighbours" description={'Reported neighbours or directly received senders, sorted by last-seen recency (up to 32 nodes).'} {...livePanelState}>
+            <OwnerHeardNeighbors neighbors={live?.heardNeighbors ?? []} source={live?.heardNeighborsSource} sampledAt={live?.heardNeighborsSampledAt} />
+          </OwnerPanel>
+
+          <OwnerPanel className="prose-section owner-panel owner-panel--packets" label="Live packets" title={<>Live Packets Received By {nodeRoleLabel(live?.ownerNode.role ?? null)}</>} {...livePanelState}>
+            <OwnerReadingRegion className="owner-packets" label="Live packets">
+              {(live?.recentPackets ?? []).map((packet, idx) => (
+                <article key={`${packet.time}-${packet.packet_hash ?? `row-${idx}`}`} className="owner-packet">
+                  <div className="owner-packet__head">
+                    <strong>{PACKET_LABELS[Number(packet.packet_type ?? -1)] ?? `Type ${packet.packet_type ?? '?'}`}</strong>
+                    <span>{fmtTs(packet.time)}</span>
+                  </div>
+                  <div className="owner-packet__meta">
+                    <span>From: {packet.src_node_name ?? packet.src_node_id ?? '-'}</span>
+                    <span>Sender: {packet.sender ?? '-'}</span>
+                    <span>Hops: {packet.hop_count ?? '-'}</span>
+                    <span>Route: {ROUTE_LABELS[Number(packet.route_type ?? -1)] ?? (packet.route_type ?? '-')}</span>
+                  </div>
+                  {cleanPacketBody(packet) ? <p className="owner-packet__body">{cleanPacketBody(packet)}</p> : null}
+                </article>
+              ))}
+              {(live?.recentPackets ?? []).length === 0 ? (
+                <p className="prose-note">No packets received by this node in the last 30 days.</p>
+              ) : null}
+            </OwnerReadingRegion>
+          </OwnerPanel>
         </div>
-        <span className="owner-status-panel__sample">{live ? (live.status?.sampled_at ? fmtTs(live.status.sampled_at) : 'No sample') : '—'}</span>
-      </div>
-      <OwnerPanelState label="Node status" {...livePanelState}>
-        <OwnerStatusFields status={live?.status ?? null} />
-      </OwnerPanelState>
-    </section>
-
-    <div className="owner-dashboard-grid" id="owner-activity">
-      <OwnerPanel className="prose-section owner-panel owner-panel--map" label="Direct Sender Map" {...livePanelState}>
-        <div className="owner-map-wrap">
-          <OwnerMapView ownerCoord={ownerCoord} peers={mapPeers} allPoints={mapPoints} />
-        </div>
-        </OwnerPanel>
-
-      <OwnerPanel className="prose-section owner-panel owner-panel--alerts" label="Alerts" {...livePanelState}>
-        <OwnerReadingRegion className="owner-alerts" label="Alerts">
-          {live?.alerts.length === 0 ? <p className="prose-note">No active alerts.</p> : null}
-          {(live?.alerts ?? []).map((alert, idx) => (
-            <article key={`${alert.level}-${idx}`} className={`owner-alert owner-alert--${alert.level}`}>
-              <strong>{alert.level.toUpperCase()}</strong>
-              <span>{alert.message}</span>
-            </article>
-          ))}
-        </OwnerReadingRegion>
-        </OwnerPanel>
-
-      <OwnerPanel className="prose-section owner-panel owner-panel--trend" label="Advert Trend" {...livePanelState}>
-        {(live?.advertTrend24h ?? []).some((point) => point.adverts > 0)
-          ? <TrendBars points={live?.advertTrend24h ?? []} />
-          : <p className="prose-note">No adverts observed in the last 24 hours.</p>}
-        </OwnerPanel>
-
-      <OwnerPanel className="prose-section owner-panel owner-panel--links" label="RF Link Health" {...livePanelState}>
-        <OwnerReadingRegion className="owner-list" label="RF Link Health">
-          {(live?.linkHealth ?? []).map((link) => (
-            <article key={link.peer_node_id} className="owner-list__row">
-              <div className="owner-list__primary">
-                <strong>{link.peer_name ?? link.peer_node_id}</strong>
-                <span>{link.peer_network ?? '-'}</span>
-              </div>
-              <div className="owner-list__metrics">
-                <span>{linkBadge(link)}</span>
-                <span>{formatPathLoss(link.itm_path_loss_db)}</span>
-                <span>{link.owner_to_peer}/{link.peer_to_owner}</span>
-                <span>{link.observed_count} obs</span>
-              </div>
-            </article>
-          ))}
-          {(live?.linkHealth ?? []).length === 0 ? (
-            <p className="prose-note">No link health results yet.</p>
-          ) : null}
-        </OwnerReadingRegion>
-        </OwnerPanel>
-
-      {peerGroups.map(({ label, peers, empty, description }) => <OwnerPanel key={label} className="prose-section owner-panel owner-panel--senders"
-        label={label} description={description} {...livePanelState}>
-        <OwnerReadingRegion className="owner-list" label={label}>
-          {peers.map(peer => <article key={peer.node_id} className="owner-list__row">
-            <div className="owner-list__primary">
-              <strong>{peer.name ?? peer.node_id}</strong><span>{peer.network ?? '-'} · {peer.iata ?? '-'}</span>
-            </div>
-            <div className="owner-list__metrics">
-              <span>{peer.packets_24h} / 24h</span>
-              {description && <><span>{peer.packets_7d} / 7d</span><span>{peer.best_hops != null ? `${peer.best_hops} hops` : '-'}</span></>}
-              <span>{formatCompactTs(peer.last_seen)}</span>
-            </div>
-          </article>)}
-          {peers.length === 0 && <p className="prose-note">{empty}</p>}
-        </OwnerReadingRegion>
-      </OwnerPanel>)}
-
-      <OwnerPanel className="prose-section owner-panel owner-panel--neighbors" label="Heard neighbours" description={'Reported neighbours or directly received senders, sorted by last-seen recency (up to 32 nodes).'} {...livePanelState}>
-        <OwnerHeardNeighbors neighbors={live?.heardNeighbors ?? []} source={live?.heardNeighborsSource} sampledAt={live?.heardNeighborsSampledAt} />
-        </OwnerPanel>
-
-      <OwnerPanel className="prose-section owner-panel owner-panel--packets" label="Live packets" title={<>Live Packets Received By {nodeRoleLabel(live?.ownerNode.role ?? null)}</>} {...livePanelState}>
-        <OwnerReadingRegion className="owner-packets" label="Live packets">
-          {(live?.recentPackets ?? []).map((packet, idx) => (
-            <article key={`${packet.time}-${packet.packet_hash ?? `row-${idx}`}`} className="owner-packet">
-              <div className="owner-packet__head">
-                <strong>{PACKET_LABELS[Number(packet.packet_type ?? -1)] ?? `Type ${packet.packet_type ?? '?'}`}</strong>
-                <span>{fmtTs(packet.time)}</span>
-              </div>
-              <div className="owner-packet__meta">
-                <span>From: {packet.src_node_name ?? packet.src_node_id ?? '-'}</span>
-                <span>Sender: {packet.sender ?? '-'}</span>
-                <span>Hops: {packet.hop_count ?? '-'}</span>
-                <span>Route: {ROUTE_LABELS[Number(packet.route_type ?? -1)] ?? (packet.route_type ?? '-')}</span>
-              </div>
-              {cleanPacketBody(packet) ? <p className="owner-packet__body">{cleanPacketBody(packet)}</p> : null}
-            </article>
-          ))}
-          {(live?.recentPackets ?? []).length === 0 ? (
-            <p className="prose-note">No packets received by this node in the last 30 days.</p>
-          ) : null}
-        </OwnerReadingRegion>
-        </OwnerPanel>
-    </div>
-
+      </details>
     </>}
-    <section id="owner-access" aria-labelledby="owner-access-title">
-    <h2 id="owner-access-title">Access and sharing</h2>
-    {isPacketSharingOwner(ownerSessionKey) ? (
-      <OwnerPacketSharingSection
-        settings={packetSharing}
-        loading={packetSharingLoading}
-        saving={packetSharingSaving}
-        error={packetSharingError}
-        selectedDestinationIds={packetSharingDestinationIds}
-        hasDraft={packetSharingHasDraft}
-        onRetry={retryPacketSharing}
-        onDestination={changePacketSharingDestination}
-      />
-    ) : null}
-    <OwnerPublicFeedSection
-      settings={publicFeed}
-      loading={publicFeedLoading}
-      saving={publicFeedSaving}
-      error={publicFeedError}
-      onEnabled={savePublicFeed}
-      draftEnabled={publicFeedDraft}
-      onRetry={retryPublicFeed}
-    />
-    </section>
+
   </>;
 }

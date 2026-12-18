@@ -25,7 +25,7 @@ async function fixture(t: test.TestContext) {
     if (previous === undefined) delete process.env['PUBLIC_FEATURE_REGION_SCOPING_ENABLED'];
     else process.env['PUBLIC_FEATURE_REGION_SCOPING_ENABLED'] = previous;
   });
-  t.mock.method(console, 'error', () => undefined);
+  const errors = t.mock.method(console, 'error', () => undefined);
   const mapRow = { node_id: ID, name: 'Public node', lat: 54, lon: -1, role: 2 };
   const historyRow = { time: new Date('2026-01-01T00:00:00.000Z'), data: { nested: { changes: 0 } } };
   const repository = createNodeRepository(async () => ({ rows: [] }));
@@ -59,7 +59,8 @@ async function fixture(t: test.TestContext) {
     app, close, calls, mapRow, historyRow,
     map: `/nodes/map?network=ukmesh&snapshot=${encodeURIComponent(snapshot)}`,
     history: `/nodes/${ID}/history?network=ukmesh`,
-    get: (url: string) => fetch(base + url),
+    get: (url: string, headers?: Record<string, string>) => fetch(base + url, { headers }),
+    errors,
     setGeneration: (value: number) => { generation = value; },
     setMapLoad: (load: typeof mapLoad) => { mapLoad = load; },
     setHistoryLoad: (load: typeof historyLoad) => { historyLoad = load; },
@@ -79,6 +80,47 @@ async function fixture(t: test.TestContext) {
     },
   };
 }
+
+test('typed searches stay out of URLs and preserve the former name lookup and visibility checks', async t => {
+  const f = await fixture(t);
+  const name = 'Café, East + 7%';
+  const filtered = await f.get(f.map, { 'X-Map-Search': encodeURIComponent(name) });
+  assert.equal(filtered.status, 200);
+  assert.equal(filtered.headers.get('cache-control'), 'no-store');
+  assert.equal(filtered.headers.get('x-map-search-applied'), '1');
+  assert.match(filtered.headers.get('vary') ?? '', /X-Map-Search/i);
+  assert.deepEqual((await filtered.json()).nodes, [f.mapRow]);
+  assert.equal(f.calls.reads, 2);
+  assert.equal(f.calls.map[0]?.[5], name);
+  const legacy = await f.get(f.map + '&q=' + encodeURIComponent(name));
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.headers.get('x-map-search-applied'), null);
+  assert.equal(f.calls.map[1]?.[5], name);
+  const unfiltered = await f.get(f.map);
+  assert.match(unfiltered.headers.get('vary') ?? '', /X-Map-Search/i);
+  assert.equal(unfiltered.headers.get('x-map-search-applied'), null);
+  assert.equal(f.calls.map[2]?.[5], undefined);
+});
+
+test('missing, folded, ambiguous and malformed header values cannot return unfiltered results or leak errors', async t => {
+  const f = await fixture(t);
+  for (const value of ['', '%20', 'first, second', '%ZZ', '%ff', 'abc%00', 'x'.repeat(161)]) {
+    const response = await f.get(f.map, { 'X-Map-Search': value });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-map-search-applied'), null);
+  }
+  for (const query of ['&q=', '&q=also']) {
+    assert.equal((await f.get(f.map + query, { 'X-Map-Search': 'first' })).status, 400);
+  }
+  assert.equal(f.calls.map.length, 0);
+  const secret = 'private-search-value';
+  f.setMapLoad(async () => { throw new Error(secret); });
+  const failed = await f.get(f.map, { 'X-Map-Search': secret });
+  assert.equal(failed.status, 500);
+  assert.equal((await failed.text()).includes(secret), false);
+  assert.equal(JSON.stringify(f.errors.mock.calls.map(call => call.arguments)).includes(secret), false);
+});
 
 test('eight simultaneous map and history responses share only their respective body read', { timeout: 10_000 }, async t => {
   const f = await fixture(t);

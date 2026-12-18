@@ -4,7 +4,13 @@ import { regionFromHash } from './regionUrlState.js';
 export function mountedMap(source: string, search: string, hash = ''): string {
   const [path, defaults] = source.split('?');
   const params = new URLSearchParams(defaults);
-  const query = new URLSearchParams(search);
+  // Keep old ?node=…&map=… bookmarks working. Only a hash-mounted destination
+  // can safely receive a viewport passed in the new browser-only fragment.
+  const legacy = new URLSearchParams(search);
+  const fragment = path.endsWith('#/live') && hash.startsWith('#?') && !legacy.has('node') && !legacy.has('map')
+    ? new URLSearchParams(hash.slice(2)) : undefined;
+  const query = fragment && fragment.getAll('node').length === 1 && /^[a-f0-9]{64}$/i.test(fragment.get('node')!)
+    && fragment.getAll('map').length <= 1 ? fragment : legacy;
   const region = regionFromHash(hash);
   if (region) params.set('region', region);
   const node = query.get('node');

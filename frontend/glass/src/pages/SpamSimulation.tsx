@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 const SimulationMap = lazy(() => import('./SimulationMap.js').then(module => ({ default: module.SimulationMap })));
 
@@ -9,17 +10,24 @@ const examples=[
 ];
 export function SpamSimulation({showLow}:{showLow:boolean}){
   const [selection,select]=useState(0);
-  const [visible,setVisible]=useState(true);
+  const [params, setParams] = useSearchParams();
+  const visible = params.get('example') === 'incident';
+  function toggleExample() {
+    const next = new URLSearchParams(params);
+    if (visible) next.delete('example');
+    else next.set('example', 'incident');
+    select(0);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
   const areas=showLow?examples:examples.slice(0,1);
   const active=showLow?selection:0;
   const record=areas[active];
   const total=record.volume.reduce((n,v)=>n+v,0);
-  return <section className="analysis-archive scenario" aria-label="Spam Watch simulation">
+  return <section className="analysis-archive scenario" aria-label="Spam Watch example">
     <header className="analysis-head">
-      <div><span className="analysis-kicker">Simulation · Example data only</span>
-        <h2>Simulated active incident</h2></div>
-      <button className="site-btn site-btn--ghost" type="button" aria-expanded={visible} onClick={()=>setVisible(!visible)}>
-        {visible?'Hide simulation':'Show simulation'}</button>
+      {visible ? <h2>Example · Simulated incident</h2> : <span>What does an incident look like?</span>}
+      <button className="site-btn site-btn--ghost" type="button" aria-expanded={visible} onClick={toggleExample}>
+        {visible ? 'Hide example' : 'View example'}</button>
     </header>
     {visible && <div className="analysis-split">
       <Suspense fallback={<div className="scenario-map" aria-busy="true"/>}>
@@ -30,7 +38,7 @@ export function SpamSimulation({showLow}:{showLow:boolean}){
           {showLow && <div className="analysis-switch" role="group" aria-label="Simulated areas">
             {areas.map((a,i)=><button type="button" key={a.zone} aria-pressed={i===active} onClick={()=>select(i)}>{a.zone}</button>)}
           </div>}
-          <span className="scenario-badge">Active</span>
+          <span className="scenario-badge">Example</span>
         </div>
         <div aria-live="polite">
           <h3>{record.zone} · {record.confidence}% confidence</h3>

@@ -211,7 +211,7 @@
  .home-finder input{width:100%;padding-left:37px;font-size:16px}
  .home-finder input::placeholder{font-size:14px}
  .home-finder>svg{left:11px}
- .home-matches{left:0;right:auto;width:min(440px,calc(100vw - 32px))}
+ .home-matches{left:0;right:auto;width:min(440px,calc(100vw - 2 * var(--page-x)))}
  .oh-actions .site-btn{flex:none;padding:0 12px;gap:5px;font-size:13px}
  .oh-readouts{font-size:13px;grid-template-columns:1fr 1fr;gap:12px 0}
  .oh-readouts .oh-scope{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}

@@ -27,8 +27,8 @@ export function CompanionRanking({rows,archived=false,updated,liveCount=0}:{
   const top = Math.max(1,rows[0]?.message_count??1);
   return <section className="analysis-panel radio-ranking" aria-label={archived?'Archived companion rankings':'Most chatty companions'}>
     <div className="analysis-head">
-      <h3>{archived?'Message rankings':'Most chatty companions'}</h3>
-      <span className="analysis-kicker">{archived?'Anonymous archive':'Last 24 hours'}</span>
+      <h3>{archived?'Anonymous ranking':'Most chatty companions'}</h3>
+      <span className="analysis-kicker">{archived?'Archive':'Last 24 hours'}</span>
     </div>
     <div className="analysis-controls">
       <input type="search" aria-label={archived?'Find an anonymous radio':'Find a sender'}
@@ -40,7 +40,7 @@ export function CompanionRanking({rows,archived=false,updated,liveCount=0}:{
         <option value="name">Name A–Z</option>
       </select>}
     </div>
-    {archived && <p>Radio numbers are anonymous labels assigned by rank. Counts come from the archive.</p>}
+    {archived && <p>Radio numbers show rank in this archive.</p>}
     {filtered.length>0 ? <>
       <ol className="radio-ranks" aria-label="Radios by message count" tabIndex={0}>
         {filtered.slice(0,limit).map(row=><li key={row.sender}>

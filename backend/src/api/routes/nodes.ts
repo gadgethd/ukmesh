@@ -48,6 +48,25 @@ type GetNodeAdvertsFn = (publicKey: string, hours: number, limit: number, networ
 type GetTopAdvertingRepeatersFn = (hours: number, limit: number, network: string) => Promise<unknown[]>;
 type RequireLocalOnlyFn = (req: Request, res: Response) => boolean;
 
+// Keep typed names out of access-log URLs. A literal comma would also allow
+// two duplicate headers folded into one, so require it to be percent-encoded.
+const MAP_SEARCH_HEADER = 'X-Map-Search';
+function readMapSearch(header: string | undefined, query: unknown): string | undefined {
+  if (header === undefined) return parsePublicMapQuery(query);
+  if (query !== undefined || header.length > 1440 || header.includes(',')) {
+    throw new PublicMapInputError('Provide a single map search');
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(header);
+  } catch {
+    throw new PublicMapInputError('Map search encoding is invalid');
+  }
+  const search = parsePublicMapQuery(decoded);
+  if (!search) throw new PublicMapInputError('Map search is empty');
+  return search;
+}
+
 /** Top-adverting repeater list is public and changes slowly — 1h in-memory cache. */
 const TOP_ADVERTS_CACHE_TTL_MS = API_CACHE_POLICIES.topAdvertsCache.ttlMs;
 
@@ -168,6 +187,9 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
 
   router.get('/nodes/map', nodesLimiter, async (req, res) => {
     const region = parseRegionFilter(req.query['region']);
+    const searchHeader = req.get(MAP_SEARCH_HEADER);
+    res.vary(MAP_SEARCH_HEADER);
+    if (searchHeader !== undefined) res.setHeader('Cache-Control', 'no-store');
     try {
       const network = resolvePublicNetworkScope(req.query['network'], req.headers);
       const observer = normalizeObserverQuery(req.query['observer']);
@@ -181,7 +203,8 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
       // First-page callers can accept the same server-selected snapshot until dispatch.
       const fixedSnapshot = cursor === null && (requestedSnapshot == null || requestedSnapshot === '')
         ? null : parsePublicMapSnapshot(requestedSnapshot);
-      const search = parsePublicMapQuery(req.query['q']);
+      const search = readMapSearch(searchHeader, req.query['q']);
+      if (searchHeader !== undefined) res.setHeader('X-Map-Search-Applied', '1');
       const position = cursor === null ? 'first' : 'next';
       type AuthorityStage = 'initial_authority' | 'final_authority';
       const timer = (stage: AuthorityStage | 'request' | 'response_write' | 'dispatch_wait' | 'query_and_transfer' | 'encode') => mapStageDuration.startTimer({ page: position, stage });
@@ -234,7 +257,9 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
         res.status(400).json({ error: err.message });
         return;
       }
-      console.error('[api] GET /nodes/map', (err as Error).message);
+      // Repository errors can include query parameters in their message.
+      console.error('[api] GET /nodes/map', searchHeader !== undefined || req.query['q'] !== undefined
+        ? 'Search failed' : (err as Error).message);
       res.status(500).json({ error: 'Internal server error' });
     }
   });

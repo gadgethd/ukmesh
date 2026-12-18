@@ -39,9 +39,10 @@ async function mockNetwork(page: Page) {
     if (url.pathname === '/api/runtime-config') return route.fulfill({ json: {
       version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 60,
     } });
-    if (url.pathname === '/api/nodes/map') return route.fulfill({ json: {
-      nodes: url.searchParams.get('q') === live.node_id ? [live] : [],
-    } });
+    if (url.pathname === '/api/nodes/map') return route.fulfill({
+      headers: route.request().headers()['x-map-search'] ? { 'X-Map-Search-Applied': '1' } : {},
+      json: { nodes: url.searchParams.get('q') === live.node_id ? [live] : [] },
+    });
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: [] });
     return route.continue();
   });
@@ -77,11 +78,12 @@ browserTest('unavailable bookmarks never borrow weather, even after searching an
     await expect(page.locator('.archive-title h2')).toHaveText(site.name);
     await expect(page.locator('.weather-source')).toContainText(/18 Dec 2026.*00:15 UTC/);
     expect(weather.map(url => [url.searchParams.get('latitude'), url.searchParams.get('longitude')]))
-      .toEqual([[site.lat.toFixed(4), site.lon.toFixed(4)]]);
+      .toEqual([[site.lat.toFixed(2), site.lon.toFixed(2)]]);
     await page.goBack();
     await expect(unavailable).toBeVisible();
     await expect(active).toHaveCount(0);
-    await expect(input).toHaveValue('');
+    await expect(input).toHaveValue(site.name);
+    await expect(input).toBeFocused();
     await page.goForward();
     await expect(active).toContainText(site.name);
     await expect(page.locator('.archive-title h2')).toHaveText(site.name);

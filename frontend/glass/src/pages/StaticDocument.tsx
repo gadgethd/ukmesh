@@ -28,7 +28,8 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
   const privacy=title==='Privacy';
   const [term,search]=useState('');
   const [category,choose]=useState('');
-  const [categories,setCategories]=useState<string[]>([]);
+  const [categories, setCategories] = useState<{name: string; count: number}[]>([]);
+  const filterInput = useRef<HTMLInputElement>(null);
   const [total,setTotal]=useState(0);
   const content = useRef<HTMLDivElement>(null);
   const [topics, setTopics] = useState<string[]>([]);
@@ -44,8 +45,13 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
         heading.tabIndex = -1;
       });
       if (library) {
-        setCategories(headings.filter(h => h.parentElement?.querySelector('.lib-grid')).map(h => h.textContent ?? ''));
-        setTotal(fragment.querySelectorAll('.lib-card').length);
+        const all = fragment.querySelectorAll('.lib-card').length;
+        const groups = headings.map(heading => ({
+          name: heading.textContent ?? '',
+          count: heading.parentElement?.querySelectorAll('.lib-grid .lib-card').length ?? 0,
+        })).filter(group => group.count > 0);
+        setCategories([{ name: '', count: all }, ...groups]);
+        setTotal(all);
       }
       setTopics(headings.map(heading => heading.textContent ?? ''));
       content.current?.replaceChildren(fragment);
@@ -81,17 +87,23 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
     <SitePageHeader title={title} subtitle={section} />
     {library&&<>
       <header className="source-heading">
-        <div><h2>Inside UK Mesh</h2><p>Open source projects and data behind the network.</p></div>
+        <div><h2>Inside UK Mesh</h2><p>Projects and data behind UK Mesh. Versions follow this build’s source files.</p></div>
         <a href="https://github.com/gadgethd/ukmesh" target="_blank" rel="noopener noreferrer" className="site-btn site-btn--ghost">Source on GitHub ↗</a>
       </header>
       {status==='ready'&&<div className="ref-filter">
-        <label>Search projects<input type="search" placeholder="Name or purpose" value={term} onChange={e=>search(e.target.value)}/></label>
-        <div role="group" aria-label="Project category">{['',...categories].map(c=>
-          <button key={c} aria-pressed={category===c} onClick={()=>choose(c)}>{c||'All'}</button>)}</div>
+        <label>Search projects<input ref={filterInput} type="search" placeholder="Name or purpose" value={term} onChange={e=>search(e.target.value)}/></label>
+        <select aria-label="Project category" value={category} onChange={event => choose(event.target.value)}>
+          {categories.map(({ name, count }) =>
+            <option key={name} value={name}>{name || 'All categories'} ({count})</option>)}
+        </select>
+        <div role="group" aria-label="Project category">{categories.map(({ name, count }) =>
+          <button type="button" key={name} aria-pressed={category === name} onClick={() => choose(name)}>
+            {name || 'All'} <span>{count}</span>
+          </button>)}</div>
         <span aria-live="polite">{total} {total===1?'project':'projects'}</span>
       </div>}
       {status==='ready'&&total===0&&<div className="ref-empty"><p>No matching projects.</p>
-        <button className="site-btn site-btn--ghost" onClick={()=>{search('');choose('')}}>Clear filters</button></div>}
+        <button className="site-btn site-btn--ghost" onClick={() => { search(''); choose(''); filterInput.current?.focus(); }}>Clear filters</button></div>}
     </>}
     {privacy&&<div className="ref-privacy-title"><h2>Privacy at UK Mesh</h2>
       <a href={location.pathname+'#topic-5'}>Your rights ↓</a></div>}

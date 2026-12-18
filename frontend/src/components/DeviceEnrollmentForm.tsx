@@ -39,8 +39,9 @@ async function deviceStatus(publicKey: string | undefined, expectedOwner: string
   return reply;
 }
 
-export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, onReturnToOwner }: {
+export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, onReturnToOwner, linkStatusConflict }: {
   ownerUsername?: string; device?: ConnectedObserver; linkOnly?: boolean; onReturnToOwner?: () => void;
+  linkStatusConflict?: string;
 }) {
   const { mqttEnrollmentUrl, mqttEnrollmentTopic } = getCurrentSite();
   const [handle, setHandle] = useState('');
@@ -95,7 +96,8 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
         if (r.username) setCredentials(previous => ({ ...previous, username: r.username }));
       } catch (e) {
         if (controller.signal.aborted) return;
-        setError((e as Error).message);
+        setError(linkOnly && linkStatusConflict && e instanceof EnrollmentError && e.status === 409
+          ? linkStatusConflict : (e as Error).message);
         if (e instanceof EnrollmentError && e.status === 401) { setSignInRequired(true); setStep('start'); return; }
         if (e instanceof EnrollmentError && (e.status === 410 || e.status === 422 || (statusKey && e.status === 409))) { setStep('start'); setCredentials({}); return; }
       }
@@ -103,7 +105,7 @@ export function DeviceEnrollmentForm({ ownerUsername, device, linkOnly = false, 
     };
     timer = setTimeout(poll, 5000);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [expectedOwner, linked, linkOnly, statusKey, step]);
+  }, [expectedOwner, linked, linkOnly, linkStatusConflict, statusKey, step]);
   if (signInRequired) return <p role="alert">Your owner session changed. <Link reloadDocument to="/login">Open the owner dashboard to sign in.</Link></p>;
   if (linkOnly && linked) return <div className="observer-registration">
     <p role="status">Repeater linked to <strong>{ownerUsername}</strong>.</p>

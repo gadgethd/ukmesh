@@ -508,6 +508,11 @@ export const API_CONTRACTS: readonly ApiContract[] = [
           description: 'Case-insensitive literal substring of a current/former name, node key or IATA',
           schema: { type: 'string', maxLength: 160 },
         },
+        {
+          name: 'X-Map-Search', in: 'header', required: false,
+          description: 'Alternative to q that keeps typed terms out of URLs. Send a single non-empty UTF-8 percent-encoded value (encodeURIComponent), up to 160 decoded characters. Do not also send q. Successful filtered responses use Cache-Control no-store and X-Map-Search-Applied 1.',
+          schema: { type: 'string', minLength: 1, maxLength: 1440 },
+        },
       ],
     };
   }

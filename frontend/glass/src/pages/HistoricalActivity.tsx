@@ -26,26 +26,29 @@ export function CompanionArchive() {
   const [metric, select] = useState<'senders'|'messages'>('senders');
   const peak=Math.max(...ranges.map(row=>row[metric]));
   const total=metric==='senders'?senders:messages;
-  return <section className="analysis-archive">
-    <div className="analysis-head">
-      <div><span className="analysis-kicker">UK Mesh archive · 6 Dec 06:00 – 7 Dec 06:00 UTC · 2026</span>
-        <h2>Most chatty companions</h2></div>
-      <div role="group" className="analysis-switch" aria-label="Count by">
-        <button type="button" aria-pressed={metric==='senders'} onClick={()=>select('senders')}>Senders</button>
-        <button type="button" aria-pressed={metric==='messages'} onClick={()=>select('messages')}>Messages</button>
-      </div>
-    </div>
+  return <section className="analysis-archive" aria-labelledby="companion-archive">
+    <header className="analysis-head">
+      <h2 id="companion-archive">Archive · Most active senders</h2>
+      <span className="analysis-kicker">6–7 Dec 2026 · 06:00–06:00 UTC</span>
+    </header>
     <div className="analysis-split">
       <CompanionRanking rows={archivedSenders} archived/>
-      <div className="analysis-panel">
-        <div className="analysis-metric"><strong>{total.toLocaleString('en-GB')}</strong> {metric}</div>
-        <div className="analysis-plot" role="list" aria-label="Groups by messages per sender">
+      <section className="analysis-panel companion-distribution" aria-labelledby="distribution-title">
+        <header className="analysis-head">
+          <h3 id="distribution-title">Messages per sender</h3>
+          <div role="group" className="analysis-switch" aria-label="Count by">
+            <button type="button" aria-controls="distribution-chart" aria-pressed={metric==='senders'} onClick={()=>select('senders')}>Senders</button>
+            <button type="button" aria-controls="distribution-chart" aria-pressed={metric==='messages'} onClick={()=>select('messages')}>Messages</button>
+          </div>
+        </header>
+        <div className="analysis-metric" role="status"><strong>{total.toLocaleString('en-GB')}</strong> {metric} in the archive</div>
+        <div id="distribution-chart" className="analysis-plot" role="list" aria-label={metric === 'senders' ? 'Senders by message count' : 'Messages by sender activity'}>
           {ranges.map(r=><div key={r.label} role="listitem" aria-label={r.label+' messages per sender, '+r[metric]+' '+metric}>
             <span>{r[metric]}</span><i style={{height:(72*r[metric]/peak)+'%'}}/><small>{r.label}</small>
           </div>)}
         </div>
-        <p>Messages per sender in the recorded 24 hours. Duplicate receptions count once.</p>
-      </div>
+        <p>Each message counts once, even when several radios heard it.</p>
+      </section>
     </div>
   </section>;
 }
