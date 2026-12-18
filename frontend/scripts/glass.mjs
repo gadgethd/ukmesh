@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { renderProjectVersions } from '../glass/openSource.mjs';
 import { example } from '../glass/example.mjs';
 import { prepareBookmarks } from '../glass/bookmarks.mjs';
+import { mapRouteHints } from '../glass/mapRouteHints.mjs';
 
 const frontend = fileURLToPath(new URL('../', import.meta.url));
 const command = process.argv[2] || 'build';
@@ -31,6 +32,12 @@ const env = {
 };
 function run(bin, ...args) {
   execFileSync(join(frontend, 'node_modules/.bin', bin), args, { cwd, env, stdio: 'inherit' });
+}
+function build(destination) {
+  run('vite', 'build', '--base=/', '--outDir', destination, '--emptyOutDir');
+  const manifest = JSON.parse(readFileSync(join(destination, '.vite/manifest.json'), 'utf8'));
+  const index = join(destination, 'index.html');
+  writeFileSync(index, readFileSync(index, 'utf8').replace('</head>', `  ${mapRouteHints(manifest)}\n  </head>`));
 }
 try {
   mkdirSync(cwd);
@@ -64,10 +71,11 @@ try {
     const tests = readdirSync(join(cwd, 'src'), { recursive: true })
       .filter(path => path.endsWith('.test.ts') && !path.endsWith('.browser.test.ts'))
       .map(path => join('src', path));
-    run('tsx', '--test', '--test-concurrency=2', join(frontend, 'glass/bookmarks.test.mjs'), ...tests);
+    run('tsx', '--test', '--test-concurrency=2', join(frontend, 'glass/bookmarks.test.mjs'),
+      join(frontend, 'glass/mapRouteHints.test.mjs'), ...tests);
   } else if (command === 'browser') {
     // Keep the preview and mocked device tests off the running DEV site.
-    run('vite', 'build', '--base=/', '--outDir', 'dist');
+    build(join(cwd, 'dist'));
     const { preview } = await import('vite');
     const server = await preview({ root: cwd, configFile: false, preview: { host: '127.0.0.1', port: 0 } });
     try {
@@ -93,7 +101,7 @@ try {
       await server.close();
     }
   } else {
-    run('vite', 'build', '--base=/', '--outDir', join(frontend, 'glass/dist'), '--emptyOutDir');
+    build(join(frontend, 'glass/dist'));
   }
 } finally {
   rmSync(temporary, { recursive: true, force: true });

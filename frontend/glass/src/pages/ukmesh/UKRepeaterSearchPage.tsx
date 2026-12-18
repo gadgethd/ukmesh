@@ -361,12 +361,11 @@ const Directory: React.FC = () => {
     if (selectedNode?.lat == null || selectedNode?.lon == null) return;
     const key = `${selectedNode.lat},${selectedNode.lon}:${conditionsAttempt}`;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(11_000)]);
-    loadSiteConditions(selectedNode.lat, selectedNode.lon, { signal })
+    loadSiteConditions(selectedNode.lat, selectedNode.lon, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setLoadedConditions({ key, value }); })
       .catch(() => { if (!controller.signal.aborted) setLoadedConditions({ key, value: null }); });
     return () => controller.abort();
-  }, [selectedNode?.lat, selectedNode?.lon, conditionsAttempt]);
+  }, [selectedId, selectedNode?.lat, selectedNode?.lon, conditionsAttempt]);
 
   const selectNode = (node: string) => {
     if (node === selectedId) detailHeading.current?.focus();

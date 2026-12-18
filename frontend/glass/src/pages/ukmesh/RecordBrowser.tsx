@@ -24,8 +24,7 @@ function Conditions({site}:{site:RecordSite}){
       const current=new AbortController();
       request=current;
       try {
-        const signal=AbortSignal.any([current.signal,AbortSignal.timeout(11_000)]);
-        const result=await loadSiteConditions(site.lat,site.lon,{signal});
+        const result=await loadSiteConditions(site.lat,site.lon,{signal:current.signal});
         if(!current.signal.aborted)set(result);
       } catch {
         if(!current.signal.aborted)set(null);

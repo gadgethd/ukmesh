@@ -173,3 +173,33 @@ browserTest('setup links to local profile guidance and official sources', async 
     await page.close();
   }
 });
+
+browserTest('a stalled public forecast retries once with the same rounded site and no identifying headers',
+  { timeout: 35_000 }, async () => {
+    const page = await openPage();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const weather = await mockNetwork(page);
+      let first = '';
+      let attempts = 0;
+      await page.route('https://api.open-meteo.com/**', async route => {
+        const request = route.request();
+        expect(request.headers()['referer']).toBeUndefined();
+        expect(request.headers()['cookie']).toBeUndefined();
+        if (++attempts === 1) {
+          first = request.url();
+          await held;
+          return route.abort().catch(() => {});
+        }
+        return route.fallback();
+      });
+      await page.goto(origin + '/repeater', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.conditions-wind')).toContainText('Gusts 20 mph');
+      expect(attempts).toBe(2);
+      expect(weather.map(url => url.href)).toEqual([first]);
+    } finally {
+      release();
+      await page.close();
+    }
+  });
