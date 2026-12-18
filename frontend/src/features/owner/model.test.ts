@@ -4,6 +4,7 @@ import { isValidMapCoord } from '../../utils/pathing.js';
 import {
   activeRepeater, defaultOwnerNode, type OwnerNode,
   cleanPacketBody,
+  fmtTs, formatCompactTs,
   formatDurationMs,
   formatEpochSeconds,
   formatNeighborAge,
@@ -117,4 +118,15 @@ test('active repeaters include the 14-day boundary and exclude pending or invali
   assert.equal(activeRepeater({ ...node, last_seen: 'unknown' }, now), false);
   const fresh = { ...node, last_seen: new Date(now).toISOString() };
   assert.equal(defaultOwnerNode([{ ...node, pending: true }, fresh]), fresh);
+});
+
+test('owner samples, telemetry and packet reports keep distinct UTC instants across the clock change', () => {
+  assert.equal(fmtTs('2026-10-25T01:30:03+01:00'), '25 Oct 2026, 00:30:03 UTC');
+  assert.equal(fmtTs('2026-10-25T01:30:03Z'), '25 Oct 2026, 01:30:03 UTC');
+  assert.equal(formatCompactTs('2026-07-01T01:00:00+01:00'), '1 Jul, 00:00 UTC');
+  assert.equal(formatEpochSeconds(Date.UTC(2026, 0, 1) / 1000), '1 Jan 2026, 00:00:00 UTC');
+  assert.equal(formatCompactTs(null), '-');
+  assert.equal(fmtTs(null), 'No recent activity');
+  assert.equal(fmtTs('invalid'), '—');
+  assert.equal(formatEpochSeconds(null), 'Unsynced');
 });

@@ -12,6 +12,7 @@ import { LastHopStrengthChart, TELEMETRY_SERIES, TelemetryMiniChart, TelemetrySt
   TrendBars, formatUptime } from './owner/OwnerPortalCharts.js';
 import { OwnerMapView } from './owner/OwnerMapView.js';
 import { OwnerPanel, OwnerPanelState } from './owner/OwnerPanelState.js';
+import { OwnerReadingRegion } from './owner/OwnerReadingRegion.js';
 import { OwnerHeardNeighbors } from './owner/OwnerHeardNeighbors.js';
 import { OwnerSummary } from './owner/OwnerSummary.js';
 import { OwnerStatusFields } from './owner/OwnerStatusFields.js';
@@ -118,7 +119,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
   );
   const peerGroups: { label: string; peers: (LivePeer & { packets_7d?: number; best_hops?: number | null })[]; empty: string; description?: string }[] = [
     { label: 'Direct Senders', peers: live?.incomingPeers ?? [], empty: 'No direct sender nodes found in the last 24 hours.' },
-    { label: 'Nodes That Heard This Repeater', peers: live?.heardBy ?? [], empty: 'No nodes have received packets from this node in the last 7 days.',
+    { label: 'Nodes that heard this repeater', peers: live?.heardBy ?? [], empty: 'No nodes have received packets from this node in the last 7 days.',
       description: 'Other nodes that received packets transmitted by this repeater (last 7d)' },
   ];
 
@@ -226,7 +227,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
         </OwnerPanel>
 
       <OwnerPanel className="prose-section owner-panel owner-panel--alerts" label="Alerts" {...livePanelState}>
-        <div className="owner-alerts">
+        <OwnerReadingRegion className="owner-alerts" label="Alerts">
           {live?.alerts.length === 0 ? <p className="prose-note">No active alerts.</p> : null}
           {(live?.alerts ?? []).map((alert, idx) => (
             <article key={`${alert.level}-${idx}`} className={`owner-alert owner-alert--${alert.level}`}>
@@ -234,7 +235,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
               <span>{alert.message}</span>
             </article>
           ))}
-        </div>
+        </OwnerReadingRegion>
         </OwnerPanel>
 
       <OwnerPanel className="prose-section owner-panel owner-panel--trend" label="Advert Trend" {...livePanelState}>
@@ -244,8 +245,8 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
         </OwnerPanel>
 
       <OwnerPanel className="prose-section owner-panel owner-panel--links" label="RF Link Health" {...livePanelState}>
-        <div className="owner-list">
-          {(live?.linkHealth ?? []).slice(0, 8).map((link) => (
+        <OwnerReadingRegion className="owner-list" label="RF Link Health">
+          {(live?.linkHealth ?? []).map((link) => (
             <article key={link.peer_node_id} className="owner-list__row">
               <div className="owner-list__primary">
                 <strong>{link.peer_name ?? link.peer_node_id}</strong>
@@ -262,13 +263,13 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
           {(live?.linkHealth ?? []).length === 0 ? (
             <p className="prose-note">No link health results yet.</p>
           ) : null}
-        </div>
+        </OwnerReadingRegion>
         </OwnerPanel>
 
       {peerGroups.map(({ label, peers, empty, description }) => <OwnerPanel key={label} className="prose-section owner-panel owner-panel--senders"
         label={label} description={description} {...livePanelState}>
-        <div className="owner-list">
-          {peers.slice(0, 8).map(peer => <article key={peer.node_id} className="owner-list__row">
+        <OwnerReadingRegion className="owner-list" label={label}>
+          {peers.map(peer => <article key={peer.node_id} className="owner-list__row">
             <div className="owner-list__primary">
               <strong>{peer.name ?? peer.node_id}</strong><span>{peer.network ?? '-'} · {peer.iata ?? '-'}</span>
             </div>
@@ -279,15 +280,15 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
             </div>
           </article>)}
           {peers.length === 0 && <p className="prose-note">{empty}</p>}
-        </div>
+        </OwnerReadingRegion>
       </OwnerPanel>)}
 
-      <OwnerPanel className="prose-section owner-panel owner-panel--neighbors" label="Heard neighbors" description={'Reported neighbors or directly received senders, sorted by last-seen recency (up to 32 nodes).'} {...livePanelState}>
+      <OwnerPanel className="prose-section owner-panel owner-panel--neighbors" label="Heard neighbours" description={'Reported neighbours or directly received senders, sorted by last-seen recency (up to 32 nodes).'} {...livePanelState}>
         <OwnerHeardNeighbors neighbors={live?.heardNeighbors ?? []} source={live?.heardNeighborsSource} sampledAt={live?.heardNeighborsSampledAt} />
         </OwnerPanel>
 
       <OwnerPanel className="prose-section owner-panel owner-panel--packets" label="Live packets" title={<>Live Packets Received By {nodeRoleLabel(live?.ownerNode.role ?? null)}</>} {...livePanelState}>
-        <div className="owner-packets">
+        <OwnerReadingRegion className="owner-packets" label="Live packets">
           {(live?.recentPackets ?? []).map((packet, idx) => (
             <article key={`${packet.time}-${packet.packet_hash ?? `row-${idx}`}`} className="owner-packet">
               <div className="owner-packet__head">
@@ -306,7 +307,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
           {(live?.recentPackets ?? []).length === 0 ? (
             <p className="prose-note">No packets received by this node in the last 30 days.</p>
           ) : null}
-        </div>
+        </OwnerReadingRegion>
         </OwnerPanel>
     </div>
 

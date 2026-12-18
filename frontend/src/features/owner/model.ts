@@ -437,9 +437,20 @@ export async function fetchOwnerCsrfToken(signal?: AbortSignal): Promise<string>
 
 export type MappedPeer = LivePeer & { lat: number; lon: number };
 
+const reportTime = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC',
+});
+const compactTime = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+});
+
+function reportUtc(ms: number, format = reportTime) {
+  return Number.isFinite(ms) ? format.format(ms) + ' UTC' : '—';
+}
+
 export function fmtTs(timestamp: string | null): string {
   if (!timestamp) return 'No recent activity';
-  return new Date(timestamp).toLocaleString();
+  return reportUtc(Date.parse(timestamp));
 }
 
 export function formatDurationMs(milliseconds: number | null): string {
@@ -456,7 +467,7 @@ export function formatDurationMs(milliseconds: number | null): string {
 export function formatEpochSeconds(seconds: number | null): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return 'Unsynced';
   const date = new Date(seconds * 1_000);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
+  return reportUtc(date.getTime());
 }
 
 export function formatNeighborAge(timestamp: string | null, now = Date.now()): string {
@@ -501,12 +512,7 @@ export function cleanPacketBody(packet: LivePacket): string | null {
 
 export function formatCompactTs(timestamp: string | null): string {
   if (!timestamp) return '-';
-  return new Date(timestamp).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return reportUtc(Date.parse(timestamp), compactTime);
 }
 
 export function formatPathLoss(value: number | null): string {

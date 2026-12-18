@@ -1,0 +1,16 @@
+.owner-dashboard-grid [role="region"][tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius);
+}
+
+/* The selected card can sit over the brightest part of the animated sky. */
+.owner-node-identities .owner-node-identity__head > span {
+  color: #d8e2e5;
+}
+
+.owner-node-identity .owner-node-identity__compare--active {
+  background: #123f4a;
+  border-color: var(--accent);
+  color: #d5faff;
+}

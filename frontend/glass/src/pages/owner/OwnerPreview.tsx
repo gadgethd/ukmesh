@@ -8,6 +8,7 @@ import { coastline } from '../ukmesh/coastline.js';
 import { OwnerPanel } from './OwnerPanelState.js';
 import { OwnerSummary } from './OwnerSummary.js';
 import { OwnerStatusFields } from './OwnerStatusFields.js';
+import { OwnerReadingRegion } from './OwnerReadingRegion.js';
 import { OwnerHeardNeighbors } from './OwnerHeardNeighbors.js';
 import { LastHopStrengthChart, TELEMETRY_SERIES, TelemetryMiniChart, TelemetryStatCard, TrendBars, formatUptime } from './OwnerPortalCharts.js';
 import { sites, peers, hourTotal, exampleStatus, exampleSignal } from './ownerExamples.js';
@@ -144,16 +145,16 @@ export default function OwnerPreview() {
           <ExampleMap site={site}/>
         </OwnerPanel>
         <OwnerPanel className="prose-section owner-panel owner-panel--alerts" label="Alerts" {...panelState}>
-          <div className="owner-alerts"><article className="owner-alert owner-alert--info">
+          <OwnerReadingRegion className="owner-alerts" label="Alerts"><article className="owner-alert owner-alert--info">
             <strong>INFO</strong><span>Example · The repeater reconnected after a Wi-Fi interruption.</span>
-          </article></div>
+          </article></OwnerReadingRegion>
         </OwnerPanel>
         <OwnerPanel className="prose-section owner-panel owner-panel--trend" label="Advert Trend" description="Example hourly counts" {...panelState}>
           <TrendBars points={adverts}/>
         </OwnerPanel>
-        {['RF Link Health','Direct Senders','Nodes That Heard This Repeater'].map((label,i)=>
+        {['RF Link Health','Direct Senders','Nodes that heard this repeater'].map((label,i)=>
           <OwnerPanel key={label} className={'prose-section owner-panel owner-panel--'+(i?'senders':'links')} label={label} {...panelState}>
-            <div className="owner-list">
+            <OwnerReadingRegion className="owner-list" label={label}>
               {peers.map((peer,j)=><article key={peer.id} className="owner-list__row">
                 <div className="owner-list__primary"><strong>{peer.name}</strong><span>Example · {peer.id}</span></div>
                 <div className="owner-list__metrics">
@@ -163,17 +164,17 @@ export default function OwnerPreview() {
                       <span>{peer.last_seen_at.slice(11,16)} UTC</span></>}
                 </div>
               </article>)}
-            </div>
+            </OwnerReadingRegion>
           </OwnerPanel>)}
-        <OwnerPanel className="prose-section owner-panel owner-panel--neighbors" label="Heard neighbors" description="Example neighbors, most recent first" {...panelState}>
+        <OwnerPanel className="prose-section owner-panel owner-panel--neighbors" label="Heard neighbours" description="Example neighbours, most recent first" {...panelState}>
           <OwnerHeardNeighbors neighbors={peers} source="reported" referenceTime={Date.parse(peers[0].sampled_at)}/>
         </OwnerPanel>
         <OwnerPanel className="prose-section owner-panel owner-panel--packets" label="Live Packets Received By Repeater" description="Example packets only" {...panelState}>
-          <div className="owner-packets">{peers.map((peer,i)=><article key={peer.id} className="owner-packet">
+          <OwnerReadingRegion className="owner-packets" label="Live packets">{peers.map((peer,i)=><article key={peer.id} className="owner-packet">
             <div className="owner-packet__head"><strong>{i%2?'Advert':'Channel message'}</strong><span>{peer.last_seen_at.slice(11,16)} UTC</span></div>
             <div className="owner-packet__meta"><span>From: {peer.name}</span><span>Sender: {peer.id}</span><span>Hops: 0</span><span>Route: Flood</span></div>
             {i%2===0&&<p className="owner-packet__body">Example signal check from {peer.name}.</p>}
-          </article>)}</div>
+          </article>)}</OwnerReadingRegion>
         </OwnerPanel>
       </div>
       <fieldset id="owner-access" disabled>

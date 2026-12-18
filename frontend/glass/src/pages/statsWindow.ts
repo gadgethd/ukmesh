@@ -3,6 +3,7 @@ import type { PublicScope } from '../utils/scope.js';
 import archive from './ukmesh/network-hourly.json';
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 export const archivedTraffic = {
   rows: archive,
   total: archive.reduce((sum, row) => sum + row.count, 0),
@@ -53,10 +54,29 @@ export const utcDay = (value: number) => dateFormat.format(value);
 export const utcClock = (value: number) => clockFormat.format(value);
 export const shortStamp = (value: number) => utcDay(value) + ' · ' + utcClock(value) + ' UTC';
 
+// All buckets are clipped to the same half-open interval as the server. At
+// midnight include both dates, even when the end is the next calendar year.
+export function utcInterval(from: number, to: number) {
+  const crossDay = Math.floor(from / DAY) !== Math.floor(to / DAY);
+  const clock = (at: number) => {
+    if (to - from >= 60_000) return utcClock(at);
+    const iso = new Date(at).toISOString();
+    return iso.slice(11, to - from < 1000 ? 23 : 19);
+  };
+  const endDate = crossDay ? utcDay(to) + ' · ' : '';
+  return utcDay(from) + ' · ' + clock(from) + '–' + endDate + clock(to) + ' UTC';
+}
+
 export function hourLabel(hour: string, end: number) {
   const bucket = Date.parse(hour);
-  const from = Math.max(end - 24 * HOUR, bucket);
+  const from = Math.max(end - DAY, bucket);
   const to = Math.min(end, bucket + HOUR);
-  const partial = to - from < HOUR;
-  return utcDay(from) + ' · ' + utcClock(from) + '–' + utcClock(to) + ' UTC' + (partial ? ' · Partial' : '');
+  return utcInterval(from, to) + (to - from < HOUR ? ' · Partial' : '');
+}
+
+export function dayLabel(day: string, end: number) {
+  const bucket = Date.parse(day);
+  const from = Math.max(end - 7 * DAY, bucket);
+  const to = Math.min(end, bucket + DAY);
+  return utcInterval(from, to) + (to - from < DAY ? ' · Partial' : '');
 }

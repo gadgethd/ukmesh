@@ -35,6 +35,7 @@ export function StatsPage() {
     const next = new URLSearchParams(params);
     next.set('source', id);
     next.delete('asOf');
+    next.delete('hour');
     if (id === 'archive' || id === 'daily') next.delete('tab');
     setParams(next, { replace: true, preventScrollReset: true });
   }
@@ -52,7 +53,7 @@ export function StatsPage() {
       <div className="analysis-head">
         <div>
           <h2>Network totals</h2>
-          {source === 'example' && <p>Simulated traffic · 1–7 December 2026</p>}
+          {source === 'example' && <p>Simulated traffic · 1–7 December 2026 · UTC</p>}
           {source === 'archive' && <p>Archive · {archivedTraffic.label}</p>}
         </div>
         <label>Source

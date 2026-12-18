@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type OverviewResult } from '../../hooks/useStatsPageData.js';
+import { useMediaQuery } from '../../hooks/useMediaQuery.js';
 import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
-import { archivedTraffic, cutoff, hourLabel, shortStamp, utcClock } from '../statsWindow.js';
+import { archivedTraffic, cutoff, shortStamp } from '../statsWindow.js';
+import { HourlyTraffic } from './HourlyTraffic.js';
 import { coastline } from './coastline.js';
 import { inUnitedKingdom, locatorViewBox, project } from './locator.js';
 import density from './density.json';
@@ -85,51 +87,20 @@ function Locations({ network, generation }: { network: string; generation: numbe
 
 function Traffic({ result }: { result: OverviewResult }) {
   const { archived, chooseArchive } = useArchiveChoice('traffic');
-  const [selectedHour, setSelectedHour] = useState<string>();
   const chart = result.data;
-  const rows = archived ? archivedTraffic.rows : chart?.packetsPerHour ?? [];
-  const end = archived ? archivedTraffic.end : chart && cutoff(chart);
-  const total = archived ? archivedTraffic.total : chart?.summary.totalPackets24h;
-  const peak = Math.max(1, ...rows.map(r => r.count));
-  const focus = rows.find(row => row.hour === selectedHour);
-  const series = rows.map((v, i) => [i * 24 + 12, 150 - v.count / peak * 130].join(',')).join(' ');
-  const source = archived ? 'archive' : 'network';
-  const params = new URLSearchParams({ source });
-  if (end != null) params.set('asOf', new Date(end).toISOString());
+  const series = archived ? archivedTraffic : chart ? {
+    rows: chart.packetsPerHour, total: chart.summary.totalPackets24h, end: cutoff(chart),
+  } : undefined;
   return <section className="oh-panel oh-traffic" aria-labelledby="home-traffic">
     <div className="oh-head">
       <h2 id="home-traffic">Packet receptions</h2>
       <select aria-label="Traffic window" value={archived ? 'archive' : 'current'}
-        onChange={event => { chooseArchive(event.target.value === 'archive'); setSelectedHour(undefined); }}>
+        onChange={event => chooseArchive(event.target.value === 'archive')}>
         <option value="current">Last 24h</option>
         <option value="archive">Archive · 6–7 Dec</option>
       </select>
     </div>
-    <div className="oh-total">
-      <b>{total == null ? '—' : format(total)}</b>
-      <span>{total != null ? 'receptions in 24h' : result.failed ? 'Traffic unavailable' : 'Loading traffic…'}</span>
-      {focus && end != null && <span className="oh-hour">
-        {format(focus.count)} receptions · {hourLabel(focus.hour, end)}
-      </span>}
-    </div>
-    <div className="oh-trace" onMouseLeave={() => setSelectedHour(undefined)} onBlur={() => setSelectedHour(undefined)}>
-      {!!rows.length && <svg viewBox={'0 0 ' + rows.length * 24 + ' 150'} preserveAspectRatio="none" aria-hidden="true">
-        <defs><linearGradient id="oh-fill" x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".22"/><stop offset="1" stopColor="currentColor" stopOpacity=".01"/></linearGradient></defs>
-        <polygon points={'12,150 ' + series + ' ' + (rows.length * 24 - 12) + ',150'} fill="url(#oh-fill)"/>
-        <polyline points={series} fill="none" stroke="currentColor" strokeWidth="2.2" vectorEffect="non-scaling-stroke"/>
-      </svg>}
-      {end != null && rows.map(({ hour, count }, i) => <button key={hour} type="button"
-        aria-label={hourLabel(hour, end) + ', ' + format(count) + ' receptions'}
-        onFocus={() => setSelectedHour(hour)} onPointerEnter={() => setSelectedHour(hour)}
-        onClick={() => setSelectedHour(hour)} data-active={selectedHour === hour}>
-        <i style={{ height: (count / peak * 86.6667) + '%' }}/>
-        <span>{i % 6 === 0 ? utcClock(Math.max(Date.parse(hour), end - 86_400_000)) : ''}</span>
-      </button>)}
-    </div>
-    <div className="oh-foot">
-      <span>{archived ? archivedTraffic.label : end != null ? (result.failed ? 'Last update · ' : 'As of ') + shortStamp(end) : ''}</span>
-      <Link to={'/stats?' + params}>Statistics →</Link>
-    </div>
+    <HourlyTraffic key={archived ? 'archive' : 'current'} series={series} archived={archived} failed={result.failed}/>
   </section>;
 }
 
@@ -141,14 +112,17 @@ type OverviewProps = {
 };
 
 export function OverviewArchive({ children, network, generation, traffic }: OverviewProps) {
+  // Keep sequential focus and reading order aligned with the two grid layouts.
+  const compact = useMediaQuery('(max-width: 859px)');
+  const map = <Locations key={'map-' + network + generation} network={network} generation={generation}/>;
+  const chart = <Traffic key="traffic" result={traffic}/>;
   return <div className="oh-archive">
-    <Locations key={network + generation} network={network} generation={generation}/>
-    <Traffic result={traffic}/>
-    {children}
+    {compact ? [chart, map] : [map, chart]}
     <section className="oh-panel oh-start">
       <h2>Radio setup</h2>
       {([['/install','settings','Set up a companion'],['/flash','flash','Become an observer'],['/health-check','health','Test your connection'],['/docs','book','Radio guides']] as const).map(([to, name, label]) =>
         <Link key={to} to={to}><NavigationIcon name={name}/>{label}</Link>)}
     </section>
+    {children}
   </div>;
 }

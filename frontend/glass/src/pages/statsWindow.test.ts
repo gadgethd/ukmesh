@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archivedTraffic, cutoff, hourLabel, isOverview, type OverviewData } from './statsWindow.js';
+import { archivedTraffic, cutoff, dayLabel, hourLabel, isOverview, shortStamp, type OverviewData } from './statsWindow.js';
 
 const scope = {network:'test', privacyGeneration:2};
 const end = Date.parse('2026-06-09T13:20:00Z');
@@ -22,6 +22,24 @@ test('rolling windows keep both partial hours distinct and use the published cut
   assert.equal(hourLabel(rolling.packetsPerHour[0].hour, end), '8 Jun · 13:20–14:00 UTC · Partial');
   assert.equal(hourLabel(rolling.packetsPerHour[24].hour, end), '9 Jun · 13:00–13:20 UTC · Partial');
   assert.equal(hourLabel(rolling.packetsPerHour[1].hour, end), '8 Jun · 14:00–15:00 UTC');
+});
+
+test('winter, summer and repeated UK hours use UTC even across a day boundary', () => {
+  assert.equal(shortStamp(Date.parse('2026-12-07T00:00:00Z')), '7 Dec · 00:00 UTC');
+  assert.equal(shortStamp(Date.parse('2026-06-09T14:20:00+01:00')), '9 Jun · 13:20 UTC');
+  const change = Date.parse('2026-10-25T02:00:00Z');
+  assert.equal(hourLabel('2026-10-25T01:00:00+01:00', change), '25 Oct · 00:00–01:00 UTC');
+  assert.equal(hourLabel('2026-10-25T01:00:00Z', change), '25 Oct · 01:00–02:00 UTC');
+  assert.equal(hourLabel('2026-10-24T23:00:00Z', change), '24 Oct · 23:00–25 Oct · 00:00 UTC');
+  assert.equal(dayLabel('2026-06-02T00:00:00Z', end), '2 Jun · 13:20–3 Jun · 00:00 UTC · Partial');
+  assert.equal(dayLabel('2026-06-08T00:00:00Z', end), '8 Jun · 00:00–9 Jun · 00:00 UTC');
+  assert.equal(dayLabel('2026-06-09T00:00:00Z', end), '9 Jun · 00:00–13:20 UTC · Partial');
+});
+
+test('short edge buckets have a visible interval even just after the hour', () => {
+  const stamp = '2026-12-18T09:00:00Z';
+  assert.equal(hourLabel(stamp, Date.parse(stamp) + 4000), '18 Dec · 09:00:00–09:00:04 UTC · Partial');
+  assert.equal(hourLabel(stamp, Date.parse(stamp) + 3), '18 Dec · 09:00:00.000–09:00:00.003 UTC · Partial');
 });
 
 test('the 6–7 December archive has exactly 24 hours and reconciles to the displayed total', () => {

@@ -100,7 +100,7 @@ export function StatsContent({ example, snapshot, inventory }: ContentProps) {
         </TabList>
         <TabPanel id={active} className="stats-page__tabpanel">
           {active==='overview' && <>
-            {summary.totalPackets7d ? <TrafficHistory data={data} windowEnd={windowEnd}/> :
+            {summary.totalPackets7d || params.has('hour') ? <TrafficHistory data={data} windowEnd={windowEnd}/> :
               <p className="analysis-empty">No receptions recorded on this network in the last seven days.</p>}
             {inventory && <InternationalNodes inventory={inventory}/>}
           </>}

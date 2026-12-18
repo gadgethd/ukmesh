@@ -65,7 +65,13 @@ export function TropoMap({bounds,imageUrl,opacity}:Props) {
       onAdd(){reset.addEventListener('click',fit);return reset;},
       onRemove(){reset.removeEventListener('click',fit);reset.remove();},
     },'top-right');
-    const resize=new ResizeObserver(fit);
+    // A new forecast may change the height of the controls. Preserve the
+    // chosen view even when the available map height changes underneath it.
+    let width=0;
+    const resize=new ResizeObserver(()=>{
+      if(el.clientWidth===width)map.resize();
+      else{width=el.clientWidth;fit()}
+    });
     resize.observe(el);
     let fallback=false,alive=true,cleanup:(()=>void)|undefined;
     function offline(){

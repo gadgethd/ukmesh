@@ -17,7 +17,10 @@ html[data-glass] .site-main .owner-field.owner-demo:has(#owner-overview){width:1
 .owner-demo .owner-node-identities{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
 .owner-demo .owner-node-identity__view{overflow-wrap:anywhere}
 .owner-demo .owner-node-identity summary{padding-block:10px}
-.owner-demo .owner-node-identity .owner-key button:disabled{opacity:.6;cursor:not-allowed}
+.owner-demo .owner-node-identity .owner-key button:disabled{
+  color:#e1c9c9;background:#161a1dc2;border:1px dashed #bebbbb50;border-radius:6px;
+  padding:4px 8px;opacity:1;cursor:not-allowed
+}
 .owner-demo .owner-summary-grid{margin-top:18px}
 .owner-demo .owner-dashboard-grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:356px}
 .owner-demo__map{width:100%;flex:1;min-height:0;background:var(--bg-base);border-radius:var(--radius)}

@@ -44,6 +44,10 @@ test('neighbour panel describes packet fallback and does not misreport a publish
   assert.match(html, /-95.5 dBm/);
   assert.match(html, /0.0 dB/);
   const empty = renderToStaticMarkup(React.createElement(OwnerHeardNeighbors, { source: 'reported', neighbors: [] }));
-  assert.match(empty, /latest reported neighbor list is empty/);
-  assert.doesNotMatch(empty, /No neighbor list was reported/);
+  // Both the standard site and Glass distinguish an empty list from a missing report.
+  assert.match(empty, /latest reported neighbou?r list is empty/);
+  assert.doesNotMatch(empty, /No neighbou?r list was reported/);
+  const missing = renderToStaticMarkup(React.createElement(OwnerHeardNeighbors, { source: 'none', neighbors: [] }));
+  assert.match(missing, /No neighbou?r list was reported/);
+  assert.doesNotMatch(missing, /latest reported neighbou?r list is empty/);
 });

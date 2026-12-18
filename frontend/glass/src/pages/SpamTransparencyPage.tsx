@@ -37,10 +37,6 @@ function timeAgo(ts: string | null): string {
   return relativeTime(ts, { empty: 'never' });
 }
 
-function fmtDateTime(ts: string): string {
-  return new Date(ts).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-}
-
 function confidenceClass(c: number): string {
   if (c >= 0.66) return 'sm-conf sm-conf--high';
   if (c >= 0.4) return 'sm-conf sm-conf--med';
@@ -240,8 +236,8 @@ const IncidentCard = memo(function IncidentCard({
       <div className="sm-grid">
         <div><span className="sm-k">Messages</span><span className="sm-v">{incident.messageCount}</span></div>
         <div><span className="sm-k">Observers</span><span className="sm-v">{incident.observerCount}</span></div>
-        <div><span className="sm-k">First seen</span><span className="sm-v" title={fmtDateTime(incident.firstSeen)}>{timeAgo(incident.firstSeen)}</span></div>
-        <div><span className="sm-k">Last seen</span><span className="sm-v" title={fmtDateTime(incident.lastSeen)}>{timeAgo(incident.lastSeen)}</span></div>
+        <div><span className="sm-k">First seen</span><span className="sm-v" title={utcTime(incident.firstSeen)}>{timeAgo(incident.firstSeen)}</span></div>
+        <div><span className="sm-k">Last seen</span><span className="sm-v" title={utcTime(incident.lastSeen)}>{timeAgo(incident.lastSeen)}</span></div>
         <div><span className="sm-k">Channels</span><span className="sm-v">{incident.channels.join(', ') || '—'}</span></div>
         <div><span className="sm-k">Name variants</span><span className="sm-v">{incident.usernameVariants}</span></div>
       </div>
@@ -308,7 +304,7 @@ const IncidentCard = memo(function IncidentCard({
                 <tbody>
                   {detail.timeline.slice(0, 40).map((t, idx) => (
                     <tr key={idx}>
-                      <td title={fmtDateTime(t.observedAt)}>{fmtDateTime(t.observedAt)}</td>
+                      <td><time dateTime={t.observedAt}>{utcTime(t.observedAt)}</time></td>
                       <td>{t.channel}</td>
                       <td>{t.observerCount}</td>
                       <td>{t.minHopCount ?? '—'}</td>

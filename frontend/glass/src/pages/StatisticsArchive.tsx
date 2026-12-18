@@ -17,7 +17,7 @@ const percent = (100*decoded/paths).toFixed(1);
 export function StatisticsArchive() {
   return <section className="analysis-archive">
     <header className="analysis-head">
-      <div><span className="analysis-kicker">Archive · 10–13 Dec 2026</span>
+      <div><span className="analysis-kicker">Archive · 10–13 Dec 2026 · UTC</span>
         <h2>Recorded traffic</h2></div>
     </header>
     <div className="analysis-split">
