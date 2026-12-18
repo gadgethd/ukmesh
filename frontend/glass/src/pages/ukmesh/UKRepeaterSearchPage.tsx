@@ -5,11 +5,12 @@ import { SiteConditionsReadings } from './Readings.js';
 import { SitePageHeader } from '../shared/SitePageHeader.js';
 import '../../styles/repeater.css';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Link, useNavigationType, useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../../components/LoadingIndicator.js';
 import { getCurrentSite } from '../../config/site.js';
 import { useRuntimeFeatures } from '../../config/runtimeFeatures.js';
 import { useNodeLookup } from '../../hooks/useNodeNameSearch.js';
+import { useRepeaterReturn } from './useRepeaterReturn.js';
 import { fetchJson, withScopeParams } from '../../utils/api.js';
 import { ScopedCache } from '../../utils/scopedCache.js';
 import { scopeKey } from '../../utils/scope.js';
@@ -35,6 +36,12 @@ interface PacketHistory {
 }
 
 type Tile = [label: string, value: string];
+
+function mapTarget(site: ReturnType<typeof getCurrentSite>, { node_id: id, lat, lon }: MeshNode) {
+  if (!site.embeddedTools) return liveMapLink(site.mapHomeUrl, { node: { id } });
+  const view = new URL(liveMapLink(site.mapHomeUrl, { node: { id, lat, lon } }));
+  return '/live-map#' + view.search;
+}
 
 function num(value: number | null, unit: string, digits = 0): string {
   return value === null ? 'N/A' : `${value.toFixed(digits)}${unit}`;
@@ -215,13 +222,13 @@ const Directory: React.FC = () => {
   const publicScope = { network, observer, privacyGeneration: runtimeFeatures.privacyGeneration };
   const detailScopeKey = scopeKey(publicScope);
   const [params, setParams] = useSearchParams();
-  const navigation = useNavigationType();
+  const { key, navigation, restored, remember } = useRepeaterReturn('directory', publicScope);
   const urlQuery = (params.get('q') ?? '').slice(0, 160);
-  const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const [searchQuery, setSearchQuery] = useState(restored?.query ?? urlQuery);
   const requested = params.getAll('node');
   const nodeKey = requested.length === 1 && /^[a-f0-9]{64}$/i.test(requested[0] ?? '') ? requested[0] : undefined;
   const [searchAttempt, setSearchAttempt] = useState(0);
-  const lookup = useNodeLookup(searchQuery, publicScope, searchAttempt);
+  const lookup = useNodeLookup(searchQuery, publicScope, searchAttempt, 'header');
   const [showResults, setShowResults] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const [indexAttempt, setIndexAttempt] = useState(0);
@@ -240,13 +247,22 @@ const Directory: React.FC = () => {
   const needsNearbyIndex = Boolean(currentNearby?.coords);
 
   useEffect(() => {
-    if (navigation !== 'REPLACE') setSearchQuery(urlQuery);
-    if (navigation === 'POP') {
-      setShowResults(Boolean(urlQuery) && !nodeKey);
-      // Let the combobox release its accessibility overlay on Back/Forward.
-      if (nodeKey) searchInput.current?.blur();
+    if (params.has('q')) {
+      // Read old bookmarks once, then remove free text from the address bar.
+      const clean = new URLSearchParams(params);
+      clean.delete('q');
+      if (!clean.size) clean.set('directory', '1');
+      setParams(clean, { replace: true });
+      setSearchQuery(urlQuery);
     }
-  }, [navigation, urlQuery, nodeKey]);
+    if (navigation !== 'POP') return;
+    pendingFocus.current = undefined;
+    const query = restored?.query ?? urlQuery;
+    setSearchQuery(query);
+    setShowResults(Boolean(query) && !nodeKey);
+    if (nodeKey) searchInput.current?.blur();
+    else if (restored) searchInput.current?.focus();
+  }, [key, navigation, restored, params, setParams, urlQuery, nodeKey]);
 
   useEffect(() => {
     if (!needsNearbyIndex || currentIndex !== undefined || runtimeFeatures.privacyGeneration < 1) return;
@@ -354,9 +370,10 @@ const Directory: React.FC = () => {
   const selectNode = (node: string) => {
     if (node === selectedId) detailHeading.current?.focus();
     else pendingFocus.current = node;
-    const next = new URLSearchParams(params);
-    next.set('node', node);
-    if (next.toString() !== params.toString()) setParams(next);
+    if (node !== nodeKey) {
+      if (searchQuery.trim()) remember({ query: searchQuery });
+      setParams({ node });
+    }
     setShowResults(false);
     setNearby(undefined);
   };
@@ -364,13 +381,10 @@ const Directory: React.FC = () => {
   const changeQuery = (query: string) => {
     const nextQuery = query.slice(0, 160);
     setSearchQuery(nextQuery);
-    const next = new URLSearchParams(params);
     // A new search clears the old selection. Back still opens its original URL.
-    next.delete('node');
-    if (nextQuery) next.set('q', nextQuery);
-    else next.delete('q');
-    if (!next.size) next.set('directory', '1');
-    setParams(next, { replace: !params.has('node') });
+    if (params.has('node') || params.has('q')) {
+      setParams({ directory: '1' }, { replace: !params.has('node') });
+    }
     pendingFocus.current = undefined;
     setNearby(undefined);
     locationRequest.current += 1;
@@ -431,7 +445,8 @@ const Directory: React.FC = () => {
               <NavigationIcon name="topology" />
             </Link>
           </SitePageHeader>
-          <Link className="site-btn site-btn--ghost" to="/repeater">Archived repeaters</Link>
+          <Link className="site-btn site-btn--ghost" to="/repeater"
+            onClick={event => { if (searchQuery.trim() && !nodeKey) remember({ query: searchQuery }, event); }}>Archived repeaters</Link>
           <div className="repeater-search-tools">
             <span className="repeater-search-icon"><NavigationIcon name="search" /></span>
             <Combobox
@@ -557,9 +572,8 @@ const Directory: React.FC = () => {
                 <span className={`repeater-details-card__status ${selectedNode.is_online ? 'repeater-details-card__status--online' : 'repeater-details-card__status--offline'}`}>
                   {selectedNode.is_online ? 'Online' : 'Offline'}
                 </span>
-                <a className="site-btn site-btn--primary" href={liveMapLink(site.mapHomeUrl, { node: {
-                  id: selectedNode.node_id, lat: selectedNode.lat, lon: selectedNode.lon,
-                } })}>View on Live Map</a>
+                <Link className="site-btn site-btn--primary" to={mapTarget(site, selectedNode)}
+                  referrerPolicy="no-referrer">View on Live Map</Link>
                 <Link className="site-btn site-btn--ghost" to={`/health-check?${new URLSearchParams({ node: selectedNode.node_id })}`}>
                   Health Check
                 </Link>

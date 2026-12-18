@@ -1,19 +1,28 @@
 import {isPublicRepeater} from './publicRepeater.js';
-import {useState,useRef,useEffect} from 'react';
+import {useState,useRef,useEffect,type MouseEvent} from 'react';
 import {Link} from 'react-router';
 import {useNodeLookup} from '../../hooks/useNodeNameSearch.js';
 import type {PublicScope} from '../../utils/scope.js';
 import {NavigationIcon} from '../shared/SiteNavigation.js';
+import {useRepeaterReturn} from './useRepeaterReturn.js';
 
 type Directory=typeof import('./publicDirectory.js');
 export default function HomeRepeaterSearch({scope}:{scope:PublicScope}){
  const [directory,load]=useState<Directory|null>();
- const [query,update]=useState('');
- const [open,show]=useState(false);
+ const {restored,remember}=useRepeaterReturn('home',scope);
+ const [query,update]=useState(restored?.query??'');
+ const [open,show]=useState(Boolean(restored));
  const [waiting,submit]=useState(false);
  const input=useRef<HTMLInputElement>(null);
  const results=useRef<HTMLDivElement>(null);
- const {nodes,status}=useNodeLookup(open&&query.trim().length>=2?query:'',scope);
+ const {nodes,status}=useNodeLookup(open&&query.trim().length>=2?query:'',scope,0,'header');
+ const choose=(event:MouseEvent)=>{remember({query},event)};
+ useEffect(()=>{
+   if(!restored)return;
+   update(restored.query);
+   show(true);
+   input.current?.focus();
+ },[restored]);
  useEffect(()=>{
    if(open&&directory===undefined)void import('./publicDirectory.js').then(load,()=>load(null));
  },[open,directory]);
@@ -52,13 +61,14 @@ export default function HomeRepeaterSearch({scope}:{scope:PublicScope}){
       autoComplete="off" aria-controls={open?"home-repeaters":undefined} onFocus={()=>show(true)} onClick={()=>show(true)} value={query}
       onChange={e=>{submit(false);update(e.target.value);show(true)}}/>
    {open&&<div id="home-repeaters" className="home-matches" ref={results} role="region" aria-label="Repeater search results">
-     {live.map(n=><Link data-result key={n.node_id} to={'/repeater?'+new URLSearchParams({q:query,node:n.node_id})}>
+     {live.map(n=><Link data-result key={n.node_id} onClick={choose} to={'/repeater?'+new URLSearchParams({node:n.node_id})}>
        {n.name||'Repeater'}<span>DEV</span></Link>)}
      {archived.length>0&&<small>13 Dec archive · Last heard UTC</small>}
-     {archived.map(item=><Link data-result key={item.index} to={'/repeater?record='+item.index}>
+     {archived.map(item=><Link data-result key={item.index} onClick={choose} to={'/repeater?record='+item.index}>
        {item.name}<time>{item.lastHeard}</time></Link>)}
-     {!live.length&&!archived.length&&<p role="status">{directory===undefined||status==='loading'?'Searching…':directory===null?'Archive unavailable.':'No matching repeaters.'}</p>}
-     <Link to="/repeater">Browse repeaters <span>→</span></Link>
+     {!live.length&&!archived.length&&<p role="status">{directory===undefined||status==='loading'?'Searching…'
+       :directory===null?'Archive unavailable.':status==='error'?'No archive matches. DEV search unavailable.':'No matching repeaters.'}</p>}
+     <Link to="/repeater" onClick={choose}>Browse repeaters <span>→</span></Link>
    </div>}
  </div>
 }

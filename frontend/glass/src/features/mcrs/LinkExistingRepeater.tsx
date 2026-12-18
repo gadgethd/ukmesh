@@ -61,6 +61,7 @@ export function LinkExistingRepeater({ account, onReturnToOwner }: {
         </Suspense>
       ) : device || mode === 'manual' ? (
         <DeviceEnrollmentForm key={device?.publicKey ?? 'manual'} ownerUsername={account}
+          linkStatusConflict="We couldn’t confirm the link. Check My repeaters before starting another challenge."
           linkOnly device={device} onReturnToOwner={onReturnToOwner} />
       ) : <>
         <p>After verification, your repeater will appear under <strong>{account}</strong> and use your existing MQTT account.</p>

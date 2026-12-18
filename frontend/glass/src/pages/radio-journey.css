@@ -103,9 +103,12 @@
 .owner-link-methods p{color:var(--text-secondary);max-width:65ch}
 .owner-link-methods .owner-head__actions{margin-top:auto}
 .owner-link-repeater :is(code,strong){overflow-wrap:anywhere}
-.mcrs-page .existing-observer{border-top:1px solid var(--border);margin-top:18px;padding-top:16px}
-.mcrs-page .existing-observer h3{margin:0 0 7px}
-.mcrs-page .existing-observer a{color:var(--accent);text-underline-offset:3px}
+.mcrs-page .mcrs-header > :first-child{flex:1 1 32rem}
+.mcrs-page .existing-observer{flex:1 1 23rem;max-width:58ch;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-panel);padding:12px 16px}
+.mcrs-page .existing-observer h3{margin:0;font-size:16px}
+.mcrs-page .existing-observer p{margin:4px 0 0;font-size:14px}
+.mcrs-page .existing-observer a{color:var(--accent);text-underline-offset:3px;text-decoration:underline}
+.mcrs-page .mcrs-board .mcrs-usb-help{margin-top:0;font-size:14px}
 @media(max-width:600px){
   .owner-field .owner-head__actions{display:grid;grid-template-columns:1fr;width:100%}
   .owner-field .owner-link-example .owner-head{flex-direction:row;align-items:center}
@@ -245,7 +248,11 @@ html[data-glass] .site-main .radio-guides form input[type=search]:focus {outline
   color:var(--accent);background:var(--accent-dim);border-color:var(--border-bright);
 }
 .owner-field .owner-signin .owner-preview-button:hover{border-color:var(--accent)}
-@media(max-width:760px){.owner-field .radio-access .owner-signin{grid-row:1}}
+@media(max-width:760px){
+  .owner-field .radio-access:not(.radio-access--link) .owner-signin{grid-row:1}
+  .owner-field .radio-access--link{gap:16px}
+  .radio-access--link .radio-access__info p{margin:8px 0 0}
+}
 
 /* Align the guide search with its index. On wide screens keep the lines
    readable by letting the article use extra columns. */
@@ -277,9 +284,9 @@ html[data-glass] .site-main .radio-guides form input[type=search]:focus {outline
   .companion-task {padding:var(--panel-inset)}
 }
 @media(min-width:1350px) {
-  .mcrs-page .mcrs-panel:has(.mcrs-usb-help) {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);column-gap:clamp(32px,4vw,110px);align-items:start}
-  .mcrs-panel:has(.mcrs-usb-help)>:not(.mcrs-usb-help){grid-column:1}
-  .mcrs-page .mcrs-panel .mcrs-usb-help {grid-area:1 / 2 / 3 / 3;border:0;margin:0;padding:0 0 0 clamp(22px,2vw,58px);border-inline-start:1px solid var(--border);align-self:stretch}
+  .mcrs-page .mcrs-board {grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);column-gap:clamp(32px,4vw,110px);align-items:start}
+  .mcrs-board>:not(.mcrs-usb-help){grid-column:1}
+  .mcrs-page .mcrs-board .mcrs-usb-help {grid-area:1 / 2 / span 4 / 3;border:0;padding:0 0 0 clamp(22px,2vw,58px);border-inline-start:1px solid var(--border);align-self:stretch}
   .mcrs-page .mcrs-usb-help h3 {margin-top:0}
   .mcrs-page .mcrs-usb-help p {max-width:55ch}
 }

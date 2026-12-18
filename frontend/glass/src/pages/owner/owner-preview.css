@@ -55,3 +55,11 @@ html[data-glass] .site-main .owner-field.owner-demo:has(#owner-overview){width:1
   .owner-demo .owner-telemetry-strip,.owner-demo .owner-status-groups{grid-template-columns:minmax(0,1fr)}
   .owner-demo .owner-head__actions{display:grid;grid-template-columns:minmax(0,1fr);width:100%}
 }
+.owner-field.owner-demo .owner-demo__banner{padding:8px 14px;margin-bottom:12px;flex-direction:row;align-items:center;gap:6px}
+.owner-demo .owner-commands span{font-size:13px;color:#d8e2e5}
+.owner-demo .owner-demo__banner .site-btn{padding-inline:12px}
+@container(max-width:360px){
+  .owner-field.owner-demo .owner-demo__banner{padding:6px 8px}
+  .owner-demo__banner strong{font-size:14px;gap:5px}
+  .owner-demo__banner strong svg{display:none}
+}

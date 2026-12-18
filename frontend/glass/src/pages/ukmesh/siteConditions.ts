@@ -35,7 +35,17 @@ export interface SiteConditions {
 }
 
 const CACHE_TTL_MS = 15 * 60_000;
-const CACHE_POSITION_DECIMALS = 3;
+// Send only the model lookup cell for the public site. At UK latitudes the
+// rounding changes the point by at most about 670 m. Use it for the cache too.
+const POSITION_DECIMALS = 2;
+function weatherCell(latitude: number, longitude: number) {
+  return { latitude: latitude.toFixed(POSITION_DECIMALS), longitude: longitude.toFixed(POSITION_DECIMALS) };
+}
+
+function weatherKey(latitude: number, longitude: number) {
+  const cell = weatherCell(latitude, longitude);
+  return cell.latitude + ',' + cell.longitude;
+}
 const FORECAST_HOURS = 24;
 const TREND_HOURS = 3;
 
@@ -68,8 +78,7 @@ export function parseOpenMeteoTime(value: unknown): string | null {
 
 export function openMeteoUrl(latitude: number, longitude: number): string {
   const params = new URLSearchParams({
-    latitude: latitude.toFixed(4),
-    longitude: longitude.toFixed(4),
+    ...weatherCell(latitude, longitude),
     current: [
       'temperature_2m', 'apparent_temperature', 'relative_humidity_2m',
       'wind_speed_10m', 'wind_gusts_10m', 'cloud_cover',
@@ -170,7 +179,7 @@ export interface LoadOptions {
 }
 
 export function cachedConditions(latitude: number, longitude: number) {
-  const entry = cache.get(latitude.toFixed(CACHE_POSITION_DECIMALS)+','+longitude.toFixed(CACHE_POSITION_DECIMALS));
+  const entry = cache.get(weatherKey(latitude, longitude));
   return entry && entry.expires > Date.now() ? entry.value : undefined;
 }
 
@@ -180,10 +189,12 @@ export async function loadSiteConditions(
   longitude: number,
   { fetchImpl = fetch, now = Date.now(), signal }: LoadOptions = {},
 ): Promise<SiteConditions> {
-  const key = `${latitude.toFixed(CACHE_POSITION_DECIMALS)},${longitude.toFixed(CACHE_POSITION_DECIMALS)}`;
+  const key = weatherKey(latitude, longitude);
   const hit = cache.get(key);
   if (hit && hit.expires > now) return hit.value;
-  const response = await fetchImpl(openMeteoUrl(latitude, longitude), { headers: { accept: 'application/json' }, signal });
+  const response = await fetchImpl(openMeteoUrl(latitude, longitude), {
+    headers: { accept: 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
+  });
   if (!response.ok) throw new Error(`Open-Meteo returned ${response.status}`);
   const value = summarizeOpenMeteo(await response.json());
   cache.set(key, { expires: now + CACHE_TTL_MS, value });

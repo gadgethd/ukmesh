@@ -8,6 +8,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderProjectVersions } from '../glass/openSource.mjs';
 import { example } from '../glass/example.mjs';
 
 const frontend = fileURLToPath(new URL('../', import.meta.url));
@@ -39,6 +40,7 @@ try {
   for (const file of ['package.json', 'tsconfig.json', 'vite.config.ts', 'src', 'glass/index.html', 'glass/src']) {
     cpSync(join(frontend, file), join(cwd, file.replace(/^glass\//, '')), { recursive: true });
   }
+  renderProjectVersions(resolve(frontend, '..'), join(cwd, 'src/pages/content/open-source.html'));
   const target = join(cwd, 'src/pages/ukmesh');
   if (archive) {
     for (const file of ['records', 'repeater-directory', 'recent-records', 'density', 'region-snapshot', 'relay-areas', 'repeater-paths']) {

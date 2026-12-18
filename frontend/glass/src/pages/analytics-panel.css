@@ -112,6 +112,9 @@ html[data-glass] .site-main .analysis-view .stats-page__tabs .stats-page__tab:is
   .analysis-view .analysis-head label select { flex:1 }
   .analysis-view .stats-page__tab { padding:7px 9px; font-size:13px }
   .analysis-view .analysis-plot small,.analysis-view .analysis-plot span { font-size:11px }
+  .companion-page .companion-distribution .analysis-plot :is(small,span){
+    font:500 12px/1.4 var(--font-body);font-variant-numeric:tabular-nums
+  }
 }
 @media(max-width:480px){
   .analysis-view .analysis-status { display:grid; grid-template-columns:auto 1fr; gap:10px }
@@ -267,7 +270,9 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 .analysis-view .analysis-check input:checked::before { content:""; width:6px; height:11px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg) }
 @media(forced-colors:active){html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox] { appearance:auto }}
 .analysis-view .scenario { margin-block:var(--panel-gap) }
-.analysis-view .scenario .analysis-kicker { color:#ffcb86 }
+.analysis-view .scenario > .analysis-head { align-items:center }
+.analysis-view .scenario > .analysis-head > span { color:var(--text-secondary);font-size:14px }
+.analysis-view .companion-distribution > .analysis-head h3 { margin:0 }
 .analysis-view .scenario-map {
   position:relative;
   min-height:350px;

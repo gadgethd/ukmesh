@@ -8,6 +8,7 @@ import {SiteConditionsReadings} from './Readings.js';
 import {cachedConditions,loadSiteConditions,weatherSourceTime,type SiteConditions} from './siteConditions.js';
 import {resolveRecord,byLastHeard,byName,matchRecords,type RecordSite,totalReceptions} from './publicDirectory.js';
 import {useNodeLookup} from '../../hooks/useNodeNameSearch.js';
+import {useRepeaterReturn} from './useRepeaterReturn.js';
 import {getCurrentSite} from '../../config/site.js';
 import {useRuntimeFeatures} from '../../config/runtimeFeatures.js';
 import './archive.css';
@@ -82,7 +83,10 @@ function Finder({selected,search,query,input}:{
 }){
  const [alphabetical,sort]=useState(false);
  const {privacyGeneration}=useRuntimeFeatures();
- const {nodes,status}=useNodeLookup(search.trim().length>=2?search:'',{network:getCurrentSite().networkFilter,privacyGeneration});
+ const site=getCurrentSite();
+ const scope={network:site.networkFilter??site.network,observer:site.observerId,privacyGeneration};
+ const {key,navigation,restored,remember}=useRepeaterReturn('archive',scope);
+ const {nodes,status}=useNodeLookup(search.trim().length>=2?search:'',scope,0,'header');
  const live=nodes.filter(isPublicRepeater);
  const matches=matchRecords(search,alphabetical?byName:byLastHeard);
  const list=useRef<HTMLDivElement>(null);
@@ -108,18 +112,19 @@ function Finder({selected,search,query,input}:{
 
  const jump=(to:number)=>{move(to);list.current?.scrollTo({top:0})};
  const change=(value:string)=>{query(value);jump(0);expand(true)};
- useEffect(()=>{
-   const visit=()=>{
-     const id=resolveRecord(new URLSearchParams(location.search))?.index;
-     query('');sort(false);jump(Math.max(0,byLastHeard.findIndex(item=>item.index===id)));
-   };
-   window.addEventListener('popstate',visit);
-   return ()=>window.removeEventListener('popstate',visit);
- },[query]);
+ useLayoutEffect(()=>{
+   if(navigation!=='POP')return;
+   query(restored?.query??'');
+   sort(restored?.alphabetical??false);
+   jump(restored?.anchor??Math.max(0,byLastHeard.findIndex(item=>item.index===selected)));
+   expand(Boolean(restored));
+ },[key,navigation,restored,query,selected]);
+ useEffect(()=>{if(restored)input.current?.focus()},[restored,input]);
+ const filter={query:search,alphabetical,anchor};
  return <section className="archive-list" data-expanded={expanded}>
    <div className="directory-heading">
      <label htmlFor="find-site">Find a repeater</label>
-     <Link to="/repeater?directory=1">DEV network ↗</Link>
+     <Link to="/repeater?directory=1" onClick={e=>remember(filter,e)}>DEV network ↗</Link>
    </div>
    <div className="directory-tools">
     <div className="archive-query">
@@ -152,9 +157,12 @@ function Finder({selected,search,query,input}:{
       const next=rows.indexOf(e.target as HTMLAnchorElement)+(e.key==='ArrowUp'?-1:1);
       if(e.key==='Escape'||next<0)input.current?.focus();else rows[next]?.focus()
    }}>
-    {live.map(n=><Link key={n.node_id} to={'/repeater?'+new URLSearchParams({q:search,node:n.node_id})}><span>{n.name||'Repeater'}</span><small>DEV</small></Link>)}
+    {live.map(n=><Link key={n.node_id} onClick={e=>remember(filter,e)} to={'/repeater?'+new URLSearchParams({node:n.node_id})}><span>{n.name||'Repeater'}</span><small>DEV</small></Link>)}
     {page.map((s,offset)=><Link key={s.index} aria-current={selected===s.index?'true':undefined} to={'/repeater?record='+s.index}
-       onClick={e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){move(start+offset);expand(false);if(s.index===selected)e.preventDefault()}}}>
+       onClick={e=>{
+         if(s.index===selected&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();expand(false);return}
+         if(remember({...filter,anchor:start+offset},e)){move(start+offset);expand(false)}
+       }}>
        <span>{s.name}</span><time title="Last heard · UTC">{s.lastHeard}</time></Link>)}
     {!matches.length&&!live.length&&<div className="no-repeaters">
       <p role="status">{status==='loading'?'Searching…':status==='error'?'No archive matches. DEV search unavailable.':'No matching repeaters.'}</p>
@@ -180,7 +188,7 @@ export function RecordBrowser(){
  return <div className="record-browser">
   <SitePageHeader title="Repeaters" subtitle="UK Mesh · DEV"/>
   <div className="archive-body">
-    <Finder selected={site?.index} search={search} query={query} input={input}/>
+    <Finder selected={requested?.index} search={search} query={query} input={input}/>
     {site?<div className="archive-detail">
       <Conditions site={site} key={site.index}/><Activity site={site}/>
     </div>:<section className="archive-unavailable" aria-live="polite">

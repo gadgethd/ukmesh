@@ -45,6 +45,11 @@
 }
 .ref-source .lib-card::after{content:'↗';position:absolute;top:13px;right:14px;color:var(--text-secondary)}
 .ref-source .lib-card .lib-card__name{font-size:max(1.1em,16px);text-decoration:none;font-weight:570;letter-spacing:-.015em}
+.ref-source .lib-card__name{overflow-wrap:anywhere}
+.ref-source .lib-card__version{
+ color:var(--text-secondary);font:500 max(12px,.78em)/1.4 var(--font-mono);letter-spacing:0;display:inline-block
+}
+.ref-filter button span{font-variant-numeric:tabular-nums;margin-inline-start:3px}
 .ref-source .lib-card .lib-card__role{font-size:max(13px,.95em)}
 .ref-source .lib-grid .lib-card:hover{border-color:var(--accent)}
 .ref-source [hidden]{display:none!important}
@@ -56,6 +61,7 @@
 .ref-filter{margin-bottom:var(--ref-gap);color:var(--text-secondary);font-size:clamp(14px,.95vw,18px);flex-wrap:wrap;gap:14px}
 .ref-filter label{display:grid;gap:6px;flex:1;min-width:min(220px,100%);font-size:.92em}
 .ref-filter input{background:var(--bg-panel);color:var(--text-primary);font:inherit;font-size:16px;padding:10px 14px;border:1px solid var(--border-bright);border-radius:var(--radius-md);min-height:44px;width:100%}
+.ref-filter select{display:none}
 .ref-filter [role=group]{display:flex;gap:5px;flex-wrap:wrap}
 .ref-filter button{
  background:transparent;color:var(--text-secondary);
@@ -95,7 +101,20 @@
  .ref-contact,.ref-recovery{grid-template-columns:minmax(0,1fr)}
  .ref-filter{gap:10px;flex-wrap:wrap}
  .ref-filter label{flex-basis:100%}
- .ref-filter button{padding:7px 10px;font-size:13px}
+ .ref-filter button{padding:7px 10px;font-size:13px;min-height:40px}
+ .ref-source .lib-grid .lib-card{padding:11px 30px 11px 12px;gap:2px}
+ .ref-source .lib-grid{gap:7px}
+ .ref-source .source-heading{gap:10px}
+ .ref-source .ref-filter [role=group]{gap:6px}
  .ref-detail{gap:10px}
  .ref-source .lib-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr))}
+}
+@media(max-width:760px){
+ .ref-source .ref-filter [role=group]{display:none}
+ .ref-source .ref-filter select{
+   display:block;flex:1 1 190px;min-width:0;width:100%;min-height:44px;
+   text-overflow:ellipsis;font-size:16px;padding-inline:13px 33px
+ }
+ .ref-source .ref-filter>span{font-size:13px}
+ .ref-source .lib-card__version{font:500 13px/1.4 var(--font-body)}
 }

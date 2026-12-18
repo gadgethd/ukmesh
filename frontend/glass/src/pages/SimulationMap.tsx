@@ -85,6 +85,6 @@ export function SimulationMap({ showLow, active, select }: Props) {
   return <div className="scenario-map" role="region" aria-label="Simulated incident map">
     <EmbeddedMap initialView={view} scopeKey="ukmesh-archive:simulation" onMapReady={setMap}/>
     <button type="button" className="simulation-fit" onClick={() => map && fit(map)}>Fit areas</button>
-    <span className="scenario-watermark">Simulation</span>
+    <span className="scenario-watermark">Example</span>
   </div>;
 }

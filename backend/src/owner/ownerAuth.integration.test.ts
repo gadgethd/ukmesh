@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import pg from 'pg';
-import type { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from '../db/fixtures/baseSchema.js';
+import { createDisposableDatabase } from '../db/fixtures/disposableDatabase.js';
 import { createOwnerSessionGuard } from '../api/ownerSessionGuard.js';
-import { decryptOwnerSession, encryptOwnerSession, getOwnerSession } from './ownerSession.js';
+import { decryptOwnerSession, encryptOwnerSession, getOwnerSession, isSecureRequest } from './ownerSession.js';
 
-const testOwnerDatabaseUrl = String(process.env['TEST_OWNER_DATABASE_URL'] ?? '').trim();
+const ownerEndpoint = String(process.env['TEST_OWNER_DATABASE_URL'] ?? '').trim();
+let testOwnerDatabaseUrl: string;
 const testRedisUrl = String(process.env['TEST_REDIS_URL'] ?? '').trim();
 
 function isLoopbackRedisUrl(raw: string): boolean {
@@ -35,48 +42,43 @@ function withOwnerSearchPath(url: string): string {
   return parsed.toString();
 }
 
-if (testOwnerDatabaseUrl) {
-  // ownerAuth.ts reads its pool configuration at import time. Point it at the
-  // explicit isolated test database and derive the admin connection from the
-  // same URL so ambient OWNER_DATABASE_URL/DATABASE_URL can never leak in.
+test.before(async t => {
+  if (!ownerEndpoint) return;
+  // The fixture includes simulated ACL state. Create a fresh loopback database
+  // even if the named test database already exists.
+  assert.ok('after' in t);
+  const fixture = await createDisposableDatabase(t, adminUrlFor(ownerEndpoint), 'owner_auth');
+  testOwnerDatabaseUrl = fixture.url;
+  fixture.addCleanup(async () => {
+    if (ownerAuthPromise) await (await ownerAuthPromise).closeOwnerAuthDb();
+  });
+  fixture.addCleanup(async () => {
+    if (!ownerAccessPromise) return;
+    await (await ownerAccessPromise).closeOwnerCredentialGenerationClient();
+    await (await import('../db/runtime.js')).closeDb();
+  });
+
+  // Owner auth, dashboard and live routes use separate pools. Pin every role
+  // before importing any of them so none can pick up a deployment URL.
   process.env['OWNER_DATABASE_URL'] = testOwnerDatabaseUrl;
-  process.env['DATABASE_URL'] = adminUrlFor(testOwnerDatabaseUrl);
+  process.env['DATABASE_URL'] = testOwnerDatabaseUrl;
+  process.env['MESHCORE_HTTP_DATABASE_URL'] = testOwnerDatabaseUrl;
+  process.env['MESHCORE_INGEST_DATABASE_URL'] = testOwnerDatabaseUrl;
+  process.env['MESHCORE_WORKER_DATABASE_URL'] = testOwnerDatabaseUrl;
   process.env['OWNER_SESSION_MAX_PER_USER'] = '2';
   // Credential-generation tests must only touch an isolated loopback Redis;
   // never inherit a deployment REDIS_URL that could revoke real sessions.
   if (isolatedRedisUrl) process.env['REDIS_URL'] = isolatedRedisUrl;
-  process.env['OWNER_COOKIE_SECRET'] ??= 'owner-auth-integration-test-cookie-secret';
-}
-
-// P1-9 removed runtime schema DDL, so this suite owns its fixture the same way
-// the other integration suites do: create the database if the service did not,
-// seed the shipped base schema, and replay the migration band (073/075 create
-// core.owner_*).
-async function provisionOwnerFixture(): Promise<void> {
-  const admin = new pg.Pool({ connectionString: adminUrlFor(testOwnerDatabaseUrl), max: 1 });
-  const name = new URL(testOwnerDatabaseUrl).pathname.replace(/^\//, '');
-  try {
-    const found = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name]);
-    if (!found.rowCount) {
-      await admin.query(`CREATE DATABASE "${name}"`);
-    }
-  } finally {
-    await admin.end();
-  }
+  process.env['OWNER_COOKIE_SECRET'] = randomBytes(32).toString('hex');
   const pool = new pg.Pool({ connectionString: testOwnerDatabaseUrl, options: POST_MOVE_SEARCH_PATH });
   try {
     await bootstrapBaseSchemaFixture(pool);
   } finally {
     await pool.end();
   }
-}
-
-test.before(async () => {
-  if (!testOwnerDatabaseUrl) return;
-  await provisionOwnerFixture();
 });
 
-const skip = testOwnerDatabaseUrl ? false : 'TEST_OWNER_DATABASE_URL required';
+const skip = ownerEndpoint ? false : 'TEST_OWNER_DATABASE_URL required';
 const rotationSkip = skip || (isolatedRedisUrl ? false : 'TEST_REDIS_URL must point to a loopback fixture');
 
 type OwnerAuthModule = typeof import('./ownerAuth.js');
@@ -110,16 +112,6 @@ async function withTestClient<T>(run: (client: pg.Client) => Promise<T>): Promis
     await client.end().catch(() => undefined);
   }
 }
-
-test.after(async () => {
-  if (ownerAccessPromise) {
-    const access = await ownerAccessPromise;
-    await access.closeOwnerCredentialGenerationClient().catch(() => undefined);
-  }
-  if (!ownerAuthPromise) return;
-  const module = await ownerAuthPromise;
-  await module.closeOwnerAuthDb();
-});
 
 function uniqueName(prefix: string): string {
   return `${prefix}-${randomUUID()}`;
@@ -450,4 +442,203 @@ test('a failed session revocation rolls back the grant revocation atomically', {
       await client.query('DROP FUNCTION IF EXISTS owner_sessions_test_fail()');
     }).catch(() => undefined);
   }
+});
+
+test('signed-in owners link another repeater without issuing credentials or transferring a grant', { skip }, async t => {
+  // Use a private ACL file, real sessions, signatures and SQL. No broker or
+  // hardware is involved. CI also has a disposable Redis generation store.
+  const directory = mkdtempSync(join(tmpdir(), 'ukmesh-owner-link-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const aclPath = join(directory, 'acl');
+  writeFileSync(aclPath, '');
+  const origin = 'https://ukmesh.test';
+  Object.assign(process.env, {
+    MQTT_SELF_ENROLLMENT: 'true', MQTT_ENROLLMENT_ORIGIN: origin, MOSQUITTO_ACL_PATH: aclPath,
+    OWNER_ACL_MODE: 'apply', OWNER_ACL_RELOAD_URL: '', OWNER_ACL_RELOAD_TOKEN: '', OWNER_MQTT_USERNAME_MAP: '',
+  });
+  const auth = await ownerAuth();
+  const access = await ownerAccess();
+  const db = await import('../db/runtime.js');
+  const { registerOwnerRoutes } = await import('../api/routes/owner.js');
+  const { renderOwnerAcl, OWNER_ACL_RENDERER_VERSION } = await import('../mqtt/aclManager.js');
+  const alice = uniqueName('operator');
+  const bob = uniqueName('operator');
+  const credentials = new Map([alice, bob].map(name => [name, randomBytes(18).toString('hex')]));
+  const stale = nodeId();
+  const other = nodeId();
+  const device = generateKeyPairSync('ed25519');
+  const publicKey = device.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex').toUpperCase();
+  for (const [user, id] of [[alice, stale], [bob, other]]) {
+    await auth.upsertVerifiedOwnerGrant(user, id, { verificationMethod: 'operator-database', actor: 'test' });
+  }
+  await db.query(`INSERT INTO core.nodes(node_id, network, name, role, last_seen) VALUES
+    ($1, 'ukmesh', 'Quiet', 2, now() - interval '3 hours'),
+    ($2, 'ukmesh', 'Other', 2, now()),
+    ($3, 'ukmesh', 'Fresh', 2, now() - interval '2 minutes')`, [stale, other, publicKey]);
+
+  const ownerCookieName = 'meshcore_owner_session';
+  const guard = {
+    ownerCookieName, getOwnerSession: (req: Request) => getOwnerSession(req, ownerCookieName),
+    getOwnerCredentialGeneration: isolatedRedisUrl ? access.getOwnerCredentialGeneration : async () => 0,
+    isOwnerSessionActive: auth.isOwnerSessionActive, touchOwnerSession: auth.touchOwnerSession,
+    resolveOwnerNodeIds: access.resolveOwnerNodeIds,
+  };
+  const app = express().set('trust proxy', 'loopback');
+  const router = express.Router();
+  const service = registerOwnerRoutes(router, {
+    ...guard, requireOwnerSession: createOwnerSessionGuard(guard),
+    ownerLiveCache: new Map(), ownerLiveCacheTtlMs: 60_000, ownerDashboardCacheTtlMs: 60_000,
+    ownerLastHopCacheTtlMs: 60_000, ownerSessionTtlMs: 600_000,
+    mqttUsernameMaxLen: 128, mqttPasswordMaxLen: 128, ownerLoginLimiter: rateLimit({ limit: 10 }),
+    hasControlChars: value => /[\u0000-\u001F\u007F]/.test(value),
+    verifyMqttCredentials: async (name, password) => credentials.get(name) === password,
+    autoLinkOwnerNodeIds: access.resolveOwnerNodeIds, buildOwnerDashboard: access.buildOwnerDashboard,
+    invalidateOwnerNodeIdCache: access.invalidateOwnerNodeIdCache, encryptOwnerSession, isSecureRequest,
+    createOwnerSession: auth.createOwnerSession, revokeOwnerSession: auth.revokeOwnerSession,
+    revokeOwnerSessionsForUsername: auth.revokeOwnerSessionsForUsername, revokeOwnerGrant: auth.revokeOwnerGrant,
+    query: db.query,
+  });
+  const server = app.use('/api', express.json(), router).listen(0, '127.0.0.1');
+  t.after(() => {
+    service.close();
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = 'http://127.0.0.1:' + address.port + '/api/';
+  async function request(path: string, cookie = '', body?: object, status = 200, csrf = '') {
+    const response = await fetch(base + path, {
+      method: body ? 'POST' : 'GET', redirect: 'error', body: body && JSON.stringify(body),
+      headers: { cookie, origin, 'content-type': 'application/json', 'x-forwarded-proto': 'https', 'x-csrf-token': csrf },
+    });
+    assert.equal(response.status, status, path + ' returned ' + response.status);
+    return response;
+  }
+  function readCookie(response: Awaited<ReturnType<typeof request>>, name: string) {
+    const header = response.headers.getSetCookie().find(value => value.startsWith(name + '='));
+    assert.ok(header, 'Missing ' + name);
+    return header.split(';')[0];
+  }
+  async function login(mqttUsername: string) {
+    const csrf = await request('owner/csrf');
+    const { csrfToken } = await csrf.json() as { csrfToken: string };
+    const csrfCookie = readCookie(csrf, 'meshcore_owner_csrf');
+    const response = await request('owner/login', csrfCookie,
+      { mqttUsername, mqttPassword: credentials.get(mqttUsername) }, 200, csrfToken);
+    return { cookie: readCookie(response, ownerCookieName) + '; ' + csrfCookie, csrfToken };
+  }
+  async function begin(cookie: string, expectedOwner: string) {
+    const response = await request('mqtt-enrollment/start', cookie, { publicKey, expectedOwner });
+    const { digest } = await response.json() as { digest: string };
+    const signature = sign(null, Buffer.from('UKMesh MQTT enrollment v1:' + digest), device.privateKey).toString('hex');
+    return { cookie: readCookie(response, '__Host-ukmesh-enroll'), signature };
+  }
+  const { cookie: a, csrfToken: aliceToken } = await login(alice);
+  const { cookie: b, csrfToken: bobToken } = await login(bob);
+  const owner = { publicKey, expectedOwner: alice };
+  const options = await request('mqtt-enrollment/options', a);
+  assert.deepEqual(await options.json(), { enabled: true, existingOwner: true, ownerUsername: alice });
+  await request('mqtt-enrollment/start', '', owner, 401);
+  await request('mqtt-enrollment/start', b, owner, 401);
+  const challenge = await begin(a, alice);
+  const linked = a + '; ' + challenge.cookie;
+  const switched = b + '; ' + challenge.cookie;
+  const proof = { signature: challenge.signature, expectedOwner: alice };
+  const prove = 'mqtt-enrollment/prove';
+  const status = 'mqtt-enrollment/status';
+  async function dashboardIds(session: string) {
+    const response = await request('owner/session', session);
+    const { dashboard } = await response.json() as { dashboard: { nodes: { node_id: string }[] } };
+    return dashboard.nodes.map(node => node.node_id);
+  }
+  async function checkStatus(state: string, claim = false) {
+    const response = await request(status, linked, { ...owner, claim });
+    const expected = state === 'ready' || state === 'waiting' ? { username: alice } : {};
+    assert.deepEqual(await response.json(), { publicKey, state, ...expected });
+  }
+
+  await t.test('the challenge is bound to the signed-in account and device', async () => {
+    await request(prove, challenge.cookie, proof, 401);
+    await request(prove, switched, proof, 401);
+    await request(prove, switched, { ...proof, expectedOwner: bob }, 409);
+    await request(prove, linked, { ...proof, signature: '0'.repeat(128) }, 409);
+    assert.deepEqual(await auth.getOwnerNodeIdsForUsername(alice), [stale]);
+    assert.deepEqual(await auth.getOwnerNodeIdsForUsername(bob), [other]);
+  });
+
+  await t.test('a retried proof adds just one grant and waits for the matching ACL', async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.deepEqual(await (await request(prove, linked, proof)).json(), { state: 'configuring' });
+    }
+    const audit = await db.query(`SELECT mqtt_username, source FROM core.owner_grant_audit
+      WHERE node_id=$1 AND event_type='grant'`, [publicKey]);
+    assert.deepEqual(audit.rows, [{ mqtt_username: alice, source: 'device-signature' }]);
+    const stored = await db.query(`SELECT additional, state, delivery_salt, password_hash
+      FROM core.mqtt_enrollments WHERE node_id=$1`, [publicKey]);
+    assert.deepEqual(stored.rows, [{ additional: true, state: 'installed', delivery_salt: null, password_hash: null }]);
+    await request(status, a, owner, 410);
+    await request(status, linked, { ...owner, publicKey: other }, 409);
+    await request(status, switched, { publicKey, expectedOwner: bob }, 409);
+    await request(status, switched, { publicKey, claim: true }, 403);
+    await checkStatus('configuring', true);
+
+    const acl = renderOwnerAcl('', [
+      { mqttUsername: alice, nodeIds: [stale, publicKey] }, { mqttUsername: bob, nodeIds: [other] },
+    ], []);
+    const generation = acl.generation;
+    await auth.saveOwnerAclArtifact({ ...acl, rendererVersion: OWNER_ACL_RENDERER_VERSION, mode: 'apply', applied: true });
+    await auth.updateOwnerAclState({ desiredGeneration: generation, renderedGeneration: generation, appliedGeneration: generation, verified: true });
+    await checkStatus('configuring');
+    writeFileSync(aclPath, acl.content);
+    await checkStatus('available');
+    await checkStatus('ready', true);
+    await checkStatus('waiting');
+  });
+
+  await t.test('already linked devices give the same conflict to either account', async () => {
+    for (const [session, expectedOwner] of [[a, alice], [b, bob]]) {
+      const retry = await begin(session, expectedOwner);
+      const response = await request(prove, session + '; ' + retry.cookie, { expectedOwner, signature: retry.signature }, 409);
+      assert.equal(await response.text(), 'Conflict');
+    }
+    assert.deepEqual(await auth.getOwnerNodeIdsForUsername(alice), [stale, publicKey].sort());
+    assert.deepEqual(await auth.getOwnerNodeIdsForUsername(bob), [other]);
+  });
+
+  await t.test('the original session sees both fresh and stale repeaters and the other owner sees neither', async () => {
+    assert.deepEqual(await dashboardIds(a), [publicKey, stale]);
+    assert.deepEqual(await dashboardIds(b), [other]);
+    for (const [key, level] of [[publicKey, 'info'], [stale, 'error']]) {
+      const path = 'owner/live?nodeId=' + key;
+      const response = await request(path, a);
+      const live = await response.json() as { nodeId: string; alerts: { level: string }[] };
+      assert.equal(live.nodeId, key);
+      assert.equal(live.alerts[0].level, level);
+      await request(path, b, undefined, 403); // The live response is already cached.
+    }
+  });
+
+  await t.test('only the owner can remove the radio and a released key cannot be claimed by another account', async () => {
+    const remove = 'owner/remove-repeater';
+    const body = { nodeId: publicKey, confirm: true };
+    await request(remove, b, body, 403, bobToken);
+    await request(remove, a, body, 403); // Missing CSRF token.
+    await request(remove, a, body, 200, aliceToken);
+    assert.deepEqual(await dashboardIds(a), [stale]);
+    await request('owner/live?nodeId=' + publicKey, a, undefined, 403);
+    await request(status, linked, owner, 409);
+
+    // Even once the old ACL and browser claim are gone, a revoked grant
+    // still requires an operator to approve the transfer.
+    writeFileSync(aclPath, '');
+    await db.query('UPDATE core.mqtt_enrollments SET expires_at=now() WHERE node_id=$1', [publicKey]);
+    const retry = await begin(b, bob);
+    await request(prove, b + '; ' + retry.cookie, { expectedOwner: bob, signature: retry.signature }, 409);
+    assert.deepEqual(await auth.getOwnerNodeIdsForUsername(bob), [other]);
+    await auth.revokeOwnerSessionsForUsername(alice);
+    await request('mqtt-enrollment/options', a, undefined, 401);
+    await request('owner/session', a, undefined, 401);
+  });
 });
