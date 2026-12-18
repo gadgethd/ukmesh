@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChartData } from '../components/stats/StatsPrimitives.js';
 import { fetchJson, statsEndpoint, uncachedEndpoint, withScopeParams } from '../utils/api.js';
 import { scopeIsReady, scopeKey, type PublicScope } from '../utils/scope.js';
@@ -56,10 +56,29 @@ function useNetworkData<T>(scope: PublicScope, path: string, validate: (value: u
   };
 }
 
+// Network charts refresh on the API's 30-minute cadence. A stored snapshot
+// may still be returned while that work runs or after it failed.
+function useChartAge(data?: OverviewData) {
+  const windowEnd = data && cutoff(data);
+  const [expiredEnd, setExpiredEnd] = useState<number>();
+  useEffect(() => {
+    if (windowEnd == null) return;
+    const delay = windowEnd + 30 * 60_000 - Date.now();
+    if (delay <= 0) {
+      setExpiredEnd(windowEnd);
+      return;
+    }
+    const timer = window.setTimeout(() => setExpiredEnd(windowEnd), delay);
+    return () => window.clearTimeout(timer);
+  }, [windowEnd]);
+  return { windowEnd, stale: windowEnd != null && expiredEnd === windowEnd };
+}
+
 // The headline and the hourly chart must be drawn from the same cached response.
 export function useOverviewData(scope: PublicScope) {
-  return useNetworkData(scope, withScopeParams('/api/stats/charts?sections=overview', scope),
+  const result = useNetworkData(scope, withScopeParams('/api/stats/charts?sections=overview', scope),
     (payload): payload is OverviewData => isOverview(payload, scope));
+  return { ...result, ...useChartAge(result.data) };
 }
 export type OverviewResult = ReturnType<typeof useOverviewData>;
 
@@ -68,7 +87,7 @@ export function useStatsPageData(scope: PublicScope) {
     (payload): payload is ChartData & OverviewData =>
       isOverview(payload, scope) && isChartSnapshot(payload, scope.privacyGeneration)
       && isCount(payload.summary.totalPackets7d) && isCount(payload.summary.peakHourCount));
-  return { ...result, windowEnd: result.data ? cutoff(result.data) : undefined };
+  return { ...result, ...useChartAge(result.data) };
 }
 export type StatsPageData = ReturnType<typeof useStatsPageData>;
 

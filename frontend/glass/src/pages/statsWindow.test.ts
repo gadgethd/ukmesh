@@ -66,6 +66,6 @@ test('quiet network counts stay zero and a mismatched, incomplete or cross-scope
   assert.equal(isOverview(quiet, {...scope, network:'other'}), false);
   assert.equal(isOverview(quiet, {...scope, privacyGeneration:3}), false);
   const old = {...quiet, snapshot:{...quiet.snapshot, windowEnd:undefined}};
-  assert.equal(isOverview(old, scope), true);
-  assert.equal(cutoff(old), Date.parse(old.snapshot.generatedAt));
+  // A publication time cannot safely stand in for a missing window cutoff.
+  assert.equal(isOverview(old, scope), false);
 });
