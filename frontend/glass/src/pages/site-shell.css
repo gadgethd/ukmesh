@@ -204,3 +204,16 @@ html:has(.site-layout) { scroll-padding-top: 72px; }
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+.site-main .tool-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 16px var(--page-x, 16px);
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.site-main .tool-recovery p { margin: 0; }
+.site-main .tool-recovery a { color: var(--accent); font-weight: 550; padding-block: 10px; }

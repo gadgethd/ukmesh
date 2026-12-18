@@ -45,9 +45,10 @@ function InternationalNodes({ inventory }: { inventory: InventoryResult }) {
       <button type="button" className="site-btn site-btn--ghost" disabled={refreshing} onClick={reload}>Retry count</button>}
     <details>
       <summary>Which nodes count?</summary>
-      <p>We count public nodes heard in the last hour in Belgium, Denmark, Finland, France, Germany,
-        Italy, the Netherlands, Norway, Poland, the Republic of Ireland, Spain and Sweden.
-        Only European locations qualify. A reply from the node isn’t required.</p>
+      <p>We count public nodes heard in the last hour with positions in the mapped areas of
+        Belgium, Denmark, Finland, France, Germany, Italy, the Netherlands, Norway, Poland,
+        the Republic of Ireland, Spain and Sweden. A reply from the node isn’t required.</p>
+      <p>Coastal positions can fall up to 250 metres offshore. We exclude the UK and Crown dependencies.</p>
       <p>To report a count, eligible nodes heard in the last seven days must have at least 20 recorded
         adverts between them across their full history.</p>
     </details>

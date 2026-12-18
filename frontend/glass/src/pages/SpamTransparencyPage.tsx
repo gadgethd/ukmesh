@@ -1,9 +1,7 @@
 import { radiusMiles } from '../utils/ukUnits.js';
 import { SitePageHeader } from './shared/SitePageHeader.js';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as maplibregl from '../components/Map/maplibre.js';
-import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAP_STYLE } from '../components/Map/mapConfig.js';
+import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import './spam-page.css';
 import './analytics-panel.css';
 import { reportSnapshot, type ReportSnapshot } from './incidentSnapshot.js';
@@ -12,7 +10,7 @@ import { SpamArchive } from './HistoricalActivity.js';
 import { Readouts, utcTime } from './AnalyticsPanel.js';
 import { NavigationIcon } from './shared/SiteNavigation.js';
 import { useWatchlist } from '../hooks/useWatchlist.js';
-import { buildZonesGeoJSON, circlePolygon, groupSpamOrigins, type SpamOriginGroup } from '../features/spam/mapModel.js';
+import { groupSpamOrigins, type SpamZone } from '../features/spam/mapModel.js';
 
 // ---------------------------------------------------------------------------
 // Spam Watch — message-spam dashboard.
@@ -58,105 +56,14 @@ function levelLabel(level: OriginLevel): string {
   }
 }
 
-const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+const IncidentMap = lazy(() => import('./IncidentMap.js').then(module => ({ default: module.IncidentMap })));
 
-// On-brand zone colours (danger for active, amber for closed) — see design tokens.
-const ZONE_ACTIVE = '#ff3860';
-const ZONE_CLOSED = '#ffb300';
-
-function fitOriginGroups(map: maplibregl.Map, groups: SpamOriginGroup[]): void {
-  const bounds = new maplibregl.LngLatBounds();
-  for (const { zone } of groups) {
-    for (const [lon, lat] of circlePolygon(zone.lat, zone.lon, zone.radiusKm)) {
-      bounds.extend([lon, lat]);
-    }
-  }
-  map.fitBounds(bounds, { padding: 40, maxZoom: 8, duration: 0 });
-}
-
-// ---------------------------------------------------------------------------
-// Per-incident origin map — the coarse confidence circle for one incident.
-// Lazily mounted (only when the user opens it) and fitted to the zone.
-// ---------------------------------------------------------------------------
-
-function createOriginMap(options: maplibregl.MapOptions): maplibregl.Map | null {
-  try {
-    return new maplibregl.Map(options);
-  } catch {
-    // A browser or graphics policy can prevent creation of a WebGL context.
-    return null;
-  }
-}
-
-const OriginMiniMap = memo(function OriginMiniMap({
-  zone,
-  active,
-}: {
-  zone: { lat: number; lon: number; radiusKm: number };
-  active: boolean;
-}) {
-  const el = useRef<HTMLDivElement | null>(null);
-  const [mapUnavailable, setMapUnavailable] = useState(false);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-
-  useEffect(() => {
-    if (!el.current || mapRef.current) return;
-    const ring = circlePolygon(zone.lat, zone.lon, zone.radiusKm);
-    const lons = ring.map((p) => p[0]);
-    const lats = ring.map((p) => p[1]);
-    const bounds: maplibregl.LngLatBoundsLike = [
-      [Math.min(...lons), Math.min(...lats)],
-      [Math.max(...lons), Math.max(...lats)],
-    ];
-    const color = active ? ZONE_ACTIVE : ZONE_CLOSED;
-
-    const map = createOriginMap({
-      container: el.current,
-      style: MAP_STYLE,
-      bounds,
-      fitBoundsOptions: { padding: 40, maxZoom: 10 },
-    });
-    setMapUnavailable(!map);
-    if (!map) return;
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    map.on('load', () => {
-      map.addSource('zone', {
-        type: 'geojson',
-        data: {
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'Polygon', coordinates: [ring] },
-        },
-      });
-      map.addLayer({ id: 'zone-fill', type: 'fill', source: 'zone', paint: { 'fill-color': color, 'fill-opacity': 0.2 } });
-      map.addLayer({
-        id: 'zone-outline',
-        type: 'line',
-        source: 'zone',
-        paint: { 'line-color': color, 'line-width': 1.5, 'line-opacity': 0.85 },
-      });
-      map.addSource('center', {
-        type: 'geojson',
-        data: { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [zone.lon, zone.lat] } },
-      });
-      map.addLayer({
-        id: 'zone-center',
-        type: 'circle',
-        source: 'center',
-        paint: { 'circle-radius': 4, 'circle-color': color, 'circle-stroke-color': '#0a1628', 'circle-stroke-width': 1.5 },
-      });
-    });
-    mapRef.current = map;
-    return () => {
-      map.remove();
-      mapRef.current = null;
-    };
-  }, [zone.lat, zone.lon, zone.radiusKm, active]);
-
+const OriginMiniMap = memo(function OriginMiniMap({ zone, active }: { zone: SpamZone; active: boolean }) {
   return (
     <div className="sm-origin-map">
-      <div ref={el} className="sm-origin-map__canvas" hidden={mapUnavailable} />
-      {mapUnavailable && <p role="status">The origin map is unavailable on this device.</p>}
+      <LazyMapBoundary className="sm-origin-map__canvas" label="Estimated origin">
+        <div className="sm-origin-map__canvas"><IncidentMap zone={zone} active={active}/></div>
+      </LazyMapBoundary>
       <div className="sm-origin-map__note">
         Estimated radius of the shaded area · {radiusMiles(zone.radiusKm)}
       </div>
@@ -365,12 +272,6 @@ export function SpamPage() {
   const [retryVersion, setRetryVersion] = useState(0);
   const requestedIncident = new URLSearchParams(window.location.search).get('incident')?.trim() ?? '';
 
-  const mapEl = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const mapReady = useRef(false);
-  const zonesFitted = useRef(false);
-  const zonesRef = useRef<SpamOriginGroup[]>([]);
-
   useEffect(() => {
     if (!requestedIncident || !incidents?.some((incident) => incident.id === requestedIncident)) return;
     const frame = window.requestAnimationFrame(() => {
@@ -424,90 +325,8 @@ export function SpamPage() {
   const active = useMemo(() => (incidents ?? []).filter((i) => i.status === 'active'), [incidents]);
   const historical = useMemo(() => (incidents ?? []).filter((i) => i.status === 'closed'), [incidents]);
   const zones = useMemo(() => groupSpamOrigins(incidents ?? []), [incidents]);
-  const [mapUnavailable, setMapUnavailable] = useState(false);
   const hasZones = zones.length > 0;
   const mappedIncidentCount = zones.reduce((count, group) => count + group.incidentIds.length, 0);
-  zonesRef.current = zones;
-
-  // Initialise the coarse heat-zone map once.
-  useEffect(() => {
-    if (!hasZones || !mapEl.current || mapRef.current) return;
-    const map = createOriginMap({
-      container: mapEl.current,
-      style: MAP_STYLE,
-      center: [-2.5, 54.0],
-      zoom: 4.6,
-    });
-    setMapUnavailable(!map);
-    if (!map) return;
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    map.on('load', () => {
-      map.addSource('zones', { type: 'geojson', data: EMPTY_FC });
-      map.addLayer({
-        id: 'zones-fill',
-        type: 'fill',
-        source: 'zones',
-        filter: ['==', ['geometry-type'], 'Polygon'],
-        paint: {
-          'fill-color': ['case', ['get', 'active'], ZONE_ACTIVE, ZONE_CLOSED],
-          'fill-opacity': 0.16,
-        },
-      });
-      map.addLayer({
-        id: 'zones-outline',
-        type: 'line',
-        source: 'zones',
-        filter: ['==', ['geometry-type'], 'Polygon'],
-        paint: {
-          'line-color': ['case', ['get', 'active'], ZONE_ACTIVE, ZONE_CLOSED],
-          'line-width': 1.5,
-          'line-opacity': 0.75,
-        },
-      });
-      map.addLayer({
-        id: 'zones-count',
-        type: 'symbol',
-        source: 'zones',
-        filter: ['==', ['geometry-type'], 'Point'],
-        layout: {
-          'text-field': ['concat', ['to-string', ['get', 'incidentCount']], ' incident', ['case', ['==', ['get', 'incidentCount'], 1], '', 's']],
-          'text-size': 12,
-          'text-font': ['Noto Sans Regular'],
-          'text-padding': 8,
-        },
-        paint: {
-          'text-color': '#f0f6ff',
-          'text-halo-color': '#0a1628',
-          'text-halo-width': 2,
-        },
-      });
-      mapReady.current = true;
-      const src = map.getSource('zones') as maplibregl.GeoJSONSource | undefined;
-      src?.setData(buildZonesGeoJSON(zonesRef.current));
-      if (zonesRef.current.length > 0 && !zonesFitted.current) {
-        fitOriginGroups(map, zonesRef.current);
-        zonesFitted.current = true;
-      }
-    });
-    mapRef.current = map;
-    return () => {
-      map.remove();
-      mapRef.current = null;
-      mapReady.current = false;
-      zonesFitted.current = false;
-    };
-  }, [hasZones]);
-
-  // Push zone updates to the map.
-  useEffect(() => {
-    if (!mapRef.current || !mapReady.current) return;
-    const src = mapRef.current.getSource('zones') as maplibregl.GeoJSONSource | undefined;
-    src?.setData(buildZonesGeoJSON(zones));
-    if (zones.length > 0 && !zonesFitted.current) {
-      fitOriginGroups(mapRef.current, zones);
-      zonesFitted.current = true;
-    }
-  }, [zones]);
 
   const [view, setView] = useState('all');
   const [query, setQuery] = useState('');
@@ -542,7 +361,7 @@ export function SpamPage() {
           ['Closed',status ? Math.max(0,status.totalIncidents-status.activeIncidents) : '—'],
         ]}/>}
       <div className="analysis-filter">
-        <label className="analysis-check"><input type="checkbox" checked={showLow} onChange={e=>{setShowLow(e.target.checked); setOpenMapId(null)}}/>Include lower confidence</label>
+        <label className="analysis-check"><input type="checkbox" checked={showLow} onChange={e => setShowLow(e.target.checked)}/>Include lower confidence</label>
         <span>{showLow?'All confidence levels':'50% confidence and above'}</span>
       </div>
       {incidents && incidents.length>0 && <div className="analysis-split">
@@ -579,9 +398,11 @@ export function SpamPage() {
       {hasZones && <section className="analysis-panel" aria-label="Coarse incident origin map">
         <h3>Estimated source areas</h3>
         <p>{mappedIncidentCount} reports across {zones.length} areas at this confidence level. Red marks an ongoing incident.</p>
-        <div ref={mapEl} className="sm-map" hidden={mapUnavailable}/>
-        {mapUnavailable && <p role="status">The origin map is unavailable on this device. See the reports above.</p>}
+        <LazyMapBoundary className="sm-map" label="Estimated source areas">
+          <div className="sm-map"><IncidentMap groups={zones}/></div>
+        </LazyMapBoundary>
       </section>}
+      {!!incidents?.length && !hasZones && <p role="status">No estimated origins for these reports.</p>}
       <SpamSimulation showLow={showLow}/>
       {(incidents?.length===0 || (error && !incidents)) && <SpamArchive/>}
     </div>

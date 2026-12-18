@@ -4,22 +4,28 @@ import bundled from './ukmesh/weather/index.json';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import { TROPO_TIERS, formatGenerated, formatValid, tierFor, type TropoIndex, type TropoStep } from './tropoModel.js';
 import {
-  PLAY_INTERVAL_MS, advanceFrame, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback,
+  PLAY_INTERVAL_MS, advanceFrame, comparePublication, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback, validRun,
 } from './forecastTimeline.js';
 import './tropo-page.css';
 import './network-view.css';
 import './forecast.css';
 
 // Load the timeline and fetch the current forecast while MapLibre downloads.
-const TropoMap = React.lazy(() => import('../components/Map/TropoMap.js')
-  .then(module => ({ default: module.TropoMap })));
+function loadMap() {
+  return React.lazy(() => import('../components/Map/TropoMap.js')
+    .then(module => ({ default: module.TropoMap }))
+    .catch(() => ({ default: ({ retry }: { retry: () => void }) =>
+      <div className="forecast-map-state" data-basemap="unavailable" role="alert">Map unavailable.
+        <button type="button" onClick={retry}>Retry map</button>
+      </div> })));
+}
 
 // The bundled fallback and the DEV service both use the worker's --glass
 // rendering. A newer forecast uses the immutable paths from its manifest.
 const frameUrls = import.meta.glob<string>('./ukmesh/weather/*.png', { eager:true, query:'?url', import:'default' });
 function frameFile(data:TropoIndex, index:number) {
   const file = data.steps[index].file;
-  return (data.run === bundled.run && frameUrls['./ukmesh/weather/'+file.split('/').pop()]) || '/tropo/data/'+file;
+  return (data === bundled && frameUrls['./ukmesh/weather/'+file.split('/').pop()]) || '/tropo/data/'+file;
 }
 const FORECAST_URL = '/tropo/data/index.json';
 const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric' });
@@ -35,6 +41,9 @@ export const TropoPage: React.FC = () => {
   const [timeline, update] = useState(() => startTimeline(bundled, now));
   const { data, step, playing, notice } = timeline;
   const [opacity, setOpacity] = useState(85);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const TropoMap = useMemo(loadMap, [mapAttempt]);
+  const [refresh, setRefresh] = useState<'checking' | 'ready' | 'empty' | 'failed'>('checking');
   const legend = useRef<HTMLDetailsElement>(null);
 
   useLayoutEffect(() => {
@@ -46,21 +55,36 @@ export const TropoPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (refresh !== 'checking') return;
     const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setRefresh('failed');
+    }, 15_000);
     fetch(FORECAST_URL, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Forecast data is unavailable (HTTP ${response.status}).`);
-        return (await response.json()) as TropoIndex;
+        return response.status === 204 ? null : (await response.json()) as TropoIndex;
       })
       .then((payload) => {
         if (controller.signal.aborted) return;
+        if (!payload || (Array.isArray(payload.steps) && !payload.steps.length)) {
+          setRefresh('empty');
+          return;
+        }
+        if (!validRun(payload) || comparePublication(payload, data) < 0) {
+          setRefresh('failed');
+          return;
+        }
         const received = Date.now();
         setNow(received);
         update(current => replaceRun(current, payload, received));
+        setRefresh('ready');
       })
-      .catch(() => { /* Keep the dated model and staleness indicator. */ });
-    return () => controller.abort();
-  }, []);
+      .catch(() => { if (!controller.signal.aborted) setRefresh('failed'); })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [refresh, data]);
 
   useEffect(() => {
     if (!playing) return;
@@ -101,11 +125,13 @@ export const TropoPage: React.FC = () => {
   const status = expired ? 'Forecast expired' : stale ? 'Stale forecast' : '';
   const valueText = formatValid(step.valid) + ', UK peak index ' + peak + ', ' + tier.shortLabel
     + ', frame ' + (selected + 1) + ' of ' + frames.length;
-  return <div className="forecast-view">
+  return <div className="forecast-view" data-refresh={refresh}>
     <SitePageHeader title="Tropospheric ducting" subtitle="Analysis"/>
     <div className="forecast-scene">
-      <LazyMapBoundary className="tropo-map" label="Forecast map">
-        <TropoMap bounds={data.bounds} imageUrl={frameFile(data,selected)} opacity={opacity/100}/>
+      <LazyMapBoundary className="tropo-map" label="Forecast map"
+        fallback={<div className="forecast-map-state" role="status">Loading forecast map…</div>}>
+        <TropoMap key={mapAttempt} bounds={data.bounds} imageUrl={frameFile(data,selected)} opacity={opacity/100}
+          retry={() => setMapAttempt(n => n + 1)}/>
       </LazyMapBoundary>
       <aside className="forecast-key">
         <div className="forecast-index" id="forecast-peak">
@@ -177,6 +203,15 @@ export const TropoPage: React.FC = () => {
     </div>
     <footer>
       <span>{data.model} · {data.cycle}</span><span>Updated {formatGenerated(data.generated_at)}</span>
+      <span className="forecast-update" aria-live="polite">
+        {refresh === 'checking' ? 'Checking for updates…'
+          : refresh === 'empty' ? 'No new frames. Showing saved forecast.'
+          : refresh === 'failed' ? 'Update failed. Showing saved forecast.' : ''}
+        {refresh !== 'checking' && (refresh !== 'ready' || status) &&
+          <button type="button" onClick={() => setRefresh('checking')}>
+            {refresh === 'ready' ? 'Check for updates' : 'Retry update'}
+          </button>}
+      </span>
       <span className="ui-visually-hidden" role="status">{notice}</span>
     </footer>
   </div>;

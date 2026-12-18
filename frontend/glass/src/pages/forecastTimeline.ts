@@ -20,7 +20,7 @@ export function startTimeline(data: TropoIndex, now: number): Timeline {
   };
 }
 
-function validRun(data: TropoIndex): boolean {
+export function validRun(data: TropoIndex): boolean {
   if (!data?.bounds || !Array.isArray(data.steps) || !data.steps.length
     || typeof data.model !== 'string' || typeof data.cycle !== 'string'
     || !Number.isFinite(Date.parse(data.run)) || !Number.isFinite(Date.parse(data.generated_at))) return false;
@@ -30,6 +30,12 @@ function validRun(data: TropoIndex): boolean {
       && (!i || validTime(step) > validTime(data.steps[i - 1]))
       && Number.isFinite(step.max_index) && step.max_index >= 0 && step.max_index <= 150
       && typeof step.file === 'string' && /^[\w-]+(?:\/[\w-]+)*\.png$/.test(step.file));
+}
+
+/** A corrected publication can keep the GFS cycle but replace every frame. */
+export function comparePublication(incoming: TropoIndex, current: TropoIndex) {
+  return Date.parse(incoming.run) - Date.parse(current.run)
+    || Date.parse(incoming.generated_at) - Date.parse(current.generated_at);
 }
 
 /** Runs overlap in UTC, not by array position. An exact tie keeps the earlier time. */
@@ -45,7 +51,7 @@ export function selectFrame(view: Timeline, requested: TropoStep): Timeline {
 
 /** Reconcile against the latest interaction, even when the request started before it. */
 export function replaceRun(view: Timeline, data: TropoIndex, now: number): Timeline {
-  if (!validRun(data) || Date.parse(data.run) <= Date.parse(view.data.run)) return view;
+  if (!validRun(data) || comparePublication(data, view.data) <= 0) return view;
   const fresh = startTimeline(data, now);
   if (!view.deliberate) return fresh;
   const updated = selectFrame(fresh, view.step);

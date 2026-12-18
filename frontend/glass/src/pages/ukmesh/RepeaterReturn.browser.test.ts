@@ -31,7 +31,7 @@ async function openPhone() {
     urls.push(url.href);
     if (url.origin !== origin) return route.abort();
     if (url.pathname === '/tools/corescope/') {
-      return route.fulfill({ contentType: 'text/html', body: '<title>Map</title>' });
+      return route.fulfill({ contentType: 'text/html', body: '<title>Map</title><main id="app"><div id="liveMap" class="leaflet-container"><button class="leaflet-control-zoom-in">+</button></div></main>' });
     }
     if (url.pathname === '/api/runtime-config') return route.fulfill({ json: {
       version: 1, packetArcs: false, heatmap: false, privacyGeneration: 1, refreshAfterSeconds: 300,
@@ -144,6 +144,11 @@ browserTest('former names stay in request headers across Home and DEV directory 
     await expect(page.getByRole('heading', { name: live[1].name })).toBeVisible();
 
     const input = page.getByRole('combobox', { name: 'Search repeaters' });
+    await input.fill('x');
+    await expect(page.getByText('Type at least two characters')).toBeVisible();
+    // Allow the live lookup debounce to elapse.
+    await page.waitForTimeout(400);
+    expect(searches).not.toContain('x');
     await input.fill(alias);
     await expect(page).toHaveURL(origin + '/repeater?directory=1');
     const choices = page.getByRole('option');

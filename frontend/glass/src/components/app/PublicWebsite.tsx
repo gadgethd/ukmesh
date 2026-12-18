@@ -30,8 +30,8 @@ const NotFoundPage = lazy(() => import('../../pages/NotFoundPage.js').then(({ No
 function BeaconView({ packets = false }: { packets?: boolean }) {
   const tools = getCurrentSite().embeddedTools ?? mountedTools;
   return packets
-    ? <ToolFrame title="Beacon raw packet feed" heading="Packets" provider="Beacon" src={tools.packetFeedUrl} />
-    : <ToolFrame title="Beacon channel messages" heading="Chats" provider="Beacon" src={tools.feedUrl} fullViewUrl={tools.fullFeedUrl} />;
+    ? <ToolFrame feed="packets" title="Beacon raw packet feed" heading="Packets" provider="Beacon" src={tools.packetFeedUrl} />
+    : <ToolFrame feed="chats" title="Beacon channel messages" heading="Chats" provider="Beacon" src={tools.feedUrl} fullViewUrl={tools.fullFeedUrl} />;
 }
 
 const PUBLIC_ROUTE_ELEMENTS: Record<PublicRouteComponent, React.ReactElement> = {

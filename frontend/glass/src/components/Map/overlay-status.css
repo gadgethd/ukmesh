@@ -1,0 +1,53 @@
+.embedded-map .overlay-status {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: calc(100% - 40px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  border: 1px solid #405863;
+  background: #0d202ef2;
+  color: #e0ebf1;
+  font: 13px/1.4 var(--font-body);
+  text-align: center;
+  pointer-events: none;
+}
+.embedded-map .overlay-status button {
+  pointer-events: auto;
+  background: #173d49;
+  color: #a7f1f3;
+  font: inherit;
+  border-radius: 999px;
+  border: 1px solid #59858e;
+  min-height: 32px;
+  padding: 4px 10px;
+}
+.embedded-map .overlay-status button:focus-visible {outline: 2px solid #fff; outline-offset: 2px}
+.embedded-map[data-map-state=empty] .overlay-status {top: calc(50% - 48px)}
+.embedded-map[data-map-state=ready] .overlay-status {
+  top: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 154px);
+  font-size: 12px;
+  padding: 5px 9px;
+}
+@media (pointer:coarse) {
+  .embedded-map .overlay-status button {min-height: 44px}
+}
+@media (max-width:440px) {
+  .embedded-map[data-map-state=ready] .overlay-status {left: 56%; max-width: calc(100% - 160px)}
+  .embedded-map[data-map-state=ready] .overlay-status:has(button) span {display:none}
+}
+:is(.sm-map, .sm-origin-map__canvas, .topology-page__map) .embedded-map[data-map-state=ready] .overlay-status {
+  left: 10px;
+  transform: none;
+  max-width: calc(100% - 66px);
+}

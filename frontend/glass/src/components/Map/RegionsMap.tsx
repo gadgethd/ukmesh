@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as maplibregl from './maplibre.js';
-import { loadFallbackCities } from './basemapFallback.js';
+import { useOverlaySource } from './useOverlaySource.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
 import { useCommittedRef } from '../../hooks/useCommittedRef.js';
 import { hasCoordinates, regionPolygons } from '../../features/regions/model.js';
@@ -23,8 +23,9 @@ const UNATTRIBUTED_FILL_LAYER = 'region-unattributed-fill';
 const UNATTRIBUTED_LINE_LAYER = 'region-unattributed-line';
 const UNATTRIBUTED_LABEL_LAYER = 'region-unattributed-label';
 
+const FEATURE_LAYERS = [REGION_REPEATER_LAYER, REGION_AREAS_FILL_LAYER, UNATTRIBUTED_FILL_LAYER];
+
 type RegionsMapProps = {
-  onCities: (features: GeoJSON.Feature[]) => void;
   focus?: { lat: number; lon: number } | undefined;
   regions: readonly RegionSummary[];
   repeaters: readonly RegionRepeater[];
@@ -46,7 +47,7 @@ type RegionsMapProps = {
   onShowLayers?: () => void;
 };
 
-type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration' | 'onCities'> & {
+type RegionsMapOverlayProps = Omit<RegionsMapProps, 'network' | 'observer' | 'privacyGeneration'> & {
   map: maplibregl.Map;
 };
 
@@ -100,7 +101,40 @@ function RegionsMapOverlay({
   onRegionSelect,
   onRepeaterSelect,
 }: RegionsMapOverlayProps): null {
-  const [styleGeneration, setStyleGeneration] = useState(0);
+  const areas = useMemo(() => buildRegionAreasGeoJSON(regions, selectedRegion), [regions, selectedRegion]);
+  const relays = useMemo(() => {
+    const filters: RegionRepeaterFilters = { roleFilter, statusFilter, regionFilter, memberIds, selectedNodeId };
+    const collection = buildRegionRepeatersGeoJSON(repeaters, filters);
+    return {
+      ...collection,
+      features: collection.features.map(feature => ({
+        ...feature,
+        properties: { ...feature.properties, radius: feature.properties['status'] === 'green' ? 4.5 : 3.8 },
+      })),
+    };
+  }, [repeaters, roleFilter, statusFilter, regionFilter, memberIds, selectedNodeId]);
+  const clusters = useMemo(() => buildUnattributedGeoJSON(unattributed), [unattributed]);
+  useOverlaySource(map, 'region-areas', areas);
+  useOverlaySource(map, 'region-repeaters', relays);
+  useOverlaySource(map, UNATTRIBUTED_SOURCE, clusters);
+  const applyVisibility = useCallback(() => {
+    for (const [layerId, visible] of [
+      [REGION_AREAS_FILL_LAYER, shapesVisible],
+      [REGION_AREAS_LINE_LAYER, shapesVisible],
+      [REGION_REPEATER_HIT_LAYER, repeatersVisible],
+      [REGION_REPEATER_HALO_LAYER, repeatersVisible],
+      [REGION_REPEATER_LAYER, repeatersVisible],
+      [UNATTRIBUTED_FILL_LAYER, unattributedVisible],
+      [UNATTRIBUTED_LINE_LAYER, unattributedVisible],
+      [UNATTRIBUTED_LABEL_LAYER, unattributedVisible],
+    ] as const) {
+      if (map.getLayer(layerId)) {
+        map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+      }
+    }
+  }, [map, shapesVisible, repeatersVisible, unattributedVisible]);
+  const currentVisibility = useCommittedRef(applyVisibility);
+  useEffect(() => { if (map.getStyle()) applyVisibility(); }, [map, applyVisibility]);
   // A URL change can replace the navigation callbacks. Do not tear down
   // the map layers and controls just to attach new handlers.
   const selectArea = useCommittedRef(onRepeaterSelect);
@@ -111,19 +145,6 @@ function RegionsMapOverlay({
       // getStyle() is absent until its JSON is installed; isStyleLoaded() also
       // waits for tiles/images and is too strict for adding application layers.
       if (!map.getStyle()) return;
-      if (!map.getSource('region-areas')) map.addSource('region-areas', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      });
-      if (!map.getSource('region-repeaters')) map.addSource('region-repeaters', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      });
-      if (!map.getSource(UNATTRIBUTED_SOURCE)) map.addSource(UNATTRIBUTED_SOURCE, {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      });
-
       addRegionsLayer(map, {
         ...regionAreaBase,
         id: REGION_AREAS_FILL_LAYER,
@@ -243,9 +264,7 @@ function RegionsMapOverlay({
         },
       });
 
-      // Reapply current data, selection and visibility even if their React
-      // dependencies did not change while setStyle removed the old sources.
-      setStyleGeneration(generation => generation + 1);
+      currentVisibility.current();
     };
     map.on('style.load', install);
     install();
@@ -299,66 +318,13 @@ function RegionsMapOverlay({
         if (map.getSource(UNATTRIBUTED_SOURCE)) map.removeSource(UNATTRIBUTED_SOURCE);
       } catch { /* EmbeddedMap owns final map teardown */ }
     };
-  }, [map, selectArea, selectRegion]);
-
-  useEffect(() => {
-    if (styleGeneration === 0 || !map.getStyle()) return;
-    const areasSource = map.getSource('region-areas') as maplibregl.GeoJSONSource | undefined;
-    areasSource?.setData(buildRegionAreasGeoJSON(regions, selectedRegion));
-  }, [map, styleGeneration, regions, selectedRegion]);
-
-  useEffect(() => {
-    if (styleGeneration === 0 || !map.getStyle()) return;
-    const repeatersSource = map.getSource('region-repeaters') as maplibregl.GeoJSONSource | undefined;
-    if (!repeatersSource) return;
-    const filters: RegionRepeaterFilters = {
-      roleFilter,
-      statusFilter,
-      regionFilter,
-      memberIds,
-      selectedNodeId,
-    };
-    const featureCollection = buildRegionRepeatersGeoJSON(repeaters, filters);
-    // Radius is a data-driven paint input, so carry a fixed per-feature radius.
-    repeatersSource.setData({
-      ...featureCollection,
-      features: featureCollection.features.map((feature) => ({
-        ...feature,
-        properties: { ...feature.properties, radius: feature.properties['status'] === 'green' ? 4.5 : 3.8 },
-      })),
-    });
-  }, [map, styleGeneration, repeaters, roleFilter, statusFilter, regionFilter, memberIds, selectedNodeId]);
-
-  useEffect(() => {
-    if (styleGeneration === 0 || !map.getStyle()) return;
-    const unattributedSource = map.getSource(UNATTRIBUTED_SOURCE) as maplibregl.GeoJSONSource | undefined;
-    unattributedSource?.setData(buildUnattributedGeoJSON(unattributed));
-  }, [map, styleGeneration, unattributed]);
-
-  useEffect(() => {
-    if (styleGeneration === 0 || !map.getStyle()) return;
-    for (const [layerId, visible] of [
-      [REGION_AREAS_FILL_LAYER, shapesVisible],
-      [REGION_AREAS_LINE_LAYER, shapesVisible],
-      [REGION_REPEATER_HIT_LAYER, repeatersVisible],
-      [REGION_REPEATER_HALO_LAYER, repeatersVisible],
-      [REGION_REPEATER_LAYER, repeatersVisible],
-      [UNATTRIBUTED_FILL_LAYER, unattributedVisible],
-      [UNATTRIBUTED_LINE_LAYER, unattributedVisible],
-      [UNATTRIBUTED_LABEL_LAYER, unattributedVisible],
-    ] as const) {
-      if (map.getLayer(layerId)) {
-        map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
-      }
-    }
-  }, [map, styleGeneration, shapesVisible, repeatersVisible, unattributedVisible]);
+  }, [map, selectArea, selectRegion, currentVisibility]);
 
   return null;
 }
 
 export function RegionsMap({
   focus,
-  onCities,
   regions,
   repeaters,
   shapesVisible,
@@ -421,9 +387,6 @@ export function RegionsMap({
     map.fitBounds(bounds, { padding: { top: 48, bottom: showKey ? 86 : 58, left: 28, right: 28 }, maxZoom: network === 'ukmesh-archive' ? 9 : node ? 12 : 10, duration: 0 });
   }, [map, selected, node, network, regions, repeaters, shapesVisible, repeatersVisible, showKey]);
   useEffect(() => {
-    void loadFallbackCities().then(data => onCities(data.features)).catch(() => {});
-  }, [onCities]);
-  useEffect(() => {
     if (!map) return;
     // Observation delivers the initial size as well as subsequent resizes.
     const observer = new ResizeObserver(fitSelection);
@@ -438,6 +401,9 @@ export function RegionsMap({
     <div className="regions-page__map" aria-label="MeshCore region scoping map">
       <EmbeddedMap
         initialView={REGIONS_INITIAL_VIEW}
+        featureLayers={FEATURE_LAYERS}
+        emptyMessage={showKey || (shapesVisible && hasShape) || (unattributedVisible && unattributed.length)
+          ? undefined : hidden ? 'No layers visible.' : 'No mapped areas for these filters.'}
         scopeKey={`${network ?? 'ukmesh'}:${observer ?? ''}:${privacyGeneration}`}
         onMapReady={handleMapReady}
       />

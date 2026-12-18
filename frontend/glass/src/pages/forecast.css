@@ -24,7 +24,29 @@
 }
 .forecast-scene .maplibregl-ctrl-attrib.maplibregl-compact{background:#081728e6;color:white}
 .forecast-scene .maplibregl-ctrl-attrib-button{filter:invert(1)}
-.forecast-error{position:absolute;bottom:10px;left:10px;padding:10px;background:#391623}
+.forecast-map-state{
+  position:absolute;bottom:var(--gap);left:var(--gap);max-width:calc(100% - 66px);display:flex;
+  align-items:center;gap:6px 10px;padding:8px 12px;border-radius:12px;line-height:1.45;
+  background:#091927f2;border:1px solid #cceaff42;color:#edf7ff;font-size:13px;
+}
+.forecast-map-state[role=alert]{color:#ffd77e;padding-block:3px}
+.forecast-map-state button,.forecast-update button{
+  flex:none;min-height:44px;padding:0 4px;border:0;color:var(--accent);background:none;
+  cursor:pointer;font:600 13px var(--font-body);text-decoration:underline;text-underline-offset:3px
+}
+.forecast-map-state button:focus-visible,.forecast-update button:focus-visible{outline:2px solid var(--accent)}
+.forecast-scene:has(.forecast-map-state[role=alert]) .forecast-key{max-height:calc(100% - 128px)}
+.forecast-map-wait{animation:forecast-wait 0s .35s backwards}
+@keyframes forecast-wait{from{visibility:hidden}}
+/* Give the timeline the first screen when there is no working canvas. */
+.forecast-view:has([data-basemap="no-webgl"],[data-basemap="unavailable"]){
+  height:auto;min-height:0;grid-template-rows:auto auto auto;
+  .forecast-scene{display:flex;align-items:center;flex-wrap:wrap-reverse;gap:var(--gap);padding:var(--gap)}
+  .tropo-map,.forecast-key label{display:none}
+  .forecast-map-state,.forecast-scene .forecast-key{position:static;max-width:none;max-height:none;flex:1 1 310px}
+  .forecast-map-state{justify-content:space-between}
+  .forecast-key{order:-1}
+}
 .forecast-key {position:absolute;top:var(--gap);left:var(--gap);width:206px;padding:12px 14px;border-radius:18px;font-size:13px;max-height:calc(100% - 2 * var(--gap));overflow:auto}
 [data-glass] .forecast-key {background:linear-gradient(125deg,#273034d9,#151b20dd);backdrop-filter:blur(18px) saturate(115%);box-shadow:inset 0 1px #ffffff21,0 8px 25px #04101c30}
 .forecast-index,.forecast-key summary,.forecast-key label,.forecast-view footer {display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -90,6 +112,8 @@
  .forecast-plot input:focus-visible{outline-color:Highlight}
 }
 .forecast-view footer{justify-content:flex-start;color:var(--text-secondary);font-size:.87em;flex-wrap:wrap;gap:4px 16px}
+.forecast-update{display:flex;align-items:center;gap:8px}
+.forecast-update:empty{display:none}
 @media(pointer:coarse){
  .forecast-buttons button{height:44px;min-width:44px}
 }

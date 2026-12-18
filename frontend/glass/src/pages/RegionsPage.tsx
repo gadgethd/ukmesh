@@ -10,7 +10,6 @@ import './network-view.css';
 import './regional-activity.css';
 
 const RegionsMap = lazy(() => import('../components/Map/RegionsMap.js').then(module => ({ default: module.RegionsMap })));
-const noCities = () => {};
 const format = new Intl.NumberFormat('en-GB').format;
 
 const names: Record<string, string> = {
@@ -124,7 +123,7 @@ export function RegionsPage() {
       </aside>
       <LazyMapBoundary className="regions-page__map" label="Observed relay areas">
         <RegionsMap regions={regions} repeaters={areas} shapesVisible={shapes} repeatersVisible={points}
-          onCities={noCities} unattributed={[]} unattributedVisible={false} roleFilter="repeaters" statusFilter="all"
+          unattributed={[]} unattributedVisible={false} roleFilter="repeaters" statusFilter="all"
           regionFilter={region?.name ?? null} memberIds={null} selectedRegion={region?.name ?? null}
           selectedNodeId={cell?.nodeId ?? null} network="ukmesh-archive" privacyGeneration={1}
           onRegionSelect={selectRegion} onRepeaterSelect={selectArea}

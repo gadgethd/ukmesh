@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, useState } from 'react';
+import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import { useSearchParams } from 'react-router';
 
 const SimulationMap = lazy(() => import('./SimulationMap.js').then(module => ({ default: module.SimulationMap })));
@@ -30,9 +31,9 @@ export function SpamSimulation({showLow}:{showLow:boolean}){
         {visible ? 'Hide example' : 'View example'}</button>
     </header>
     {visible && <div className="analysis-split">
-      <Suspense fallback={<div className="scenario-map" aria-busy="true"/>}>
+      <LazyMapBoundary className="scenario-map" label="Simulated incident map">
         <SimulationMap showLow={showLow} active={active} select={select}/>
-      </Suspense>
+      </LazyMapBoundary>
       <div className="analysis-panel">
         <div className="analysis-head scenario-heading">
           {showLow && <div className="analysis-switch" role="group" aria-label="Simulated areas">

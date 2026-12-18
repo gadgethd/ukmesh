@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from './maplibre.js';
 import { EmbeddedMap } from './EmbeddedMap.js';
+import { useOverlaySource } from './useOverlaySource.js';
 import { DEFAULT_CENTER } from './mapConfig.js';
 import { minimumEachWay } from '../../pages/ukmesh/archivedTopology.js';
 import {
@@ -18,6 +19,7 @@ const TOPOLOGY_LIMITED_LAYER = 'topology-links-limited';
 const TOPOLOGY_NODE_HIT_LAYER = 'topology-node-hit';
 const TOPOLOGY_NODE_HALO_LAYER = 'topology-node-halo';
 const TOPOLOGY_NODE_LAYER = 'topology-node';
+const FEATURE_LAYERS = [TOPOLOGY_NODE_LAYER, TOPOLOGY_LINK_LAYER, TOPOLOGY_LIMITED_LAYER];
 const TOPOLOGY_INITIAL_VIEW = { lat: DEFAULT_CENTER[0], lon: -3, zoom: 5, minZoom: 3 } as const;
 
 type TopologyMapProps = {
@@ -73,22 +75,21 @@ function TopologyMapOverlay({
   strongOnly,
   onNodeSelect,
 }: TopologyMapOverlayProps): null {
-  const [styleGeneration, setStyleGeneration] = useState(0);
+  const edges = useMemo(() => buildTopologyLinksGeoJSON(nodes, links, selectedNodeId, strongOnly),
+    [nodes, links, selectedNodeId, strongOnly]);
+  const points = useMemo(() => buildTopologyNodesGeoJSON(nodes, selectedNodeId, bridgeNodeIds, isolatedNodeIds),
+    [nodes, selectedNodeId, bridgeNodeIds, isolatedNodeIds]);
+  useOverlaySource(map, 'topology-links', edges);
+  useOverlaySource(map, 'topology-nodes', points);
+  // A selected name may need remote glyphs. Keep the hit targets and dots
+  // queryable even if the font service never responds.
+  useOverlaySource(map, 'topology-labels', points);
   // Changing a selection updates the current route, never the native map controls.
   const select = useRef(onNodeSelect);
   useLayoutEffect(() => { select.current = onNodeSelect; }, [onNodeSelect]);
   useEffect(() => {
     const install = () => {
       if (!map.getStyle()) return;
-      if (!map.getSource('topology-links')) map.addSource('topology-links', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      });
-      if (!map.getSource('topology-nodes')) map.addSource('topology-nodes', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      });
-
       addTopologyLayer(map, {
         ...topologyLinkLayerBase,
         id: TOPOLOGY_LINK_HALO_LAYER,
@@ -183,7 +184,7 @@ function TopologyMapOverlay({
       });
       if (map.getStyle().glyphs && !map.getLayer('topology-names')) {
         map.addLayer({
-          id: 'topology-names', source: 'topology-nodes', type: 'symbol',
+          id: 'topology-names', source: 'topology-labels', type: 'symbol',
           layout: {
             'text-field': ['step', ['zoom'], ['case', ['get', 'selected'], ['get', 'label'], ''], 7, ['get', 'label']],
             'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-padding': 5,
@@ -193,7 +194,6 @@ function TopologyMapOverlay({
           paint: { 'text-color': '#ffffff', 'text-halo-color': '#061322', 'text-halo-width': 2 },
         });
       }
-      setStyleGeneration(value => value + 1);
     };
     install();
     map.on('style.load', install);
@@ -239,19 +239,12 @@ function TopologyMapOverlay({
         ]) {
           if (map.getLayer(layerId)) map.removeLayer(layerId);
         }
+        if (map.getSource('topology-labels')) map.removeSource('topology-labels');
         if (map.getSource('topology-nodes')) map.removeSource('topology-nodes');
         if (map.getSource('topology-links')) map.removeSource('topology-links');
       } catch { /* EmbeddedMap owns final map teardown */ }
     };
   }, [map]);
-
-  useEffect(() => {
-    if (styleGeneration === 0 || !map.getStyle()) return;
-    const linksSource = map.getSource('topology-links') as maplibregl.GeoJSONSource | undefined;
-    const nodesSource = map.getSource('topology-nodes') as maplibregl.GeoJSONSource | undefined;
-    linksSource?.setData(buildTopologyLinksGeoJSON(nodes, links, selectedNodeId, strongOnly));
-    nodesSource?.setData(buildTopologyNodesGeoJSON(nodes, selectedNodeId, bridgeNodeIds, isolatedNodeIds));
-  }, [map, styleGeneration, nodes, links, selectedNodeId, bridgeNodeIds, isolatedNodeIds, strongOnly]);
 
   return null;
 }
@@ -305,6 +298,8 @@ export function TopologyMap({
     <div className="topology-page__map" aria-label="Geographic repeater topology map">
       <EmbeddedMap
         initialView={TOPOLOGY_INITIAL_VIEW}
+        featureLayers={FEATURE_LAYERS}
+        emptyMessage={nodes.some(hasCoordinates) ? undefined : 'No mapped repeaters in this sample.'}
         scopeKey={`${network ?? 'ukmesh'}:${observer ?? ''}:${privacyGeneration}`}
         onMapReady={handleMapReady}
       />

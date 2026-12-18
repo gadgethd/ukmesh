@@ -1,12 +1,20 @@
-import { chromium, expect, type Page } from '@playwright/test';
+import { existsSync, readFileSync } from 'node:fs';
+import { chromium, expect as baseExpect, type Page } from '@playwright/test';
+import type { ImageSource } from 'maplibre-gl';
 import { browserLane, browserLaunchOptions } from '../../test/browserLane.js';
 import { mapHandle } from '../../test/browserMapHandle.js';
 import bundled from './ukmesh/weather/index.json';
 import { formatValid } from './tropoModel.js';
 
 const { browserTest, origin } = browserLane('UKMESH_GLASS_BROWSER', 'UKMESH_BROWSER_BASE_URL', 'http://127.0.0.1:4173');
+const expect = baseExpect.configure({ timeout: 15_000 });
 
 async function mockForecast(page: Page) {
+  const sample = new URL('./ukmesh/weather/' + bundled.steps[0].file.split('/').pop(), import.meta.url);
+  // A clean checkout has the manifest only. Return a real decodable PNG on
+  // the mock HTTP route, without adding archived rasters to the application.
+  const raster = existsSync(sample) ? readFileSync(sample) : Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -14,13 +22,11 @@ async function mockForecast(page: Page) {
       tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/{z}/{x}/{y}.pbf'],
     } });
     if (url.origin !== origin) return route.fulfill({ status: 204 });
-    if (url.pathname.startsWith('/api/') || url.pathname === '/tropo/data/index.json') {
+    if (url.pathname === '/tropo/data/index.json') return route.fulfill({ json: bundled });
+    if (url.pathname.startsWith('/api/')) {
       return route.fulfill({ json: {} });
     }
-    if (url.pathname.startsWith('/tropo/data/')) return route.fulfill({
-      contentType: 'image/png',
-      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
-    });
+    if (url.pathname.startsWith('/tropo/data/')) return route.fulfill({ contentType:'image/png', body:raster });
     return route.continue();
   });
 }
@@ -40,7 +46,10 @@ browserTest('forecast controls stay separate on touch screens and refit after a 
     await page.route(chunk, async route => { await renderer; await route.fallback(); });
     try {
       await Promise.all([page.waitForRequest(chunk), page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' })]);
-      await expect(page.getByRole('slider', { name: 'Forecast time' })).toBeVisible();
+      const slider = page.getByRole('slider', { name: 'Forecast time' });
+      await expect(slider).toBeVisible({ timeout: 15_000 });
+      await slider.fill('20');
+      await expect(page.getByText('Loading forecast map…')).toBeVisible();
       await expect(page.locator('.forecast-scene canvas')).toHaveCount(0);
     } finally {
       release();
@@ -49,6 +58,7 @@ browserTest('forecast controls stay separate on touch screens and refit after a 
     const legend = page.locator('.forecast-key details');
     const zoom = page.locator('.forecast-scene .maplibregl-ctrl-zoom-in');
     await expect(reset).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.forecast-time time')).toHaveAttribute('datetime', bundled.steps[20].valid);
     const map = await mapHandle(page);
     const readZoom = () => map.evaluate(value => value.getZoom());
     await expect.poll(readZoom).not.toEqual(5);
@@ -60,7 +70,7 @@ browserTest('forecast controls stay separate on touch screens and refit after a 
 
     for (const [width, height] of [[390, 844], [1024, 768], [844, 390], [320, 700]] as const) {
       await page.setViewportSize({ width, height });
-      await expect(legend).toHaveJSProperty('open', width > 900 && height > 620);
+      await expect(legend, `legend for ${width} × ${height}`).toHaveJSProperty('open', width > 900 && height > 620);
       const group = await page.locator('.forecast-scene .maplibregl-ctrl-group').boundingBox();
       const button = await reset.boundingBox();
       expect(button!.y).toBeGreaterThan(group!.y + group!.height);
@@ -84,15 +94,126 @@ const newer = {
   })),
 };
 
-async function openDuringRefresh(page: Page) {
-  await mockForecast(page);
+browserTest('a republished cycle uses its own layer through slow basemap tiles and a retry', { timeout: 90_000 }, async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const page = await browser.newPage({ serviceWorkers: 'block' });
+    await page.clock.setFixedTime(new Date(stamp(29.7)));
+    await mockForecast(page);
+    // The worker reuses file names under a new immutable directory. A lookup
+    // by model cycle and basename alone would silently draw the bundled PNG.
+    const corrected = {
+      ...bundled, generated_at: new Date(Date.parse(bundled.generated_at) + 60_000).toISOString(),
+      steps: bundled.steps.map((step, index) => ({
+        ...step, max_index: index === 12 ? 38.7 : step.max_index,
+        file: 'forecast-corrected/' + step.file.split('/').pop(),
+      })),
+    };
+    await page.route('**/tropo/data/index.json', route => route.fulfill({ json: corrected }));
+    await page.route('**/planet', async route => {
+      await delayed;
+      await route.fulfill({ status: 503 });
+    });
+    await page.route('**/tropo/data/' + corrected.steps[13].file, route => route.fulfill({ status: 503 }), { times: 1 });
+    await Promise.all([
+      page.waitForRequest('**/planet'),
+      page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' }),
+    ]);
+    const slider = page.getByRole('slider', { name: 'Forecast time' });
+    const panel = page.locator('.tropo-map');
+    await expect(page.locator('.forecast-view')).toHaveAttribute('data-refresh', 'ready');
+    await expect(panel).toHaveAttribute('data-basemap', 'loading');
+    await slider.fill('12');
+    const chosen = page.locator('.forecast-time time');
+    await expect(chosen).toHaveAttribute('datetime', corrected.steps[12].valid);
+    await expect(page.locator('.forecast-index strong')).toContainText('38.7');
+    release();
+    // A missing vector tile manifest must recover to the bundled coastline.
+    await expect(panel).toHaveAttribute('data-basemap', 'fallback', { timeout: 20_000 });
+    await expect(panel).toHaveAttribute('data-frame', 'ready', { timeout: 15_000 });
+    const map = await mapHandle(page);
+    const drawn = () => map.evaluate(m => {
+      const source = m.getSource<ImageSource>('tropo');
+      return source?.loaded() && source.image && source.texture && m.getLayoutProperty('tropo', 'visibility') !== 'none'
+        ? source.url : '';
+    });
+    await expect.poll(drawn).toContain('/tropo/data/' + corrected.steps[12].file);
+    await expect(chosen).toHaveAttribute('datetime', corrected.steps[12].valid);
+    await slider.press('ArrowRight');
+    await expect(panel).toHaveAttribute('data-frame', 'failed');
+    await expect(chosen).toHaveAttribute('datetime', corrected.steps[13].valid);
+    expect(await map.evaluate(m => m.getLayoutProperty('tropo', 'visibility'))).toBe('none');
+    await page.getByRole('button', { name: 'Retry layer' }).click();
+    await expect(panel).toHaveAttribute('data-frame', 'ready');
+    await expect.poll(drawn).toContain('/tropo/data/' + corrected.steps[13].file);
+    await expect(slider).toHaveValue('13');
+  } finally {
+    release();
+    await browser.close();
+  }
+});
+
+browserTest('failed and empty updates leave a usable timeline without WebGL and preserve UTC on retry', { timeout: 90_000 }, async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({
+      hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 }, serviceWorkers: 'block',
+    });
+    await page.clock.setFixedTime(new Date(stamp(720)));
+    await mockForecast(page);
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+        value(this: HTMLCanvasElement, type: string, ...params: unknown[]) {
+          if (type.includes('webgl') && !sessionStorage.getItem('allow-webgl')) return null;
+          return Reflect.apply(original, this, [type, ...params]);
+        },
+      });
+    });
+    let attempts = 0;
+    await page.route('**/tropo/data/index.json', route => {
+      attempts++;
+      if (attempts === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: attempts === 2 ? { steps: [] } : newer });
+    });
+    await page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' });
+    const slider = page.getByRole('slider', { name: 'Forecast time' });
+    const retry = page.getByRole('button', { name: 'Retry update' });
+    const panel = page.locator('.tropo-map');
+    await expect(panel).toHaveAttribute('data-basemap', 'no-webgl', { timeout: 20_000 });
+    await expect(page.locator('.forecast-map-state')).toContainText('WebGL');
+    await expect(page.getByText('Forecast expired')).toBeVisible();
+    await expect(page.locator('.forecast-update')).toContainText('Update failed');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await slider.fill('20');
+    await retry.tap();
+    await expect(page.locator('.forecast-update')).toContainText('No new frames');
+    await expect(slider).toHaveValue('20');
+    await retry.tap();
+    await expect(slider).toHaveValue('18');
+    await expect(page.locator('.forecast-time time')).toHaveText(formatValid(bundled.steps[20].valid));
+    await page.evaluate(() => sessionStorage.setItem('allow-webgl', '1'));
+    await page.getByRole('button', { name: 'Retry map' }).tap();
+    await expect(panel).toHaveAttribute('data-frame', 'ready', { timeout: 20_000 });
+    await expect(slider).toHaveValue('18');
+    expect(attempts).toBe(3);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
+async function holdNewerForecast(page: Page) {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/tropo/data/index.json', async route => {
     await held;
     await route.fulfill({ json: newer });
   });
-  await page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' });
   return release;
 }
 
@@ -105,14 +226,14 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
         viewport: { width, height: mobile ? 844 : 900 }, hasTouch: mobile, isMobile: mobile, serviceWorkers: 'block',
       });
       await page.clock.setFixedTime(new Date(stamp(29.7)));
-      const release = await openDuringRefresh(page);
+      await mockForecast(page);
+      await page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.forecast-view')).toHaveAttribute('data-refresh', 'ready');
+      const release = await holdNewerForecast(page);
       try {
         const slider = page.getByRole('slider', { name: 'Forecast time' });
         const opacity = page.getByRole('slider', { name: 'Overlay opacity' });
         await expect(slider).toBeVisible({ timeout: 15_000 });
-        await slider.fill('20');
-        const chosen = formatValid(bundled.steps[20].valid);
-        await expect(page.locator('.forecast-time time')).toHaveText(chosen);
         if (mobile) await page.locator('.forecast-key summary').tap();
         await opacity.fill('57');
         await expect(page.locator('.maplibregl-map')).toBeVisible({ timeout: 20_000 });
@@ -122,6 +243,15 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
           .toBeCloseTo(.57);
         await map.evaluate(m => { m.jumpTo({ center: [-2, 55], zoom: 6.25 }); });
         const previous = await view();
+        // Start the delayed request only after GPU setup. This leaves the
+        // full network timeout for interacting with the older run.
+        await Promise.all([
+          page.waitForRequest('**/tropo/data/index.json'),
+          page.getByRole('button', { name: 'Check for updates' }).click(),
+        ]);
+        await slider.fill('20');
+        const chosen = formatValid(bundled.steps[20].valid);
+        await expect(page.locator('.forecast-time time')).toHaveText(chosen);
         release();
         await expect(page.locator('.forecast-view footer')).toContainText('new cycle');
         await expect(page.locator('.forecast-time time')).toHaveText(chosen);
@@ -180,7 +310,9 @@ browserTest('one time control reviews every frame and announces a missing timest
     let render!: () => void;
     const held = new Promise<void>(resolve => { render = resolve; });
     await page.route(/\/TropoMap-[\w-]+\.js$/, async route => { await held; await route.fallback(); });
-    const release = await openDuringRefresh(page);
+    await mockForecast(page);
+    const release = await holdNewerForecast(page);
+    await page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' });
     try {
       const slider = page.getByRole('slider', { name: 'Forecast time' });
       await expect(slider).toBeVisible({ timeout: 15_000 });
@@ -188,7 +320,17 @@ browserTest('one time control reviews every frame and announces a missing timest
       await expect(page.getByRole('button', { name: /Next peak/ })).toHaveCount(0);
       await expect(page.locator('.forecast-plot button')).toHaveCount(0);
       await slider.press('Home');
-      for (const [i, frame] of bundled.steps.entries()) {
+      // Release before traversing 41 frames. A slow test runner should not
+      // turn the intentionally delayed response into a network timeout.
+      release();
+      const notice = page.locator('.forecast-view footer [role=status]');
+      await expect(notice).toContainText('Showing ' + formatValid(newer.steps[0].valid));
+      await expect(slider).toHaveValue('0');
+      await expect(slider).toBeFocused();
+      await slider.press('ArrowRight');
+      await expect(notice).toBeEmpty();
+      await slider.press('Home');
+      for (const [i, frame] of newer.steps.entries()) {
         if (i) await slider.press('ArrowRight');
         await expect(slider).toHaveValue(String(i));
         await expect(page.locator('.forecast-time time')).toHaveText(formatValid(frame.valid));
@@ -197,14 +339,6 @@ browserTest('one time control reviews every frame and announces a missing timest
       await expect(slider).toHaveValue('39');
       await slider.press('End');
       await expect(slider).toHaveValue('40');
-      await slider.press('Home');
-      release();
-      const notice = page.locator('.forecast-view footer [role=status]');
-      await expect(notice).toContainText('Showing ' + formatValid(newer.steps[0].valid));
-      await expect(slider).toHaveValue('0');
-      await expect(slider).toBeFocused();
-      await slider.press('ArrowRight');
-      await expect(notice).toBeEmpty();
       await expect(page.getByRole('button', { name: /Next peak/ })).toHaveCount(0);
     } finally {
       release();
