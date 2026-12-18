@@ -33,6 +33,10 @@ Keep the archive outside Git. Never point it at a database export.
 
 - `records.json`, `repeater-directory.json`, `recent-records.json` and
   `density.json` hold the public repeater directory, reception buckets and map cells.
+  Give each record a permanent numeric `id`. Leave gaps for withdrawals.
+  Only the initial twelve records in their original order can use the legacy
+  format without IDs. The build checks for duplicates and mismatched recent
+  entries before staging a release.
 - `region-snapshot.json`, `relay-areas.json` and `repeater-paths.json` contain
   aggregate evidence for the two network maps.
 - `weather/index.json` and `weather/step-*.png` hold a dated forecast fallback.
@@ -40,8 +44,8 @@ Keep the archive outside Git. Never point it at a database export.
   Newer forecasts come from the service.
 
 For subsequent forecasts, publish the [DEV forecast images](../../tropo-worker/README.md#glass-on-dev)
-to the directory served at `/tropo/data/`. The client picks up a newer cycle
-on opening the forecast. The site bundle can keep its dated fallback.
+to the directory served at `/tropo/data/`. The client picks up a newer cycle or a corrected
+publication of the same run on opening the forecast. The site bundle can keep its dated fallback.
 
 The server must provide the normal DEV runtime configuration, API, forecast
 and tool routes. Deploy only the DEV build at the site root. Keep the
@@ -70,16 +74,79 @@ current tool installations intact.
 
 ## Measuring the site
 
+From `frontend/`, choose the isolated DEV site or a loopback preview with
+the same routes and data. These checks never target the production site.
+
 ```sh
 BASE=https://dev.ukmesh.com npm run --silent bench:glass > /tmp/ukmesh-pages.jsonl
+BASE=https://dev.ukmesh.com node scripts/check-glass-packets.mjs
 ```
 
-Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` for an installed Chromium-family browser.
-The script visits every internal destination sequentially with a new browser
-context per page and pre-existing consent. Mobile uses a touch viewport and 2×
-pixel density. There is no network or CPU throttling. Timings are milliseconds.
-The content selector measures the arrival of page content or the embedded
-document, not the completion of map tile rendering. Paint, layout shift and
-transfer sizes are for the top-level page. Cross-origin transfer sizes may be
-hidden by the browser. The script observes another 2.4 seconds after page load.
-Its long task total covers this measurement window and differs from Lighthouse TBT.
+Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` for an installed Chromium-family
+browser. The first command runs five visits per route and profile, sequentially,
+rotating the first route. Each visit uses a fresh context with pre-existing
+consent. For a smoke test, select routes and shorten the run.
+
+```sh
+BASE=https://dev.ukmesh.com PROFILE=constrained RUNS=1 npm run --silent bench:glass -- / /repeater /regions /topology /tropo
+```
+
+| Profile | CSS viewport | Pixel ratio | Conditions |
+| --- | --- | --- | --- |
+| desktop | 1440 × 900 | 1 | Unthrottled |
+| mobile | 390 × 844 | 2 | Touch, unthrottled |
+| constrained | 390 × 844 | 2 | Touch, 4 Mbit/s down, 1 Mbit/s up, 80 ms latency, 2× CPU slowdown |
+
+Keep the browser, host load, archive, consent and network profile consistent.
+Record the revision, browser version and date alongside the JSON lines.
+The script stops on HTTP 429. A missing result, error, unexpected overflow
+or incomplete map requires investigation. Keep failures in the report.
+Do not replace failed visits with successful reruns.
+
+- Times are milliseconds from navigation, except for action duration. Compare
+  the median of five constrained visits. Investigate Home's hourly control
+  above 2,000 ms, modelled weather above 3,000 ms, and visible Regions or
+  Topology features above 3,500 ms.
+- `firstControl` measures the available input, `content` the useful data and
+  `action` a subsequent interaction with a verified result. Navigation paint
+  and action duration are separate measurements. None measures field INP.
+- For maps, `source` marks the first observed local source, `content` the
+  first queryable visible features or the selected rendered texture, and
+  `complete` the settled normal map. A fallback or saved run is labelled
+  separately. Never compare a feature time to a previous tile completion.
+- Paint, layout shift, long-task time, exposed transfer size and
+  `topFrameRequests` cover the top frame. Cross-origin sizes can be withheld.
+  `requests` also counts requests initiated by the embedded frames. Samples
+  close 2.4 s after both load and the readiness check, before the action.
+  The long-task measure sums time over 50 ms per task in this window.
+- Output excludes request URLs, names, typed values, coordinates and payloads.
+  Keep all run artifacts local. Browser tests also cover hidden controls,
+  tile and forecast failures, slow styles, empty sets, retries and missing WebGL.
+
+## Companion checks on DEV
+
+The host team checks the frame and the fallback. For sign-off, ask each tool
+maintainer to verify the read-only task and the impact of missing resources
+on the deployed DEV versions. Record any disagreement before promotion.
+
+| Tool | Read-only check | Known gaps to verify |
+| --- | --- | --- |
+| CoreScope | Wait for visible map tiles, zoom once and check the new view. | The DEV proxy omits cache, area and geography configuration, statistics, packet timestamps and the neighbour graph. Local defaults still allow the map to open. Check filters, counters, playback and neighbour detail separately. |
+| Beacon | Open a packet and check for an observation. On an empty feed, open the type filter. | A missing theme catalogue uses the built-in palette. Check the two widths and empty state. |
+
+The lab classifies only these known 404 paths separately. All other unexpected
+failures stay visible. The second command above verifies the installed Beacon
+interface with synthetic history and detail responses confined to that browser.
+It blocks sockets, writes and third-party requests. Never use that result as
+evidence that the upstream packet feed contains live observations.
+
+## Operator checks before release
+
+Use the separate private five-task kit with consenting operators and test
+accounts. Keep the forms and contact information outside the repository.
+Exercise the quiet network, second-board path, asymmetric link, overlapping
+areas and delayed forecast. Record the first unaided response and confidence.
+Investigate confident mistakes, revise the relevant flow and repeat the task.
+Check the mobile experience with a real touch device and screen reader, plus
+keyboard use, motion and display contrast on physical hardware. Browser
+automation cannot establish operator comprehension.

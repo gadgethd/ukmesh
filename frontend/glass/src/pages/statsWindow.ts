@@ -80,3 +80,46 @@ export function dayLabel(day: string, end: number) {
   const to = Math.min(end, bucket + DAY);
   return utcInterval(from, to) + (to - from < DAY ? ' · Partial' : '');
 }
+
+type DailyHistory = Pick<ChartData, 'summary' | 'packetsPerDay' | 'radiosPerDay' | 'packetsPerHour' | 'radiosPerHour'>;
+
+// The complete chart snapshot groups only dates with receptions (or a known
+// sender). Unlike the hourly series, quiet UTC days have no row at all.
+export function dailyHistory(data: DailyHistory, end: number, radio: boolean) {
+  if (!Number.isFinite(end) || !Array.isArray(data.packetsPerHour)) return [];
+  const first = Math.floor(end / DAY) - 7;
+  const dates = Array.from({ length: Math.ceil(end / DAY) - first },
+    (_, i) => new Date((first + i) * DAY).toISOString());
+  function expand(rows: DailyHistory['packetsPerDay']) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > dates.length) return;
+    const values = new Map<string, number>();
+    for (const row of rows) {
+      if (!isCount(row?.count) || !dates.includes(row.day) || values.has(row.day)) return;
+      values.set(row.day, row.count);
+    }
+    return dates.map(day => values.get(day) ?? 0);
+  }
+
+  const sum = (values: number[]) => values.reduce((n, value) => n + value, 0);
+  const packets = expand(data.packetsPerDay);
+  if (!packets || sum(packets) !== data.summary.totalPackets7d) return [];
+  const counts = radio ? expand(data.radiosPerDay) : packets;
+  if (!counts || counts.some((count, i) => count > packets[i])) return [];
+
+  // The final 24h intersect dates 6 and (unless midnight) 7. Daily distinct
+  // radios cannot be added to get a weekly total. Check the bounds supplied
+  // by the hourly series and the 24h summary instead.
+  const recent = radio ? data.radiosPerHour : data.packetsPerHour;
+  const total = radio ? data.summary.uniqueRadios24h : data.summary.totalPackets24h;
+  if (!Array.isArray(recent) || !isCount(total) || recent.length !== data.packetsPerHour.length ||
+      total > sum(counts.slice(6))) return [];
+  const covered = dates.map(() => 0);
+  for (const [i, row] of recent.entries()) {
+    if (!isCount(row?.count) || row.hour !== data.packetsPerHour[i]?.hour) return [];
+    const day = Math.floor(Date.parse(row.hour) / DAY) - first;
+    if (!Number.isInteger(day) || day < 6 || day >= dates.length) return [];
+    covered[day] = radio ? Math.max(covered[day], row.count) : covered[day] + row.count;
+  }
+  if (covered.some((minimum, i) => minimum > counts[i] || minimum > total)) return [];
+  return dates.map((stamp, i) => ({ stamp, count: counts[i] }));
+}

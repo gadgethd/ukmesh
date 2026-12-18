@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmbeddedMap } from '../components/Map/EmbeddedMap.js';
-import { LngLatBounds, Marker, NavigationControl, type GeoJSONSource, type Map as MapView } from '../components/Map/maplibre.js';
+import { LngLatBounds, Marker, NavigationControl, type Map as MapView } from '../components/Map/maplibre.js';
+import { useOverlaySource } from '../components/Map/useOverlaySource.js';
 import { circlePolygon } from '../features/spam/mapModel.js';
 
 // Broad illustrative areas on the Midlands / Welsh border. No real incident,
 // receiver position or sender location enters this component.
+const featureLayers = ['example-zones'];
 const view = { lat: 52.5, lon: -2.3, zoom: 6.2, minZoom: 4 };
 const zones = [
   { lat: 52.8, lon: -1.55, radiusKm: 38 },
@@ -33,17 +35,15 @@ type Props = { showLow: boolean; active: number; select: (index: number) => void
 export function SimulationMap({ showLow, active, select }: Props) {
   const [map, setMap] = useState<MapView | null>(null);
   const markers = useRef<Marker[]>([]);
-  const current = useRef({ showLow, active });
-  current.current = { showLow, active };
+  const data = useMemo(() => features(showLow, active), [showLow, active]);
+  useOverlaySource(map, 'example-reports', data);
 
   useEffect(() => {
     if (!map) return;
     const navigation = new NavigationControl({ showCompass: false });
     map.addControl(navigation, 'top-right');
     function install() {
-      if (!map || map.getSource('example-reports')) return;
-      const state = current.current;
-      map.addSource('example-reports', { type: 'geojson', data: features(state.showLow, state.active) });
+      if (!map?.getStyle() || map.getLayer('example-zones')) return;
       const label = map.getStyle().layers.find(layer => layer.type === 'symbol')?.id;
       map.addLayer({ id: 'example-zones', type: 'fill', source: 'example-reports',
         paint: { 'fill-color': ['get', 'colour'], 'fill-opacity': ['case', ['get', 'selected'], 0.23, 0.09] },
@@ -73,8 +73,6 @@ export function SimulationMap({ showLow, active, select }: Props) {
 
   useEffect(() => {
     if (!map) return;
-    const source = map.getSource('example-reports') as GeoJSONSource | undefined;
-    source?.setData(features(showLow, active));
     markers.current.forEach((marker, index) => {
       const button = marker.getElement();
       button.hidden = index > 0 && !showLow;
@@ -83,8 +81,8 @@ export function SimulationMap({ showLow, active, select }: Props) {
   }, [map, showLow, active]);
 
   return <div className="scenario-map" role="region" aria-label="Simulated incident map">
-    <EmbeddedMap initialView={view} scopeKey="ukmesh-archive:simulation" onMapReady={setMap}/>
-    <button type="button" className="simulation-fit" onClick={() => map && fit(map)}>Fit areas</button>
+    <EmbeddedMap initialView={view} scopeKey="ukmesh-archive:simulation" onMapReady={setMap} featureLayers={featureLayers}/>
+    {map && <button type="button" className="simulation-fit" onClick={() => fit(map)}>Fit areas</button>}
     <span className="scenario-watermark">Example</span>
   </div>;
 }

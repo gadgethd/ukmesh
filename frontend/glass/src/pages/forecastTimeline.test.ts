@@ -49,6 +49,22 @@ test('an unavailable chosen time moves to the nearest frame with one announcemen
   assert.equal(replaceRun(selectFrame(playing, original.steps[2]), gap, time(22)).step, gap.steps[0]);
 });
 
+test('a corrected publication of the same cycle updates values at the selected UTC time without rewinding', () => {
+  const original = run(12, [7, 9, 11]);
+  const corrected = { ...run(12, [17, 19, 21]), generated_at: utc(18) };
+  const playing = advanceFrame(togglePlayback(startTimeline(original, time(12)), time(12)));
+  const updated = replaceRun(playing, corrected, time(18));
+  assert.equal(updated.step.valid, playing.step.valid);
+  assert.equal(updated.step.max_index, 19);
+  assert.equal(updated.playing, true);
+  assert.equal(updated.notice, '');
+  assert.equal(replaceRun(updated, original, time(18)), updated);
+  assert.equal(replaceRun(updated, { ...corrected }, time(18)), updated);
+  const olderCycle = { ...run(6, [2, 4, 5]), generated_at: utc(20) };
+  assert.equal(replaceRun(updated, olderCycle, time(20)), updated);
+  assert.equal(replaceRun(startTimeline(original, time(12)), corrected, time(18)).step, corrected.steps[2]);
+});
+
 test('a stale or invalid response cannot overwrite a usable timeline', () => {
   const view = startTimeline(run(12, [12, 13]), time(14));
   for (const invalid of [run(6, [14]), run(18, []), run(18, [NaN]), run(18, [151])]) {

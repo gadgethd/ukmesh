@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archivedTraffic, cutoff, dayLabel, hourLabel, isOverview, shortStamp, type OverviewData } from './statsWindow.js';
+import { archivedTraffic, cutoff, dailyHistory, dayLabel, hourLabel, isOverview, shortStamp, type OverviewData } from './statsWindow.js';
+import { exampleStatistics } from './statisticsExample.js';
 
 const scope = {network:'test', privacyGeneration:2};
 const end = Date.parse('2026-06-09T13:20:00Z');
@@ -40,6 +41,48 @@ test('short edge buckets have a visible interval even just after the hour', () =
   const stamp = '2026-12-18T09:00:00Z';
   assert.equal(hourLabel(stamp, Date.parse(stamp) + 4000), '18 Dec · 09:00:00–09:00:04 UTC · Partial');
   assert.equal(hourLabel(stamp, Date.parse(stamp) + 3), '18 Dec · 09:00:00.000–09:00:00.003 UTC · Partial');
+});
+
+const dayRow = (day: number, count: number) => ({ day: new Date(Date.UTC(2026, 5, day)).toISOString(), count });
+const sparse = {
+  summary: { ...exampleStatistics.summary, ...rolling.summary, totalPackets7d: 10 },
+  packetsPerHour: rolling.packetsPerHour,
+  radiosPerHour: rolling.packetsPerHour.map(({ hour, count }) => ({ hour, count: count ? 1 : 0 })),
+  packetsPerDay: [dayRow(2, 3), dayRow(8, 5), dayRow(9, 2)],
+  radiosPerDay: [dayRow(2, 2), dayRow(8, 2), dayRow(9, 1)],
+};
+
+test('seven rolling days retain each quiet UTC date and both partial edges', () => {
+  const packets = dailyHistory(sparse, end, false);
+  assert.deepEqual(packets.map(row => row.count), [3, 0, 0, 0, 0, 0, 5, 2]);
+  assert.equal(dayLabel(packets[0].stamp, end), '2 Jun · 13:20–3 Jun · 00:00 UTC · Partial');
+  assert.equal(dayLabel(packets[3].stamp, end), '5 Jun · 00:00–6 Jun · 00:00 UTC');
+  assert.equal(dayLabel(packets[7].stamp, end), '9 Jun · 00:00–13:20 UTC · Partial');
+  // The same sender may appear on both dates in the final 24 hours.
+  assert.deepEqual(dailyHistory(sparse, end, true).map(row => row.count), [2, 0, 0, 0, 0, 0, 2, 1]);
+});
+
+test('a midnight cutoff excludes the next day for both example metrics', () => {
+  const midnight = Date.UTC(2026, 11, 8);
+  for (const radio of [true, false]) {
+    const data = dailyHistory(exampleStatistics, midnight, radio);
+    assert.equal(data.length, 7);
+    assert.equal(dayLabel(data[6].stamp, midnight), '7 Dec · 00:00–8 Dec · 00:00 UTC');
+    assert.equal(data[6].count, radio ? exampleStatistics.summary.uniqueRadios24h : exampleStatistics.summary.totalPackets24h);
+  }
+});
+
+test('missing or inconsistent breakdowns do not become quiet days', () => {
+  for (const packetsPerDay of [
+    [], [dayRow(8, 5), dayRow(9, 2)], [dayRow(8, 5), dayRow(8, 3), dayRow(9, 2)],
+    [dayRow(1, 3), dayRow(8, 5), dayRow(9, 2)], [dayRow(2, 5), dayRow(8, 5)],
+  ]) {
+    for (const radio of [true, false]) assert.deepEqual(dailyHistory({ ...sparse, packetsPerDay }, end, radio), []);
+  }
+  for (const radiosPerDay of [[], [dayRow(8, 1)], [dayRow(8, 6), dayRow(9, 1)]]) {
+    assert.deepEqual(dailyHistory({ ...sparse, radiosPerDay }, end, true), []);
+    assert.equal(dailyHistory({ ...sparse, radiosPerDay }, end, false).length, 8);
+  }
 });
 
 test('the 6–7 December archive has exactly 24 hours and reconciles to the displayed total', () => {

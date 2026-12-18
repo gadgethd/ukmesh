@@ -1,6 +1,6 @@
 import { useState, type PointerEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { archivedTraffic, dayLabel, hourLabel, utcClock, utcDay } from './statsWindow.js';
+import { archivedTraffic, dailyHistory, dayLabel, hourLabel, utcClock, utcDay } from './statsWindow.js';
 import type { Statistics } from './statisticsExample.js';
 
 export function Readouts({ values }: { values: [string, number | string][] }) {
@@ -25,10 +25,10 @@ export function ArchivedTrafficHistory() {
 export function TrafficHistory({data, windowEnd}:{data:Statistics; windowEnd?:number}) {
   const [daily, setDaily] = useState(false);
   const [radio, setRadio] = useState(false);
-  const series = daily
-    ? (radio?data.radiosPerDay:data.packetsPerDay).map(r=>({stamp:r.day,count:r.count}))
-    : (radio?data.radiosPerHour:data.packetsPerHour).map(r=>({stamp:r.hour,count:r.count}));
   const end = windowEnd ?? Date.parse(data.packetsPerHour[data.packetsPerHour.length - 1]?.hour) + 3_600_000;
+  const series = daily
+    ? dailyHistory(data, end, radio)
+    : (radio?data.radiosPerHour:data.packetsPerHour).map(r=>({stamp:r.hour,count:r.count}));
   return <HistoryPlot title="Traffic history" series={series} daily={daily} radio={radio} end={end}>
     <div className="analysis-controls">
       <select aria-label="Traffic metric" value={radio?'radio':'packet'} onChange={e=>setRadio(e.target.value==='radio')}>

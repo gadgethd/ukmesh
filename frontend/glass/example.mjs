@@ -9,7 +9,7 @@ export function example(directory) {
     lat: 53 + Math.floor(id / 4) / 10, lon: -2 + id % 4 / 10,
     lastHeard: '16:' + (30 - id), counts: Array.from({ length: 12 }, (_, i) => (id + i) % 6),
   }));
-  write('records', sites.slice(0, 12));
+  write('records', sites.slice(0, 12).map((site, id) => ({ ...site, id })));
   write('repeater-directory', sites.slice(12).map((site, i) => ({ ...site, id: i + 12 })));
   write('recent-records', sites.slice(0, 5).map(({ name, lastHeard }, index) => ({ name, lastHeard, index })));
   const cells = new Map();

@@ -3,13 +3,14 @@
  * Stage only in a temporary directory. Public, dashboard and normal DEV builds
  * never resolve an experimental page or any local archive inputs.
  */
-import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderProjectVersions } from '../glass/openSource.mjs';
 import { example } from '../glass/example.mjs';
+import { prepareBookmarks } from '../glass/bookmarks.mjs';
 
 const frontend = fileURLToPath(new URL('../', import.meta.url));
 const command = process.argv[2] || 'build';
@@ -55,12 +56,15 @@ try {
     console.info('Using example relays. Set UKMESH_GLASS_ARCHIVE to include the dated public DEV data.');
     example(target);
   }
+  const read = name => JSON.parse(readFileSync(join(target, name + '.json'), 'utf8'));
+  const records = prepareBookmarks(read('records'), read('repeater-directory'), read('recent-records'));
+  writeFileSync(join(target, 'records.json'), JSON.stringify(records));
   run('tsc', '--noEmit', '--tsBuildInfoFile', join(temporary, 'check.tsbuildinfo'));
   if (command === 'test') {
     const tests = readdirSync(join(cwd, 'src'), { recursive: true })
       .filter(path => path.endsWith('.test.ts') && !path.endsWith('.browser.test.ts'))
       .map(path => join('src', path));
-    run('tsx', '--test', '--test-concurrency=2', ...tests);
+    run('tsx', '--test', '--test-concurrency=2', join(frontend, 'glass/bookmarks.test.mjs'), ...tests);
   } else if (command === 'browser') {
     // Keep the preview and mocked device tests off the running DEV site.
     run('vite', 'build', '--base=/', '--outDir', 'dist');
@@ -71,6 +75,7 @@ try {
       // The shared flasher also runs in Glass. Other shared suites target the
       // regular site, so discover additional journeys in the overlay only.
       const suites = [
+        join(frontend, 'scripts/glass-probes.test.mjs'),
         'src/features/mcrs/McrsFlashPage.browser.test.ts',
         ...readdirSync(join(frontend, 'glass/src'), { recursive: true })
           .filter(path => path.endsWith('.browser.test.ts'))

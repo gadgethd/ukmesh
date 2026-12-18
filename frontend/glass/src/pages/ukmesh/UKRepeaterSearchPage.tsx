@@ -228,7 +228,8 @@ const Directory: React.FC = () => {
   const requested = params.getAll('node');
   const nodeKey = requested.length === 1 && /^[a-f0-9]{64}$/i.test(requested[0] ?? '') ? requested[0] : undefined;
   const [searchAttempt, setSearchAttempt] = useState(0);
-  const lookup = useNodeLookup(searchQuery, publicScope, searchAttempt, 'header');
+  const canSearch = searchQuery.trim().length >= 2;
+  const lookup = useNodeLookup(canSearch ? searchQuery : '', publicScope, searchAttempt, 'header');
   const [showResults, setShowResults] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const [indexAttempt, setIndexAttempt] = useState(0);
@@ -318,7 +319,7 @@ const Directory: React.FC = () => {
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
+    if (q.length < 2) return [];
     const matches = new Map(lookup.nodes.filter(isPublicRepeater).map(node => [node.node_id, node]));
     for (const node of currentIndex ?? []) {
       if (matches.size >= 10) break;
@@ -463,7 +464,9 @@ const Directory: React.FC = () => {
               optionClassName="repeater-search-box__result"
               isOpen={showResults}
               onOpenChange={setShowResults}
-              emptyContent={lookup.status === 'loading' ? (
+              emptyContent={searchQuery.trim() && !canSearch ? (
+                  <div className="repeater-search-box__no-results">Type at least two characters</div>
+                ) : lookup.status === 'loading' ? (
                   <div className="repeater-search-box__no-results">
                     <LoadingIndicator label="Loading repeaters..." variant="inline" />
                   </div>
