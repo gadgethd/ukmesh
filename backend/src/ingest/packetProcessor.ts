@@ -12,6 +12,7 @@ import { query, ingestQuery } from '../db/runtime.js';
 import { evaluateAdvert } from '../mqtt/spamDetector.js';
 import type { LivePacket } from '../types/index.js';
 import { decodePacketCompat, verifyAdvertSignature } from '../mqtt/decodePacket.js';
+import type { FrameProtocolFields } from '../mqtt/frameProtocol.js';
 import { buildChannelEntries, buildCombinedKeyStore, buildSummary } from '../mqtt/channelRegistry.js';
 import { shouldDiscardUnverifiedTxAdvert, statusEnvelopeTargetsObserver } from '../mqtt/identityBinding.js';
 import { extractNeighborNodes } from '../mqtt/neighborPayload.js';
@@ -402,6 +403,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     let decodedRouteType: number | undefined;
     let decodedTransportCodes: string | undefined;
     let decodedRegionScope: string | undefined;
+    let frameProtocol: FrameProtocolFields | undefined;
     let summary:     string | undefined;
     let srcNodeId:   string | undefined;
     let advertCount: number | undefined;
@@ -418,12 +420,14 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
           pathHashSize,
           routeType: decodedRT,
           transportCodes,
+          frameProtocol: decodedFrameProtocol,
         } = compat;
 
         // A malformed path-length framing can shift the payload boundary. Do not
         // let metadata or payload decoded from such a frame affect persistence.
         if (decoded && compat.metadataValid) {
           resolvedPacketType = decoded.payloadType ?? resolvedPacketType;
+          frameProtocol = decodedFrameProtocol;
           canonicalPacketId = compat.canonicalPacketId;
           batchableAck = decoded.payloadType === PayloadType.Ack && !!canonicalPacketId && !redelivered
             && !retained && qos === 1 && MQTT_INGEST_MODE !== 'ram';
@@ -701,6 +705,11 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       advertCount,
       transportCodes: decodedTransportCodes,
       regionScope:    decodedRegionScope,
+      frameDestHash:  frameProtocol?.destinationHash ?? null,
+      frameSourceHash: frameProtocol?.sourceHash ?? null,
+      frameSenderPublicKey: frameProtocol?.senderPublicKey ?? null,
+      framePayloadVersion: frameProtocol?.payloadVersion ?? null,
+      frameCiphertextBytes: frameProtocol?.ciphertextBytes ?? null,
       ts:         Date.now(),
     };
 
@@ -728,6 +737,11 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         network,
         transportCodes: decodedTransportCodes,
         regionScope:    decodedRegionScope,
+        frameDestHash:  frameProtocol?.destinationHash ?? null,
+        frameSourceHash: frameProtocol?.sourceHash ?? null,
+        frameSenderPublicKey: frameProtocol?.senderPublicKey ?? null,
+        framePayloadVersion: frameProtocol?.payloadVersion ?? null,
+        frameCiphertextBytes: frameProtocol?.ciphertextBytes ?? null,
       };
       const write = MQTT_INGEST_MODE === 'ram'
         ? admitPacketToRam(persistInput, { key: ramDeliveryKey!, redelivered })

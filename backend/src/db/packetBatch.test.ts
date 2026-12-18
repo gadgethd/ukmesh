@@ -19,7 +19,7 @@ test('a server statement timeout retries the same writer inputs ahead of later a
     if (sql.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
     if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
     if (!params.length) return { rows: [] };
-    const hashes = params.filter((_, index) => index % 30 === 3).map(String);
+    const hashes = params.filter((_, index) => index % 35 === 3).map(String);
     attempts.push(hashes);
     if (attempts.length === 1) {
       entered.resolve();
@@ -42,6 +42,20 @@ test('a server statement timeout retries the same writer inputs ahead of later a
   assert.deepEqual(attempts, [['first'], ['first'], ['second', 'third']]);
 });
 
+test('frame protocol fields flow through packet batch input', () => {
+  const input = buildPacketBatchInput({
+    packetHash: 'frame-fields-test', rawHex: '00', packetType: 7,
+    topic: 'meshcore/ZZZ/fixture/packets', network: 'ukmesh',
+    frameDestHash: '30', frameSourceHash: '70', frameSenderPublicKey: 'A'.repeat(64),
+    framePayloadVersion: 0, frameCiphertextBytes: 16,
+  });
+  assert.equal(input.frameDestHash, '30');
+  assert.equal(input.frameSourceHash, '70');
+  assert.equal(input.frameSenderPublicKey, 'A'.repeat(64));
+  assert.equal(input.framePayloadVersion, 0);
+  assert.equal(input.frameCiphertextBytes, 16);
+});
+
 test('explicit PostgreSQL cancellation is returned to the caller', async () => {
   const { isRetryableDatabaseError } = await import('./packetBatch.js');
   assert.equal(isRetryableDatabaseError(Object.assign(new Error('canceling statement due to user request'), { code: '57014' })), false);
@@ -60,7 +74,7 @@ test('one failed flush reports one diagnostic while later packets are queued', a
       await release.promise;
       throw new Error('fixture write failed');
     }
-    return { rows: Array.from({ length: params.length / 30 }, (_, row_id) => ({
+    return { rows: Array.from({ length: params.length / 35 }, (_, row_id) => ({
       row_id, is_private: false, visibility_ok: true, prefix_cache_fresh: true,
     })) };
   };
@@ -85,7 +99,7 @@ test('common row counts reuse bounded statements and multi-row retries stay unna
     if (text.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
     if (text.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
     if (params.length) hints.push(hint);
-    return { rows: Array.from({ length: params.length / 30 }, (_, row_id) => ({ row_id,
+    return { rows: Array.from({ length: params.length / 35 }, (_, row_id) => ({ row_id,
       is_private: false, visibility_ok: true, prefix_cache_fresh: true })) };
   };
   const entry = { input: buildPacketBatchInput({ packetHash: 'prepared-fixture', packetType: 3, topic: 'meshcore/LHR/fixture/packets', rawHex: '00' }) };
@@ -104,9 +118,9 @@ test('a poison row cannot reject the valid packet sharing its transaction', asyn
   const query = async (sql: string, params: unknown[] = []) => {
     if (sql.includes('jsonb_agg(jsonb_build_object')) return { rows: [{ generation: '7', prefixes: [] }] };
     if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ ok: true }] };
-    const count = params.length / 30;
+    const count = params.length / 35;
     for (let index = 0; index < count; index++) {
-      if (params[index * 30 + 9] === 5.5) throw Object.assign(new Error('invalid integer'), { code: '22P02' });
+      if (params[index * 35 + 9] === 5.5) throw Object.assign(new Error('invalid integer'), { code: '22P02' });
     }
     return { rows: Array.from({ length: count }, (_, row_id) => ({ row_id, is_private: false, visibility_ok: true, prefix_cache_fresh: true })) };
   };
@@ -213,7 +227,7 @@ test('F03 batch arbitration retains distinct same-hash paths at one hop count', 
   await flush();
   await Promise.all([first, second]);
   assert.match(batchSql, /incoming/);
-  assert.equal(batchParams.length, 60);
+  assert.equal(batchParams.length, 70);
 });
 
 test('F02 refuses a contended writer before any mutation and gates the hourly predicate', async () => {

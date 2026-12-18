@@ -38,6 +38,11 @@ export interface LivePacket {
   advertCount?: number; // for Advert packets: persistent DB count after this event
   transportCodes?: string; // raw 4-byte hex for TransportFlood/TransportDirect packets
   regionScope?: string;    // matched region name e.g. '#Europe', or undefined if no match
+  frameDestHash?: string | null;
+  frameSourceHash?: string | null;
+  frameSenderPublicKey?: string | null;
+  framePayloadVersion?: number | null;
+  frameCiphertextBytes?: number | null;
   isPrivate?: boolean;     // materialized at packet ingest
   visibilityOk?: boolean;  // public privacy/path validation decision
   ts: number;
