@@ -383,7 +383,7 @@ async function movingForecast(page: Page, fallback = false) {
     canvas.height = 384;
     const ctx = canvas.getContext('2d')!;
     ctx.scale(4, 4);
-    for (const [x, y] of [[42 + step * 8, 34], [82 - step * 8, 58], [58, 70]]) {
+    for (const [x, y] of [[42 + step * 8, 34], [82 - step * 8, 58], [58, 70], [64, 48]]) {
       const patch = ctx.createRadialGradient(x, y, 0, x, y, 3.9);
       patch.addColorStop(0, '#ff5030');
       patch.addColorStop(.48, '#ff5030');
@@ -421,6 +421,18 @@ browserTest('playback warps two weather cells in opposite directions and settles
       await page.getByRole('slider', { name: 'Overlay opacity' }).fill('78');
       const camera = () => map.evaluate(m => [m.getZoom(), ...m.getCenter().toArray()]);
       const initial = await camera();
+      // Keep a fourth cell under a place name. Its projected centre must
+      // leave room for the name without dimming the other three cells.
+      await map.evaluate((m, bounds) => {
+        const a = m.project([bounds.west, bounds.north]);
+        const b = m.project([bounds.east, bounds.south]);
+        const coordinates = m.unproject([(a.x + b.x) / 2, (a.y + b.y) / 2]).toArray();
+        m.addSource('sample-town', { type: 'geojson', data: {
+          type: 'Feature', properties: { name: 'Town' }, geometry: { type: 'Point', coordinates },
+        } });
+        m.addLayer({ id: 'towns', type: 'circle', source: 'sample-town' });
+      }, newer.bounds);
+      await expect.poll(() => map.evaluate(m => m.queryRenderedFeatures({ layers: ['towns'] }).length)).toBe(1);
       const samples = await map.evaluateHandle((m, bounds) => {
         const frames: number[][] = [];
         // WebGL can discard the drawing buffer after compositing. Inspect
@@ -431,7 +443,7 @@ browserTest('playback warps two weather cells in opposite directions and settles
           const canvas = this.canvas;
           if (!(canvas instanceof HTMLCanvasElement) || !canvas.classList.contains('tropo-motion')) return;
           const pixel = new Uint8Array(4);
-          const values = [[46, 34], [78, 58], [58, 70], [42, 34], [50, 34]].map(([x, y]) => {
+          const values = [[46, 34], [78, 58], [58, 70], [42, 34], [50, 34], [64, 48]].map(([x, y]) => {
             const px = Math.floor(x / 128 * canvas.width);
             const py = canvas.height - 1 - Math.floor(y / 96 * canvas.height);
             this.readPixels(px, py, 1, 1, this.RGBA, this.UNSIGNED_BYTE, pixel);
@@ -456,6 +468,8 @@ browserTest('playback warps two weather cells in opposite directions and settles
       await expect(slider).toHaveValue('40');
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       release();
+      await expect(panel.locator('.tropo-motion')).toHaveCount(1);
+      await page.clock.runFor(48);
       await expect(slider).toHaveValue('41');
       await expect(panel).toHaveAttribute('data-frame', 'moving');
       await page.clock.fastForward(467);
@@ -464,7 +478,8 @@ browserTest('playback warps two weather cells in opposite directions and settles
       const pixels = await samples.jsonValue();
       expect(pixels.some(([left, right, anchor, start, end]) =>
         left > 154 && right > 154 && anchor > 154 && start < 115 && end < 115), JSON.stringify(pixels)).toBe(true);
-      expect(pixels.every(row => row.slice(5).every(error => Math.abs(error) < 1))).toBe(true);
+      expect(pixels.every(row => row[5] > 15 && row[5] < 85), JSON.stringify(pixels)).toBe(true);
+      expect(pixels.every(row => row.slice(6).every(error => Math.abs(error) < 1))).toBe(true);
       await expect(panel.locator('.tropo-motion')).toHaveCount(0);
       expect(requests).toBe(1);
       expect(await camera()).toEqual(initial);
@@ -521,6 +536,8 @@ browserTest('motion preferences and manual seeks show only exact layers, failed 
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       await play.click();
       await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+      await expect(panel.locator('.tropo-motion')).toHaveCount(1);
+      await page.clock.runFor(48);
       await expect(panel).toHaveAttribute('data-frame', 'moving');
       await expect(play).toHaveText('Pause');
       await expect(page.getByText('Interpolated motion')).toBeVisible();
@@ -552,8 +569,24 @@ browserTest('the final time can be paused and a denied animation context falls b
           });
         });
         const { panel, slider, map, play } = await movingForecast(page, true);
+        if (!blocked) {
+          await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+          await play.press('Enter');
+          await expect(panel.locator('.tropo-motion')).toHaveCount(1);
+          await expect(panel).toHaveAttribute('data-frame', 'ready');
+          await expect(slider).toHaveValue('40');
+          await play.press('Enter');
+          await expect(panel.locator('.tropo-motion')).toHaveCount(0);
+          await expect(slider).toHaveValue('40');
+          expect(await map.evaluate(m => m.getPaintProperty('tropo', 'raster-opacity'))).toBeCloseTo(.85);
+          await page.clock.resume();
+        }
         await play.click();
-        if (!blocked) await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+        if (!blocked) {
+          await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+          await expect(panel.locator('.tropo-motion')).toHaveCount(1);
+          await page.clock.runFor(48);
+        }
         await expect(slider).toHaveValue('41');
         if (!blocked) {
           await expect(panel).toHaveAttribute('data-frame', 'moving');
