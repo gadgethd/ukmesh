@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium, expect as baseExpect, type Page } from '@playwright/test';
 import type { ImageSource } from 'maplibre-gl';
 import { browserLane, browserLaunchOptions } from '../../test/browserLane.js';
@@ -11,6 +11,10 @@ const expect = baseExpect.configure({ timeout: 15_000 });
 
 async function mockForecast(page: Page) {
   const sample = new URL('./ukmesh/weather/' + bundled.steps[0].file.split('/').pop(), import.meta.url);
+  // A clean checkout has the manifest only. Return a real decodable PNG on
+  // the mock HTTP route, without adding archived rasters to the application.
+  const raster = existsSync(sample) ? readFileSync(sample) : Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -22,7 +26,7 @@ async function mockForecast(page: Page) {
     if (url.pathname.startsWith('/api/')) {
       return route.fulfill({ json: {} });
     }
-    if (url.pathname.startsWith('/tropo/data/')) return route.fulfill({ path: fileURLToPath(sample) });
+    if (url.pathname.startsWith('/tropo/data/')) return route.fulfill({ contentType:'image/png', body:raster });
     return route.continue();
   });
 }
