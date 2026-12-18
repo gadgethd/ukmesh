@@ -195,6 +195,12 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
       ]);
       const scoped = await repository.fetchChartsData('receptions', a, generation);
       assert.equal(scoped.phResult.rows.reduce((sum, row) => sum + Number(row.count), 0), 3);
+      const channelCount = async (observer?: string) => {
+        const { rows } = await repository.fetchChannelTraffic('receptions', observer, charts.windowEnd);
+        return rows.reduce((sum, row) => sum + Number(row.count), 0);
+      };
+      assert.equal(await channelCount(), 5);
+      assert.equal(await channelCount(a), 3);
       const rollups = createStatsRepository({ query, networkFilters, aggregateReadsEnabled: true });
       const aggregate = await rollups.fetchChartsData('receptions', undefined, generation);
       assert.deepEqual(counts(aggregate.phResult.rows), counts(charts.phResult.rows));

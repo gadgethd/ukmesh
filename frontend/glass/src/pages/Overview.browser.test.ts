@@ -53,6 +53,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
   let release!: () => void;
   try {
     const page = await browser.newPage({ serviceWorkers:'block', reducedMotion:'reduce', timezoneId:'America/New_York' });
+    await page.clock.setFixedTime(new Date('2026-12-19T02:00:00.000Z'));
     const state = await mockDev(page);
     state.pending = new Promise<void>(resolve => { release = resolve; });
     await page.goto(origin, {waitUntil:'domcontentloaded'});
@@ -70,6 +71,8 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(page.locator('.oh-daily b')).toHaveText(['0','0']);
     await expect(page.locator('.oh-total b')).toHaveText('0');
     await expect(page.locator('.oh-geo strong')).toHaveText('0');
+    await expect(page.locator('.oh-scope')).toContainText('Stale');
+    await expect(page.locator('.oh-scope time')).toHaveText('18 Dec 17:35 UTC');
     await expect(page.locator('.oh-recent')).toContainText('No recent activity recorded');
     await expect(page.locator('.oh-home')).not.toContainText('International');
     await expect(hour).toHaveCount(1);
@@ -88,6 +91,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(source).toHaveValue('network');
     await expect(page.locator('.stats-page')).toContainText('Newer snapshot than Home');
     await expect(page.locator('.analysis-history')).toContainText('18 Dec · 17:00–17:38 UTC · Partial · 0 receptions');
+    await expect(page.locator('.analysis-head [role=status]')).toContainText('Stale snapshot');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
     await expect(page.locator('.stats-international')).toContainText('Below reporting threshold');
     await expect(page.locator('.stats-page')).not.toContainText('200,930');

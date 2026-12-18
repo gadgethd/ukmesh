@@ -1,7 +1,5 @@
 import type { StatsRepository } from './statsRepository.js';
 import { readInitialVisibilityGeneration } from '../privacy/initialGeneration.js';
-import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import { STATS_CACHE_POLICIES } from './cachePolicies.js';
 import {
   CHART_SNAPSHOT_MAX_FUTURE_SKEW_MS,
   CHART_SNAPSHOT_SCHEMA_VERSION,
@@ -20,13 +18,6 @@ export type ChartCacheEntry = {
 const FIRST_CHART_RETRY_MS = 60_000;
 const MAX_CHART_RETRY_MS = 5 * 60_000;
 export const CHART_VISIBILITY_CHECK_MS = 5_000;
-
-const CHANNEL_TRAFFIC_CACHE_TTL_MS = STATS_CACHE_POLICIES.channelTrafficCache.ttlMs;
-type CachedChannelTraffic = Array<{
-  channel: string;
-  count: number;
-  pct: number;
-}>;
 
 export type ChartServiceDeps = {
   chartsCache: Map<string, ChartCacheEntry>;
@@ -55,12 +46,6 @@ export function createChartService(
     runHeavyWork = async (_workload, task) => task(),
   } = deps;
   let closed = false;
-  const channelTrafficCache = new BoundedTtlMap<string, {
-    ts: number;
-    data: CachedChannelTraffic;
-  }>(STATS_CACHE_POLICIES.channelTrafficCache);
-  const channelTrafficInflight = new Map<string, Promise<CachedChannelTraffic>>();
-
   const PAYLOAD_LABELS: Record<number, string> = {
     0: 'Request', 1: 'Response', 2: 'DM', 3: 'Ack',
     4: 'Advert', 5: 'GroupText', 6: 'GroupData',
@@ -161,42 +146,6 @@ export function createChartService(
     };
   }
 
-  async function getChannelTraffic(
-    network: string | undefined,
-    observer: string | undefined,
-    visibilityGeneration: number,
-  ): Promise<CachedChannelTraffic> {
-    const key = `${network ?? 'all'}:${observer ?? ''}:v${visibilityGeneration}`;
-    const cached = observer ? undefined : channelTrafficCache.get(key);
-    if (cached && Date.now() - cached.ts < CHANNEL_TRAFFIC_CACHE_TTL_MS) return cached.data;
-    const existing = channelTrafficInflight.get(key);
-    if (existing) return existing;
-    if (channelTrafficInflight.size >= MAX_UNIQUE_STATS_INFLIGHT) {
-      throw new StatsWorkOverloadedError();
-    }
-    const tracked = repository.fetchChannelTraffic(network, observer)
-      .then((result) => {
-        const data = result.rows.map((r) => {
-          const count = Number(r.count ?? 0);
-          const total = Number(r.total_count ?? 0);
-          return {
-            channel: String(r.channel ?? 'Unknown'),
-            count,
-            pct: total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0,
-          };
-        });
-        if (!observer) channelTrafficCache.set(key, { ts: Date.now(), data });
-        return data;
-      })
-      .finally(() => {
-        if (channelTrafficInflight.get(key) === tracked) {
-          channelTrafficInflight.delete(key);
-        }
-      });
-    channelTrafficInflight.set(key, tracked);
-    return tracked;
-  }
-
   async function computeChartsData(
     network: string | undefined,
     observer: string | undefined,
@@ -268,11 +217,8 @@ export function createChartService(
     // Summing these exact bins avoids a race with a second scan during intake.
     const totalPackets24h = phResult.rows.reduce((sum, row) => sum + Number(row.count), 0);
     const totalPackets7d = pdResult.rows.reduce((sum, row) => sum + Number(row.count), 0);
-    const channelTrafficRows = await getChannelTraffic(
-      network,
-      observer,
-      visibilityGeneration,
-    );
+    // Cache this breakdown only inside its complete generation-scoped snapshot.
+    const channelTraffic = await repository.fetchChannelTraffic(network, observer, windowEnd);
     const observerDiversityRow = observerDiversityResult.rows[0] as any;
     const signalSummaryRow = signalSummaryResult.rows[0] as any;
     const totalDiversityPackets = Number(observerDiversityRow?.total_packets ?? 0);
@@ -296,10 +242,16 @@ export function createChartService(
       hopDistribution: hdResult.rows.map(r => ({ hops: Number((r as any).hops), count: Number((r as any).count) })),
       topChatters: [],
       prefixCollisions: pcResult.rows.map(r => ({ prefix: String((r as any).prefix ?? '').toUpperCase(), repeats: Number((r as any).repeats) })),
-      channelTraffic: channelTrafficRows.map((row) => ({
-        ...row,
-        allPct: totalPackets24h > 0 ? Number(((row.count / totalPackets24h) * 100).toFixed(1)) : 0,
-      })),
+      channelTraffic: channelTraffic.rows.map((row) => {
+        const count = Number(row.count);
+        const total = Number(row.total_count);
+        return {
+          channel: row.channel,
+          count,
+          pct: total > 0 ? Number(((count / total) * 100).toFixed(1)) : 0,
+          allPct: totalPackets24h > 0 ? Number(((count / totalPackets24h) * 100).toFixed(1)) : 0,
+        };
+      }),
       observerRegions: Array.from(observerRegionsByIata.values()),
       pathHashes: {
         last24hHops: pathHashStats,
@@ -427,6 +379,12 @@ export function createChartService(
           console.warn(`[stats] ignored invalid persisted chart snapshot scope=${scope}`);
           return undefined;
         }
+        // Older v4 files remain readable for interchange, but lack an exact
+        // cutoff and can contain channel counts from a different privacy scope.
+        // Rebuild these once through the normal single-flight path. In particular
+        // a publication just after the hour cannot identify the final bin.
+        const snapshot = validated.payload['snapshot'] as Record<string, unknown>;
+        if (snapshot['windowEnd'] === undefined) return undefined;
         const cached = { ts: validated.generatedAtMs, data: validated.payload };
         if (!closed) chartsCache.set(key, cached);
         return cached;
@@ -649,9 +607,6 @@ export function createChartService(
       closed = true;
       requestedChartScopes.clear();
       chartSnapshotLoads.clear();
-      channelTrafficCache.shutdown();
-      channelTrafficCache.clear();
-      channelTrafficInflight.clear();
     },
     getCharts,
     prepareChartSnapshot,

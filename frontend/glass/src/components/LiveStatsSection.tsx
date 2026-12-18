@@ -1,6 +1,6 @@
 import { useFlash } from '../hooks/useFlash.js';
 import { useInventory, type OverviewResult } from '../hooks/useStatsPageData.js';
-import { cutoff, shortStamp, utcClock } from '../pages/statsWindow.js';
+import { shortStamp, utcClock, utcDay } from '../pages/statsWindow.js';
 import type { PublicScope } from '../utils/scope.js';
 
 const countFormat = new Intl.NumberFormat('en-GB');
@@ -16,13 +16,13 @@ function DailyCount({ value, label }: { value?: number; label: string }) {
 export function LiveStatsSection({ scope, traffic }: { scope: PublicScope; traffic: OverviewResult }) {
   const inventory = useInventory(scope);
   const { data: stats, asOf } = inventory;
-  const end = traffic.data && cutoff(traffic.data);
+  const end = traffic.windowEnd;
   return <section className="oh-stats" aria-label="Current DEV network">
     <div className="oh-readouts" aria-busy={traffic.loading || inventory.loading}>
       <div className="oh-scope">
-        <em>DEV network</em>
-        {end != null ? <time dateTime={new Date(end).toISOString()} title={shortStamp(end)}>
-          24h to {utcClock(end)} UTC
+        <em>DEV · 24h{traffic.stale && ' · Stale'}</em>
+        {end != null ? <time dateTime={new Date(end).toISOString()} title={shortStamp(end)} aria-label={'24h to ' + shortStamp(end)}>
+          {utcDay(end)} {utcClock(end)} UTC
         </time> : <span>{traffic.loading ? 'Loading 24h…' : '24h unavailable'}</span>}
       </div>
       <DailyCount label="Packet receptions" value={traffic.data?.summary.totalPackets24h}/>
