@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useId, useRef, useState, type PointerEvent } from 'react';
 import { Link } from 'react-router';
 import { archivedTraffic, hourLabel, shortStamp, utcClock, utcInterval } from '../statsWindow.js';
 
@@ -38,6 +38,7 @@ function HourlyTable({ rows, end, total, archived }: Series & { archived: boolea
 type TrafficProps = { series?: Series; archived: boolean; failed: boolean };
 
 export function HourlyTraffic({ series, archived, failed }: TrafficProps) {
+  const readingId = useId();
   const [selectedHour, setSelectedHour] = useState<string>();
   const [announcedEnd, setAnnouncedEnd] = useState<number>();
   const source = archived ? 'archive' : 'network';
@@ -73,8 +74,8 @@ export function HourlyTraffic({ series, archived, failed }: TrafficProps) {
   return <>
     <div className="oh-total">
       <b>{format(total)}</b><span>{total === 1 ? 'reception' : 'receptions'} in 24h</span>
-      <span className="oh-hour">
-        <strong>{receptions(point.count)}</strong>
+      <span className="oh-hour" id={readingId}>
+        <strong>{receptions(point.count)}</strong>{' '}
         {hourLabel(point.hour, end)}
       </span>
     </div>
@@ -101,7 +102,7 @@ export function HourlyTraffic({ series, archived, failed }: TrafficProps) {
         <button type="button" aria-label="Previous hour" aria-disabled={index === 0}
           onClick={() => choose(index - 1, true)}>←</button>
         <input type="range" min={1} max={rows.length} step={1} value={index + 1}
-          aria-label="Inspect hourly receptions" aria-valuetext={describe(index)}
+          aria-label="Inspect hourly receptions" aria-valuetext={describe(index)} aria-describedby={readingId}
           onChange={event => choose(event.currentTarget.valueAsNumber - 1)}/>
         <button type="button" aria-label="Next hour" aria-disabled={index === rows.length - 1}
           onClick={() => choose(index + 1, true)}>→</button>

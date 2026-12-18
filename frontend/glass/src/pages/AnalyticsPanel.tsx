@@ -1,4 +1,4 @@
-import { useState, type PointerEvent, type ReactNode } from 'react';
+import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { archivedTraffic, dailyHistory, dayLabel, hourLabel, utcClock, utcDay } from './statsWindow.js';
 import type { Statistics } from './statisticsExample.js';
@@ -51,6 +51,7 @@ type HistoryProps = {
 };
 
 function HistoryPlot({title, series, daily, radio, end, children}: HistoryProps) {
+  const readingId = useId();
   const [params] = useSearchParams();
   const [cursor, setCursor] = useState<string>();
   const linkedHour = daily ? undefined : params.get('hour');
@@ -70,6 +71,7 @@ function HistoryPlot({title, series, daily, radio, end, children}: HistoryProps)
   return <section className="analysis-panel analysis-history">
     <div className="analysis-head"><h3>{title}</h3>{children}</div>
     {peak>0?<div className="analysis-plot" role="slider" tabIndex={0} aria-label={'Inspect '+label}
+      aria-describedby={readingId}
       aria-valuemin={1} aria-valuemax={series.length} aria-valuenow={index+1}
       aria-valuetext={readout+' · '+point.count.toLocaleString('en-GB')+' '+label}
       onPointerDown={selectBar} onPointerMove={selectBar}
@@ -92,6 +94,6 @@ function HistoryPlot({title, series, daily, radio, end, children}: HistoryProps)
         </div>;
       })}
     </div>:<p role="status">{series.length ? 'No '+label+' recorded during these '+(daily?'seven days.':'24 hours.') : 'No '+(daily?'daily':'hourly')+' breakdown is available for this snapshot.'}</p>}
-    {(peak>0 || selected >= 0) && <p>{peak > 0 && point.count===peak && 'Peak · '}{readout} · {point.count.toLocaleString('en-GB')} {label}</p>}
+    {(peak>0 || selected >= 0) && <p id={readingId}>{peak > 0 && point.count===peak && 'Peak · '}{readout} · {point.count.toLocaleString('en-GB')} {label}</p>}
   </section>;
 }

@@ -39,6 +39,7 @@ function axisLabel(step: TropoStep) {
 export const TropoPage: React.FC = () => {
   const [now, setNow] = useState(Date.now);
   const [timeline, update] = useState(() => startTimeline(bundled, now));
+  const [announcedStep, setAnnouncedStep] = useState<TropoStep>();
   const { data, step, playing, notice } = timeline;
   const [opacity, setOpacity] = useState(85);
   const [mapAttempt, setMapAttempt] = useState(0);
@@ -115,9 +116,12 @@ export const TropoPage: React.FC = () => {
   const tier = tierFor(step.max_index);
   const peak = step.max_index.toFixed(1);
   const playLabel = playing ? 'Pause' : selected === last || expired ? 'Replay' : 'Play';
-  const choose = (frame: TropoStep) => update(current => selectFrame(current, frame));
+  const choose = (frame: TropoStep, announce = false) => {
+    setAnnouncedStep(announce ? frame : undefined);
+    update(current => selectFrame(current, frame));
+  };
   const jump = (frame: TropoStep, label: string) => (
-    <button type="button" onClick={() => choose(frame)} className="forecast-best">
+    <button type="button" onClick={() => choose(frame, true)} className="forecast-best">
       <span>{label}<strong>{frame.max_index.toFixed(1)}</strong></span>
       <time dateTime={frame.valid}>{formatValid(frame.valid)}</time>
     </button>
@@ -158,18 +162,21 @@ export const TropoPage: React.FC = () => {
           {status && <span>{status}</span>}
         </div>
         <div className="forecast-buttons">
-          <button type="button" disabled={!selected} aria-label="Previous forecast step" onClick={() => choose(frames[selected-1])}>‹</button>
+          <button type="button" aria-disabled={!selected} aria-label="Previous forecast step"
+            onClick={() => { if (selected > 0) choose(frames[selected-1], true); }}>‹</button>
           <button className="tropo-page__play" type="button" disabled={!last}
             title={playing ? 'Pause playback' : playLabel + ' at 1.5× speed'}
             onClick={() => {
               const clicked = Date.now();
+              setAnnouncedStep(undefined);
               update(current => togglePlayback(current, clicked));
             }}>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
               <path d={playing?'M2 1h4v12H2zm7 0h4v12H9z':'M2 1v12l11-6z'}/>
             </svg>{playLabel}
           </button>
-          <button type="button" disabled={selected===last} aria-label="Next forecast step" onClick={() => choose(frames[selected+1])}>›</button>
+          <button type="button" aria-disabled={selected===last} aria-label="Next forecast step"
+            onClick={() => { if (selected < last) choose(frames[selected+1], true); }}>›</button>
         </div>
       </div>
       <div className="forecast-plot" style={{ '--frames': frames.length } as React.CSSProperties}>
@@ -189,7 +196,7 @@ export const TropoPage: React.FC = () => {
         </div>
         {/* Chromium can expose only the native frame number as valuetext. Link the visible readings as well. */}
         <input type="range" aria-label="Forecast time" aria-valuetext={valueText} aria-describedby="forecast-when forecast-peak"
-          min={0} max={last} step={1} value={selected} onChange={event => choose(frames[event.currentTarget.valueAsNumber])}/>
+          min={1} max={frames.length} step={1} value={selected + 1} onChange={event => choose(frames[event.currentTarget.valueAsNumber - 1])}/>
         <div className="forecast-dates" aria-hidden="true">
           <span>{axisLabel(frames[0])}</span>
           {last > 1 && <span>{axisLabel(frames[Math.floor(last / 2)])}</span>}
@@ -212,7 +219,7 @@ export const TropoPage: React.FC = () => {
             {refresh === 'ready' ? 'Check for updates' : 'Retry update'}
           </button>}
       </span>
-      <span className="ui-visually-hidden" role="status">{notice}</span>
+      <span className="ui-visually-hidden" role="status">{notice || (announcedStep === step ? valueText : '')}</span>
     </footer>
   </div>;
 };

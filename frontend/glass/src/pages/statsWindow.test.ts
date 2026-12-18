@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { archivedTraffic, cutoff, dailyHistory, dayLabel, hourLabel, isOverview, shortStamp, type OverviewData } from './statsWindow.js';
 import { exampleStatistics } from './statisticsExample.js';
+import { overviewReading, statisticsReading } from '../hooks/chartReadings.js';
 
 const scope = {network:'test', privacyGeneration:2};
 const end = Date.parse('2026-06-09T13:20:00Z');
@@ -16,6 +17,29 @@ const rolling: OverviewData = {
     count:i === 0 || i === 24 ? 2 : 0,
   })),
 };
+
+test('the tab can reuse displayed chart aggregates without retaining the raw packet or observer details', () => {
+  const chart = {
+    ...exampleStatistics, ...rolling,
+    summary:{...exampleStatistics.summary, ...rolling.summary, extra:'private'},
+    packetsPerHour:rolling.packetsPerHour.map(row => ({...row, extra:'private'})),
+    pathHashes:{
+      ...exampleStatistics.pathHashes, latestFullyDecodedNodes:[{ name:'private' }],
+      longestFullyDecodedNodes:[], latestMultibyteHash:'private',
+    },
+    observerDiversity:{averageObserversPerPacket:1}, observerRegions:[{iata:'private'}],
+    prefixCollisions:[], transportCodes:[{label:'Local', count:1, raw:'private'}],
+  };
+  assert.deepEqual(overviewReading(chart,scope),rolling);
+  const data = statisticsReading(chart,scope);
+  assert.ok(data);
+  assert.equal(JSON.stringify(data).includes('private'), false);
+  assert.deepEqual(data.transportCodes, [{label:'Local', count:1}]);
+  assert.deepEqual(data.pathHashes, exampleStatistics.pathHashes);
+  assert.equal(statisticsReading(rolling,scope), undefined);
+  assert.equal(statisticsReading(chart,{...scope,privacyGeneration:3}), undefined);
+  assert.equal(overviewReading(chart,{...scope,network:'other'}), undefined);
+});
 
 test('rolling windows keep both partial hours distinct and use the published cutoff', () => {
   assert.equal(isOverview(rolling, scope), true);

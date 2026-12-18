@@ -65,6 +65,11 @@ current tool installations intact.
   observations, including copies heard by different receivers. Both views
   sum the same UTC intervals up to the chart snapshot cutoff. Zero, no
   report and a failed refresh have separate states.
+- Quick return visits reuse the last validated chart figures in the same
+  tab for up to 30 seconds. A change of network or privacy generation,
+  an explicit refresh or returning to a hidden tab requires a fresh read.
+  Home cannot supply the detailed Statistics view. HTTP reads still use
+  `no-store` and the chart API retains its existing request limit.
 - Choose each Home archive explicitly. The chart link carries the source
   and cutoff to Statistics. To test examples directly, open
   `/stats?source=example`. The Spam Watch simulation and owner preview stay local.
