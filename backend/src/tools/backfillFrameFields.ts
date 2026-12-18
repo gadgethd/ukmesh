@@ -126,6 +126,8 @@ async function main(): Promise<void> {
 
       batches += 1;
       if (!options.dryRun && timeValues.length > 0) {
+        const minTime = new Date(Math.min(...timeValues.map((t) => t.getTime())));
+        const maxTime = new Date(Math.max(...timeValues.map((t) => t.getTime())));
         await client.query(
           `UPDATE mesh.packets AS p
               SET frame_dest_hash = v.dest,
@@ -137,8 +139,10 @@ async function main(): Promise<void> {
                     $1::timestamptz[], $2::uuid[], $3::text[], $4::text[],
                     $5::text[], $6::smallint[], $7::int[]
                   ) AS v(t, oid, dest, src, sender, version, cipher)
-            WHERE p.time = v.t AND p.observation_id = v.oid`,
-          [timeValues, idValues, destValues, sourceValues, senderValues, versionValues, cipherValues],
+            WHERE p.time = v.t AND p.observation_id = v.oid
+              AND p.time >= $8::timestamptz AND p.time <= $9::timestamptz`,
+          [timeValues, idValues, destValues, sourceValues, senderValues, versionValues, cipherValues,
+           minTime, maxTime],
         );
       }
 
