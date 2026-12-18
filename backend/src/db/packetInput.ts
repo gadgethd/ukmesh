@@ -29,6 +29,11 @@ export type InsertPacketInput = {
   network?: string;
   transportCodes?: string;
   regionScope?: string;
+  frameDestHash?: string | null;
+  frameSourceHash?: string | null;
+  frameSenderPublicKey?: string | null;
+  framePayloadVersion?: number | null;
+  frameCiphertextBytes?: number | null;
 };
 
 export function buildPacketBatchInput(p: InsertPacketInput): PacketBatchInput {
@@ -82,5 +87,10 @@ export function buildPacketBatchInput(p: InsertPacketInput): PacketBatchInput {
     network,
     transportCodes: p.transportCodes ?? null,
     regionScope: p.regionScope ?? null,
+    frameDestHash: p.frameDestHash ?? null,
+    frameSourceHash: p.frameSourceHash ?? null,
+    frameSenderPublicKey: p.frameSenderPublicKey ?? null,
+    framePayloadVersion: p.framePayloadVersion ?? null,
+    frameCiphertextBytes: p.frameCiphertextBytes ?? null,
   };
 }

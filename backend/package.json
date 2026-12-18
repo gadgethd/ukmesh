@@ -63,7 +63,8 @@
     "bench:lookup-soak": "tsx src/tools/soakDatabaseLookups.ts",
     "sample:scale-lookups": "tsx src/tools/scaleLookupFixture.ts",
     "sample:lookup-scope": "tsx src/tools/prepareLookupScope.ts",
-    "sample:refresh-recent": "tsx src/tools/refreshSampleRecent.ts"
+    "sample:refresh-recent": "tsx src/tools/refreshSampleRecent.ts",
+    "frames:backfill": "node dist/tools/backfillFrameFields.js"
   },
   "dependencies": {
     "@michaelhart/meshcore-decoder": "^0.3.0",

@@ -68,6 +68,11 @@ export type PacketBatchInput = {
   network: string;
   transportCodes: string | null;
   regionScope: string | null;
+  frameDestHash?: string | null;
+  frameSourceHash?: string | null;
+  frameSenderPublicKey?: string | null;
+  framePayloadVersion?: number | null;
+  frameCiphertextBytes?: number | null;
 };
 
 export type PacketBatchResult = {
@@ -318,13 +323,14 @@ export async function persistEntriesCore(
     }
   }
 
-  const columnsPerRow = 30;
+  const columnsPerRow = 35;
   const casts = [
     'int', 'uuid', 'timestamptz', 'text', 'text', 'text', 'text', 'text', 'text',
     'int', 'int', 'int', 'double precision', 'double precision', 'text', 'text',
     'text', 'int', 'text[]', 'int', 'text', 'text', 'text', 'bigint', 'boolean', 'boolean', 'jsonb',
-    'text', 'text', 'text',
+    'text', 'text', 'text', 'text', 'text', 'text', 'int', 'int',
   ];
+  if (casts.length !== columnsPerRow) throw new Error('PACKET_BATCH_CAST_MISMATCH');
   const params: unknown[] = [];
   const values = entries.map(({ input: packet, observationId }, rowIndex) => {
     const offset = rowIndex * columnsPerRow;
@@ -366,6 +372,11 @@ export async function persistEntriesCore(
       packet.packetUid ?? null,
       packet.identityVersion ?? null,
       packet.identityProvenance ?? null,
+      packet.frameDestHash ?? null,
+      packet.frameSourceHash ?? null,
+      packet.frameSenderPublicKey ?? null,
+      packet.framePayloadVersion ?? null,
+      packet.frameCiphertextBytes ?? null,
     );
     const placeholders = Array.from(
       { length: columnsPerRow },
@@ -450,7 +461,9 @@ export async function persistEntriesCore(
          iata, packet_type, route_type, hop_count, rssi, snr, payload, companion_sender, raw_hex,
          advert_count, path_hashes, path_hash_size_bytes, network, transport_codes, region_scope,
          prefix_cache_generation, classified_private, path_is_valid, forwarding_payload,
-         packet_uid, identity_version, identity_provenance
+         packet_uid, identity_version, identity_provenance,
+         frame_dest_hash, frame_source_hash, frame_sender_public_key,
+         frame_payload_version, frame_ciphertext_bytes
        ) AS (VALUES ${values}),
        classified AS MATERIALIZED (
          SELECT i.*,
@@ -500,14 +513,18 @@ export async function persistEntriesCore(
            observation_id, time, packet_hash, rx_node_id, src_node_id, topic, topic_prefix, iata,
            packet_type, route_type, hop_count, rssi, snr, payload, companion_sender, raw_hex,
            advert_count, path_hashes, path_hash_size_bytes, network, transport_codes,
-           region_scope, is_private, visibility_ok, packet_uid, identity_version, identity_provenance
+           region_scope, is_private, visibility_ok, packet_uid, identity_version, identity_provenance,
+           frame_dest_hash, frame_source_hash, frame_sender_public_key,
+           frame_payload_version, frame_ciphertext_bytes
          )
          SELECT observation_id, time, packet_hash, rx_node_id, src_node_id, topic, topic_prefix, iata,
                 packet_type, route_type, hop_count, rssi, snr, payload::jsonb, companion_sender, raw_hex,
                 advert_count, path_hashes, path_hash_size_bytes, network, transport_codes,
                 region_scope, is_private, path_is_valid AND NOT is_private,
                 CASE WHEN packet_uid IS NULL THEN NULL ELSE decode(packet_uid, 'hex') END,
-                identity_version, identity_provenance
+                identity_version, identity_provenance,
+                frame_dest_hash, frame_source_hash, frame_sender_public_key,
+                frame_payload_version, frame_ciphertext_bytes
          FROM new_rows
          RETURNING 1
        ),
