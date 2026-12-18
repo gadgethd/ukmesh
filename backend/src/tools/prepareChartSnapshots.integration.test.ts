@@ -63,10 +63,24 @@ test('chart deployment prepares both scopes with runtime privileges on a fresh d
   await prepare();
   assert.deepEqual(await snapshots(), ready);
 
-  const nearExpiry = new Date(Date.now() - 29 * 60_000).toISOString();
-  await admin.query(`UPDATE analytics.stats_chart_snapshot_versions
-    SET generated_at = $1::text::timestamptz,
-        payload = jsonb_set(payload, '{snapshot,generatedAt}', to_jsonb($1::text))`, [nearExpiry]);
+  // Age the whole reporting window. Moving just the publication timestamp
+  // would leave a future cutoff, which must trigger an immediate refresh.
+  const hour = 3_600_000;
+  const end = Date.now() - 29 * 60_000;
+  const nearExpiry = new Date(end).toISOString();
+  const firstHour = Math.floor(end / hour) - 24;
+  const { rows } = await admin.query('SELECT scope_key, payload FROM analytics.stats_chart_snapshot_versions');
+  for (const { scope_key, payload } of rows) {
+    payload.snapshot.generatedAt = payload.snapshot.windowEnd = nearExpiry;
+    // This fixture has one recent reception on ukmesh and none on test.
+    const length = Math.ceil(end / hour) - firstHour;
+    payload.packetsPerHour = Array.from({ length }, (_, i) => ({
+      hour: new Date((firstHour + i) * hour).toISOString(),
+      count: i === length - 1 ? payload.summary.totalPackets24h : 0,
+    }));
+    await admin.query(`UPDATE analytics.stats_chart_snapshot_versions
+      SET generated_at = $1, payload = $2 WHERE scope_key = $3`, [nearExpiry, payload, scope_key]);
+  }
   const aged = await snapshots();
   await prepare();
   assert.deepEqual(await snapshots(), aged);
