@@ -372,7 +372,7 @@ browserTest('one time control reviews every frame and announces a missing timest
 // and the private DEV archive. At halfway the new centres are transparent in
 // *both* source images, so a dissolve cannot satisfy the pixel assertions.
 async function movingForecast(page: Page, fallback = false) {
-  await page.clock.setFixedTime(new Date(stamp(6 + 38 * 3 + 1)));
+  await page.clock.install({ time: new Date(stamp(6 + 38 * 3 + 1)) });
   await mockForecast(page);
   // Multi-step cases must not straddle the empty vector basemap timeout.
   if (fallback) await page.route('**/planet', route => route.fulfill({ status: 503 }));
@@ -417,7 +417,7 @@ browserTest('playback warps two weather cells in opposite directions and settles
       const page = await browser.newPage({
         viewport: { width: 1152, height: 810 }, serviceWorkers: 'block', reducedMotion: 'no-preference',
       });
-      const { panel, slider, map, play } = await movingForecast(page);
+      const { panel, slider, map, play } = await movingForecast(page, true);
       await page.getByRole('slider', { name: 'Overlay opacity' }).fill('78');
       const camera = () => map.evaluate(m => [m.getZoom(), ...m.getCenter().toArray()]);
       const initial = await camera();
@@ -449,12 +449,17 @@ browserTest('playback warps two weather cells in opposite directions and settles
       let requests = 0;
       await page.route(last, async route => { requests++; await delayed; await route.fallback(); });
       await Promise.all([page.waitForRequest(last), play.click()]);
-      // Keep the next decode pending for more than one playback tick.
-      await page.waitForTimeout(1_100);
+      // Freeze while the next decode is pending, past one playback tick.
+      // A software renderer can spend a whole interval on a single readback.
+      // Advance the real shader clock to its midpoint independently of GPU speed.
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 2_000));
       await expect(slider).toHaveValue('40');
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       release();
       await expect(slider).toHaveValue('41');
+      await expect(panel).toHaveAttribute('data-frame', 'moving');
+      await page.clock.fastForward(467);
+      await page.clock.resume();
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       const pixels = await samples.jsonValue();
       expect(pixels.some(([left, right, anchor, start, end]) =>
@@ -515,10 +520,12 @@ browserTest('motion preferences and manual seeks show only exact layers, failed 
       await slider.fill('40');
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       await play.click();
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
       await expect(panel).toHaveAttribute('data-frame', 'moving');
       await expect(play).toHaveText('Pause');
       await expect(page.getByText('Interpolated motion')).toBeVisible();
       await slider.fill('39');
+      await page.clock.resume();
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       await expect(slider).toHaveValue('39');
       expect(await map.evaluate(m => (m.getSource('tropo') as ImageSource).url)).toContain(newer.steps[38].file);
@@ -544,12 +551,14 @@ browserTest('the final time can be paused and a denied animation context falls b
             },
           });
         });
-        const { panel, slider, map, play } = await movingForecast(page);
+        const { panel, slider, map, play } = await movingForecast(page, true);
         await play.click();
+        if (!blocked) await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
         await expect(slider).toHaveValue('41');
         if (!blocked) {
           await expect(panel).toHaveAttribute('data-frame', 'moving');
-          await play.click();
+          await play.press('Enter');
+          await page.clock.resume();
         }
         await expect(panel).toHaveAttribute('data-frame', 'ready');
         await expect(slider).toHaveValue('41');
