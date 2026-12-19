@@ -90,7 +90,7 @@ export function HourlyTraffic({ series, archived, failed }: TrafficProps) {
         </div>
         <div className="oh-columns" onPointerDown={inspect}
           onPointerMove={event => { if (event.pointerType === 'mouse') inspect(event); }}>
-          {rows.map((row, i) => <div key={row.hour} data-active={i === index}>
+          {rows.map((row, i) => <div key={row.hour} data-active={i === index} data-empty={!row.count}>
             <i style={{height:(100 * row.count / maximum) + '%'}}/>
           </div>)}
         </div>

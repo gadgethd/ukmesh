@@ -2,6 +2,7 @@ import { lazy, useCallback, useMemo } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { SitePageHeader } from './shared/SitePageHeader.js';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
+import { regionNames as names } from './ukmesh/regionNames.js';
 import { regionColor } from '../features/regions/model.js';
 import { regions, overlap, roleOptions, scopeEvidence, statusOptions, type AreaRole, type AreaStatus } from './ukmesh/archivedRegions.js';
 import { defaultRegionFilters, regionFilters, regionSearch, type RegionFilters } from './ukmesh/regionFilters.js';
@@ -11,12 +12,6 @@ import './regional-activity.css';
 
 const RegionsMap = lazy(() => import('../components/Map/RegionsMap.js').then(module => ({ default: module.RegionsMap })));
 const format = new Intl.NumberFormat('en-GB').format;
-
-const names: Record<string, string> = {
-  sco: 'Scotland', ioi: 'Island of Ireland', yorkshire: 'Yorkshire', 'eng-ne': 'North East England',
-  'eng-ne-admin': 'North East admin', 'sco-admin': 'Scotland admin', northwest: 'North West',
-  fif: 'Fife', sheffield: 'Sheffield', wls: 'Wales',
-};
 
 function RegionMethods() {
   return <details className="regional-methods">

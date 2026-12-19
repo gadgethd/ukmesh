@@ -5,6 +5,7 @@ import {filterAreas,regions} from './archivedRegions.js';
 import {byBookmark,directory,matchRecords} from './publicDirectory.js';
 import {isPublicRepeater} from './publicRepeater.js';
 import latest from './recent-records.json';
+import homeRegions from './home-regions.json';
 import density from './density.json';
 import traffic from './network-hourly.json';
 import forecast from './weather/index.json';
@@ -37,6 +38,12 @@ test('only public repeater data, with no radio identifiers, is exported',()=>{
     assert.equal(isPublicRepeater({name,role:2}),false);
   }
   assert.equal(isPublicRepeater({name:'Test',role:1}),false);
+});
+
+test('Home ranks the same named packet totals as Regions without bundling area coordinates', () => {
+  const expected = regions.map(({ name, packetsTotal }) => ({ name, packetsTotal }))
+    .sort((a,b) => b.packetsTotal - a.packetsTotal).slice(0,10);
+  assert.deepEqual(homeRegions, expected);
 });
 
 test('region cells, traffic classifications and membership thresholds agree',()=>{

@@ -70,17 +70,15 @@ export const UKHomePage: React.FC = () => {
       </div>
       <OverviewArchive network={scope.network} generation={privacyGeneration} traffic={traffic}>
         <section className="oh-panel oh-recent" aria-labelledby="recent-packets">
-          <div className="oh-head">
+          <div className="oh-head oh-activity-source">
             <h2 id="recent-packets">Recent activity</h2>
+            <p>{archived ? 'Last heard · 13 Dec 2026 · UTC'
+              : snapshot?.checkedAt ? 'Checked ' + shortStamp(snapshot.checkedAt)
+              : recent === undefined ? 'Loading recent activity…' : 'DEV network'}</p>
+            <button type="button" onClick={() => chooseArchive(!archived)}>{archived ? 'Show current' : 'View archive'}</button>
             <Link to="/feed/packets">Packets <span aria-hidden="true">→</span></Link>
           </div>
           <div className="mesh-home__packet-readout">
-            <div className="oh-activity-source">
-              <p>{archived ? 'Last heard · 13 Dec 2026 · UTC'
-                : snapshot?.checkedAt ? 'Checked ' + shortStamp(snapshot.checkedAt)
-                : recent === undefined ? 'Loading recent activity…' : 'DEV network'}</p>
-              <button type="button" onClick={() => chooseArchive(!archived)}>{archived ? 'Show current' : 'View archive'}</button>
-            </div>
             {archived ? <ul className="mesh-home__events">
               {lastHeard.map(site => <li key={site.index}>
                 <Link to={'/repeater?record=' + site.index}>{site.name}</Link>
