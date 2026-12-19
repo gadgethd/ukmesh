@@ -2,9 +2,10 @@ import { SitePageHeader } from './shared/SitePageHeader.js';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import bundled from './ukmesh/weather/index.json';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
+import type { PrepareFrame } from '../components/Map/forecastRaster.js';
 import { TROPO_TIERS, formatGenerated, formatValid, tierFor, type TropoIndex, type TropoStep } from './tropoModel.js';
 import {
-  PLAY_INTERVAL_MS, advanceFrame, comparePublication, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback, validRun,
+  type LandForecast, PLAY_INTERVAL_MS, advanceFrame, comparePublication, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback, validRun,
 } from './forecastTimeline.js';
 import './tropo-page.css';
 import './network-view.css';
@@ -42,10 +43,12 @@ export const TropoPage: React.FC = () => {
   const [announcedStep, setAnnouncedStep] = useState<TropoStep>();
   const { data, step, playing, notice } = timeline;
   const [opacity, setOpacity] = useState(85);
+  const [moving, setMoving] = useState(false);
   const [mapAttempt, setMapAttempt] = useState(0);
   const TropoMap = useMemo(loadMap, [mapAttempt]);
   const [refresh, setRefresh] = useState<'checking' | 'ready' | 'empty' | 'failed'>('checking');
   const legend = useRef<HTMLDetailsElement>(null);
+  const prepare = useRef<PrepareFrame | null>(null);
 
   useLayoutEffect(() => {
     const compact = window.matchMedia('(max-width: 900px), (max-height: 620px)');
@@ -65,7 +68,7 @@ export const TropoPage: React.FC = () => {
     fetch(FORECAST_URL, { signal: controller.signal, cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Forecast data is unavailable (HTTP ${response.status}).`);
-        return response.status === 204 ? null : (await response.json()) as TropoIndex;
+        return response.status === 204 ? null : (await response.json()) as LandForecast;
       })
       .then((payload) => {
         if (controller.signal.aborted) return;
@@ -89,9 +92,23 @@ export const TropoPage: React.FC = () => {
 
   useEffect(() => {
     if (!playing) return;
-    const timer = window.setInterval(() => update(advanceFrame), PLAY_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [playing, data]);
+    // Fetch at most one step ahead. Keep the current time and layer paired
+    // if the connection takes longer than a tick. The timeline works alone
+    // while MapLibre loads and on devices without WebGL.
+    const controller = new AbortController();
+    const next = data.steps.indexOf(step) + 1;
+    const prepared = prepare.current?.(frameFile(data, next), controller.signal);
+    const timer = window.setTimeout(async () => {
+      const ok = await prepared;
+      if (controller.signal.aborted) return;
+      update(current => {
+        if (current.step !== step || !current.playing) return current;
+        const advanced = advanceFrame(current);
+        return ok === false ? { ...advanced, playing: false } : advanced;
+      });
+    }, PLAY_INTERVAL_MS);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [playing, data, step]);
 
   // Refresh exactly when a frame passes or the 12-hour freshness window ends.
   // Also re-check the clock when a background tab becomes visible again.
@@ -115,7 +132,10 @@ export const TropoPage: React.FC = () => {
   const selected = frames.indexOf(step);
   const tier = tierFor(step.max_index);
   const peak = step.max_index.toFixed(1);
-  const playLabel = playing ? 'Pause' : selected === last || expired ? 'Replay' : 'Play';
+  // The clock stops advancing as soon as the final time is selected.
+  // Keep Pause available until its last intermediate image has settled.
+  const canPause = playing || moving;
+  const playLabel = canPause ? 'Pause' : selected === last || expired ? 'Replay' : 'Play';
   const choose = (frame: TropoStep, announce = false) => {
     setAnnouncedStep(announce ? frame : undefined);
     update(current => selectFrame(current, frame));
@@ -127,19 +147,20 @@ export const TropoPage: React.FC = () => {
     </button>
   );
   const status = expired ? 'Forecast expired' : stale ? 'Stale forecast' : '';
-  const valueText = formatValid(step.valid) + ', UK peak index ' + peak + ', ' + tier.shortLabel
+  const valueText = formatValid(step.valid) + ', UK land peak ' + peak + ', ' + tier.shortLabel
     + ', frame ' + (selected + 1) + ' of ' + frames.length;
-  return <div className="forecast-view" data-refresh={refresh}>
+  return <div className="forecast-view" data-refresh={refresh} data-moving={moving}>
     <SitePageHeader title="Tropospheric ducting" subtitle="Analysis"/>
     <div className="forecast-scene">
       <LazyMapBoundary className="tropo-map" label="Forecast map"
         fallback={<div className="forecast-map-state" role="status">Loading forecast map…</div>}>
         <TropoMap key={mapAttempt} bounds={data.bounds} imageUrl={frameFile(data,selected)} opacity={opacity/100}
+          prepare={prepare} onMoving={setMoving} fromUrl={timeline.playingFrom && frameFile(data, selected - 1)}
           retry={() => setMapAttempt(n => n + 1)}/>
       </LazyMapBoundary>
       <aside className="forecast-key">
         <div className="forecast-index" id="forecast-peak">
-          <div><h2>UK peak index</h2><strong>{peak}<small> / 150</small></strong></div>
+          <div><h2>UK land peak</h2><strong>{peak}<small> / 150</small></strong></div>
           <span style={{color:tier.min?tier.color:'var(--accent)'}}>{tier.shortLabel}</span>
         </div>
         <details ref={legend}>
@@ -165,14 +186,15 @@ export const TropoPage: React.FC = () => {
           <button type="button" aria-disabled={!selected} aria-label="Previous forecast step"
             onClick={() => { if (selected > 0) choose(frames[selected-1], true); }}>‹</button>
           <button className="tropo-page__play" type="button" disabled={!last}
-            title={playing ? 'Pause playback' : playLabel + ' at 1.5× speed'}
+            title={canPause ? 'Pause to see the exact forecast frame' : playLabel + ' at 1.5× speed'}
             onClick={() => {
               const clicked = Date.now();
               setAnnouncedStep(undefined);
-              update(current => togglePlayback(current, clicked));
+              update(current => canPause && !current.playing
+                ? selectFrame(current, current.step) : togglePlayback(current, clicked));
             }}>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-              <path d={playing?'M2 1h4v12H2zm7 0h4v12H9z':'M2 1v12l11-6z'}/>
+              <path d={canPause?'M2 1h4v12H2zm7 0h4v12H9z':'M2 1v12l11-6z'}/>
             </svg>{playLabel}
           </button>
           <button type="button" aria-disabled={selected===last} aria-label="Next forecast step"
@@ -203,13 +225,17 @@ export const TropoPage: React.FC = () => {
           {last > 0 && <span>{axisLabel(frames[last])}</span>}
         </div>
       </div>
-      <div className="forecast-peaks">
+      <div className="forecast-peaks" role="group" aria-label="UK land peaks">
         {nextPeak && jump(nextPeak, nextPeak === runPeak ? 'Next peak · run peak' : 'Next peak')}
         {runPeak !== nextPeak && jump(runPeak, Date.parse(runPeak.valid) < now ? 'Run peak · past' : 'Run peak')}
       </div>
     </div>
     <footer>
-      <span>{data.model} · {data.cycle}</span><span>Updated {formatGenerated(data.generated_at)}</span>
+      <span>{data.model} · {data.cycle}</span>
+      <span className="forecast-stamp">
+        <span>Updated {formatGenerated(data.generated_at)}</span>
+        {moving && <span>Interpolated motion</span>}
+      </span>
       <span className="forecast-update" aria-live="polite">
         {refresh === 'checking' ? 'Checking for updates…'
           : refresh === 'empty' ? 'No new frames. Showing saved forecast.'

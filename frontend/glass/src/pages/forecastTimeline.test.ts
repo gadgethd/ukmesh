@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { TropoIndex } from './tropoModel.js';
+import bundled from './ukmesh/weather/index.json';
 import {
-  PLAY_INTERVAL_MS, advanceFrame, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback,
+  type LandForecast, validRun, PLAY_INTERVAL_MS, advanceFrame, forecastSummary, replaceRun, selectFrame, startTimeline, togglePlayback,
 } from './forecastTimeline.js';
 
 const time = (hour: number) => Date.UTC(2026, 11, 17, hour);
 const utc = (hour: number) => new Date(time(hour)).toISOString();
 
-function run(start: number, peaks: number[]): TropoIndex {
+function run(start: number, peaks: number[]): LandForecast {
   return {
     run: utc(start), generated_at: utc(start + 5), cycle: start + 'Z', model: 'test',
+    index_scope: 'GBR-land', land_cells: 535,
     width: 20, height: 20, bounds: { north: 62, south: 49, west: -12, east: 5 },
     source: 'test', attribution: 'test',
     steps: peaks.map((max_index, i) => ({
@@ -111,12 +112,18 @@ test('playback at 1.5× advances through remaining frames, stops at the end and 
   assert.equal(playing.playing, true);
   const next = advanceFrame(playing);
   assert.equal(next.step, data.steps[2]);
+  assert.equal(next.playingFrom, data.steps[1]);
+  assert.equal(togglePlayback(next, now).playingFrom, undefined);
+  assert.equal(selectFrame(next, data.steps[2]).playingFrom, undefined);
+  assert.equal(replaceRun(next, run(19, [11, 12, 14]), now).playingFrom, undefined);
   assert.equal(selectFrame(next, data.steps[0]).playing, false);
   const end = advanceFrame(next);
   assert.equal(end.step, data.steps[3]);
+  assert.equal(end.playingFrom, data.steps[2]);
   assert.equal(end.playing, false);
   assert.equal(advanceFrame(end), end);
   assert.equal(togglePlayback(end, now).step, data.steps[0]);
+  assert.equal(togglePlayback(end, now).playingFrom, undefined);
 });
 
 test('expiry keeps old frames available to review without offering a next peak', () => {
@@ -129,4 +136,43 @@ test('expiry keeps old frames available to review without offering a next peak',
   const review = startTimeline(data, now);
   assert.equal(review.step, data.steps[2]);
   assert.equal(togglePlayback(review, now).step, data.steps[0]);
+});
+
+test('the saved forecast and every peak use UK land, including Northern Ireland and the Scottish islands', () => {
+  assert.ok(validRun(bundled));
+  const data = run(12, [12, 13]);
+  for (const [lat, lon] of [[54.5, -6], [58.25, -6.5], [59, -3], [60.25, -1.25]]) {
+    data.steps[0].peak = { lat, lon };
+    assert.ok(validRun(data), [lat, lon].join(', '));
+  }
+});
+
+test('unscoped, offshore or non-UK maxima cannot replace a verified run or win either peak', () => {
+  const original = run(12, [17, 12, 11]);
+  const now = time(13);
+  const selected = startTimeline(original, now);
+  const mixed = run(18, [149, 150]);
+  const invalid = [{ ...mixed, index_scope: 'full-grid' }, { ...mixed, land_cells: 0 }];
+  for (const [lat, lon] of [[55, 2], [53.35, -6.26], [54.15, -4.5], [49.19, -2.1], [50, 2], [58, -6.5]]) {
+    invalid.push({ ...mixed, steps: [mixed.steps[0], { ...mixed.steps[1], peak: { lat, lon } }] });
+  }
+  for (const candidate of invalid) {
+    assert.equal(validRun(candidate), false);
+    const view = replaceRun(selected, candidate, now);
+    assert.equal(view, selected);
+    const summary = forecastSummary(view.data, now);
+    assert.equal(summary.runPeak.max_index, 17);
+    assert.equal(summary.nextPeak?.max_index, 12);
+  }
+});
+
+test('the image, UTC time and UK peak must describe the same model step', () => {
+  const data = run(18, [17, 12]);
+  const [first, second] = data.steps;
+  for (const patch of [{ file: first.file }, { valid: utc(22) }, { forecast_hour: 2 }, { forecast_hour: -1 }]) {
+    assert.equal(validRun({ ...data, steps: [first, { ...second, ...patch }] }), false);
+  }
+  for (const bounds of [{ north: 54 }, { south: 57 }, { west: 0 }, { east: -3 }, { north: 90 }, { east: 181 }]) {
+    assert.equal(validRun({ ...data, bounds: { ...data.bounds, ...bounds } }), false);
+  }
 });

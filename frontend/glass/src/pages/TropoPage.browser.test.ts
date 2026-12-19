@@ -256,7 +256,7 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
         await expect(page.locator('.forecast-view footer')).toContainText('new cycle');
         await expect(page.locator('.forecast-time time')).toHaveText(chosen);
         await expect(slider).toHaveValue('19');
-        await expect(slider).toHaveAttribute('aria-valuetext', chosen + ', UK peak index 10.0, Normal, frame 19 of 41');
+        await expect(slider).toHaveAttribute('aria-valuetext', chosen + ', UK land peak 10.0, Normal, frame 19 of 41');
         await expect(page.locator('.forecast-bar').nth(18)).toHaveAttribute('data-selected', 'true');
         await expect(page.locator('.forecast-view footer [role=status]')).toBeEmpty();
         await expect.poll(() => map.evaluate(m => (m.getSource('tropo') as { url?: string })?.url))
@@ -271,7 +271,7 @@ browserTest('a delayed model keeps the selected frame, camera and opacity on des
         const node = tree.nodes.find(n => n.role?.value === 'slider' && n.name?.value === 'Forecast time');
         expect(node?.value?.value).toBe(19);
         expect(node?.description?.value).toContain(chosen);
-        expect(node?.description?.value).toContain(mobile ? 'Peak' : 'UK peak index');
+        expect(node?.description?.value).toContain('UK land peak');
         expect(node?.description?.value).toContain('10.0');
         await session.detach();
         await expect(page.locator('.forecast-time')).toContainText('Stale forecast');
@@ -352,7 +352,7 @@ browserTest('one time control reviews every frame and announces a missing timest
         await page.keyboard.press('Enter');
         await expect(slider).toHaveValue(String(position));
         await expect(notice).toContainText(formatValid(newer.steps[position - 1].valid));
-        await expect(notice).toContainText('UK peak index');
+        await expect(notice).toContainText('UK land peak');
         await expect(notice).toContainText('frame ' + position + ' of 41');
       }
       await page.locator('.forecast-buttons .tropo-page__play').click();
@@ -367,3 +367,207 @@ browserTest('one time control reviews every frame and announces a missing timest
     await browser.close();
   }
 });
+
+// Synthetic images keep this check independent of both the current weather
+// and the private DEV archive. At halfway the new centres are transparent in
+// *both* source images, so a dissolve cannot satisfy the pixel assertions.
+async function movingForecast(page: Page, fallback = false) {
+  await page.clock.install({ time: new Date(stamp(6 + 38 * 3 + 1)) });
+  await mockForecast(page);
+  // Multi-step cases must not straddle the empty vector basemap timeout.
+  if (fallback) await page.route('**/planet', route => route.fulfill({ status: 503 }));
+  await page.route('**/tropo/data/index.json', route => route.fulfill({ json: newer }));
+  const images = await page.evaluate(() => [0, 1].map(step => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 384;
+    const ctx = canvas.getContext('2d')!;
+    ctx.scale(4, 4);
+    for (const [x, y] of [[42 + step * 8, 34], [82 - step * 8, 58], [58, 70]]) {
+      const patch = ctx.createRadialGradient(x, y, 0, x, y, 3.9);
+      patch.addColorStop(0, '#ff5030');
+      patch.addColorStop(.48, '#ff5030');
+      patch.addColorStop(1, '#ff503000');
+      ctx.fillStyle = patch;
+      ctx.fillRect(x - 4, y - 4, 8, 8);
+    }
+    return canvas.toDataURL().split(',')[1];
+  }));
+  for (const [i, image] of images.entries()) {
+    await page.route('**/tropo/data/' + newer.steps[i + 39].file,
+      route => route.fulfill({ contentType: 'image/png', body: Buffer.from(image, 'base64') }));
+  }
+  await page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' });
+  const panel = page.locator('.tropo-map');
+  const slider = page.getByRole('slider', { name: 'Forecast time' });
+  const play = page.locator('.tropo-page__play');
+  await expect(page.locator('.forecast-view')).toHaveAttribute('data-refresh', 'ready');
+  await expect(slider).toHaveValue('40');
+  if (fallback) await expect(panel).toHaveAttribute('data-basemap', 'fallback');
+  await expect(panel).toHaveAttribute('data-frame', 'ready');
+  return { panel, slider, play, map: await mapHandle(page) };
+}
+
+browserTest('playback warps two weather cells in opposite directions and settles on the exact final layer',
+  { timeout: 60_000 }, async () => {
+    const browser = await chromium.launch(browserLaunchOptions());
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 1152, height: 810 }, serviceWorkers: 'block', reducedMotion: 'no-preference',
+      });
+      const { panel, slider, map, play } = await movingForecast(page, true);
+      await page.getByRole('slider', { name: 'Overlay opacity' }).fill('78');
+      const camera = () => map.evaluate(m => [m.getZoom(), ...m.getCenter().toArray()]);
+      const initial = await camera();
+      const samples = await map.evaluateHandle((m, bounds) => {
+        const frames: number[][] = [];
+        // WebGL can discard the drawing buffer after compositing. Inspect
+        // the weather pixels immediately after each draw, before that point.
+        const draw = WebGL2RenderingContext.prototype.drawArrays;
+        WebGL2RenderingContext.prototype.drawArrays = function(mode, first, count) {
+          draw.call(this, mode, first, count);
+          const canvas = this.canvas;
+          if (!(canvas instanceof HTMLCanvasElement) || !canvas.classList.contains('tropo-motion')) return;
+          const pixel = new Uint8Array(4);
+          const values = [[46, 34], [78, 58], [58, 70], [42, 34], [50, 34]].map(([x, y]) => {
+            const px = Math.floor(x / 128 * canvas.width);
+            const py = canvas.height - 1 - Math.floor(y / 96 * canvas.height);
+            this.readPixels(px, py, 1, 1, this.RGBA, this.UNSIGNED_BYTE, pixel);
+            return pixel[0];
+          });
+          const rect = canvas.getBoundingClientRect(), view = m.getCanvas().getBoundingClientRect();
+          const nw = m.project([bounds.west, bounds.north]);
+          const se = m.project([bounds.east, bounds.south]);
+          frames.push([...values, rect.left - view.left - nw.x, rect.top - view.top - nw.y,
+            rect.right - view.left - se.x, rect.bottom - view.top - se.y]);
+        };
+        return frames;
+      }, newer.bounds);
+      const last = '**/tropo/data/' + newer.steps[40].file;
+      let requests = 0;
+      await page.route(last, async route => { requests++; await delayed; await route.fallback(); });
+      await Promise.all([page.waitForRequest(last), play.click()]);
+      // Freeze while the next decode is pending, past one playback tick.
+      // A software renderer can spend a whole interval on a single readback.
+      // Advance the real shader clock to its midpoint independently of GPU speed.
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 2_000));
+      await expect(slider).toHaveValue('40');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      release();
+      await expect(slider).toHaveValue('41');
+      await expect(panel).toHaveAttribute('data-frame', 'moving');
+      await page.clock.fastForward(467);
+      await page.clock.resume();
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      const pixels = await samples.jsonValue();
+      expect(pixels.some(([left, right, anchor, start, end]) =>
+        left > 154 && right > 154 && anchor > 154 && start < 115 && end < 115), JSON.stringify(pixels)).toBe(true);
+      expect(pixels.every(row => row.slice(5).every(error => Math.abs(error) < 1))).toBe(true);
+      await expect(panel.locator('.tropo-motion')).toHaveCount(0);
+      expect(requests).toBe(1);
+      expect(await camera()).toEqual(initial);
+      expect(await map.evaluate(m => m.getPaintProperty('tropo', 'raster-opacity'))).toBeCloseTo(.78);
+      expect(await map.evaluate(m => (m.getSource('tropo') as ImageSource).url)).toContain(newer.steps[40].file);
+      await expect(play).toHaveText('Replay');
+    } finally {
+      release();
+      await browser.close();
+    }
+  });
+
+browserTest('motion preferences and manual seeks show only exact layers, failed preloads stop and retry',
+  { timeout: 90_000 }, async () => {
+    const browser = await chromium.launch(browserLaunchOptions());
+    try {
+      const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+      const { panel, slider, map, play } = await movingForecast(page, true);
+      const last = '**/tropo/data/' + newer.steps[40].file;
+      await page.route(last, route => route.fulfill({ status: 503 }), { times: 1 });
+      await play.click();
+      await expect(panel).toHaveAttribute('data-frame', 'failed');
+      await expect(play).toHaveText('Replay');
+      expect(await map.evaluate(m => m.getLayoutProperty('tropo', 'visibility'))).toBe('none');
+      await page.getByRole('button', { name: 'Retry layer' }).click();
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await slider.fill('40');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      const states = await panel.evaluateHandle(element => {
+        const log: string[] = [];
+        new MutationObserver(() => log.push(element.getAttribute('data-frame')!))
+          .observe(element, { attributes: true, attributeFilter: ['data-frame'] });
+        return log;
+      });
+      await play.click();
+      await expect(slider).toHaveValue('41');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.evaluate(() => {
+        document.documentElement.setAttribute('data-motion-paused', '');
+        window.dispatchEvent(new Event('ukmesh-motion'));
+      });
+      await slider.fill('40');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await play.click();
+      await expect(slider).toHaveValue('41');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      expect(await states.jsonValue()).not.toContain('moving');
+      await page.evaluate(() => {
+        document.documentElement.removeAttribute('data-motion-paused');
+        window.dispatchEvent(new Event('ukmesh-motion'));
+      });
+      await slider.fill('40');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await play.click();
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+      await expect(panel).toHaveAttribute('data-frame', 'moving');
+      await expect(play).toHaveText('Pause');
+      await expect(page.getByText('Interpolated motion')).toBeVisible();
+      await slider.fill('39');
+      await page.clock.resume();
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await expect(slider).toHaveValue('39');
+      expect(await map.evaluate(m => (m.getSource('tropo') as ImageSource).url)).toContain(newer.steps[38].file);
+      expect(await map.evaluate(m => m.getPaintProperty('tropo', 'raster-opacity'))).toBeCloseTo(.85);
+      await expect(panel.locator('.tropo-motion')).toHaveCount(0);
+    } finally {
+      await browser.close();
+    }
+  });
+
+browserTest('the final time can be paused and a denied animation context falls back to exact playback',
+  { timeout: 75_000 }, async () => {
+    const browser = await chromium.launch(browserLaunchOptions());
+    try {
+      for (const blocked of [false, true]) {
+        const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'no-preference' });
+        if (blocked) await page.addInitScript(() => {
+          const get = HTMLCanvasElement.prototype.getContext;
+          Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+            value(this: HTMLCanvasElement, name: string, ...args: unknown[]) {
+              if (name === 'webgl2' && this.classList.contains('tropo-motion')) return null;
+              return Reflect.apply(get, this, [name, ...args]);
+            },
+          });
+        });
+        const { panel, slider, map, play } = await movingForecast(page, true);
+        await play.click();
+        if (!blocked) await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+        await expect(slider).toHaveValue('41');
+        if (!blocked) {
+          await expect(panel).toHaveAttribute('data-frame', 'moving');
+          await play.press('Enter');
+          await page.clock.resume();
+        }
+        await expect(panel).toHaveAttribute('data-frame', 'ready');
+        await expect(slider).toHaveValue('41');
+        await expect(play).toHaveText('Replay');
+        await expect(panel.locator('.tropo-motion')).toHaveCount(0);
+        expect(await map.evaluate(m => (m.getSource('tropo') as ImageSource).url)).toContain(newer.steps[40].file);
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });

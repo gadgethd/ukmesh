@@ -1,20 +1,19 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import type {ImageSource,Map as MapLibreMap,StyleSpecification} from 'maplibre-gl';
+import {useEffect,useLayoutEffect,useRef,useState,type MutableRefObject} from 'react';
+import type {Map as MapLibreMap,StyleSpecification} from 'maplibre-gl';
 import {Map,NavigationControl} from './maplibre.js';
 import {buildFallbackStyle,loadFallbackCities,FALLBACK_RASTER_SOURCE_ID} from './basemapFallback.js';
 import {archiveLabels} from './archiveBasemap.js';
 import {MAP_INITIAL_LOAD_TIMEOUT_MS} from './mapConfig.js';
 import './basemap-labels.css';
+import {ForecastRaster,type PrepareFrame,type Frame} from './forecastRaster.js';
 import type {TropoBounds} from '../../pages/tropoModel.js';
 
-type Props={bounds:TropoBounds;imageUrl:string;opacity:number;retry:()=>void};
+type Props={
+  bounds:TropoBounds;imageUrl:string;fromUrl?:string;prepare:MutableRefObject<PrepareFrame|null>;
+  opacity:number;retry:()=>void;onMoving:(active:boolean)=>void;
+};
 type Basemap='loading'|'ready'|'fallback'|'failed'|'no-webgl';
-type Frame={url:string;status:'ready'|'failed'};
-function corners(b:TropoBounds):[[number,number],[number,number],[number,number],[number,number]] {
-  return [[b.west,b.north],[b.east,b.north],[b.east,b.south],[b.west,b.south]];
-}
-
 function forecastStyle():StyleSpecification {
   const water={source:'openmaptiles','source-layer':'water'};
   return {
@@ -41,21 +40,19 @@ function forecastStyle():StyleSpecification {
   };
 }
 
-export function TropoMap({bounds,imageUrl,opacity,retry}:Props) {
+export function TropoMap({bounds,imageUrl,fromUrl,prepare,opacity,retry,onMoving}:Props) {
   const container=useRef<HTMLDivElement>(null);
   const mapRef=useRef<MapLibreMap|null>(null);
-  const requestFrame=useRef<(()=>void)|null>(null);
+  const raster=useRef<ForecastRaster|null>(null);
   const [base,setBase]=useState<Basemap>('loading');
   const [frame,setFrame]=useState<Frame|null>(null);
   const latest=useRef({bounds,imageUrl,opacity});
   useLayoutEffect(()=>{
     latest.current={bounds,imageUrl,opacity};
   },[bounds,imageUrl,opacity]);
-  useLayoutEffect(()=>{requestFrame.current?.()},[imageUrl,bounds]);
-  useEffect(()=>{
-    const map=mapRef.current;
-    if(map?.getLayer('tropo'))map.setPaintProperty('tropo','raster-opacity',opacity);
-  },[opacity]);
+  useLayoutEffect(()=>{raster.current?.select(imageUrl,bounds,fromUrl)},[imageUrl,bounds]);
+  useLayoutEffect(()=>{if(!fromUrl)raster.current?.finish()},[fromUrl]);
+  useLayoutEffect(()=>{raster.current?.setOpacity(opacity)},[opacity]);
   useEffect(()=>{
     const el=container.current!;
     let map:MapLibreMap;
@@ -95,20 +92,17 @@ export function TropoMap({bounds,imageUrl,opacity,retry}:Props) {
     resize.observe(el);
     let fallback=false,alive=true,cleanup:(()=>void)|undefined;
     let waitingForLand=true,landChanged=false;
-    let decoded:ImageSource|undefined;
-    let imageTimer:number|undefined;
     let landTimer=window.setTimeout(offline,9500);
-    const waitForFrame=()=>{
-      decoded=undefined;
-      window.clearTimeout(imageTimer);
-      setFrame(null);
-      imageTimer=window.setTimeout(()=>setFrame({url:latest.current.imageUrl,status:'failed'}),MAP_INITIAL_LOAD_TIMEOUT_MS);
-    };
+    function releaseRaster(){
+      prepare.current=null;
+      raster.current?.dispose();
+      raster.current=null;
+    }
     function offline(){
       if(fallback||!alive)return;
       fallback=true;
       waitingForLand=true;
-      decoded=undefined;
+      releaseRaster();
       window.clearTimeout(landTimer);
       landTimer=window.setTimeout(()=>setBase('failed'),MAP_INITIAL_LOAD_TIMEOUT_MS);
       setBase('loading');
@@ -125,11 +119,6 @@ export function TropoMap({bounds,imageUrl,opacity,retry}:Props) {
     // features on screen, independently of the selected forecast raster.
     map.on('render',()=>{
       if(!alive)return;
-      if(decoded?.texture&&decoded.loaded()&&decoded.url===latest.current.imageUrl){
-        window.clearTimeout(imageTimer);
-        setFrame({url:decoded.url,status:'ready'});
-        decoded=undefined;
-      }
       if(!waitingForLand||!landChanged)return;
       landChanged=false;
       const layers=fallback?['fallback-land','fallback-coast']:['sea','roads','coast','borders','towns'];
@@ -140,11 +129,6 @@ export function TropoMap({bounds,imageUrl,opacity,retry}:Props) {
     });
     map.on('sourcedata',e=>{
       if(waitingForLand&&e.sourceId===(fallback?'fallback-land':'openmaptiles'))landChanged=true;
-      if(e.sourceId!=='tropo'||e.sourceDataType!=='metadata')return;
-      const source=map.getSource('tropo') as ImageSource|undefined;
-      if(!source?.image||source.url!==latest.current.imageUrl)return;
-      decoded=source;
-      map.setLayoutProperty('tropo','visibility','visible');
     });
     map.on('error',event=>{
       const e=event as typeof event & {sourceId?:string;tile?:unknown};
@@ -153,42 +137,36 @@ export function TropoMap({bounds,imageUrl,opacity,retry}:Props) {
         window.clearTimeout(landTimer);
         setBase('failed');
       }
-      if(e.sourceId==='tropo'){
-        window.clearTimeout(imageTimer);
-        setFrame({url:latest.current.imageUrl,status:'failed'});
-      }
+      if(e.sourceId==='tropo')raster.current?.fail(latest.current.imageUrl);
     });
     map.on('webglcontextlost',()=>{
+      releaseRaster();
       waitingForLand=false;
       window.clearTimeout(landTimer);
       setBase('no-webgl');
     });
     map.on('style.load',()=>{
+      releaseRaster();
       const frame=latest.current;
-      waitForFrame();
-      map.addSource('tropo',{type:'image',url:frame.imageUrl,coordinates:corners(frame.bounds)});
-      map.addLayer({id:'tropo',type:'raster',source:'tropo',paint:{'raster-opacity':frame.opacity,
-        'raster-fade-duration':0,'raster-resampling':'linear'}},fallback?'fallback-coast':'coast');
+      const layer=new ForecastRaster(map,frame.bounds,frame.opacity,setFrame);
+      raster.current=layer;
+      prepare.current=layer.prepare;
+      layer.select(frame.imageUrl,frame.bounds);
     });
-    requestFrame.current=()=>{
-      const source=map.getSource('tropo') as ImageSource|undefined;
-      if(!source)return;
-      // updateImage retains the previous texture on a failed download.
-      // Never leave a different time's raster under the selected timestamp.
-      map.setLayoutProperty('tropo','visibility','none');
-      waitForFrame();
-      source.updateImage({url:latest.current.imageUrl,coordinates:corners(latest.current.bounds)});
-    };
     return ()=>{
       alive=false;
       window.clearTimeout(landTimer);
-      window.clearTimeout(imageTimer);
+      releaseRaster();
       resize.disconnect();cleanup?.();
-      requestFrame.current=null;
       map.remove();mapRef.current=null;
     };
-  },[]);
+  },[prepare]);
   const layer=base==='no-webgl'?'no-webgl':frame?.url===imageUrl?frame.status:'loading';
+  useLayoutEffect(()=>{
+    if(layer!=='moving')return;
+    onMoving(true);
+    return ()=>onMoving(false);
+  },[layer,onMoving]);
   const problem=base==='no-webgl'?'The map needs WebGL. You can still review the timeline.'
     : base==='failed'?'Basemap unavailable.':layer==='failed'?'Forecast layer unavailable.':'';
   return <>
@@ -197,7 +175,7 @@ export function TropoMap({bounds,imageUrl,opacity,retry}:Props) {
     {problem ? <div role="alert" className="forecast-map-state">
       <span>{problem}</span>
       {layer==='failed'&&base!=='failed'
-        ? <button type="button" onClick={()=>requestFrame.current?.()}>Retry layer</button>
+        ? <button type="button" onClick={()=>raster.current?.select(imageUrl,bounds)}>Retry layer</button>
         : <button type="button" onClick={retry}>Retry map</button>}
     </div> : base==='loading' ? <div role="status" className="forecast-map-state">Loading forecast map…</div>
       : layer==='loading' ? <div className="forecast-map-state forecast-map-wait">Loading forecast layer…</div>
