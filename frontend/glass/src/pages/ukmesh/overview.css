@@ -74,6 +74,10 @@
 }
 .oh-hour{display:grid;gap:2px;justify-items:end;margin-left:auto;text-align:right}
 .oh-hour strong{color:var(--traffic);font-weight:590}
+/* Reserve both lines of the hourly reading and the timestamp before the chart arrives. */
+.oh-hour:empty{min-height:calc(2lh + 2px)}
+.oh-traffic .oh-foot>span:empty{min-height:1lh}
+.oh-traffic .oh-foot>span:empty+a{margin-left:auto}
 .oh-home :is(.oh-foot,.oh-head) a{display:inline-flex;align-items:center;min-height:24px}
 .oh-archive{
  display:grid;gap:var(--oh-gap);grid-template-columns:minmax(0,1fr) minmax(0,1.27fr);

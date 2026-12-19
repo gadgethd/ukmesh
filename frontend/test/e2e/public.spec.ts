@@ -763,6 +763,33 @@ test('a waiting worker stays quiet across visits while another tab keeps a draft
   await site.waitForFunction(() => navigator.serviceWorker.controller?.scriptURL === location.origin + '/sw.js');
 });
 
+isolatedFixtureTest('waiting for network counts keeps recent activity in place on phones', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/stats') await pending;
+    return route.fulfill({ json: publicFixture(url.pathname, url.searchParams) ?? {} });
+  });
+  await installPublicPolicy(page);
+  const activityTop = () => page.locator('.mesh-home__activity').evaluate(el => el.getBoundingClientRect().top);
+  const count = page.locator('.mesh-home__packet-count .site-stat__value');
+  let before: number;
+  try {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Loading network counts…')).toBeVisible();
+    await expect(count).toHaveText('—');
+    await expect(page.locator('.mesh-home__events li').first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    before = await activityTop();
+  } finally {
+    release();
+  }
+  await expect(count).toHaveText('120');
+  expect(Math.abs(await activityTop() - before)).toBeLessThan(1);
+});
+
 isolatedFixtureTest('network counts distinguish an invalid response, zero and a failed refresh', async ({ page }) => {
   await page.clock.install();
   let counts: unknown = { packetsDay: null };
