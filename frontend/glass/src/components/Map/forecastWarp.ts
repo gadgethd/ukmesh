@@ -58,12 +58,12 @@ export class ForecastWarp {
   private pair?: Pair;
   opacity = 1;
   private unavailable = false;
-  constructor(private map: Map, private done: () => void) {
+  constructor(private map: Map, private done: (reason: 'complete' | 'context-lost') => void) {
     this.canvas.className = 'tropo-motion';
     this.canvas.setAttribute('aria-hidden', 'true');
     this.canvas.addEventListener('webglcontextlost', () => {
       this.unavailable = true;
-      this.done();
+      this.done('context-lost');
     });
   }
 
@@ -235,8 +235,6 @@ export class ForecastWarp {
     gl.uniform1f(u.opacity, this.opacity);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (!pair.duration) return;
-    // Allow a queued time step to reuse this surface before settling back
-    // on the exact map raster. A seek or pause still takes effect at once.
-    this.raf = requestAnimationFrame(t < 1 ? this.render : this.done);
+    this.raf = requestAnimationFrame(t < 1 ? this.render : () => this.done('complete'));
   };
 }

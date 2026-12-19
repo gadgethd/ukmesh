@@ -52,7 +52,14 @@ export class ForecastRaster {
 
   constructor(private map: Map, private bounds: TropoBounds, private opacity: number,
     private report: (frame: Frame | null) => void) {
-    this.warp = new ForecastWarp(map, this.finish);
+    this.warp = new ForecastWarp(map, reason => {
+      // The animation clock can beat the next timeline tick. If its
+      // successor is already prepared, leave the exact endpoint on the
+      // canvas instead of redrawing the whole map twice between steps.
+      if (reason === 'complete' && this.next?.flow
+        && this.next.from === this.target?.slide.image && this.canMove()) return;
+      this.finish();
+    });
     this.warp.opacity = opacity;
     map.addSource('tropo', { type: 'image', coordinates: corners(bounds) });
     this.source = map.getSource('tropo') as ImageSource;
