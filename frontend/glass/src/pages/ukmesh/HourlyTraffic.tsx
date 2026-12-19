@@ -45,9 +45,13 @@ export function HourlyTraffic({ series, archived, failed }: TrafficProps) {
   if (!series) return <>
     <div className="oh-total" role="status">
       <b>—</b><span>{failed ? 'Traffic unavailable' : 'Loading traffic…'}</span>
+      <span className="oh-hour" aria-hidden="true"/>
     </div>
     <div className="oh-trace" aria-hidden="true"/>
-    <div className="oh-foot"><Link to="/stats?source=network">Statistics →</Link></div>
+    <div className="oh-foot">
+      <span aria-hidden="true"/>
+      <Link to="/stats?source=network">Statistics →</Link>
+    </div>
   </>;
 
   const { rows, end, total } = series;

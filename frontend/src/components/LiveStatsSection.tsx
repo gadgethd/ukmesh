@@ -5,7 +5,6 @@ import { fetchJson, statsEndpoint, uncachedEndpoint } from '../utils/api.js';
 import { scopeKey } from '../utils/scope.js';
 import { timeAgo } from '../utils/time.js';
 import { useFlash } from '../hooks/useFlash.js';
-import { LoadingIndicator } from './LoadingIndicator.js';
 
 type SiteStats = {
   packetsDay: number;
@@ -57,18 +56,24 @@ function parseSiteStats(value: unknown): SiteStats {
 const countFormat = new Intl.NumberFormat('en-GB');
 const hourlyFormat = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 
-const StatCard: React.FC<{ value: number; label: string; unit?: string; children?: React.ReactNode }> = ({
+const StatValue: React.FC<{ value: number; unit?: string }> = ({ value, unit }) => {
+  const flash = useFlash(value);
+  return (
+    <span className={`site-stat__value${flash ? ' tick-flash' : ''}`}>
+      {countFormat.format(value)}{unit && <small> {unit}</small>}
+    </span>
+  );
+};
+
+const StatCard: React.FC<{ value: number | undefined; label: string; unit?: string; children?: React.ReactNode }> = ({
   value,
   label,
   unit,
   children,
 }) => {
-  const flash = useFlash(value);
   return (
-    <div className="site-stat">
-      <span className={`site-stat__value${flash ? ' tick-flash' : ''}`}>
-        {countFormat.format(value)}{unit && <small> {unit}</small>}
-      </span>
+    <div className="site-stat" aria-hidden={value == null}>
+      {value == null ? <span className="site-stat__value">—</span> : <StatValue value={value} unit={unit} />}
       <span className="site-stat__label">{label}</span>
       {children}
     </div>
@@ -113,24 +118,25 @@ export const LiveStatsSection: React.FC<LiveStatsSectionProps> = ({ network, obs
           <button type="button" className="site-btn site-btn--ghost"
             onClick={() => privacyGeneration < 1 ? window.location.reload() : retry()}>Retry network stats</button>
         </div>}
-        {stats ? <>
+        {(stats || (!current?.failed && privacyGeneration > 0)) && <>
           <div className="mesh-home__packet-count">
-            <StatCard value={stats.packetsDay} label="Packet observations in 24 hours" />
-            <p>Average <strong>{hourlyFormat.format(stats.packetsDay / 24)}</strong> observations per hour</p>
+            <StatCard value={stats?.packetsDay} label="Packet observations in 24 hours" />
+            <p>{stats
+              ? <>Average <strong>{hourlyFormat.format(stats.packetsDay / 24)}</strong> observations per hour</>
+              : <span role="status">Loading network counts…</span>}</p>
           </div>
           <div className="site-stats-grid">
-            {stats.nodesDay != null && <StatCard value={stats.nodesDay} label="Radios heard sending in 24 hours" />}
-            {stats.longestHop != null && <StatCard value={stats.longestHop} unit="hops" label="Most hops in a 30-day window" />}
-            <StatCard value={stats.totalNodes} label="Nodes ever heard on the network" />
-            <StatCard value={stats.internationalNodes} label="International contacts">
-              {stats.internationalLastSeen && <span className="site-stat__hash">
+            {(!stats || stats.nodesDay != null) && <StatCard value={stats?.nodesDay} label="Radios heard sending in 24 hours" />}
+            {(!stats || stats.longestHop != null) && <StatCard value={stats?.longestHop} unit="hops" label="Most hops in a 30-day window" />}
+            <StatCard value={stats?.totalNodes} label="Nodes ever heard on the network" />
+            <StatCard value={stats?.internationalNodes} label="International contacts">
+              {stats?.internationalLastSeen && <span className="site-stat__hash">
                 Last contact {timeAgo(stats.internationalLastSeen)}
                 {stats.internationalLastCountry && ` (${stats.internationalLastCountry})`}
               </span>}
             </StatCard>
           </div>
-        </> : !current?.failed && privacyGeneration > 0 &&
-          <LoadingIndicator label="Loading network counts…" variant="block" />}
+        </>}
       </div>
     </section>
   );

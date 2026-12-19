@@ -60,6 +60,7 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await page.clock.setFixedTime(new Date('2026-12-19T02:00:00.000Z'));
     const state = await mockDev(page);
     state.pending = new Promise<void>(resolve => { release = resolve; });
+    await page.setViewportSize({ width:390, height:844 });
     await page.goto(origin, {waitUntil:'domcontentloaded'});
     const traffic = page.getByLabel('Traffic window');
     const statistics = page.locator('.oh-traffic a');
@@ -70,11 +71,16 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(page.locator('.oh-geo strong')).toHaveText('—');
     await expect(page.locator('.oh-recent')).toContainText('Loading recent activity');
     await expect(page.locator('.oh-home')).not.toContainText('13 Dec 2026');
+    await page.evaluate(() => document.fonts.ready);
+    const trafficHeight = () => page.locator('.oh-traffic').evaluate(el => el.getBoundingClientRect().height);
+    const pendingHeight = await trafficHeight();
     release();
     await expect(traffic).toHaveValue('current');
     await expect(page.locator('.oh-daily b')).toHaveText(['0','0']);
     await expect(page.locator('.oh-total b')).toHaveText('0');
     await expect(page.locator('.oh-geo strong')).toHaveText('0');
+    assert.ok(Math.abs(await trafficHeight() - pendingHeight) < 1, 'Hourly readings should fit the space reserved on phones');
+    await page.setViewportSize({ width:1280, height:720 });
     await expect(page.locator('.oh-scope')).toContainText('Stale');
     await expect(page.locator('.oh-scope time')).toHaveText('18 Dec 17:35 UTC');
     await expect(page.locator('.oh-recent')).toContainText('No recent activity recorded');

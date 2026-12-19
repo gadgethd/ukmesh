@@ -67,7 +67,7 @@
   background: var(--bg-panel-alt);
 }
 .mesh-home .site-stats-section .site-section__head p { margin-top: 4px; }
-.mesh-home .site-stats-section [role="status"] { padding: 12px 15px; }
+.mesh-home .site-stats-section .site-content > [role="status"] { padding: 12px 15px; }
 .mesh-home__packet-count {
   padding: 15px;
   background: radial-gradient(ellipse at 8% 95%, #123044 0%, transparent 70%), var(--bg-panel);
