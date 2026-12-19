@@ -5,6 +5,7 @@ import { browserLane, browserLaunchOptions } from '../../test/browserLane.js';
 import { mapHandle } from '../../test/browserMapHandle.js';
 import bundled from './ukmesh/weather/index.json';
 import { formatValid } from './tropoModel.js';
+import { PLAY_INTERVAL_MS } from './forecastTimeline.js';
 
 const { browserTest, origin } = browserLane('UKMESH_GLASS_BROWSER', 'UKMESH_BROWSER_BASE_URL', 'http://127.0.0.1:4173');
 const expect = baseExpect.configure({ timeout: 15_000 });
@@ -371,8 +372,8 @@ browserTest('one time control reviews every frame and announces a missing timest
 // Synthetic images keep this check independent of both the current weather
 // and the private DEV archive. At halfway the new centres are transparent in
 // *both* source images, so a dissolve cannot satisfy the pixel assertions.
-async function movingForecast(page: Page, fallback = false) {
-  await page.clock.install({ time: new Date(stamp(6 + 38 * 3 + 1)) });
+async function movingForecast(page: Page, fallback = false, start = 39) {
+  await page.clock.install({ time: new Date(stamp(6 + (start - 1) * 3 + 1)) });
   await mockForecast(page);
   // Multi-step cases must not straddle the empty vector basemap timeout.
   if (fallback) await page.route('**/planet', route => route.fulfill({ status: 503 }));
@@ -394,7 +395,7 @@ async function movingForecast(page: Page, fallback = false) {
     return canvas.toDataURL().split(',')[1];
   }));
   for (const [i, image] of images.entries()) {
-    await page.route('**/tropo/data/' + newer.steps[i + 39].file,
+    await page.route('**/tropo/data/' + newer.steps[i + start].file,
       route => route.fulfill({ contentType: 'image/png', body: Buffer.from(image, 'base64') }));
   }
   await page.goto(origin + '/tropo', { waitUntil: 'domcontentloaded' });
@@ -402,11 +403,48 @@ async function movingForecast(page: Page, fallback = false) {
   const slider = page.getByRole('slider', { name: 'Forecast time' });
   const play = page.locator('.tropo-page__play');
   await expect(page.locator('.forecast-view')).toHaveAttribute('data-refresh', 'ready');
-  await expect(slider).toHaveValue('40');
+  await expect(slider).toHaveValue(String(start + 1));
   if (fallback) await expect(panel).toHaveAttribute('data-basemap', 'fallback');
   await expect(panel).toHaveAttribute('data-frame', 'ready');
   return { panel, slider, play, map: await mapHandle(page), images };
 }
+
+browserTest('a late playback tick holds the prepared endpoint without repainting the basemap',
+  { timeout: 60_000 }, async () => {
+    const browser = await chromium.launch(browserLaunchOptions());
+    try {
+      const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'no-preference' });
+      const { panel, slider, play, map, images } = await movingForecast(page, true, 38);
+      await page.route('**/tropo/data/' + newer.steps[40].file,
+        route => route.fulfill({ contentType: 'image/png', body: Buffer.from(images[0], 'base64') }));
+      // Give the first warp time to finish before React selects the last
+      // image. Only the last image should reach the expensive map source.
+      const updates = await map.evaluateHandle((m, interval) => {
+        let ticks = 0;
+        window.setTimeout = new Proxy(window.setTimeout, {
+          apply(set, target, args) {
+            if (args[1] === interval && ++ticks === 2) args[1] *= 2;
+            return Reflect.apply(set, target, args);
+          },
+        });
+        const layer = m.getSource('tropo') as ImageSource;
+        const frames: string[] = [];
+        const update = layer.updateImage.bind(layer);
+        layer.updateImage = options => {
+          frames.push(layer.url);
+          return update(options);
+        };
+        return { frames, get ticks() { return ticks; } };
+      }, PLAY_INTERVAL_MS);
+      await play.click();
+      await expect(slider).toHaveValue('41');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      expect(await updates.evaluate(x => x.ticks)).toBe(2);
+      expect(await updates.evaluate(x => x.frames)).toEqual(['/tropo/data/' + newer.steps[40].file]);
+    } finally {
+      await browser.close();
+    }
+  });
 
 browserTest('replay waits for the first layer before warping to the second, even when the second arrives first',
   { timeout: 60_000 }, async () => {
