@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
-import { preconnect } from 'react-dom';
+import { preconnect, preload, preloadModule } from 'react-dom';
 import { LoadingIndicator } from './components/LoadingIndicator.js';
 import { AppErrorBoundary } from './components/app/AppErrorBoundary.js';
 import {
@@ -36,6 +36,16 @@ const isAppDomain = appOnly || (!websiteOnly && (!appHostname || hostname === ap
 // Title is managed per-route by SeoHead; only set a fallback for the app domain
 if (isAppDomain) document.title = 'MeshCore Analytics';
 
+function warmMapFiles(route: string) {
+  const hint = document.head.querySelector<HTMLMetaElement>(`meta[name="glass-${route}"]`);
+  // Only fetch. Vite still applies styles in import order and React.lazy
+  // still owns module evaluation, suspense and error recovery.
+  for (const url of hint?.content.split(' ') ?? []) {
+    if (url.endsWith('.css')) preload(url, { as: 'style', crossOrigin: 'anonymous' });
+    if (url.endsWith('.js')) preloadModule(url, { as: 'script', crossOrigin: 'anonymous' });
+  }
+}
+
 async function bootstrap(): Promise<void> {
   // Avoid opening a third-party connection on pages that do not need tiles.
   if (/^\/(regions|topology|tropo)\/?$/.test(location.pathname)) {
@@ -47,7 +57,13 @@ async function bootstrap(): Promise<void> {
   // The map is not mounted until its same-origin kill switches have resolved.
   // initializeRuntimeFeatures handles timeout/malformed/offline failures by
   // publishing the all-disabled snapshot.
-  await initializeRuntimeFeatures();
+  const runtime = initializeRuntimeFeatures();
+  const mapPage = devWebsite && !isAppDomain && /^\/(regions|topology)\/?$/.exec(location.pathname)?.[1];
+  if (mapPage) warmMapFiles(mapPage);
+  await runtime;
+  // Let the selected controls start first. Fetch the shared libraries
+  // while React mounts, leaving WebGL startup until after first paint.
+  if (mapPage) warmMapFiles('map-core');
   startRuntimeFeaturePolling();
 
   ReactDOM.createRoot(root).render(

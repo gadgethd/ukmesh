@@ -48,9 +48,10 @@ export class ForecastRaster {
   private pending = false;
   private disposed = false;
 
-  constructor(private map: Map, bounds: TropoBounds, private opacity: number,
+  constructor(private map: Map, private bounds: TropoBounds, private opacity: number,
     private report: (frame: Frame | null) => void) {
     this.warp = new ForecastWarp(map, this.finish);
+    this.warp.opacity = opacity;
     map.addSource('tropo', { type: 'image', coordinates: corners(bounds) });
     this.source = map.getSource('tropo') as ImageSource;
     map.addLayer({ id: 'tropo', type: 'raster', source: 'tropo', paint: {
@@ -105,6 +106,21 @@ export class ForecastRaster {
         if (this.warp.prepare(after)) slide.flow = await this.estimate(before, after, signal);
         if (signal.aborted || this.disposed) return true;
         slide.from = before;
+        // Start the handover during the first tick, with the current time
+        // and image unchanged. Otherwise a slow map repaint can swallow
+        // the first transition entirely on a large display.
+        if (slide.flow && !this.pending && !this.warp.active && !this.target && this.canMove()
+          && this.source.image === before && this.source.texture
+          && this.warp.start(before, after, slide.flow, this.bounds, 0)) {
+          this.map.setPaintProperty('tropo', 'raster-opacity', 0);
+          signal.addEventListener('abort', this.releasePreview, { once: true });
+          // Present the unchanged image, let MapLibre settle its style,
+          // then start the clock on a fresh frame. Never wait for tiles.
+          for (let i = 0; i < 3 && this.warp.holding; i++) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          }
+          if (signal.aborted || this.disposed) return true;
+        }
       } catch {
         // A restricted canvas must never prevent exact-frame playback.
       }
@@ -115,17 +131,19 @@ export class ForecastRaster {
 
   select(url: string, bounds: TropoBounds, fromUrl?: string) {
     this.loading?.abort();
+    this.bounds = bounds;
     this.pending = false;
     window.clearTimeout(this.timer);
     const slide = this.next;
     this.next = undefined;
     const previous = this.target?.slide ?? this.source;
+    const holding = this.warp.holding;
     if (fromUrl && slide?.url === url && slide.image && slide.from && slide.flow
       && previous.url === fromUrl && previous.image === slide.from && this.source.texture && this.canMove()
       && this.warp.start(slide.from, slide.image, slide.flow, bounds, PLAY_INTERVAL_MS)) {
       // Keep the map static through consecutive steps. Updating its image
       // source here causes vector and label redraws on every transition.
-      if (!this.target) this.map.setPaintProperty('tropo', 'raster-opacity', 0);
+      if (!this.target && !holding) this.map.setPaintProperty('tropo', 'raster-opacity', 0);
       this.target = { slide, bounds };
       this.report({ url, status: 'moving' });
       return;
@@ -168,10 +186,16 @@ export class ForecastRaster {
 
   setOpacity(value: number) {
     this.opacity = this.warp.opacity = value;
+    if (this.warp.holding) this.warp.stop();
     if (!this.target) this.map.setPaintProperty('tropo', 'raster-opacity', value);
   }
 
+  private releasePreview = () => {
+    if (this.warp.holding && !this.disposed) this.setOpacity(this.opacity);
+  };
+
   finish = () => {
+    this.releasePreview();
     if (this.disposed || !this.target) return;
     const { slide, bounds } = this.target;
     this.target = undefined;

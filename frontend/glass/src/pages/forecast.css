@@ -10,10 +10,13 @@
 .forecast-scene {position:relative;overflow:hidden;isolation:isolate;background:#091b2b}
 /* The lazy MapLibre stylesheet can arrive after this page's layout rules. */
 .forecast-scene .tropo-map {position:absolute;inset:0}
-/* Compete with neither map labels nor the site's two moving gradients. */
-.tropo-map .maplibregl-canvas-container {isolation:isolate}
+/* This view already ends at the bottom of the window. Avoid compositing a
+ * viewport-sized fade behind it every time the weather texture changes. */
+@media(min-width:860px) {
+  html[data-glass] .site-main:has(>.sky-drift)>.sky-drift:has(~ .forecast-view) {mask-image:none}
+}
 .tropo-map .tropo-motion {
-  position:absolute;inset:0 auto auto 0;transform-origin:0 0;pointer-events:none;mix-blend-mode:lighten;
+  position:absolute;inset:0 auto auto 0;transform-origin:0 0;pointer-events:none;will-change:transform;
 }
 .sky-drift:has(~ .forecast-view[data-moving=true])::before,
 .sky-drift:has(~ .forecast-view[data-moving=true])::after {animation-play-state:paused}

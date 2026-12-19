@@ -192,11 +192,31 @@ export async function loadSiteConditions(
   const key = weatherKey(latitude, longitude);
   const hit = cache.get(key);
   if (hit && hit.expires > now) return hit.value;
-  const response = await fetchImpl(openMeteoUrl(latitude, longitude), {
-    headers: { accept: 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
-  });
-  if (!response.ok) throw new Error(`Open-Meteo returned ${response.status}`);
-  const value = summarizeOpenMeteo(await response.json());
+  const url = openMeteoUrl(latitude, longitude);
+  const read = async (attempt: AbortSignal) => {
+    const response = await fetchImpl(url, {
+      headers: { accept: 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: attempt,
+    });
+    if (!response.ok) throw new Error(`Open-Meteo returned ${response.status}`);
+    const payload = await response.json();
+    attempt.throwIfAborted();
+    return summarizeOpenMeteo(payload);
+  };
+
+  // Reserve the last five seconds of the existing budget for one stalled lookup.
+  const deadline = AbortSignal.timeout(11_000);
+  const budget = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const firstTimeout = AbortSignal.timeout(6_000);
+  let value: SiteConditions;
+  try {
+    value = await read(AbortSignal.any([budget, firstTimeout]));
+  } catch (error) {
+    // Reading a timed-out response body can throw AbortError instead of TimeoutError.
+    if (!firstTimeout.aborted || budget.aborted || typeof document === 'undefined'
+      || document.visibilityState !== 'visible' || !(error instanceof DOMException)
+      || (error.name !== 'TimeoutError' && error.name !== 'AbortError')) throw error;
+    value = await read(budget);
+  }
   cache.set(key, { expires: now + CACHE_TTL_MS, value });
   return value;
 }
