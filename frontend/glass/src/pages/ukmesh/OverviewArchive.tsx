@@ -20,7 +20,8 @@ export function useArchiveChoice(section: 'sites' | 'traffic' | 'activity') {
   const [params, setParams] = useSearchParams();
   const archived = params.get(section) === 'archive';
   function chooseArchive(show: boolean) {
-    const next = new URLSearchParams(params);
+    // Another panel can replace the URL before React renders its new params.
+    const next = new URLSearchParams(window.location.search);
     if (show) next.set(section, 'archive');
     else next.delete(section);
     setParams(next, { replace: true, preventScrollReset: true });

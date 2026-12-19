@@ -382,10 +382,22 @@ browserTest('Home shows only verified UK land forecasts and aggregate incident s
     const top = ranking.locator('ol a').first();
     await expect(top).toHaveAttribute('href', '/regions?region=' + homeRegions[0].name);
     await expect(top).toContainText(homeRegions[0].packetsTotal.toLocaleString('en-GB') + ' packets');
-    await page.getByLabel('Traffic window').selectOption('archive');
-    await page.getByRole('button',{name:'View site archive'}).click();
-    await page.getByRole('button',{name:'View archive',exact:true}).click();
+    // Switch all three sources in one browser task, before a router render.
+    const switchSources = (mode: 'current' | 'archive') => page.evaluate(value => {
+      document.querySelector<HTMLButtonElement>('.oh-geo .oh-foot button')!.click();
+      const traffic = document.querySelector<HTMLSelectElement>('.oh-traffic select')!;
+      traffic.value = value;
+      traffic.dispatchEvent(new Event('change', {bubbles:true}));
+      document.querySelector<HTMLButtonElement>('.oh-activity-source button')!.click();
+    }, mode);
+    await switchSources('archive');
+    await expect(page.locator('.oh-geo')).toContainText('DEV archive');
+    await expect(page.getByLabel('Traffic window')).toHaveValue('archive');
     await expect(page.locator('.oh-recent')).toContainText('Last heard');
+    await switchSources('current');
+    await expect(page.locator('.oh-geo strong')).toHaveText('0');
+    await expect(page.getByLabel('Traffic window')).toHaveValue('current');
+    await expect(page.locator('.oh-recent')).toContainText('No recent activity');
     assert.deepEqual(reports,['?minConfidence=0.5']);
     assert.equal(forecasts,1);
     assert.deepEqual(unneeded,[]);
