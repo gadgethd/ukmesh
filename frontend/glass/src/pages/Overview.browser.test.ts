@@ -432,9 +432,14 @@ browserTest('Populated Home fits the available viewport and keeps the panels ali
     await page.evaluate(() => document.fonts.ready);
     for (const [width,height] of [[1366,650],[1024,768],[1280,720],[1440,900],[1920,1080],[2532,1316],[3840,2160]]) {
       await page.setViewportSize({width,height});
-      const layout = await page.evaluate(async () => {
-        // Chromium updates dynamic viewport units on the next paint after resize.
-        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      // Chromium can still use the previous dvh for several paints after a resize.
+      // Wait for the actual content and cookie notice to fill this viewport.
+      await expect.poll(() => page.evaluate(() => {
+        const home = document.querySelector('.oh-home')!.getBoundingClientRect();
+        const banner = document.querySelector('.cookie-banner')!.getBoundingClientRect();
+        return Math.round(home.bottom + banner.height);
+      }), {timeout:5_000, message:'resized homepage at ' + width}).toBe(height);
+      const layout = await page.evaluate(() => {
         const [map, plot, regions, network, recent, tools, banner] = [
           '.oh-geo', '.oh-traffic', '.oh-regions', '.oh-conditions', '.oh-recent', '.oh-tools', '.cookie-banner',
         ].map(selector => document.querySelector(selector)!.getBoundingClientRect());
