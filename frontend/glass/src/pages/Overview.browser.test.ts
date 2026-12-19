@@ -200,6 +200,9 @@ browserTest('fast Back and source changes reuse only recent charts in the same p
     await expect(stats).toHaveText('42');
     assert.equal(state.fullRequests,2);
     await source.selectOption('archive');
+    // A visibility change while the previous screen is still mounted refreshes
+    // its live chart. Exercise the generation change with the archive on screen.
+    await expect(page.locator('.analysis-history h3')).toContainText('254,198 receptions');
     state.generation = 2;
     state.chart = charts(12);
     state.chart.snapshot.visibilityGeneration = 2;
