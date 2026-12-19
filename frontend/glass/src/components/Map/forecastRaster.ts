@@ -5,7 +5,7 @@ import { MAP_INITIAL_LOAD_TIMEOUT_MS } from './mapConfig.js';
 import { sampleForecast } from './forecastFlow.js';
 import { ForecastWarp } from './forecastWarp.js';
 
-export type PrepareFrame = (url: string, signal: AbortSignal) => Promise<boolean>;
+export type PrepareFrame = (url: string, signal: AbortSignal) => Promise<'current-failed' | 'next-failed' | void>;
 export type Frame = { url: string; status: 'ready' | 'moving' | 'failed' };
 type Slide = { url: string; image: HTMLImageElement | null; flow?: Uint8Array; from?: HTMLImageElement };
 
@@ -46,6 +46,8 @@ export class ForecastRaster {
   private next?: Slide;
   private target?: { slide: Slide; bounds: TropoBounds };
   private pending = false;
+  private imageReady = Promise.resolve(false);
+  private settleImage?: (ready: boolean) => void;
   private disposed = false;
 
   constructor(private map: Map, private bounds: TropoBounds, private opacity: number,
@@ -97,14 +99,24 @@ export class ForecastRaster {
 
   prepare: PrepareFrame = async (url, signal) => {
     this.next = undefined;
-    const slide = await loadSlide(url, signal);
-    if (signal.aborted || this.disposed) return true;
+    // Replay and Play immediately after a seek can start two downloads in
+    // the same turn. MapLibre still holds the old texture until it draws the
+    // chosen starting frame. Fetch ahead, then measure motion from the
+    // confirmed image once it is visible.
+    const download = loadSlide(url, signal);
+    // Consecutive warps already have a decoded endpoint, even if a slow
+    // repaint of the previous step was superseded.
+    const ready = !!this.target || await this.imageReady;
+    if (signal.aborted || this.disposed) return;
+    if (!ready) return 'current-failed';
+    const slide = await download;
+    if (signal.aborted || this.disposed) return;
     const before = this.target?.slide.image ?? this.source.image, after = slide.image;
     if (this.canMove() && after && before instanceof HTMLImageElement
       && before.naturalWidth === after.naturalWidth && before.naturalHeight === after.naturalHeight) {
       try {
         if (this.warp.prepare(after)) slide.flow = await this.estimate(before, after, signal);
-        if (signal.aborted || this.disposed) return true;
+        if (signal.aborted || this.disposed) return;
         slide.from = before;
         // Start the handover during the first tick, with the current time
         // and image unchanged. Otherwise a slow map repaint can swallow
@@ -119,21 +131,32 @@ export class ForecastRaster {
           for (let i = 0; i < 3 && this.warp.holding; i++) {
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
           }
-          if (signal.aborted || this.disposed) return true;
+          if (signal.aborted || this.disposed) return;
         }
       } catch {
         // A restricted canvas must never prevent exact-frame playback.
       }
     }
     this.next = slide;
-    return !!after;
+    if (!after) return 'next-failed';
   };
+
+  private beginImage(url: string) {
+    this.imageReady = new Promise<boolean>(resolve => { this.settleImage = resolve; });
+    this.timer = window.setTimeout(() => this.fail(url), MAP_INITIAL_LOAD_TIMEOUT_MS);
+  }
+
+  private endImage(ready: boolean) {
+    window.clearTimeout(this.timer);
+    this.pending = false;
+    this.settleImage?.(ready);
+    this.settleImage = undefined;
+  }
 
   select(url: string, bounds: TropoBounds, fromUrl?: string) {
     this.loading?.abort();
     this.bounds = bounds;
-    this.pending = false;
-    window.clearTimeout(this.timer);
+    this.endImage(false);
     const slide = this.next;
     this.next = undefined;
     const previous = this.target?.slide ?? this.source;
@@ -150,7 +173,7 @@ export class ForecastRaster {
     }
     this.target = undefined;
     this.warp.stop();
-    this.timer = window.setTimeout(() => this.fail(url), MAP_INITIAL_LOAD_TIMEOUT_MS);
+    this.beginImage(url);
     if (fromUrl && slide?.url === url) {
       this.draw(slide, bounds);
       return;
@@ -177,9 +200,8 @@ export class ForecastRaster {
   private rendered = () => {
     if (!this.pending) return;
     if (this.source.texture && this.source.loaded()) {
-      window.clearTimeout(this.timer);
       this.warp.stop();
-      this.pending = false;
+      this.endImage(true);
       this.report({ url: this.source.url, status: 'ready' });
     }
   };
@@ -199,7 +221,7 @@ export class ForecastRaster {
     if (this.disposed || !this.target) return;
     const { slide, bounds } = this.target;
     this.target = undefined;
-    this.timer = window.setTimeout(() => this.fail(slide.url), MAP_INITIAL_LOAD_TIMEOUT_MS);
+    this.beginImage(slide.url);
     this.draw(slide, bounds);
   };
 
@@ -207,8 +229,7 @@ export class ForecastRaster {
     this.loading?.abort();
     this.target = undefined;
     this.warp.stop();
-    this.pending = false;
-    window.clearTimeout(this.timer);
+    this.endImage(false);
     // A failed download must never leave the old image under a new UTC time.
     this.map.setLayoutProperty('tropo', 'visibility', 'none');
     this.report({ url, status: 'failed' });
@@ -218,7 +239,7 @@ export class ForecastRaster {
     this.disposed = true;
     this.worker?.terminate();
     this.loading?.abort();
-    window.clearTimeout(this.timer);
+    this.endImage(false);
     this.warp.dispose();
     this.motion.removeEventListener('change', this.finish);
     window.removeEventListener('ukmesh-motion', this.finish);
