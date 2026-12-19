@@ -99,12 +99,14 @@ export const TropoPage: React.FC = () => {
     const next = data.steps.indexOf(step) + 1;
     const prepared = prepare.current?.(frameFile(data, next), controller.signal);
     const timer = window.setTimeout(async () => {
-      const ok = await prepared;
+      const failure = await prepared;
       if (controller.signal.aborted) return;
       update(current => {
         if (current.step !== step || !current.playing) return current;
+        // Keep the failed time selected so Retry loads the missing image.
+        if (failure === 'current-failed') return { ...current, playing: false, playingFrom: undefined };
         const advanced = advanceFrame(current);
-        return ok === false ? { ...advanced, playing: false } : advanced;
+        return failure === 'next-failed' ? { ...advanced, playing: false } : advanced;
       });
     }, PLAY_INTERVAL_MS);
     return () => { window.clearTimeout(timer); controller.abort(); };

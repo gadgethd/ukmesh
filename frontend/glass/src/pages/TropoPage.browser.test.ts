@@ -405,8 +405,50 @@ async function movingForecast(page: Page, fallback = false) {
   await expect(slider).toHaveValue('40');
   if (fallback) await expect(panel).toHaveAttribute('data-basemap', 'fallback');
   await expect(panel).toHaveAttribute('data-frame', 'ready');
-  return { panel, slider, play, map: await mapHandle(page) };
+  return { panel, slider, play, map: await mapHandle(page), images };
 }
+
+browserTest('replay waits for the first layer before warping to the second, even when the second arrives first',
+  { timeout: 60_000 }, async () => {
+    const browser = await chromium.launch(browserLaunchOptions());
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'no-preference' });
+      const { panel, slider, play, images } = await movingForecast(page, true);
+      await slider.fill('41');
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await expect(play).toHaveText('Replay');
+      for (const [i, image] of images.entries()) {
+        await page.route('**/tropo/data/' + newer.steps[i].file, async route => {
+          if (!i) await delayed;
+          await route.fulfill({ contentType: 'image/png', body: Buffer.from(image, 'base64') });
+        });
+      }
+      const states = await panel.evaluateHandle(element => {
+        const log: string[] = [];
+        const slider = document.querySelector<HTMLInputElement>('input[aria-label="Forecast time"]')!;
+        new MutationObserver(() => log.push(slider.value + ':' + element.getAttribute('data-frame')))
+          .observe(element, { attributes: true, attributeFilter: ['data-frame'] });
+        return log;
+      });
+      const second = page.waitForResponse('**/tropo/data/' + newer.steps[1].file);
+      await play.click();
+      await second;
+      await page.clock.runFor(1_200);
+      expect(await slider.inputValue()).toBe('1');
+      await expect(panel).toHaveAttribute('data-frame', 'loading');
+      await expect(panel.locator('.tropo-motion')).toHaveCount(0);
+      release();
+      await expect.poll(() => states.jsonValue()).toContain('2:moving');
+      await play.click();
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      expect(await states.jsonValue()).toContain('1:ready');
+    } finally {
+      release();
+      await browser.close();
+    }
+  });
 
 browserTest('playback warps two weather cells in opposite directions and settles on the exact final layer',
   { timeout: 60_000 }, async () => {
@@ -506,6 +548,20 @@ browserTest('motion preferences and manual seeks show only exact layers, failed 
       expect(await map.evaluate(m => m.getLayoutProperty('tropo', 'visibility'))).toBe('none');
       await page.getByRole('button', { name: 'Retry layer' }).click();
       await expect(panel).toHaveAttribute('data-frame', 'ready');
+
+      // A speculative second frame must not hide a failed first frame.
+      const first = '**/tropo/data/' + newer.steps[0].file;
+      await page.route(first, route => route.fulfill({ status: 503 }), { times: 1 });
+      const failed = page.waitForResponse(first);
+      await play.click();
+      expect((await failed).status()).toBe(503);
+      await expect(panel).toHaveAttribute('data-frame', 'failed');
+      await expect(play).toHaveText('Play');
+      await expect(slider).toHaveValue('1');
+      await page.getByRole('button', { name: 'Retry layer' }).click();
+      await expect(panel).toHaveAttribute('data-frame', 'ready');
+      await expect(slider).toHaveValue('1');
+
       await slider.fill('40');
       await expect(panel).toHaveAttribute('data-frame', 'ready');
       const states = await panel.evaluateHandle(element => {
