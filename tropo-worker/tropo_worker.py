@@ -376,7 +376,9 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             pct_strong = float((land_index >= 85).mean() * 100.0)
             pct_ducting = float((land_index >= 100).mean() * 100.0)
             file_name = f"step-{offset:03d}.png"
-            render(index, os.path.join(staging, file_name))
+            image_path = os.path.join(staging, file_name)
+            render(index, image_path)
+            os.chmod(image_path, 0o644)
             png_width = int(index.shape[1] * scale)
             png_height = int(index.shape[0] * scale)
             steps.append({
@@ -428,7 +430,10 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             if isinstance(current_run, str) and current_run > manifest['run']:
                 log('a newer forecast was published while this run was building')
                 return
-            os.chmod(staging, 0o644)
+            # Nginx must be able to traverse the published generation even
+            # when the worker runs with a private umask.
+            os.chmod(os.path.join(staging, "index.json"), 0o644)
+            os.chmod(staging, 0o755)
             os.rename(staging, published)
             os.replace(published / "index.json", manifest_path)
             cutoff = time.time() - 7 * 86400

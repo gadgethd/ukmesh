@@ -121,6 +121,18 @@ class ForecastPublication(unittest.TestCase):
         forecast.run(self.work, self.cycle, (0, 3))
         return json.loads((self.root / 'index.json').read_text())
 
+    def test_public_files_are_readable_by_the_web_server_with_a_private_umask(self):
+        previous = os.umask(0o077)
+        try:
+            manifest = self.publish()
+        finally:
+            os.umask(previous)
+        self.assertEqual((self.root / 'index.json').stat().st_mode & 0o777, 0o644)
+        for step in manifest['steps']:
+            frame = self.root / step['file']
+            self.assertEqual(frame.parent.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(frame.stat().st_mode & 0o777, 0o644)
+
     def test_readers_with_earlier_manifest_can_fetch_its_original_images(self):
         old = self.publish()
         first = self.root / old['steps'][0]['file']

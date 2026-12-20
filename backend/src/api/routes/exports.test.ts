@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import express, { Router, type RequestHandler } from 'express';
 import { networkFilters } from '../../platform/query/networkFilters.js';
 import { requireLocalOnly } from '../utils/localOnly.js';
@@ -88,6 +91,30 @@ async function exportServer(options: {
     },
   };
 }
+
+test('public API documentation never falls back to the operator contract', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ukmesh-contract-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = join(root, 'app');
+  const docs = join(root, 'docs');
+  await mkdir(app);
+  await mkdir(docs);
+  t.mock.method(process, 'cwd', () => app);
+  const server = await exportServer({ rows: [], generation: async () => 0 });
+  t.after(server.close);
+  const url = server.base + '/api/v1/openapi.yaml';
+  await writeFile(join(app, 'openapi.yaml'), 'operator contract');
+  await writeFile(join(docs, 'openapi.yaml'), 'operator contract');
+  assert.equal((await httpGet(url)).status, 404);
+  for (const directory of [docs, app]) {
+    const file = join(directory, 'openapi.public.yaml');
+    await writeFile(file, 'public contract');
+    const response = await httpGet(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.body, 'public contract');
+    await rm(file);
+  }
+});
 
 /** `fetch` marks every request `cache-control: no-cache`, which is deliberately
  * never fresh, so a conditional revalidation has to use the plain HTTP client. */

@@ -90,12 +90,15 @@ build_sample_broker() {
 images_for_revision_check=("$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$TAGGER_WORKER_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE")
 
 verify_image_revisions() {
-  local source_revision image actual
-  source_revision="$(git rev-parse HEAD)"
+  # Compare against the same revision passed to Compose for this build.
+  local image actual
+  : "${SOURCE_REVISION:?Missing full DEV build revision}"
   for image in "${images_for_revision_check[@]}"; do
-    actual="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)"
-    if [[ -n $actual && $actual != "$source_revision" ]]; then
-      echo "Image $image label $actual does not match checkout $source_revision; rebuild required." >&2
+    if ! actual="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"; then
+      return 1
+    fi
+    if [[ $actual != "$SOURCE_REVISION" ]]; then
+      echo "Image $image revision ${actual:-missing} does not match checkout $SOURCE_REVISION; rebuild required." >&2
       return 1
     fi
   done
@@ -111,7 +114,7 @@ build_images() {
     "${compose_build[@]}" build "$component" > "$state/build-$component.log" 2>&1 || { tail -40 "$state/build-$component.log" >&2; return 1; }
   done
   verify_image_revisions
-  git rev-parse HEAD > "$state/built-revision"
+  printf '%s\n' "$SOURCE_REVISION" > "$state/built-revision"
 }
 
 if [[ $action == build ]]; then build_images; exit; fi
@@ -127,12 +130,7 @@ if ! docker network inspect ukmesh-sample_default >/dev/null 2>&1; then
 fi
 build_sample_broker
 "${sample_compose[@]}" up -d --no-build --wait db redis mqtt
-images_ready=true
-for image in "${images_for_revision_check[@]}"; do
-  docker image inspect "$image" >/dev/null 2>&1 || images_ready=false
-done
-if [[ $images_ready == true ]] && ! verify_image_revisions; then images_ready=false; fi
-if [[ $images_ready != true ]]; then build_images; fi
+if ! verify_image_revisions; then build_images; fi
 if ! backend_image_supports_split || ! docker run --rm --network none --entrypoint test "$BACKEND_IMAGE" -r /app/dist/tools/prepareChartSnapshots.js; then
   "${compose_build[@]}" build backend
 fi

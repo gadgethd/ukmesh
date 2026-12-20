@@ -14,6 +14,7 @@ class FullStartupCompletion(unittest.TestCase):
             tools = root / 'scripts/full-dev'
             tools.mkdir(parents=True)
             shutil.copyfile(Path(__file__).with_name('control.sh'), tools / 'control.sh')
+            (root / 'scripts/healthcheck-source.sh').write_text('exit 0\n')
             (tools / 'wiring.py').write_text('')
             (tools / 'sample_broker_artifact.py').write_text(
                 'import subprocess, sys; sys.exit(subprocess.call([*sys.argv[1:], "build", "mqtt"]))')
@@ -24,6 +25,8 @@ class FullStartupCompletion(unittest.TestCase):
             (tools / 'access.sh').write_text('#!/bin/sh\ntouch access-called\n')
             (tools / 'runtime.sh').write_text('''repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 compose=(docker compose)
+compose_build=(docker compose)
+export SOURCE_REVISION=fixture-revision
 UKMESH_DATABASE=lean_fixture_owned OWNER_DATABASE=lean_owner_owned
 BACKEND_IMAGE=ready APP_IMAGE=ready WEBSITE_IMAGE=ready WEBSITE_DEV_IMAGE=ready
 TAGGER_WORKER_IMAGE=ready RF_WORKER_IMAGE=ready HOPREACH_IMAGE=ready HEALTHCHECK_IMAGE=ready MOSQUITTO_RELOADER_IMAGE=ready
@@ -37,6 +40,7 @@ refresh_wiring_revisions() { :; }
             docker = executables / 'docker'
             docker.write_text('''#!/usr/bin/python3
 from pathlib import Path
+import os
 import sys
 args=sys.argv[1:]
 def called(value):
@@ -49,6 +53,7 @@ if args[:1]==['compose']:
         if (Path.cwd()/'fail-broker-image').exists():
             print('fixture broker image build failed',file=sys.stderr);sys.exit(43)
     elif sample and 'up' in args: called('INFRA_UP')
+    elif 'build' in args: called('BUILD:'+args[-1])
     elif not sample and 'up' in args:
         if 'region-snapshot-worker' in args and 'mqtt-ingest' in args: sys.exit(93)
         called('MAIN_UP:'+args[-1])
@@ -60,13 +65,32 @@ if 'config' in args and '--services' in args: print('backend\\nregion-snapshot-w
 if 'ps' in args and ('--status' not in args or (Path.cwd()/'running-backend-layout').exists()):
     print('owned-'+args[-1]+'-container')
 if 'logs' in args: print(args[-1]+' retained output')
-if args[:2]==['image','inspect'] and '--format' in args: print('split-v1')
+if args[:2]==['image','inspect'] and '--format' in args:
+    if 'org.ukmesh.runtime-layout' in args[3]: print('split-v1')
+    elif 'org.opencontainers.image.revision' in args[3]:
+        label=Path('image-revision')
+        print(label.read_text() if label.exists() else os.environ['SOURCE_REVISION'])
+    else: sys.exit(94)
 if args and args[0]=='inspect':
     name={'owned-db-migrate-container':'migration-result','owned-backend-container':'running-backend-layout'}.get(args[-1],'backfill-result')
     print((Path.cwd()/name).read_text())
 ''')
             docker.chmod(0o755)
             environment = {'PATH': str(executables) + ':' + os.environ['PATH'], 'HOME': temporary}
+            label = root / 'image-revision'
+            for revision in ('stale', ''):
+                with self.subTest(image_revision=revision):
+                    label.write_text(revision)
+                    (root / 'calls').write_text('')
+                    result = subprocess.run(['bash', str(tools / 'control.sh'), 'start'], cwd=root,
+                                            env=environment, capture_output=True, text=True, timeout=20)
+                    calls = (root / 'calls').read_text().splitlines()
+                    self.assertIn('BUILD:backend', calls)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('does not match checkout fixture-revision', result.stderr)
+                    self.assertNotIn('MAIN_UP:db-migrate', calls)
+                    self.assertFalse((root / 'plans/lean-runtime/runtime/built-revision').exists())
+            label.unlink()
             for stage in ('migration', 'backfill'):
               for state in ('exited:1', 'running:0', 'exited:0'):
                 with self.subTest(stage=stage, state=state):
