@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Ed25519SignatureVerifier, MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
+import { parseFrameProtocol, type FrameProtocolFields } from './frameProtocol.js';
 
 type KeyStore = ReturnType<typeof MeshCoreDecoder.createKeyStore>;
 
@@ -35,6 +36,8 @@ export type CompatDecodedPacket = {
   metadataValid: boolean;
   /** SHA-256 of route/path-invariant wire content; safe to use as a packet identity. */
   canonicalPacketId?: string;
+  /** Unencrypted L1 frame metadata derived from the raw wire bytes. */
+  frameProtocol?: FrameProtocolFields;
 };
 
 /**
@@ -200,5 +203,6 @@ export function decodePacketCompat(rawHex: string, keyStore: KeyStore): CompatDe
     routeType: metadataValid ? meta.routeType : undefined,
     transportCodes: metadataValid ? meta.transportCodes : undefined,
     canonicalPacketId: metadataValid ? canonicalPacketId(meta) : undefined,
+    frameProtocol: metadataValid ? parseFrameProtocol(rawHex) ?? undefined : undefined,
   };
 }
