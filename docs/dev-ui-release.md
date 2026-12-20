@@ -84,7 +84,8 @@ instances. Keep their stores and MQTT broker on the DEV fixture network.
 When installing the standalone HTTPS assets, use the CoreScope live embed
 script and stylesheet from `scripts/full-dev/ui/assemble.py`. Serve both under
 `/ukmesh-theme/` and include them in the CoreScope document so its site navigation
-is hidden inside the live map. Run
+is hidden inside the live map. In the release virtual environment, install the
+SVG parser with `python3 -m pip install -r scripts/requirements-checks.txt`. Run
 `python3 scripts/full-dev/ui/corescope_icons.py <staged-corescope-public-directory>`
 before publishing CoreScope at `/tools/corescope/`. This prepares the icon sprite
 and versions the changed assets so cached references load the new sprite. Link

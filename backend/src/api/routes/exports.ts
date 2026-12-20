@@ -58,8 +58,6 @@ export function registerExportRoutes(router: Router, deps: Deps): void {
     const candidates = [
       path.resolve(process.cwd(), 'openapi.public.yaml'),
       path.resolve(process.cwd(), '../docs/openapi.public.yaml'),
-      path.resolve(process.cwd(), 'openapi.yaml'),
-      path.resolve(process.cwd(), '../docs/openapi.yaml'),
     ];
     const file = candidates.find((candidate) => fs.existsSync(candidate));
     if (!file) {

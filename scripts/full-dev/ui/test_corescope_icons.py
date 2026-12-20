@@ -3,7 +3,6 @@
 from pathlib import Path
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 from defusedxml.ElementTree import parse as parse_svg
 
 from corescope_icons import SYMBOL, prepare, version
