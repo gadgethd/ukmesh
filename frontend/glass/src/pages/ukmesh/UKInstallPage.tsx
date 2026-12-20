@@ -33,8 +33,8 @@ export function UKInstallPage() {
         <li>
           <h3>Match your local radio profile</h3>
           <p>Open <strong>Configure Radio</strong>. Choose a display name you’re happy to share. Check whether you want to share a location before announcing your radio.</p>
-          <p>Ask your local mesh group which profile they use. Match the radio settings to theirs, then save. If the radio restarts, let the app reconnect and check your changes.</p>
-          <Link to="/docs#topic-1">Which radio settings should I check? →</Link>
+          <p>Ask your local group for its frequency, bandwidth, spreading factor and coding rate. Match all four, then save. If the radio restarts, reconnect and check your settings.</p>
+          <Link to="/docs#topic-1">Radio profile guide →</Link>
         </li>
         <li>
           <h3>Check you can be heard</h3>

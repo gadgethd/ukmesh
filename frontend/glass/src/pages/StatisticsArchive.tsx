@@ -8,10 +8,9 @@ const totals = [
 ];
 const format = (value:number) => value.toLocaleString('en-GB');
 const sum = (key:'packets'|'multibyte'|'decoded') => totals.reduce((a,b)=>a+b[key],0);
-const total = sum('packets');
-export const recordedDays = { total, multibyte: sum('multibyte') };
+export const dailyArchiveTotal = sum('packets');
 const highest = Math.max(...totals.map(day=>day.packets));
-const paths = recordedDays.multibyte;
+const paths = sum('multibyte');
 const decoded = sum('decoded');
 const percent = (100*decoded/paths).toFixed(1);
 
@@ -24,7 +23,7 @@ export function StatisticsArchive() {
     <div className="analysis-split">
       <div className="analysis-panel">
         <h3>Packet receptions</h3>
-        <div className="analysis-metric"><strong>{format(total)}</strong></div>
+        <div className="analysis-metric"><strong>{format(dailyArchiveTotal)}</strong></div>
         <div className="analysis-breakdown">
           {totals.map(row=><div key={row.day}>
             <span>{row.day}</span>

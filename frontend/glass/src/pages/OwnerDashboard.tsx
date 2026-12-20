@@ -14,7 +14,7 @@ import { OwnerMapView } from './owner/OwnerMapView.js';
 import { OwnerPanel, OwnerPanelState } from './owner/OwnerPanelState.js';
 import { OwnerReadingRegion } from './owner/OwnerReadingRegion.js';
 import { OwnerHeardNeighbors } from './owner/OwnerHeardNeighbors.js';
-import { OwnerPriority } from './owner/OwnerPriority.js';
+import { OwnerPriority, RepeaterPicker } from './owner/OwnerPriority.js';
 import { reportStatus } from './owner/reportStatus.js';
 import { OwnerSummary } from './owner/OwnerSummary.js';
 import { OwnerStatusFields } from './owner/OwnerStatusFields.js';
@@ -131,6 +131,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
   ];
 
   if (!dashboard) return null;
+  const adverts24h = live?.advertTrend24h?.reduce((sum, point) => sum + point.adverts, 0);
   return <>
     <section className="prose-section owner-field__overview" id="owner-overview">
       {selected ? <OwnerPriority
@@ -156,6 +157,9 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
         </div>
       ) : null}
       <div className="owner-commands">
+        <RepeaterPicker selected={selected ? nodes.indexOf(selected) : -1}
+          names={nodes.map((node, i) => (node.name || 'Radio ' + (i + 1)) + (node.pending ? ' · Pending' : ''))}
+          onSelect={index => choose(nodes[index].node_id)} />
         {canLinkRepeater && <Link className="site-btn site-btn--primary" to="?view=link-repeater">Link a repeater</Link>}
         <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
       </div>
@@ -203,7 +207,8 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
       </details>
       {!selectedNodeId ? null : selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
       <details className="owner-disclosure">
-        <summary>Network summary{live && <span>{live.incomingPeers.length} direct senders · {viableLinkCount} viable links</span>}</summary>
+        <summary>Network summary{live && <span>{live.incomingPeers.length} direct senders · {viableLinkCount} viable links
+          {adverts24h != null && <> · {adverts24h.toLocaleString('en-GB')} adverts in 24h</>}</span>}</summary>
         <OwnerPanelState label="Live summary" {...livePanelState}>
           <OwnerSummary metrics={[
             [nodeRoleLabel(live?.ownerNode.role ?? null), live?.ownerNode.name ?? 'Unnamed'],
@@ -212,7 +217,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
             ['Adverts', live?.ownerNode.advert_count ?? 0],
             ['Direct Senders (24h)', live?.incomingPeers.length ?? 0], ['Viable Links', viableLinkCount],
             ['Strongest Link', strongestLink?.peer_name ?? '-'], ['Best Path Loss', formatPathLoss(strongestLink?.itm_path_loss_db ?? null)],
-            ['Adverts (24h)', (live?.advertTrend24h ?? []).reduce((sum, point) => sum + point.adverts, 0)],
+            ['Adverts (24h)', adverts24h ?? '—'],
             ['Packets Sent (24h)', live?.packetsSent24h ?? 0], ['Packets Received (24h)', live?.packetsReceived24h ?? 0],
           ]} />
         </OwnerPanelState>

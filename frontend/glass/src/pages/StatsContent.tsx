@@ -6,7 +6,7 @@ import type { StatsPageData, useInventory } from '../hooks/useStatsPageData.js';
 import { Readouts, TrafficHistory, utcTime } from './AnalyticsPanel.js';
 import { exampleStatistics, type Statistics } from './statisticsExample.js';
 import { archivedTraffic } from './statsWindow.js';
-import { recordedDays } from './StatisticsArchive.js';
+import { dailyArchiveTotal } from './StatisticsArchive.js';
 
 const sections = [
   ['overview','Overview'],['traffic','Traffic'],['paths','Paths'],['signal','Signal'],
@@ -57,7 +57,7 @@ function ArchiveChoices() {
     </Link>
     <Link to="/stats?source=daily">
       <span>Daily traffic and paths <small>10–13 Dec 2026 · Partial data</small></span>
-      <span>{recordedDays.total.toLocaleString('en-GB')} receptions</span>
+      <span>{dailyArchiveTotal.toLocaleString('en-GB')} receptions</span>
       <span aria-hidden="true">→</span>
     </Link>
   </section>;

@@ -18,6 +18,24 @@ type Props = {
 };
 const priority = { error: 0, warn: 1, info: 2 };
 
+// Use the same selection handler as the full identity cards. Keep account
+// keys, node IDs and the selection out of the URL and browser storage.
+export function RepeaterPicker({ names, selected, onSelect }: {
+  names: string[];
+  selected: number;
+  onSelect: (index: number) => void;
+}) {
+  if (names.length < 2) return null;
+  return <label className="owner-picker">Switch repeater
+    <select className="site-select" value={selected} onChange={event => onSelect(Number(event.currentTarget.value))}>
+      {selected < 0 && <option value={-1} disabled>Choose a repeater</option>}
+      {names.map((name, i) => <option key={i} value={i}>
+        {names.indexOf(name) === names.lastIndexOf(name) ? name : name + ' · ' + (i + 1)}
+      </option>)}
+    </select>
+  </label>;
+}
+
 export function OwnerPriority({ name, report, pending, preview, alerts, error, accountWarning, onRetry, change, other }: Props) {
   const status = reportStatus(report, Date.now());
   const overdue = !pending && !preview && status === 'overdue';
