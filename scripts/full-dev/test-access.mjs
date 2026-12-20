@@ -91,12 +91,11 @@ try {
     const prefixes = await db.query('SELECT COUNT(*)::int AS count FROM core.private_node_prefixes WHERE node_id=$1', [node]);
     assert.equal(prefixes.rows[0].count,3);
   });
-  await allowed('meshcore_worker', 'worker status and native classification state', async db => {
+  await allowed('meshcore_worker', 'worker status', async db => {
     await db.query('CREATE TEMP TABLE owned_learning_stage(network text) ON COMMIT DROP');
     await db.query("INSERT INTO owned_learning_stage VALUES('owned-proof')");
     assert.equal((await db.query('SELECT network FROM owned_learning_stage')).rows[0].network,'owned-proof');
     await db.query('SELECT packet_hash FROM mesh.packets LIMIT 1');
-    await db.query("UPDATE ops.tagger_state SET updated_at=now() WHERE id=1");
     await db.query("INSERT INTO ops.operational_check_results(check_name,status,latency_ms) VALUES('owned-proof','ok',1)");
     await db.query('DELETE FROM core.region_scope_stats WHERE false');
     await db.query('UPDATE mesh.packets SET visibility_ok=visibility_ok WHERE false');

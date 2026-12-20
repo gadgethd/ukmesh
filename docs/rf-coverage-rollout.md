@@ -59,7 +59,7 @@ publication tile computes against every transmitter within the unchanged
 link-budget maximum range. Tiles and checkpoints are atomically replaced.
 
 The coordinator owns a singleton lock, nightly schedule, transmitter terrain
-cache, input signature, and resumable checkpoint. The GPU worker owns raster
+cache, input signature, and resumable checkpoint. In remote mode the GPU worker owns raster
 terrain and propagation. During recomputation the app serves
 the previous last-known-good set plus newly completed current tiles. When the
 worker is unavailable the coordinator reports that it is waiting and retries
@@ -67,10 +67,9 @@ due work with its checkpoint intact.
 
 ## Pair a private GPU worker
 
-- Existing UKMesh production deployments retain the Tailscale broker in the
-  default configuration. Keep any existing `HOPREACH_CONFIG_PATH` override
-  mounted during the upgrade. The full DEV stack generates its own configuration
-  for the embedded broker.
+- The default configuration runs on the local CPU with no broker. To opt in
+  to a private worker, set `gpu.mode` to `remote` and `gpu.remote.broker_addr`
+  to `127.0.0.1:8081` in the override. The full DEV stack sets these explicitly.
 - In DEV, put a generated 64-character hexadecimal token in
   `plans/lean-runtime/runtime/hopreach-worker.token` with mode `0600` and
   restart HopReach with `bash scripts/dev-all.sh restart hopreach`. A main
@@ -125,7 +124,7 @@ Precision additionally requires the configured 8 GiB free inside `/data`.
    calculator network namespace, confirm `GET /hopreach/healthz`, node
    pagination, and one bounded bulk-link request. Confirm the same paths are
    unavailable through the public app origin.
-3. Deploy `hopreach` with a private GPU worker connection. Watch its logs and
+3. Deploy `hopreach`. Watch its logs and
    `/data/output/progress.json`. Confirm a valid `meta.json` and at least one
    atomically readable Standard PNG exist.
 4. Deploy `app-ukmesh` built with `VITE_RF_COVERAGE_ENABLED=true`. The Nginx
@@ -141,7 +140,7 @@ The separate `link-worker` remains required because it writes observed
 
 ## Live verification
 
-On the release host, query the configured broker's private `GET /gpu/status`
+For remote mode only, query the configured broker's private `GET /gpu/status`
 and confirm `worker_connected` is `true`. Check the next scheduled run reports
 `remote_gpu` and publishes both approved tiers. Keep the broker URL, token and
 raw worker logs in protected operator storage.

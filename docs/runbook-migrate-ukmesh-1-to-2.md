@@ -97,7 +97,7 @@ bash scripts/check-compose-adoption.sh backend
 | MQTT | Keep the production endpoint, login, `MQTT_CLIENT_ID`, session store and reviewed ingest mode. Check the password directory bind before starting the dedicated service. Keep `MQTT_SELF_ENROLLMENT=false` for the initial upgrade if the physical pilot is pending. |
 | CoreScope and Beacon | Keep the existing public origins until the candidate origins pass HTTP, socket and visibility checks. Use the signed companion digests, restricted readers and matching CoreScope asset revision. |
 | Health Check and flasher | Preserve the standalone hostnames. Verify the mounted Health Check app and its same-origin WebSocket on the website. The public flasher keeps its existing hostname. |
-| HopReach | Keep the RF volume and any existing `HOPREACH_CONFIG_PATH`. The production default uses the existing Tailscale broker. Follow the next scheduled job on that route. To ship the new `/hopreach` website workspace, set the production build flag before creating the website image and configure the public RF projection. |
+| HopReach | Keep the RF volume and any existing `HOPREACH_CONFIG_PATH`. The default runs locally on the CPU. Check the next scheduled job. To ship the new `/hopreach` website workspace, set the production build flag before creating the website image and configure the public RF projection. |
 | Browser and edge | Keep the original public hostname and path mappings and the prior hashed assets. Prepare targeted revalidation for mutable HTML, worker scripts and any APIs the old edge cached. |
 
 [Immutable release preflight](runbook-release-rollback.md#preconditions) ·

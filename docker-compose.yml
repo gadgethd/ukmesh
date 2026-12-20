@@ -395,37 +395,6 @@ services:
       - ${BACKUP_RECEIPT_HOST_DIR:-./backup-receipts}:/backup-receipts:ro
       - ${RESTORE_RECEIPT_TRUST_HOST_DIR:-${BACKUP_RECEIPT_VERIFY_KEY_HOST_DIR:-./restore-receipt-trust}}:/etc/meshcore/restore-receipt:ro
 
-  # Tags new public-channel messages with TypeSafe/Jev (shadow-mode trial,
-  # added 2026-09-17 by Hermes for Ben). Results land in message_tags; nothing
-  # user-visible reads it yet. Monitoring: tagger_state + container logs.
-  tagger-worker:
-    <<: [*internal-hosts, *application-hardening]
-    image: ${TAGGER_WORKER_IMAGE:-meshcore-analytics-tagger-worker:local}
-    build:
-      context: ./tagger-worker
-      dockerfile: Dockerfile
-    restart: always
-    logging: *service-journal
-    mem_limit: &tagger-worker-memory "${TAGGER_MEMORY_LIMIT:-128m}"
-    memswap_limit: *tagger-worker-memory
-    cpus: 1.0
-    environment:
-      <<: *worker-database
-      DATABASE_APPLICATION_NAME: ukmesh-tagger-worker
-      TYPESAFE_API_URL: ${TYPESAFE_API_URL:-https://api.typesafe.ai/v1/systemone}
-      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
-      TYPESAFE_MODEL: ${TYPESAFE_MODEL:-jev-latest}
-      TAGGER_BACKEND: ${TAGGER_BACKEND:-jev}
-      TAGGER_MODEL_ID: ${TAGGER_MODEL_ID:-ukmesh-tagger/run-base4}
-      TAGGER_URL: ${TAGGER_URL:-}
-      TAGGER_API_KEY: ${TAGGER_API_KEY:-}
-      TAGGER_START: ${TAGGER_START:-}
-      TAGGER_POLL_S: ${TAGGER_POLL_S:-5}
-      TAGGER_CALL_FLOOR_S: ${TAGGER_CALL_FLOOR_S:-0.5}
-      PYTHONDONTWRITEBYTECODE: "1"
-
-      MALLOC_ARENA_MAX: 2
-      MALLOC_TRIM_THRESHOLD_: 131072
   region-snapshot-worker:
     <<: [*internal-hosts, *application-hardening]
     image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
@@ -595,7 +564,7 @@ services:
       db-migrate:
         condition: service_completed_successfully
 
-  # Coordinate and publish RF coverage using the private remote GPU worker.
+  # Coordinate and publish RF coverage on the local CPU by default.
   hopreach:
     <<: *internal-hosts
     image: ${HOPREACH_IMAGE:-meshcore-analytics-hopreach:local}

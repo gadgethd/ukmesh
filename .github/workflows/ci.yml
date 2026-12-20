@@ -465,7 +465,7 @@ jobs:
           done < <(awk 'toupper($1) == "FROM" && $2 != "scratch" { print $2 }' \
             Dockerfile Dockerfile.backend Dockerfile.app Dockerfile.website \
             Dockerfile.mesh-health-check Dockerfile.mosquitto-reloader \
-            viewshed-worker/Dockerfile tagger-worker/Dockerfile \
+            viewshed-worker/Dockerfile \
             third_party/hopreach/Dockerfile | sort -u)
       - name: Build worker images
         run: python scripts/ci-retry.py build docker build --build-arg USE_AZURE_UBUNTU_MIRROR=true -f viewshed-worker/Dockerfile -t meshcore-viewshed-worker:test viewshed-worker
@@ -573,7 +573,7 @@ jobs:
             --profile dev \
             build \
               backend app-ukmesh website-ukmesh website-dev mesh-health-check \
-              mosquitto-reloader link-worker hopreach tagger-worker
+              mosquitto-reloader link-worker hopreach
           APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-dev-external-health.sh
           bash scripts/test-analytics-snapshot.sh
           APP_IMAGE="${BACKEND_IMAGE:-meshcore-analytics-backend:local}" bash scripts/test-restore-owner-layouts.sh
@@ -601,19 +601,12 @@ jobs:
           if ! docker compose -f docker-compose.yml -f docker-compose.ci.yml \
             --project-name "$project" \
             --profile dev \
-            up --detach --no-build --scale link-backfill-worker=0 --scale tagger-worker=0 \
+            up --detach --no-build --scale link-backfill-worker=0 \
               --wait --wait-timeout 360; then
             docker compose -f docker-compose.yml -f docker-compose.ci.yml \
               --project-name "$project" logs --no-color --tail=200 timescaledb db-migrate
             exit 1
           fi
-          # Exercise real tagger SQL against the owned database without an external classifier.
-          database_container="$(docker compose -f docker-compose.yml -f docker-compose.ci.yml --project-name "$project" ps -q timescaledb)"
-          docker run --rm --network "container:$database_container" \
-            --entrypoint python3 \
-            -e TEST_INGEST_DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/meshcore" \
-            -v "$PWD/tagger-worker:/app/tests:ro" \
-            meshcore-analytics-tagger-worker:local -m unittest discover -s /app/tests -p test_tagger_candidates.py -v
           # link-backfill-worker is intentionally a finite job. Running it
           # separately lets Compose wait for the long-lived stack without
           # treating this worker's successful exit as a health failure.

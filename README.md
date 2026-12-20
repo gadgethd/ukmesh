@@ -496,7 +496,6 @@ MeshCore Devices
 | `link-backfill-worker` | Built from `Dockerfile.backend` | One-shot historical link backfill |
 | `synthetic-monitor` | Built from `Dockerfile.backend` | Independent HTTP/WebSocket journey checks and alert delivery |
 | `link-worker` | Built from `viewshed-worker/Dockerfile` | Link/path-loss processing from observed paths |
-| `tagger-worker` | Built from `tagger-worker/Dockerfile` | Bounded message classification |
 | `hopreach` | Built from `third_party/hopreach/Dockerfile` | Canonical terrain RF calculation and progressive raster publication |
 | `app-ukmesh` | Built from `Dockerfile.app` | Interactive dashboard frontend |
 | `website-ukmesh` | Built from `Dockerfile.website` | Public website frontend |

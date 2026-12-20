@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKERS = (
-    "path-learning-worker", "health-worker", "tagger-worker",
+    "path-learning-worker", "health-worker",
     "region-snapshot-worker", "privacy-remat-worker", "synthetic-monitor",
     "link-backfill-worker", "link-worker",
 )
@@ -127,9 +127,6 @@ class MainRuntimeContract(unittest.TestCase):
         ingress = coordinator["ports"][0]
         self.assertEqual((ingress["host_ip"], str(ingress["published"]), ingress["target"]),
                          ("127.0.0.1", "19101", 8083))
-        services = resolved(TYPESAFE_API_URL="http://owned-sink:8080/classify")
-        self.assertEqual(services["tagger-worker"]["environment"]["TYPESAFE_API_URL"],
-                         "http://owned-sink:8080/classify")
 
 
 if __name__ == "__main__":

@@ -79,21 +79,6 @@
       ]
     },
     {
-      "name": "tagger-worker",
-      "container": "ukmesh-full-tagger-worker-1",
-      "kind": "container",
-      "required": true,
-      "work": [
-        {
-          "kind": "sql",
-          "container": "ukmesh-sample-db",
-          "user": "meshcore",
-          "database_target": "ukmesh",
-          "query": "SELECT count(*) FROM mesh.message_tags"
-        }
-      ]
-    },
-    {
       "name": "region-snapshot-worker",
       "container": "ukmesh-full-region-snapshot-worker-1",
       "kind": "container",

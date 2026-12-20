@@ -89,12 +89,6 @@ services:
       - redis_data:/health-volumes/redis:ro
       - srtm_data:/health-volumes/terrain:ro
       - loki_data:/health-volumes/logs:ro
-  tagger-worker:
-    networks: [default, sample]
-    environment:
-      TAGGER_BACKEND: jev
-      TYPESAFE_API_URL: http://external-test:8080/tag
-      TYPESAFE_API_KEY: local-fixture-key
   region-snapshot-worker:
     networks: [default, sample]
     ports: ["127.0.0.1:9092:9091"]

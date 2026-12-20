@@ -10,14 +10,6 @@ import { canonicalNodeId, canonicalOptionalNodeId } from '../../utils/nodeIds.js
 export const FEED_MAX_PACKETS = 50;
 export const FEED_MAX_MESSAGES = 200;
 
-/** One row of GET /api/tags/recent (live feed enrichment by packet hash). */
-export type TaggedMessage = {
-  packet_hash: string;
-  tags: MessageTags;
-  confidence?: TagConfidence | null;
-  tagged_at?: string;
-};
-
 export function messageTagKind(packet: { tags?: MessageTags }): string | null {
   const kind = packet.tags?.kind;
   return typeof kind === 'string' && kind.trim() ? kind.trim() : null;

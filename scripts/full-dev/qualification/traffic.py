@@ -30,7 +30,6 @@ def typed_counts(plan: dict, fixture: dict) -> dict:
     beacon = databases["beacon"]
     hashes = hex_list(plan["ukmeshHashes"], 64)
     radio = hex_list(plan["radioHashes"], 16)
-    channels = hex_list(plan["channelHashes"], 64)
     observers = plan.get('statusObserverIds',[plan["statusObserverId"]])
     observer_list=hex_list(observers,64)
     status_cycles=plan.get('statusCycles',plan['cycles'])
@@ -39,7 +38,6 @@ def typed_counts(plan: dict, fixture: dict) -> dict:
         'paths',(SELECT count(*) FROM mesh.packet_paths WHERE packet_hash IN ({hashes})),
         'facts',(SELECT count(*) FROM mesh.multibyte_path_facts WHERE packet_hash IN ({hashes})),
         'ledger',(SELECT count(*) FROM mesh.ingest_observation_ledger WHERE packet_hash IN ({hashes})),
-        'tagged_messages',(SELECT count(*) FROM mesh.message_tags WHERE packet_hash IN ({channels})),
         'statuses',(SELECT count(*) FROM core.node_status_samples WHERE node_id IN ({observer_list}) AND battery_mv=4100
           AND uptime_secs BETWEEN 3600 AND {3600 + status_cycles - 1}))"""))
     beacon_values = ",".join("decode(" + value + ",'hex')" for value in radio.split(","))
@@ -77,9 +75,9 @@ def verify_typed(plan: dict, fixture: dict, *, timeout: float = 120) -> dict:
             for name, value in wanted.items():
                 checks.append({"name": application + ":" + name, "expected": value,
                                "actual": counts[application][name], "passed": counts[application][name] == value})
-        for application, name in (("ukmesh", "tagged_messages"), ("corescope", "messages")):
-            checks.append({"name": application + ":" + name, "expected": plan["cycles"],
-                "actual": counts[application][name], "passed": counts[application][name] == plan["cycles"]})
+        actual = counts["corescope"]["messages"]
+        checks.append({"name": "corescope:messages", "expected": plan["cycles"],
+                       "actual": actual, "passed": actual == plan["cycles"]})
         if all(check["passed"] for check in checks) or time.monotonic() >= deadline:
             return {"passed": all(check["passed"] for check in checks), "counts": counts, "checks": checks}
         time.sleep(1)

@@ -77,9 +77,9 @@ calibration:
   reach_days: 14
 
 gpu:
-  mode: remote
+  mode: cpu
   remote:
-    broker_addr: "100.127.15.104:19100"
+    broker_addr: ""
 
 schedule:
   # Nightly whole-region recomputation. Each tier still skips itself when

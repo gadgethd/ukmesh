@@ -67,7 +67,7 @@ case "$command_name" in
           ;;
         config)
           if [ "${2:-}" = "--services" ]; then
-            printf '%s\n' backend mqtt-ingest db-migrate timescaledb app-ukmesh tagger-worker hopreach
+            printf '%s\n' backend mqtt-ingest db-migrate timescaledb app-ukmesh link-worker hopreach
             if [ "${MOCK_ADOPTION_MODE:-valid}" = long_service_list ]; then
               # More than a pipe buffer: an early grep -q exit must not turn
               # Compose's SIGPIPE into an incorrect unknown-service rejection.
@@ -129,7 +129,7 @@ case "$command_name" in
           exit 0
           ;;
         up)
-          printf '%s\n' "${TAGGER_WORKER_IMAGE:-${BACKEND_IMAGE:-}}" >"$MOCK_DOCKER_LOG.image"
+          printf '%s\n' "${RF_WORKER_IMAGE:-${BACKEND_IMAGE:-}}" >"$MOCK_DOCKER_LOG.image"
           if [ "${MOCK_FAIL_DESIRED_DEPLOY:-false}" = "true" ] \
             && [ "${BACKEND_IMAGE:-}" = "$MOCK_DESIRED_IMAGE" ]; then
             exit 1
@@ -524,14 +524,14 @@ run_case long_service_list_remains_adoptable false false stopped 0 keyless long_
 run_case invalid_frontend_stops_before_mutation true false stopped 0 public-key empty app-ukmesh
 run_case valid_frontend_with_invalid_backend_stops_before_mutation true false stopped 0 public-key empty app-ukmesh backend
 
-for service in tagger-worker hopreach; do
+for service in link-worker hopreach; do
   run_case "${service}_supports_signed_release_preflight" false false stopped 0 keyless valid "$service"
 done
 
-MOCK_SMOKE=candidate_readiness run_case worker_failed_readiness true false rolled_back 2 public-key valid tagger-worker
-MOCK_SMOKE=unhealthy run_case worker_unhealthy true false rolled_back 2 public-key valid tagger-worker
-MOCK_SMOKE=readiness run_case worker_failed_rollback_probe true false rollback_failed 2 public-key valid tagger-worker
-run_case worker_healthy true false deployed 1 public-key valid tagger-worker
+MOCK_SMOKE=candidate_readiness run_case worker_failed_readiness true false rolled_back 2 public-key valid link-worker
+MOCK_SMOKE=unhealthy run_case worker_unhealthy true false rolled_back 2 public-key valid link-worker
+MOCK_SMOKE=readiness run_case worker_failed_rollback_probe true false rollback_failed 2 public-key valid link-worker
+run_case worker_healthy true false deployed 1 public-key valid link-worker
 
 printf 'replace-container rollback, compatibility and Compose adoption drills passed\n'
 bash "${script_dir}/test-check-compose-adoption.sh"

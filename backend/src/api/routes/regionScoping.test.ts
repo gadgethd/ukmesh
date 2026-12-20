@@ -41,7 +41,7 @@ test('region API validates before reads, scopes each node/packet path and preser
   registerMiscRoutes(router, {
     query: async () => ({ rows: [] }), getRecentPackets: record('packets'),
     getRecentPacketEvents: record('raw'), getPacketDetail: async () => null,
-    getChannelMessageHistory: async () => [], getRecentMessageTags: async () => [],
+    getChannelMessageHistory: async () => [],
     getPublicVisibilityGeneration: async () => 1,
     packetDetailLimiter: limiter as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });

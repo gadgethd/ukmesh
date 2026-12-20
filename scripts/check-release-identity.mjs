@@ -19,7 +19,7 @@ for (const component of ['backend', 'frontend', 'scripts']) {
 for (const dockerfile of ['Dockerfile', 'Dockerfile.backend', 'Dockerfile.app',
   'Dockerfile.corescope', 'Dockerfile.beacon-server', 'Dockerfile.beacon-web',
   'Dockerfile.website', 'Dockerfile.mesh-health-check', 'Dockerfile.mosquitto-reloader',
-  'viewshed-worker/Dockerfile', 'tagger-worker/Dockerfile']) {
+  'viewshed-worker/Dockerfile']) {
   const source = read(dockerfile);
   assert.ok(source.includes(`ARG UKMESH_VERSION=${version}\n`), `${dockerfile} default version differs`);
   assert.ok(source.includes('org.opencontainers.image.version="${UKMESH_VERSION}"'), `${dockerfile} lacks package version label`);

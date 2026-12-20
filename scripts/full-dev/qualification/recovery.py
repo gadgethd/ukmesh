@@ -23,7 +23,7 @@ from fixtures import bundle
 REQUIRED_CHECKS={'three-application-native-commits-before-faults','lost-real-api-database-sessions',
     'packet-lock-contention-and-aborted-lock-holder','owned-sqlite-write-contention',
     'native-same-observer-telemetry-coalescing',
-    'duplicate-and-delayed-observer-delivery','local-provider-rate-limit-and-slow-response',
+    'duplicate-and-delayed-observer-delivery',
     'local-alert-503-durable-queue-and-restart','overlapping-health-learning-and-ingestion',
     'serial-owned-service-restarts-and-durable-state',
     'native-readonly-lifecycle-inventory-and-owned-compressed-boundary-proof',
@@ -69,10 +69,10 @@ def maintenance_proof(run: Path | None = None) -> dict:
 
 def provider(*, status: int = 0, delay_ms: int = 0, alert_probe: str | None = None) -> None:
     valid_alert = status==503 and delay_ms==0 and isinstance(alert_probe,str) and re.fullmatch('[a-f0-9]{32}',alert_probe)
-    valid_tag = status in (0,429) and alert_probe is None
-    if type(status) is not int or not (valid_alert or valid_tag) or type(delay_ms) is not int or not 0<=delay_ms<=2000:
+    valid_reset = status==0 and delay_ms==0 and alert_probe is None
+    if type(status) is not int or not (valid_alert or valid_reset) or type(delay_ms) is not int:
         raise ValueError('bounded local provider fault required')
-    body=json.dumps({'status':status,'delayMs':delay_ms,'route':'/alerts' if valid_alert else '/tag',
+    body=json.dumps({'status':status,'delayMs':delay_ms,'route':'/alerts',
                      **({'alertProbe':alert_probe} if valid_alert else {})}).encode()
     with urlopen(Request('http://127.0.0.1:3107/failure',data=body,headers={'Content-Type':'application/json'}),timeout=5) as response:
         if response.status!=204:
@@ -272,24 +272,6 @@ def recovery(run: Path) -> dict:
                     'commits':proof,'core_replaced_with_latest':latest,'beacon_retained_first_and_processed_latest':retained}
         record('native-same-observer-telemetry-coalescing',telemetry_coalescing)
         record('owned-sqlite-write-contention',lambda:sqlite_contention(directory,fixture))
-        def slow_tagger():
-            main=next(row for row in fixture['databases'] if row['label']=='ukmesh')
-            provider(status=429)
-            try:
-                _,path=driver(directory,fixture,'publish')
-                packet=read_json(path)['channelHashes'][0]
-                pending=wait_for(lambda:int(sql(main['container'],main['database'],main['user'],
-                    "SELECT count(*) FROM ops.tagger_retry WHERE packet_hash='"+packet+"'"))>0)
-                provider(delay_ms=2000)
-                tagged=wait_for(lambda:int(sql(main['container'],main['database'],main['user'],
-                    "SELECT count(*) FROM mesh.message_tags WHERE packet_hash='"+packet+"' AND latency_ms>=1900"))==1)
-                proof=verify_typed(read_json(path),fixture)
-                cleared=int(sql(main['container'],main['database'],main['user'],
-                    "SELECT count(*) FROM ops.tagger_retry WHERE packet_hash='"+packet+"'"))==0
-                return {'passed':pending['passed'] and tagged['passed'] and proof['passed'] and cleared,
-                        'durable_retry_observed':pending,'slow_response_recovered':tagged,'retry_cleared':cleared,'commits':proof}
-            finally:provider()
-        record('local-provider-rate-limit-and-slow-response',slow_tagger)
         record('local-alert-503-durable-queue-and-restart',alert_delivery)
         def overlapping_jobs():
             main=next(row for row in fixture['databases'] if row['label']=='ukmesh')
@@ -317,7 +299,7 @@ def recovery(run: Path) -> dict:
             monitor = monitor_process_epochs()
             timings=[]
             for name in ('ukmesh-sample-db','ukmesh-companions-beacon-db-1','ukmesh-sample-redis','ukmesh-sample-mqtt',
-                         'ukmesh-full-backend-1','ukmesh-full-mqtt-ingest-1','ukmesh-full-tagger-worker-1',
+                         'ukmesh-full-backend-1','ukmesh-full-mqtt-ingest-1',
                          'ukmesh-companions-corescope-ingestor-1','ukmesh-companions-beacon-1'):
                 start=time.monotonic()
                 docker(['restart',name],timeout=60)

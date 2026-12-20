@@ -383,7 +383,6 @@ const PUBLIC_GET = [
   '/spam/suspects',
   '/stats',
   '/stats/charts',
-  '/tags/recent',
   '/topology',
   '/v1',
   '/v1/openapi.yaml',

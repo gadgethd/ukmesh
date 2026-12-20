@@ -2368,7 +2368,7 @@
     border-color: var(--accent);
   }
 }
-/* ── Message tags (tagger-worker / Jev) ────────────────────────────────────── */
+/* ── Historical message tags ────────────────────────────────────── */
 
 .packet-item__tag {
   margin-left: 2px;
