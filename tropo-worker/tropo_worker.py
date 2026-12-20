@@ -428,7 +428,7 @@ def run(out_dir: str, cycle: dt.datetime, hours: tuple[int, ...], *, glass: bool
             if isinstance(current_run, str) and current_run > manifest['run']:
                 log('a newer forecast was published while this run was building')
                 return
-            os.chmod(staging, 0o755)
+            os.chmod(staging, 0o644)
             os.rename(staging, published)
             os.replace(published / "index.json", manifest_path)
             cutoff = time.time() - 7 * 86400

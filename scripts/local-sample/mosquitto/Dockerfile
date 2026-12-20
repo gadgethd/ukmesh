@@ -31,4 +31,5 @@ RUN set -eux; \
     install -s -m755 /build/mosq/src/mosquitto /out/mosquitto
 
 FROM eclipse-mosquitto@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
-COPY --from=build /out/mosquitto /usr/sbin/mosquitto
+COPY --from=build --chown=1883:1883 /out/mosquitto /usr/sbin/mosquitto
+USER 1883:1883

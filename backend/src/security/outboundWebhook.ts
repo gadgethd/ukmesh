@@ -44,14 +44,71 @@ function normalizeHostname(hostname: string): string {
     : hostname;
 }
 
+function parseIpv6Groups(value: string): number[] | null {
+  if (!value) return [];
+  const groups: number[] = [];
+  for (const group of value.split(':')) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    groups.push(parseInt(group, 16));
+  }
+  return groups;
+}
+
+function ipv6Bytes(address: string): number[] | null {
+  let text = address.toLowerCase();
+  const zone = text.indexOf('%');
+  if (zone >= 0) text = text.slice(0, zone);
+  if (text.includes('.')) {
+    const lastColon = text.lastIndexOf(':');
+    const parts = text.slice(lastColon + 1).split('.').map(Number);
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+    text = `${text.slice(0, lastColon + 1)}${((parts[0]! << 8) | parts[1]!).toString(16)}:${((parts[2]! << 8) | parts[3]!).toString(16)}`;
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const head = parseIpv6Groups(halves[0] ?? '');
+  if (!head) return null;
+  let groups: number[];
+  if (halves.length === 1) {
+    groups = head;
+  } else {
+    const tail = parseIpv6Groups(halves[1] ?? '');
+    if (!tail || head.length + tail.length > 7) return null;
+    groups = [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail];
+  }
+  if (groups.length !== 8) return null;
+  const bytes: number[] = [];
+  for (const group of groups) bytes.push((group >> 8) & 0xff, group & 0xff);
+  return bytes;
+}
+
 export function isPublicWebhookAddress(address: string): boolean {
   const normalized = normalizeHostname(address).toLowerCase();
   const family = isIP(normalized);
   if (family === 0) return false;
   // IPv4-mapped IPv6 forms are intentionally rejected instead of normalized;
   // this removes ambiguity between URL, DNS, and socket parsers.
-  if (family === 6 && normalized.startsWith('::ffff:')) return false;
-  return !blocked.check(normalized, family === 4 ? 'ipv4' : 'ipv6');
+  if (family === 4) return !blocked.check(normalized, 'ipv4');
+  if (normalized.startsWith('::ffff:')) return false;
+  const bytes = ipv6Bytes(normalized);
+  if (!bytes) return false;
+  // RFC 8215 local-use NAT64 prefix carries no global meaning.
+  if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b
+    && bytes[4] === 0x00 && bytes[5] === 0x01) return false;
+  // 64:ff9b::/96 (NAT64 well-known prefix) embeds an IPv4 address in the
+  // trailing 32 bits: judge the embedded IPv4 rather than the wrapper.
+  if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b
+    && bytes.slice(4, 12).every((byte) => byte === 0)) {
+    return !blocked.check(bytes.slice(12).join('.'), 'ipv4');
+  }
+  // 2002::/16 (6to4) embeds the IPv4 address in bits 16..47.
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) {
+    return !blocked.check(bytes.slice(2, 6).join('.'), 'ipv4');
+  }
+  // Deprecated IPv4-compatible (::/96) and Teredo (2001::/32) forms.
+  if (bytes.slice(0, 12).every((byte) => byte === 0)) return false;
+  if (bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00) return false;
+  return !blocked.check(normalized, 'ipv6');
 }
 
 async function resolveFamily(

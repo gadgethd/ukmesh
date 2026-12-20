@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from defusedxml.ElementTree import parse as parse_svg
 
 from corescope_icons import SYMBOL, prepare, version
 
@@ -23,7 +24,7 @@ class CoreScopeIconsTest(unittest.TestCase):
                                 "<use href='/icons/phosphor-sprite.svg#ph-database'/>")
 
             self.assertEqual(prepare(root), 3)
-            symbols = [node.attrib['id'] for node in ET.parse(sprite).getroot().iter(SYMBOL)]
+            symbols = [node.attrib['id'] for node in parse_svg(sprite).getroot().iter(SYMBOL)]
             self.assertEqual(symbols, ['ph-database', 'ph-funnel'])
             self.assertIn('Copyright (c) 2023 Phosphor Icons', sprite.read_text())
             sprite_url = '/tools/corescope/icons/phosphor-sprite.svg?v=' + version(sprite.read_text())

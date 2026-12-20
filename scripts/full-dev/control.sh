@@ -87,6 +87,21 @@ build_sample_broker() {
   }
 }
 
+images_for_revision_check=("$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$TAGGER_WORKER_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE")
+
+verify_image_revisions() {
+  local source_revision image actual
+  source_revision="$(git rev-parse HEAD)"
+  for image in "${images_for_revision_check[@]}"; do
+    actual="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)"
+    if [[ -n $actual && $actual != "$source_revision" ]]; then
+      echo "Image $image label $actual does not match checkout $source_revision; rebuild required." >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
 build_images() {
   bash "$repo/scripts/healthcheck-source.sh" --verify >/dev/null
   prepare_wiring
@@ -95,6 +110,7 @@ build_images() {
     echo "Building $component (one image at a time)"
     "${compose_build[@]}" build "$component" > "$state/build-$component.log" 2>&1 || { tail -40 "$state/build-$component.log" >&2; return 1; }
   done
+  verify_image_revisions
   git rev-parse HEAD > "$state/built-revision"
 }
 
@@ -112,9 +128,10 @@ fi
 build_sample_broker
 "${sample_compose[@]}" up -d --no-build --wait db redis mqtt
 images_ready=true
-for image in "$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$TAGGER_WORKER_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE"; do
+for image in "${images_for_revision_check[@]}"; do
   docker image inspect "$image" >/dev/null 2>&1 || images_ready=false
 done
+if [[ $images_ready == true ]] && ! verify_image_revisions; then images_ready=false; fi
 if [[ $images_ready != true ]]; then build_images; fi
 if ! backend_image_supports_split || ! docker run --rm --network none --entrypoint test "$BACKEND_IMAGE" -r /app/dist/tools/prepareChartSnapshots.js; then
   "${compose_build[@]}" build backend

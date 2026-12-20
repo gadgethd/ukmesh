@@ -16,6 +16,7 @@ import {
   writeAclAtomically,
 } from '../mqtt/aclManager.js';
 import { allowedEmptyAclUsers, configuredPublicFeedReaders, ownerGrantConfigGeneration, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
+import { buildOwnerAclGrants } from './ownerAclGrants.js';
 import { convergeOwnerAcl, createOwnerAclReadinessRecovery, createOwnerAclReconciliation } from './ownerAclConvergence.js';
 import { createOwnerAclRuntime } from './ownerAclRuntime.js';
 import { getPublicFeedConfig } from './publicFeedConfig.js';
@@ -76,29 +77,12 @@ function reconcileOwnerAuthorizationPass(): Promise<void> {
       ? await getActivePublicFeedReaderUsernames(query)
       : new Set<string>();
     const explicitPublicFeedReaders = configuredPublicFeedReaders();
-    const explicitPublicFeedReaderSet = new Set(explicitPublicFeedReaders);
-    const grants = snapshot.map((account) => {
-      const publicFeedRead = explicitPublicFeedReaderSet.has(account.mqttUsername)
-        || (account.isActive && publicFeedReaders.has(account.mqttUsername));
-      return {
-        mqttUsername: account.mqttUsername,
-        nodeIds: account.isActive ? account.nodeIds : [],
-        ...(publicFeedRead ? { publicFeedRead: true } : {}),
-      };
-    });
-    const snapshotUsernames = new Set(grants.map((grant) => grant.mqttUsername));
-    for (const mqttUsername of explicitPublicFeedReaders) {
-      if (snapshotUsernames.has(mqttUsername)) continue;
-      // An explicit subscriber is managed even when the public feed is
-      // temporarily empty or disabled. That removes any stale broad ACL and
-      // leaves the account read-only with no topic access until a node is
-      // explicitly opted in and active.
-      grants.push({
-        mqttUsername,
-        nodeIds: [],
-        publicFeedRead: true,
-      });
-    }
+    const grants = buildOwnerAclGrants(
+      snapshot,
+      publicFeedReaders,
+      explicitPublicFeedReaders,
+      allowedEmptyAclUsers(),
+    );
     const currentContent = readAclFile();
     const rendered = renderOwnerAcl(
       currentContent,

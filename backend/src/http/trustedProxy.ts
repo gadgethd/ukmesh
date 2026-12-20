@@ -22,6 +22,10 @@ export function isTrustedProxyPeer(ip: string): boolean {
   return trustedPeers.has(normalizeIp(ip));
 }
 
+export function trustedProxyPeerCount(): number {
+  return trustedPeers.size;
+}
+
 export function trustedClientIp(req: IncomingMessage): string {
   const peer = normalizeIp(req.socket.remoteAddress);
   if (!isTrustedProxyPeer(peer)) return peer;
