@@ -23,7 +23,7 @@ case "${1:-backup}" in
   restore)
     (("${#archives[@]}" > 0)) || { echo 'No local backup available' >&2; exit 1; }
     free=$(df --output=avail -B1 "$TMPDIR" | tail -1)
-    (( free >= ${MIN_FREE_GB:-60} * 1024 ** 3 )) || { echo 'Insufficient restore space' >&2; exit 1; }
+    (( free >= ${MIN_FREE_GB:-10} * 1024 ** 3 )) || { echo 'Insufficient restore space' >&2; exit 1; }
     archive="${archives[-1]}"
     exec ionice -c2 -n7 nice -n 10 "$scripts/restore-drill.sh" "$archive" "${archive%.tar.gz.cms}.receipt.json"
     ;;

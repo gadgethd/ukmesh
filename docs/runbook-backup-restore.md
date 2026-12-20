@@ -57,7 +57,7 @@ directory, checks the signed receipts and latest archive hash, and keeps
 three complete sets. Host loss can destroy all three copies.
 
 Run `scripts/local-backup.sh restore` weekly with the restore variables
-below. The default preflight requires 60 GiB free on the staging filesystem
+below. The default preflight requires 10 GiB free on the staging filesystem
 and the disposable database has a 5 GiB memory limit. Check free space
 on the Docker volume filesystem as well. An optional `RESTORE_BACKEND_IMAGE`
 must be a locally available digest reference with the checkout revision
