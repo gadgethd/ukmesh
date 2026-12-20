@@ -1,16 +1,16 @@
 import { after } from 'node:test';
 import { chromium, expect as check, type Browser, type Page } from '@playwright/test';
 import { browserLane, browserLaunchOptions } from '../../../test/browserLane.js';
-import { byBookmark, byLastHeard } from './publicDirectory.js';
+import { byBookmark, byLastHeard, byReceptions } from './publicDirectory.js';
 
 const { browserTest, origin } = browserLane('UKMESH_GLASS_BROWSER', 'UKMESH_BROWSER_BASE_URL', 'http://127.0.0.1:4173');
 const expect = check.configure({ timeout: 15_000 });
 let browser: Browser | undefined;
 after(async () => { await browser?.close(); });
 
-async function openPage(viewport = { width: 1280, height: 800 }) {
+async function openPage(viewport = { width: 1280, height: 800 }, hasTouch = false) {
   browser ??= await chromium.launch(browserLaunchOptions());
-  return browser.newPage({ viewport, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  return browser.newPage({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });
 }
 
 const live = { node_id: 'a'.repeat(64), name: 'Test relay', role: 2, lat: 55.2, lon: -1.3 };
@@ -99,7 +99,7 @@ browserTest('unavailable bookmarks never borrow weather, even after searching an
 });
 
 browserTest('archive weather keeps UK units, wind speed and individual forecast windows on mobile', async () => {
-  const page = await openPage({ width: 320, height: 760 });
+  const page = await openPage({ width: 320, height: 760 }, true);
   try {
     await mockNetwork(page);
     await page.goto(origin + '/repeater');
@@ -119,10 +119,34 @@ browserTest('archive weather keeps UK units, wind speed and individual forecast 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
     await page.getByRole('button', { name: 'Browse', exact: true }).click();
-    await page.locator('#archive-results a').nth(1).click();
+    const rows = page.locator('#archive-results a');
+    await expect(rows).toHaveCount(Math.min(12, byLastHeard.length));
+    await rows.nth(1).click();
     await expect(readings).toHaveText(['N/A', '30 mph', '10%']);
     await expect(wind).toContainText('20 mph');
     expect(await period()).toBeLessThan(slower);
+  } finally {
+    await page.close();
+  }
+});
+
+browserTest('advert totals sort numerically and the selected five-minute peak matches the chart', async () => {
+  const page = await openPage();
+  try {
+    await mockNetwork(page);
+    await page.goto(origin + '/repeater');
+    await page.getByLabel('Sort repeaters').selectOption('receptions');
+    const links = page.locator('#archive-results a');
+    const count = await links.count();
+    expect(count).toBeGreaterThan(1);
+    expect(await links.locator('data').evaluateAll(results => results.map(el => Number(el.getAttribute('value')))))
+      .toEqual(byReceptions.slice(0, count).map(record => record.total));
+    await links.first().click();
+    const peak = Math.max(...byReceptions[0].counts);
+    await expect(page.locator('.archive-caption')).toContainText('Peak ' + peak);
+    await expect(page.locator('.archive-plot [data-peak=true]').first().locator('..')).toContainText(String(peak));
+    await page.setViewportSize({ width: 1920, height: 1300 });
+    await expect.poll(() => links.count()).toBeGreaterThanOrEqual(Math.min(count + 1, byReceptions.length));
   } finally {
     await page.close();
   }

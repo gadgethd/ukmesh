@@ -1,9 +1,10 @@
 import { useMemo, type MouseEvent } from 'react';
 import { useLocation, useNavigationType } from 'react-router';
 import { scopeKey, type PublicScope } from '../../utils/scope.js';
+import type { DirectoryOrder } from './publicDirectory.js';
 
 type Surface = 'home' | 'archive' | 'directory';
-type Filter = { query: string; alphabetical?: boolean; anchor?: number };
+type Filter = { query: string; order?: DirectoryOrder; anchor?: number };
 
 // Keep only the last selection for each search box in this document. History
 // contains the public bookmark, never the text, even when a tab is duplicated.

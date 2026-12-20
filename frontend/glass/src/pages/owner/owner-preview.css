@@ -1,18 +1,15 @@
 .owner-field.owner-demo {
   container-type:inline-size;
-  padding-block:clamp(16px,2vw,28px);
   font-variant-numeric:tabular-nums;
 }
 .owner-field.owner-demo .owner-demo__banner{
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
   border:1px solid var(--border-bright);border-radius:var(--flow-edge);
-  background:var(--accent-dim);padding:14px 18px;margin-bottom:24px
+  background:var(--accent-dim);padding:6px var(--panel-inset);margin-bottom:var(--page-gap)
 }
-.owner-demo__banner strong{display:flex;align-items:center;gap:9px;color:var(--accent);font-size:16px}
+.owner-demo__banner strong{display:flex;align-items:center;gap:9px;color:var(--accent);font-size:var(--panel-title)}
 .owner-demo__banner .site-btn{flex:none}
-.owner-field.owner-demo p{font-size:14px;color:var(--text-secondary);line-height:1.5;margin:3px 0 0}
-.owner-field.owner-demo .owner-field__overview{padding:0;margin:0 0 16px;border:0}
-html[data-glass] .site-main .owner-field.owner-demo:has(#owner-overview){width:100%;max-width:none;padding-inline:var(--ukmesh-gutter)}
+.owner-field.owner-demo p{font-size:var(--content-note);color:var(--text-secondary);line-height:1.45;margin:3px 0 0}
 .owner-demo :is(#owner-overview,#owner-activity,#owner-access,#owner-links){scroll-margin-top:90px}
 .owner-demo .owner-node-identities{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
 .owner-demo .owner-node-identity__view{overflow-wrap:anywhere}
@@ -31,7 +28,6 @@ html[data-glass] .site-main .owner-field.owner-demo:has(#owner-overview){width:1
 .owner-demo .owner-sharing-switch{cursor:not-allowed}
 .owner-demo .owner-sharing-switch__track{opacity:.68}
 .owner-demo .owner-dashboard-grid > .owner-panel{margin:0;min-width:0}
-.owner-demo .owner-panel:not(.prose-section){height:auto;margin-bottom:18px}
 @container(max-width:1440px){
   .owner-demo .owner-dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
@@ -48,15 +44,18 @@ html[data-glass] .site-main .owner-field.owner-demo:has(#owner-overview){width:1
   .owner-demo .owner-dashboard-grid>.owner-panel{height:auto;max-height:425px}
   .owner-demo .owner-dashboard-grid>.owner-panel--map{height:296px;min-height:0}
   .owner-demo .owner-dashboard-grid>.owner-panel--trend{height:230px}
-  .owner-field.owner-demo .owner-demo__banner{align-items:start;flex-direction:column}
   .owner-demo .owner-summary-grid.site-stats-grid--6{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container(max-width:500px){
   .owner-demo .owner-telemetry-strip,.owner-demo .owner-status-groups{grid-template-columns:minmax(0,1fr)}
   .owner-demo .owner-head__actions{display:grid;grid-template-columns:minmax(0,1fr);width:100%}
 }
-.owner-field.owner-demo .owner-demo__banner{padding:8px 14px;margin-bottom:12px;flex-direction:row;align-items:center;gap:6px}
-.owner-demo .owner-commands span{font-size:13px;color:#d8e2e5}
+.owner-field.owner-demo .owner-commands p{
+  flex:1 1 310px;max-width:74ch;margin-block:0;color:#d8e2e5
+}
+@container (min-width:880px){
+  .owner-demo .owner-commands p{text-align:right}
+}
 .owner-demo .owner-demo__banner .site-btn{padding-inline:12px}
 @container(max-width:360px){
   .owner-field.owner-demo .owner-demo__banner{padding:6px 8px}

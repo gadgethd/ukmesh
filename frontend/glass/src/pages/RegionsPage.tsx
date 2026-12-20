@@ -4,7 +4,7 @@ import { SitePageHeader } from './shared/SitePageHeader.js';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import { regionNames as names } from './ukmesh/regionNames.js';
 import { regionColor } from '../features/regions/model.js';
-import { regions, overlap, roleOptions, scopeEvidence, statusOptions, type AreaRole, type AreaStatus } from './ukmesh/archivedRegions.js';
+import { regions, namedPackets, overlap, roleOptions, scopeEvidence, statusOptions, type AreaRole, type AreaStatus } from './ukmesh/archivedRegions.js';
 import { defaultRegionFilters, regionFilters, regionSearch, type RegionFilters } from './ukmesh/regionFilters.js';
 import './regions-page.css';
 import './network-view.css';
@@ -12,11 +12,13 @@ import './regional-activity.css';
 
 const RegionsMap = lazy(() => import('../components/Map/RegionsMap.js').then(module => ({ default: module.RegionsMap })));
 const format = new Intl.NumberFormat('en-GB').format;
+const percent = new Intl.NumberFormat('en-GB', { style: 'percent', maximumFractionDigits: 1 }).format;
 
 function RegionMethods() {
   return <details className="regional-methods">
     <summary>How we count</summary>
-    <p>Each scope total counts distinct flood packets. A packet can pass through several areas.
+    <p>Share is the proportion of the {format(namedPackets)} distinct flood packets in the listed scopes.
+      A packet can pass through several areas.
       Filters change the dots. The outlines and totals use the whole scope.</p>
     <p>We list scopes with at least four packets. A named area needs an unambiguous 2- or 3-byte
       repeater ID on at least three packets and at least 10% of that scope’s traffic.</p>
@@ -104,13 +106,20 @@ export function RegionsPage() {
           <button type="button" onClick={() => selectArea(null)}>Back to areas</button>
           <small>{format(cell.scopedPackets)} scoped · {format(cell.unscopedPackets7d)} unscoped</small>
         </div>}
-        <div className="atlas-label"><span>{cell ? 'Scopes here' : 'Regions'}</span><span>Packets</span></div>
+        <div className="atlas-label">
+          <span>{cell ? 'Scopes here' : 'Regions'}</span>
+          {!cell && <span>Share</span>}
+          <span>Packets</span>
+        </div>
         <div className="atlas-ranking">
           {!rows.length && <small>No named scope in this area</small>}
           {rows.map(r => <button type="button" key={r.name} aria-pressed={region === r}
             onClick={() => selectRegion(region === r ? '' : r.name)}>
             <i style={{background:regionColor(r.name)}}/>
             <span>{names[r.name] ?? r.name}<small>#{r.name}{!cell && ' · ' + r.members.length + (r.members.length === 1 ? ' area' : ' areas')}</small></span>
+            {!cell && <span className="regional-share"><span className="ui-visually-hidden">Share of listed scopes </span>
+              {percent(r.packetsTotal / namedPackets)}
+            </span>}
             <b>{format(cell?.regions[r.name] ?? r.packetsTotal)}</b>
           </button>)}
         </div>

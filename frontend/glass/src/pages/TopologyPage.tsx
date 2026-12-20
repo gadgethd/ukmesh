@@ -2,6 +2,7 @@ import { lazy, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'r
 import { Link, useLocation, useNavigate } from 'react-router';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import { SitePageHeader } from './shared/SitePageHeader.js';
+import { useDirectoryRows } from './shared/useDirectoryRows.js';
 import {
   archiveDate, minimumEachWay, minimumPackets, observed, pairEvidence, repeaterId, repeaterSlug,
 } from './ukmesh/archivedTopology.js';
@@ -13,7 +14,6 @@ const TopologyMap = lazy(() => import('../components/Map/TopologyMap.js').then(m
 const isolated = new Set<string>();
 const { nodes, links, adjacency, bridges, hubs, onlyBridges } = observed;
 const dateLabel = new Date(archiveDate).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
-const pageSize = 12;
 const prefix = '#repeater-';
 const format = new Intl.NumberFormat('en-GB').format;
 const selectedId = (hash: string) => hash.startsWith(prefix) ? repeaterId(hash.slice(prefix.length)) : null;
@@ -60,26 +60,36 @@ type DirectoryProps = {
 function Directory({ selected, rows, restore, bridgesOnly, setBridgesOnly, query, setQuery }: DirectoryProps) {
   const { hash, key } = useLocation();
   const unavailable = hash.startsWith(prefix) && !selected;
-  const [page, setPage] = useState(() => Math.max(0, Math.floor(rows.findIndex(n => n.nodeId === restore) / pageSize)));
+  const [anchor, setAnchor] = useState(() => Math.max(0, rows.findIndex(n => n.nodeId === restore)));
   const heading = useRef<HTMLHeadingElement>(null);
-  const ranking = useRef<HTMLDivElement>(null);
+  const { list: ranking, perPage: pageSize } = useDirectoryRows(12);
   const restored = useRef<HTMLAnchorElement>(null);
   const paging = useRef(false);
-  const start = page * pageSize;
+  const start = Math.floor(anchor / pageSize) * pageSize;
   const end = Math.min(start + pageSize, rows.length);
+  const resetResults = () => {
+    setAnchor(0);
+    ranking.current?.scrollTo({top: 0});
+  };
 
   // A visit has its own page. Back restores the row even after the search
   // has been discarded on reload. The search never goes into browser history.
   useLayoutEffect(() => {
     const target = restored.current ?? heading.current;
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'nearest' });
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    // History traversal can restore the old scroll position after the layout
+    // effect, particularly when a phone is returning to a filtered list.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === target) target.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => {
     if (!paging.current) return;
     paging.current = false;
     ranking.current?.querySelector('a')?.focus();
-  }, [page]);
+  }, [start, ranking]);
 
   return <aside className="atlas-rail topology-directory" aria-label="Repeater links">
     <header>
@@ -94,6 +104,7 @@ function Directory({ selected, rows, restore, bridgesOnly, setBridgesOnly, query
       <div className="topology-selected">
         <h3 tabIndex={-1} ref={heading}>{selected.name}</h3>
         <small>{selected.degree} {selected.degree === 1 ? 'neighbour' : 'neighbours'}
+          {' · '}{selected.reciprocalLinks} with {minimumEachWay}+ each way
           {bridges.has(selected.nodeId) && <span> · Bridge in this sample</span>}</small>
       </div>
     </> : <>
@@ -103,16 +114,18 @@ function Directory({ selected, rows, restore, bridgesOnly, setBridgesOnly, query
         <div><strong>{format(bridges.size)}</strong>Bridges in sample</div>
       </div>
       <div className="atlas-modes" role="group" aria-label="List repeaters">
-        <button type="button" aria-pressed={!bridgesOnly} onClick={() => {setPage(0); setBridgesOnly(false);}}>All repeaters</button>
-        <button type="button" aria-pressed={bridgesOnly} onClick={() => {setPage(0); setBridgesOnly(true);}}>Bridges</button>
+        <button type="button" aria-pressed={!bridgesOnly} onClick={() => {resetResults(); setBridgesOnly(false);}}>All repeaters</button>
+        <button type="button" aria-pressed={bridgesOnly} onClick={() => {resetResults(); setBridgesOnly(true);}}>Bridges</button>
       </div>
       <input type="search" aria-label="Find a repeater" placeholder="Find a repeater" className="atlas-search"
-        autoComplete="off" value={query} onChange={event => {setPage(0); setQuery(event.target.value);}}/>
+        autoComplete="off" value={query} onChange={event => {resetResults(); setQuery(event.target.value);}}/>
     </>}
     <div className="atlas-label">
-      <span>{selected ? 'Connected repeater' : 'Repeater'}</span><span>{selected ? 'Packets' : 'Links'}</span>
+      <span>{selected ? 'Connected repeater' : 'Repeater'}</span>
+      {!selected && <span>{minimumEachWay}+ each way</span>}
+      <span>{selected ? 'Packets' : 'Links'}</span>
     </div>
-    <div className="atlas-ranking" ref={ranking} key={page + '-' + bridgesOnly + '-' + query}>
+    <div className="atlas-ranking" ref={ranking}>
       {!rows.length && <small role="status">No matching repeaters in this list.</small>}
       {rows.slice(start, end).map(n => {
         const slug = repeaterSlug(n.nodeId);
@@ -122,18 +135,22 @@ function Directory({ selected, rows, restore, bridgesOnly, setBridgesOnly, query
           state={{ topologyParent: key, bridgesOnly }} ref={n.nodeId === restore ? restored : null}>
           <i aria-hidden="true" className={bridge ? 'is-bridge' : ''}/>
           <span>{n.name}{bridge && <span className="ui-visually-hidden"> · Bridge in this sample</span>}</span>
-          {selected ? <LinkEvidence from={selected.nodeId} to={n.nodeId}/> :
-            <b>{format(n.degree)}<span className="ui-visually-hidden"> links</span></b>}
+          {selected ? <LinkEvidence from={selected.nodeId} to={n.nodeId}/> : <>
+            <span className="link-reciprocal">{format(n.reciprocalLinks)}
+              <span className="ui-visually-hidden"> links with {minimumEachWay}+ packets each way</span>
+            </span>
+            <b>{format(n.degree)}<span className="ui-visually-hidden"> links in total</span></b>
+          </>}
         </Link>;
       })}
     </div>
     {rows.length > 0 && <div className="topology-paging">
       <span role="status">{start + 1}–{end} of {format(rows.length)}</span>
       {rows.length > pageSize && <>
-        <button type="button" disabled={!page} aria-label="Previous results"
-          onClick={() => { paging.current = true; setPage(page - 1); }}>‹</button>
+        <button type="button" disabled={!start} aria-label="Previous results"
+          onClick={() => { paging.current = true; setAnchor(start - pageSize); }}>‹</button>
         <button type="button" disabled={end === rows.length} aria-label="Next results"
-          onClick={() => { paging.current = true; setPage(page + 1); }}>›</button>
+          onClick={() => { paging.current = true; setAnchor(end); }}>›</button>
       </>}
     </div>}
     <small>{minimumPackets}+ distinct packets per link · Approximate positions</small>

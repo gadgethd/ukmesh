@@ -6,7 +6,7 @@ import { SitePageHeader } from '../shared/SitePageHeader.js';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
 import { coastline } from '../ukmesh/coastline.js';
 import { OwnerPanel } from './OwnerPanelState.js';
-import { OwnerPriority } from './OwnerPriority.js';
+import { OwnerPriority, RepeaterPicker } from './OwnerPriority.js';
 import { OwnerSummary } from './OwnerSummary.js';
 import { OwnerStatusFields } from './OwnerStatusFields.js';
 import { OwnerReadingRegion } from './OwnerReadingRegion.js';
@@ -45,8 +45,10 @@ export default function OwnerPreview() {
   };
   useEffect(() => { if (linkStep === 'device') linkTitle.current?.focus(); }, [linkStep]);
   const [compare, setCompare] = useState<number[]>([]);
+  const choose = (next: number) => { select(next); setCompare([]); };
   const [range,setRange]=useState<LastHopWindow>('7d');
   const {status,telemetry,uptime,adverts}=useMemo(()=>exampleStatus(index),[index]);
+  const adverts24h = adverts.reduce((sum, point) => sum + point.adverts, 0);
   const samples=useMemo(()=>sites.map((node,i)=>({id:'example-'+i,name:node.name,points:exampleSignal(i,range)})),[range]);
   const comparison=useMemo(()=>compare.map(i=>samples[i]),[samples,compare]);
   const toggle=(i:number)=>{
@@ -68,11 +70,12 @@ export default function OwnerPreview() {
           alerts={[{level:'info', message:'Wi-Fi reconnected after an interruption.'}]}
           change={<div className="owner-change">{hourTotal(site.counts)} receptions · 15:30–16:30 UTC</div>}/>
         <div className="owner-commands">
+          <RepeaterPicker selected={index} names={sites.map(node=>node.name)} onSelect={choose}/>
           <button type="button" ref={linkButton} className="site-btn site-btn--primary"
             aria-expanded={linkStep !== 'closed'} onClick={() => linkStep === 'closed' ? setLinkStep('device') : closeLink()}>
             Try linking
           </button>
-          <span>No account connected</span>
+          <p>Names, locations, last reports and receptions come from the DEV archive. Other readings, alerts and settings are examples.</p>
         </div>
         {linkStep !== 'closed' && <section className="owner-link-repeater owner-link-example" aria-labelledby="example-link-title">
           <div className="owner-head">
@@ -101,7 +104,7 @@ export default function OwnerPreview() {
                   aria-pressed={compare.includes(i)} aria-label={'Compare RX strength for '+node.name} onClick={()=>toggle(i)}>{compare.includes(i)?'✓':'+'}</button>
                 <div className="owner-node-identity__head">
                   <button type="button" className="owner-node-identity__view" aria-pressed={i===index}
-                    onClick={()=>{select(i);setCompare([])}}>{node.name}</button>
+                    onClick={()=>choose(i)}>{node.name}</button>
                   <span>Active</span>
                 </div>
                 <div className="owner-key">
@@ -129,16 +132,15 @@ export default function OwnerPreview() {
           </fieldset>
         </details>
         <details className="owner-disclosure">
-          <summary>Network summary<span>{peers.length} example senders · 3 viable links</span></summary>
+          <summary>Network summary<span>{peers.length} example senders · 3 viable links · {adverts24h.toLocaleString('en-GB')} adverts in 24h</span></summary>
           <OwnerSummary metrics={[
             ['Repeater',site.name],['Last Seen',site.lastHeard+' UTC'],['Network','UK Mesh'],['IATA',['SOU','CBG','ESH'][index]],
             ['Adverts', 2032+index*121],['Direct Senders (24h)',peers.length],['Viable Links',3],
             ['Strongest Link',peers[0].name],['Best Path Loss',peers[0].loss+' dB'],
-            ['Adverts (24h)',adverts.reduce((sum,point)=>sum+point.adverts,0)],
+            ['Adverts (24h)',adverts24h],
             ['Packets Sent (24h)',peers.reduce((sum,p)=>sum+p.sent,0)],['Packets Received (24h)',peers.reduce((sum,p)=>sum+p.received,0)],
           ]}/>
         </details>
-        <p>Names, locations, last reports and receptions come from the public DEV archive. Other readings, alerts and settings are examples.</p>
       </section>
       <section className="owner-panel owner-telemetry-panel" id="owner-links">
         <div className="owner-panel__head"><div><h2>Node Telemetry</h2><p>{site.name} · Example readings over 24 hours</p></div></div>

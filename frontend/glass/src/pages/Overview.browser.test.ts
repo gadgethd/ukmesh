@@ -54,6 +54,46 @@ async function mockDev(page: Page, firstVisit = false) {
   return state;
 }
 
+browserTest('desktop content follows Network overview without moving the header or sidebar', {timeout:90_000}, async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ viewport:{ width:1440, height:900 }, reducedMotion:'reduce' });
+    await mockDev(page);
+    async function measure(path: string, selector: string) {
+      await page.goto(origin + path, { waitUntil:'domcontentloaded' });
+      const heading = page.locator(selector).first();
+      await expect(heading).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      return heading.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const nav = document.querySelector('.site-nav')!.getBoundingClientRect();
+        const header = document.querySelector('.site-header')!.getBoundingClientRect();
+        return {
+          size: getComputedStyle(el).fontSize,
+          inset: box.left - nav.right,
+          top: box.top - header.bottom,
+          shell: [nav.left, nav.width, nav.top, header.height],
+          overflow: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+    }
+    const home = await measure('/', '.oh-title h2');
+    for (const [path, selector] of [
+      ['/install', '.companion-setup h2'], ['/docs', '.radio-guides h2'],
+      ['/stats?source=example', '.analysis-view h2'], ['/contact', '.ref-page h2'],
+      ['/open-source', '.source-heading h2'], ['/privacy', '.ref-privacy-title h2'],
+    ]) {
+      const reading = await measure(path, selector);
+      assert.deepEqual(reading.shell, home.shell, path);
+      assert.equal(reading.size, home.size, path);
+      assert.ok(Math.abs(reading.inset - home.inset) < 1, path);
+      // A single-line title may be vertically centred beside a taller action.
+      assert.ok(Math.abs(reading.top - home.top) < 5, path);
+      assert.equal(reading.overflow, 0, path);
+    }
+  } finally { await browser.close(); }
+});
+
 browserTest('Home and Statistics preserve chosen network, archive, window and Back on a quiet network', {timeout:60_000}, async () => {
   const browser = await chromium.launch(browserLaunchOptions());
   let release!: () => void;
@@ -154,9 +194,30 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await page.goto(origin + '/stats');
     await expect(source).toHaveValue('network');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
+    await expect(page.locator('.stats-details')).toHaveCount(0);
+    const choices = page.locator('.stats-archives');
+    await expect(choices.getByRole('link', {name:/Hourly traffic/})).toContainText('254,198 receptions');
+    await choices.getByRole('link', {name:/Daily traffic and paths/}).click();
+    await expect(source).toHaveValue('daily');
+    await expect(page.locator('.analysis-archive')).toContainText('545,080');
+    await page.goBack();
+    await expect(source).toHaveValue('network');
     await source.selectOption('example');
     await expect(page.locator('.stats-page')).toContainText('Simulated traffic');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('200,930');
+    await expect(choices).toHaveCount(0);
+    await expect(page.locator('.stats-details dd')).toHaveText([
+      'Adverts · 94,437', 'Flood · 112,520', '103,840 of 136,632', '3.5 dB',
+    ]);
+    const offsets = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+      const range = document.createRange();
+      range.selectNodeContents(tab);
+      const label = range.getBoundingClientRect();
+      const target = tab.getBoundingClientRect();
+      return Math.abs((label.top + label.bottom - target.top - target.bottom) / 2);
+    }));
+    assert.equal(offsets.length, 4);
+    assert.ok(offsets.every(offset => offset <= 2), 'centre labels inside the Statistics tabs');
     await page.locator('.analysis-plot').press('Home');
     await expect(page.locator('.analysis-plot')).toHaveAttribute('aria-valuetext', '7 Dec · 00:00–01:00 UTC · 4,617 receptions');
     await page.getByLabel('Reporting window').selectOption('day');

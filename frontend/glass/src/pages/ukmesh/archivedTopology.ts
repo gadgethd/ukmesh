@@ -18,7 +18,7 @@ function publicSlug({ name, lat, lon }: typeof archive.nodes[number]) {
 }
 
 export function buildTopology(sample: typeof archive) {
-  const nodes = sample.nodes.map((node, i) => ({ ...node, nodeId: String(i), degree: 0, observations: 0 }));
+  const nodes = sample.nodes.map((node, i) => ({ ...node, nodeId: String(i), degree: 0, reciprocalLinks: 0, observations: 0 }));
   const links = sample.edges.filter(([, , total]) => total >= minimumPackets).map(([a, b, total, forward, reverse]) => {
     if (![a, b, total, forward, reverse].every(n => Number.isSafeInteger(n) && n >= 0)
       || forward + reverse > total || a === b || !nodes[a] || !nodes[b]) {
@@ -40,6 +40,7 @@ export function buildTopology(sample: typeof archive) {
     for (const [from, to] of [[a,b], [b,a]]) {
       adjacency[from].set(to, link.observations);
       nodes[from].degree++;
+      if (link.reciprocal) nodes[from].reciprocalLinks++;
       nodes[from].observations += link.observations;
     }
   }

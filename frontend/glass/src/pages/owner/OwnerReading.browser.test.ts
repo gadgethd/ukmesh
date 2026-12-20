@@ -33,6 +33,15 @@ browserTest('owner reports have labelled UTC, readable status and only necessary
       await expect(page.getByRole('link', { name: 'Link a repeater', exact: true })).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
+    const picker = page.getByRole('combobox', { name: 'Switch repeater' });
+    const original = await page.locator('#owner-selected-name').innerText();
+    await picker.selectOption('1');
+    const next = await picker.locator('option:checked').innerText();
+    await expect(page.locator('#owner-selected-name')).toHaveText(next);
+    await expect(page.locator('#owner-links .owner-panel__head').first()).toContainText(next);
+    expect(next).not.toBe(original);
+    await picker.selectOption('0');
+    await expect(page.locator('#owner-selected-name')).toHaveText(original);
     await page.locator('.owner-share > summary').click();
     const sharing = page.locator('.owner-share').getByRole('switch');
     await expect(sharing).toHaveCount(2);
@@ -52,6 +61,10 @@ browserTest('owner reports have labelled UTC, readable status and only necessary
       await page.setViewportSize({ width, height: 844 });
       const panels = page.locator(regions);
       await expect(panels).toHaveCount(6);
+      // The four neighbour readings fit side by side even in the phone layout.
+      await expect.poll(() => page.locator('.owner-neighbors__table-wrap').evaluate(el =>
+        el.scrollWidth - el.clientWidth,
+      )).toBe(0);
       await expect.poll(() => panels.evaluateAll(elements => elements.every(el => {
         const needsKeyboard = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
         return needsKeyboard
@@ -140,7 +153,10 @@ browserTest('owner triage surfaces a quiet second radio and never clears alerts 
     await expect(check).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('link', { name: 'Link a repeater', exact: true })).toBeInViewport();
     await expect(page.getByRole('button', { name: 'Try linking' })).toHaveCount(0);
+    const picker = page.getByRole('combobox', { name: 'Switch repeater' });
+    await expect(picker.locator('option:checked')).toHaveText('North Hill');
     await check.tap();
+    await expect(picker.locator('option:checked')).toHaveText('South Hill');
     await expect(selected).toHaveText('South Hill');
     await expect(alerts).toContainText('No reports for three hours.');
     await expect(alerts).not.toContainText('No current alerts');

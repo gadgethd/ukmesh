@@ -41,7 +41,19 @@ export default function HealthCheckPage() {
       const doc=themeCheck(event);
       if(!doc)return;
       teardown.current?.();
-      teardown.current=attachGlass(doc);
+      // The iframe's viewport excludes the sidebar. Size its gutters against
+      // the same window as the other pages, even as the sidebar collapses.
+      const detach = attachGlass(doc);
+      const syncSize = () => {
+        doc.documentElement.style.setProperty('--window-width', window.innerWidth + 'px');
+        doc.documentElement.style.setProperty('--window-height', window.innerHeight + 'px');
+      };
+      syncSize();
+      window.addEventListener('resize', syncSize);
+      teardown.current = () => {
+        window.removeEventListener('resize', syncSize);
+        detach?.();
+      };
     }}>
       <RadioWorkspace tool="health">
         <ToolFrame title="UK Mesh Health Check" heading="Health Check" src={src} fullViewUrl={false} />

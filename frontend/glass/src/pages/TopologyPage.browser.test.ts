@@ -64,6 +64,10 @@ browserTest('topology preserves native layers, selection and controls across rep
     await expect(samples.first()).toHaveCSS('background-color', 'rgb(97, 234, 255)');
     await expect(samples.last()).toHaveCSS('background-color', 'rgb(195, 205, 211)');
     await expect(page.locator('.topology-page__map-legend')).toContainText('Bridge in this sample');
+    await expect.poll(() => canvas.evaluate(plot => {
+      const key = document.querySelector('.topology-page__map-legend')!;
+      return key.getBoundingClientRect().top - plot.getBoundingClientRect().bottom;
+    }), { message: 'the legend must leave all markers visible' }).toBeGreaterThanOrEqual(-1);
     await expect(page.locator('.topology-selected')).toContainText('Bridge in this sample');
     await expect(page.locator('.topology-link-sample.is-limited')).toHaveCSS('mask-image', /repeating-linear-gradient/);
     const map = await mapHandle(page);
@@ -178,7 +182,7 @@ browserTest('topology restores focus through a search, peer, reload and Back, us
   } finally { await browser.close(); }
 });
 
-browserTest('topology makes every repeater reachable in pages of twelve with keyboard focus', { timeout: 60_000 }, async () => {
+browserTest('topology makes every repeater reachable with keyboard paging at different screen heights', { timeout: 60_000 }, async () => {
   const browser = await chromium.launch(browserLaunchOptions());
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
@@ -206,6 +210,11 @@ browserTest('topology makes every repeater reachable in pages of twelve with key
       await expect(links).toHaveCount(0);
       await search.fill('');
       await expect(previous).toBeDisabled();
+      await expect(links.first().locator('.link-reciprocal')).toContainText(String(observed.hubs[0].reciprocalLinks));
+      await page.setViewportSize({ width: 1920, height: 1300 });
+      await expect.poll(() => links.count()).toBeGreaterThan(12);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(links).toHaveCount(12);
     } finally { release(); }
   } finally { await browser.close(); }
 });

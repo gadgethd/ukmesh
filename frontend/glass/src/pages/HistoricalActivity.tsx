@@ -47,7 +47,8 @@ export function CompanionArchive() {
             <span>{r[metric]}</span><i style={{height:(72*r[metric]/peak)+'%'}}/><small>{r.label}</small>
           </div>)}
         </div>
-        <p>Each message counts once, even when several radios heard it.</p>
+        <p className="analysis-note">{messages.toLocaleString('en-GB')} distinct messages · {senders.toLocaleString('en-GB')} senders
+          {' · '}{(messages / senders).toFixed(1)} messages per sender</p>
       </section>
     </div>
   </section>;

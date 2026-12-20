@@ -122,6 +122,41 @@ browserTest('Back restores the archive sort and filter and reopens mobile result
   }
 });
 
+browserTest('empty DEV search leaves nearby access and dated archive matches in reach on phones', async () => {
+  const { page, urls } = await openPhone();
+  try {
+    await page.goto(origin + '/repeater?directory=1');
+    const input = page.getByRole('combobox', { name: 'Search repeaters' });
+    await input.fill(query);
+    const match = page.getByRole('option').first();
+    await expect(match).toContainText('DEV archive · 13 Dec 2026');
+    await expect(match).toContainText(first.name);
+    await input.press('Shift+Tab');
+    await expect(page.getByRole('link', { name: 'Archived repeaters' })).toBeFocused();
+    await expect(input).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Tab');
+    await expect(input).toBeFocused();
+    await expect(match).toContainText(first.name);
+    // While the list is open the combobox hides outside controls from AT.
+    // A sighted phone user can still tap Find nearby without dismissing it.
+    await page.locator('.repeater-locate').tap({ trial: true });
+    await match.tap();
+    await expect(page).toHaveURL(origin + '/repeater?record=' + first.index);
+    await page.goBack();
+    await expect(input).toHaveValue(query);
+    await expect(match).toContainText(first.name);
+    await expect(input).toHaveAttribute('aria-expanded', 'true');
+    await input.press('Escape');
+    await expect(input).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('button', { name: 'Find nearby' })).toBeVisible();
+    await input.fill(alias);
+    await expect(page.getByRole('option')).toHaveCount(2);
+    await expect(match).toContainText(live[0].name);
+    await expect(match).not.toContainText('DEV archive');
+    await checkPrivate(page, urls, query);
+  } finally { await page.close(); }
+});
+
 browserTest('former names stay in request headers across Home and DEV directory choices', async () => {
   const { page, urls, searches } = await openPhone();
   try {

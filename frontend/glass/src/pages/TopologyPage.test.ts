@@ -26,6 +26,11 @@ test('the archive contains rounded public relays and distinct supported links', 
     pairs.add([link.source,link.target].sort().join(':'));
   }
   assert.equal(pairs.size,links.length);
+  for (const node of nodes) {
+    const peers = links.filter(link => link.source === node.nodeId || link.target === node.nodeId);
+    assert.equal(node.degree, peers.length);
+    assert.equal(node.reciprocalLinks, peers.filter(link => link.reciprocal).length);
+  }
 });
 
 // Independent reachability check. Remove a radio and walk from a neighbour
