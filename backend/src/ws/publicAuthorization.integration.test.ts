@@ -112,8 +112,10 @@ test('F01 ready WebSocket batches and cached initial state obey current authorit
     await pool.query(`UPDATE ops.packet_visibility_materialization_state SET visibility_generation =
       (SELECT generation FROM ops.public_visibility_state WHERE singleton) WHERE singleton`);
     await pub.publish('meshcore:live', packet('revoked-observer'));
-    await pub.publish('meshcore:live', packet('revoked-path', { rxNodeId: source, path: ['BBBB'], pathHashSizeBytes: 2 }));
-    await delay(150);
+    await pub.publish('meshcore:live', packet('revoked-source', { rxNodeId: source, srcNodeId: 'BB'.repeat(32) }));
+    await pub.publish('meshcore:live', packet('relay-collision', { rxNodeId: source, path: ['BBBB'], pathHashSizeBytes: 2 }));
+    for (let i = 0; i < 100 && !seen.includes('relay-collision'); i++) await delay(25);
+    assert.ok(seen.includes('relay-collision'), 'a relay prefix alone cannot identify a private endpoint');
     assert.equal(seen.some((hash) => hash.startsWith('revoked-')), false, 'privacy changes must fence queued/live data');
     const blocked = t.mock.method(analyticsPool, 'connect', async () => {
       throw new Error('Snapshot reads are unavailable');
