@@ -1,18 +1,19 @@
 .oh-home{
- --oh-small:clamp(12px,.8vw,14px);
- --oh-control:clamp(36px,4.25dvh,40px);
- --preview-corner:clamp(15px,1.25vw,20px);
+ --oh-small:var(--content-note);
+ --oh-control:var(--content-control);
+ --oh-gap:var(--page-gap);
+ --oh-pad:var(--panel-inset);
  --land:color-mix(in srgb,var(--accent) 10%,#232d31);
  --edge:color-mix(in srgb,var(--accent) 38%,#252d30);
  padding:var(--page-y) var(--page-x);
  display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);gap:var(--oh-gap);
- font-size:clamp(14px,.82vw,15px);font-variant-numeric:tabular-nums;
+ font-size:var(--content-text);font-variant-numeric:tabular-nums;
 }
 .oh-home h2,.oh-home p{margin:0}
-.oh-home h2{font-size:clamp(16px,1.07vw,20px);font-weight:620;line-height:1.18;letter-spacing:-.035em}
+.oh-home h2{font-size:var(--panel-title);font-weight:620;line-height:1.18;letter-spacing:-.035em}
 .oh-home p{line-height:1.4;margin-top:4px;color:var(--text-secondary)}
 .oh-title,.oh-actions,.oh-head,.oh-foot,.oh-total{display:flex;gap:12px;align-items:center;justify-content:space-between}
-.oh-title h2{font-size:clamp(23px,min(1.85vw,3.1dvh),35px);letter-spacing:-.045em}
+.oh-title h2{font-size:var(--content-title);letter-spacing:-.045em}
 
 .oh-title .site-btn{gap:9px;border-radius:var(--radius-md);font-size:inherit;min-height:var(--oh-control)}
 .oh-actions svg{width:19px;flex:none}
@@ -225,10 +226,7 @@
    If the viewport is unusually short, let the document scroll. */
 @media(min-width:860px){
  .oh-home{
-  height:clamp(536px,var(--usable-height),2100px);
-  --oh-pad:clamp(7px,calc(var(--usable-height) * .027 - 9px),22px);
-  --oh-gap:clamp(7px,calc(var(--usable-height) * .021 - 5px),20px);
-  --page-y:clamp(7px,calc(var(--usable-height) * .033 - 12px),22px)
+  height:clamp(536px,var(--usable-height),2100px)
  }
  .oh-archive{container:dashboard / size}
 }
@@ -318,9 +316,6 @@
  .oh-region-source{margin-block:0}
 }
 @media(max-width:859px){
- .oh-home{--oh-pad:16px;--oh-small:12px;--oh-gap:var(--page-gap);--oh-control:44px;font-size:14px}
- .oh-home h2{font-size:18px}
- .oh-title h2{font-size:26px}
  .oh-daily b{font-size:24px}
  .oh-head strong{font-size:25px}
  .oh-readouts{padding-block:13px}

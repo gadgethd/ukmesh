@@ -8,9 +8,22 @@
 }
 .topology-directory .atlas-ranking .topology-result {
   display:grid;align-items:center;grid-template-columns:10px minmax(0,1fr) auto;
-  gap:4px 8px;min-height:44px;padding:9px 5px;
+  gap:3px 8px;min-height:36px;padding:6px 4px;
   border-top:1px solid var(--border);text-decoration:none;overflow-wrap:anywhere;
-  color:var(--text-primary);font:500 14px/1.4 var(--font-body);
+  color:var(--text-primary);font:500 var(--content-text)/1.3 var(--font-body);
+}
+.topology-directory .atlas-ranking .topology-result:has(.link-reciprocal) {
+  grid-template-columns:10px minmax(0,1fr) auto auto;
+}
+@media(min-width:941px) {
+  .topology-directory .atlas-ranking {--row-height:36px}
+  .topology-directory:has(.topology-selected) .atlas-ranking {--row-height:60px}
+}
+@media(max-width:940px), (pointer:coarse) {
+  .topology-directory .atlas-ranking .topology-result {min-height:44px}
+}
+@media(min-width:941px) and (pointer:coarse) {
+  .topology-directory .atlas-ranking {--row-height:44px}
 }
 .topology-directory .topology-result:is(:hover,:focus-visible) {
   background:var(--accent-dim);color:var(--accent);

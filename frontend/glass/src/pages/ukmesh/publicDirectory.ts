@@ -8,6 +8,10 @@ export const directory=[...original,...others].map(({id,...site})=>({...site,ind
 export const byBookmark=new Map(directory.map(site=>[site.index,site]));
 export const byLastHeard=directory.slice().sort((a,b)=>b.lastHeard.localeCompare(a.lastHeard)||b.total-a.total||a.name.localeCompare(b.name,'en-GB'));
 export const byName=directory.slice().sort((a,b)=>a.name.localeCompare(b.name,'en-GB',{numeric:true}));
+// A stable secondary order keeps equally active repeaters in last-heard order.
+export const byReceptions=byLastHeard.slice().sort((a,b)=>b.total-a.total);
+export const directoryOrder = {time:byLastHeard, name:byName, receptions:byReceptions};
+export type DirectoryOrder = keyof typeof directoryOrder;
 
 // The directory landing page can suggest a site. A bookmark must match exactly,
 // even when the original record has since been withdrawn.

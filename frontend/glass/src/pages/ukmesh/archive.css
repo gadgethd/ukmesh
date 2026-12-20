@@ -1,16 +1,16 @@
 .record-browser {
  --gap:var(--page-gap);
  --space:var(--panel-inset);
- --small:clamp(13px,.78vw,14px);
- --body:clamp(14px,.9vw,16px);
+ --small:var(--content-note);
+ --body:var(--content-text);
  --instruments:clamp(227px,29dvh,510px);
  color:var(--text-primary);font-variant-numeric:tabular-nums;
  padding:var(--page-y) var(--page-x);
 }
 .record-browser h2,.record-browser h3,.record-browser p,.forecast-values,.forecast-values dd{margin:0}
 .record-browser h2,.record-browser h3,.directory-heading label{font-weight:620;line-height:1.23;letter-spacing:-.033em}
-.record-browser h2{font-size:clamp(19px,1.32vw,22px);overflow-wrap:anywhere}
-.record-browser h3,.directory-heading label{font-size:clamp(19px,1.32vw,22px)}
+.record-browser h2{font-size:var(--panel-title);overflow-wrap:anywhere}
+.record-browser h3,.directory-heading label{font-size:var(--panel-title)}
 .record-browser p,.record-browser .directory-meta,.record-browser .archive-paging,.record-browser .forecast-values dt{
  color:var(--text-secondary);font-size:var(--small);line-height:1.45
 }
@@ -30,7 +30,7 @@
  min-width:0;padding:var(--space);border:1px solid var(--border);
  border-radius:var(--preview-corner);box-shadow:var(--preview-shadow);background:var(--bg-panel);
 }
-.archive-list{display:flex;gap:10px;flex-direction:column}
+.archive-list{display:flex;gap:clamp(6px,.85dvh,12px);flex-direction:column}
 .directory-heading,.directory-tools,.directory-meta,.archive-paging,.history-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .directory-heading{flex-wrap:wrap}
 .directory-heading a,.archive-list .no-repeaters button{color:var(--accent);text-decoration:none;font-size:var(--small)}
@@ -39,7 +39,7 @@
 .archive-query{position:relative;flex:1}
 .archive-query>svg{position:absolute;left:15px;top:50%;transform:translateY(-50%);color:var(--accent);pointer-events:none}
 .archive-query input{
- display:block;width:100%;height:clamp(44px,5.1dvh,49px);border:1px solid var(--border-bright);
+ display:block;width:100%;height:var(--content-control);border:1px solid var(--border-bright);
  border-radius:var(--radius-md);padding:0 14px 0 44px;background:color-mix(in srgb,var(--bg-base) 70%,transparent);
  font:500 var(--body) var(--font-body);color:inherit;min-width:0
 }
@@ -51,11 +51,19 @@
 }
 .archive-list button:is(:disabled){cursor:default;opacity:.44}
 .directory-results{display:flex;flex-direction:column;min-height:0;flex:1}
-.directory-results a {
- display:flex;align-items:center;justify-content:space-between;gap:10px;
- padding:5px 11px;min-height:36px;font:510 var(--body)/1.3 var(--font-body);color:inherit;
- text-decoration:none;border-radius:var(--radius-md);flex:1 0 auto;max-height:52px
+.directory-columns,.directory-results a {
+ display:grid;grid-template-columns:minmax(0,1fr) 6em 3.25em;align-items:center;
+ gap:6px;padding-inline:7px;font-size:var(--body);text-align:right
 }
+.directory-columns>span:first-child,.directory-results a>span:first-child{text-align:left}
+.directory-columns>span,.directory-results data{font-size:var(--small);color:var(--text-secondary)}
+.directory-columns{padding-block:3px;border-bottom:1px solid var(--border)}
+.directory-results a {
+ padding-block:4px;min-height:36px;font-weight:510;line-height:1.3;color:inherit;
+ text-decoration:none;border-radius:var(--radius-md);flex:1 0 auto;max-height:48px
+}
+.directory-results small{grid-column:3;color:var(--accent)}
+.directory-results a[aria-current] data{color:inherit}
 .directory-results a span{overflow-wrap:anywhere}
 .directory-results a:is(:hover,:focus-visible),.archive-list button:enabled:hover{color:var(--accent);background:var(--bg-panel-alt)}
 .directory-results a[aria-current]{background:var(--accent-dim);color:var(--accent)}
@@ -72,8 +80,8 @@
 .weather-instruments .repeater-conditions,.weather-instruments .conditions-readings{margin:0;height:100%}
 .weather-instruments .conditions-readings{grid-template-rows:repeat(3,minmax(0,1fr));gap:clamp(6px,1dvh,14px)}
 .weather-instruments .conditions-readings .conditions-wind{padding:clamp(11px,1.9dvh,30px)}
-.weather-instruments .conditions-wind strong{font-size:clamp(36px,min(7.5cqi,5.3dvh),62px)}
-.weather-instruments .conditions-row strong{font-size:clamp(21px,min(3.6cqi,3dvh),34px)}
+.weather-instruments .conditions-wind strong{font-size:clamp(32px,min(6.6cqi,4.6dvh),52px)}
+.weather-instruments .conditions-row strong{font-size:clamp(19px,min(3.2cqi,2.7dvh),29px)}
 .weather-instruments .conditions-readings .conditions-row{padding-block:4px}
 .weather-instruments .conditions-row :is(dd,dt){font-size:var(--small)}
 .weather-instruments .conditions-wind :is(dd,dt){font-size:var(--body)}
@@ -82,7 +90,7 @@
 .forecast-values div{display:grid;grid-row:span 2;grid-template-rows:subgrid;padding-inline:clamp(10px,1.6vw,30px);border-left:1px solid var(--border)}
 .forecast-values div:first-child{padding-left:0;border:0}
 .forecast-values div:last-child{padding-right:0}
-.forecast-values dd{font-size:clamp(17px,1.25vw,23px);font-weight:540;margin-top:2px}
+.forecast-values dd{font-size:var(--panel-title);font-weight:540;margin-top:2px}
 .record-browser .weather-source,.record-browser .weather-source a,.repeater-details-card__meta a[href*="open-meteo"]{color:var(--text-secondary);font-size:clamp(12px,.75vw,14px);text-decoration:none}
 .record-browser .weather-source{margin-top:clamp(7px,1dvh,16px)}
 .record-browser .weather-source a:hover{text-decoration:underline}
@@ -96,7 +104,10 @@
 }
 .archive-plot>div{position:relative;min-width:0;flex:1;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:var(--small)}
 .archive-plot i{flex-shrink:0;margin-top:4px;background:linear-gradient(to top,color-mix(in srgb,var(--traffic) 52%,#543e45),var(--traffic));border-radius:5px 5px 0 0;opacity:.9}
-.archive-plot div:hover i{opacity:1}
+.archive-plot div:hover i,.archive-plot i[data-peak=true]{opacity:1}
+.archive-plot i[data-peak=true]{background:linear-gradient(to top,#b77c4e,var(--traffic))}
+.archive-caption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 12px}
+.archive-caption strong{color:var(--traffic);font-weight:540}
 .archive-plot small{width:100%;white-space:nowrap;font:var(--small) var(--font-mono);display:flex;justify-content:center;color:var(--text-secondary);padding-top:5px;background:var(--bg-panel)}
 .archive-plot small:empty{display:none}
 @media(min-width:900px) and (max-height:820px){
@@ -111,7 +122,7 @@
 @media(max-width:899px){
  .archive-body{grid-template-columns:minmax(0,1fr);min-height:0}
  .archive-list{gap:6px}
- .archive-list[data-expanded=false] :is(.directory-meta,.directory-results,.archive-paging){display:none}
+ .archive-list[data-expanded=false] :is(.directory-meta,.directory-columns,.directory-results,.archive-paging){display:none}
  .archive-menu-toggle{display:block;min-height:44px}
  .directory-results{max-height:clamp(180px,42dvh,470px);flex:auto;overflow-y:auto;overscroll-behavior:contain}
  .directory-results a{min-height:46px}
@@ -147,6 +158,9 @@
  .archive-query input{font-size:16px;padding-left:36px;padding-right:7px}
  .archive-query>svg{left:10px}
  .directory-tools{flex-wrap:wrap}
+ .directory-results a,.directory-columns{font-size:13px;grid-template-columns:minmax(0,1fr) 5.4em 3.3em;padding-inline:3px}
+ .archive-list .directory-meta{flex-wrap:wrap}
+ .directory-meta select{min-height:44px}
 }
 .weather-instruments .conditions-wind dd{min-height:0}
 .weather-instruments .conditions-wind dd>span:last-child{flex:none}
@@ -170,15 +184,27 @@
  .weather-instruments .conditions-row strong{font-size:19px}
  .weather-instruments .conditions-wind strong{font-size:clamp(32px,7cqi,42px)}
  .weather-instruments .conditions-readings .conditions-wind{padding:11px}
- .directory-results a{font-size:13px;padding-inline:7px}
+ .directory-results a,.directory-columns{font-size:13px}
 }
 @media(min-width:900px){
- .archive-list .directory-results{--row-height:44px;contain:size;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
- .archive-list .directory-results a{min-height:40px;flex-basis:auto}
+ .archive-list .directory-results{--row-height:36px;contain:size;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+ .archive-list .directory-results a{min-height:32px;flex-basis:auto}
+ .weather-instruments .conditions-row .conditions-icon{width:40px;height:40px;padding:7px}
+ .weather-instruments .conditions-readings .conditions-row{padding-inline-start:68px}
+ .record-browser .archive-paging{padding-top:6px}
+}
+@media(min-width:900px) and (min-height:1100px) {
+ .archive-list .directory-results{--row-height:39px}
 }
 @media(min-width:900px) and (max-height:820px){
- .archive-list .directory-results{--row-height:37px}
- .archive-list .directory-results a{min-height:34px}
+ .archive-list .directory-results{--row-height:32px}
+ .archive-list .directory-results a{min-height:30px}
+}
+@media(min-width:900px) and (pointer:coarse) {
+ .archive-body .archive-list .directory-results{--row-height:46px}
+}
+@media(pointer:coarse) {
+ .archive-body .archive-list .directory-results a,.archive-body .archive-list :is(select,button){min-height:44px}
 }
 .archive-weather .weather-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .archive-weather .weather-retry {font:550 var(--small) var(--font-body);border:none;cursor:pointer;background:none;color:var(--accent);padding:0 5px}
@@ -221,7 +247,7 @@
  .site-layout .record-browser {--space:8px;--gap:6px;--instruments:174px;--small:12px}
  .archive-title{display:flex;align-items:baseline;gap:12px;justify-content:space-between}
  .archive-title p{flex:none;margin:0}
- .archive-title h2{font-size:21px}
+ .archive-title h2{font-size:var(--panel-title)}
  .archive-history,.archive-weather{font-size:13px}
  .record-browser .weather-instruments{margin-block:5px}
  .archive-body .directory-results{overflow-y:auto}
@@ -232,7 +258,7 @@
  .archive-weather .weather-instruments .conditions-row strong{font-size:18px}
  .record-browser .forecast-values dd{font-size:16px}
  .archive-weather .weather-instruments .conditions-wind strong{font-size:32px}
- .archive-list .archive-query input{height:40px}
+ .archive-list .archive-query input{height:var(--content-control)}
 }
 @media(min-width:481px) and (max-width:550px) {
  .weather-instruments .conditions-readings {grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}

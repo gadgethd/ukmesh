@@ -56,7 +56,7 @@ export function filterAreas(region: string | undefined, role: AreaRole, status: 
 
 // The archive assigns a packet to a single unambiguous named scope. Several
 // relay areas may have forwarded it, so never sum their counts for the total.
-const namedPackets = regions.reduce((sum, region) => sum + region.packetsTotal, 0);
+export const namedPackets = regions.reduce((sum, region) => sum + region.packetsTotal, 0);
 const namedAreas = filterAreas(undefined, 'members', 'all').length;
 const sharedAreas = filterAreas(undefined, 'shared', 'all').length;
 export const overlap = { namedAreas, sharedAreas };

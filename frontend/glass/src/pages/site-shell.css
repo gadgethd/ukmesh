@@ -17,9 +17,39 @@
   --page-x: clamp(16px, 1.5vw, 24px);
   --page-y: clamp(10px, 1.7dvh, 22px);
   --page-gap: clamp(12px, 1.7dvh, 22px);
-  --panel-inset: clamp(14px, 1.45vw, 24px);
+  --panel-inset: 16px;
   --directory-width: clamp(320px, 24vw, 440px);
   --ukmesh-gutter: var(--page-x);
+  --content-title: 26px;
+  --panel-title: 18px;
+  --content-text: 14px;
+  --content-note: 12px;
+  --content-value: 24px;
+  --content-control: 44px;
+}
+/* Use the same space as Network overview, below the header and above
+   the consent notice. Only content inherits this scale. */
+@media (min-width: 860px) {
+  .site-main {
+    --page-y: clamp(7px, calc(var(--usable-height) * .033 - 12px), 22px);
+    --page-gap: clamp(7px, calc(var(--usable-height) * .021 - 5px), 20px);
+    --panel-inset: clamp(7px, calc(var(--usable-height) * .027 - 9px), 22px);
+    --content-title: clamp(23px, min(1.85vw, 3.1dvh), 35px);
+    --panel-title: clamp(16px, 1.07vw, 20px);
+    --content-text: clamp(14px, .82vw, 15px);
+    --content-note: clamp(12px, .8vw, 14px);
+    --content-value: clamp(19px, min(1.5vw, 2.45dvh), 27px);
+    --content-control: clamp(36px, 4.25dvh, 40px);
+  }
+  html[data-glass] .site-main {
+    --preview-corner: clamp(15px, 1.25vw, 20px);
+  }
+}
+@media (min-width: 860px) and (pointer: fine) {
+  .site-main .site-btn { min-height: var(--content-control); }
+}
+@media (pointer: coarse) {
+  .site-main { --content-control: 44px; }
 }
 @media (max-width: 540px) {
   .site-main { --page-x: 14px; --page-y: 14px; --page-gap: 14px }

@@ -6,9 +6,10 @@ import {SitePageHeader} from '../shared/SitePageHeader.js';
 import {NavigationIcon} from '../shared/SiteNavigation.js';
 import {SiteConditionsReadings} from './Readings.js';
 import {cachedConditions,loadSiteConditions,weatherSourceTime,type SiteConditions} from './siteConditions.js';
-import {resolveRecord,byLastHeard,byName,matchRecords,type RecordSite,totalReceptions} from './publicDirectory.js';
+import {resolveRecord,byLastHeard,directoryOrder,matchRecords,type DirectoryOrder,type RecordSite,totalReceptions} from './publicDirectory.js';
 import {useNodeLookup} from '../../hooks/useNodeNameSearch.js';
 import {useRepeaterReturn} from './useRepeaterReturn.js';
+import {useDirectoryRows} from '../shared/useDirectoryRows.js';
 import {getCurrentSite} from '../../config/site.js';
 import {useRuntimeFeatures} from '../../config/runtimeFeatures.js';
 import './archive.css';
@@ -62,15 +63,22 @@ function Conditions({site}:{site:RecordSite}){
 }
 
 function Activity({site}:{site:RecordSite}){
- const values=site.counts,peak=Math.max(1,...values);
+ const values=site.counts,peak=Math.max(0,...values);
  return <section className="archive-history">
   <div className="history-head">
    <h3>Advert receptions</h3>
    <p>13 Dec 2026 · 15:30–16:30 UTC</p>
    <strong>{totalReceptions(site)} total</strong>
   </div>
-  <div className="archive-plot">{values.map((v,i)=><div key={i} title={clock(i)+' UTC · '+v+' receptions'}><span>{v}</span><i style={{height:'calc((100% - 3.35em) * '+(v/peak)+')'}}/><small>{i%3===0?clock(i):' '}</small></div>)}</div>
-  <p>5-minute intervals · One advert can reach multiple receivers.</p>
+  <div className="archive-plot">{values.map((v,i)=><div key={i} title={clock(i)+' UTC · '+v+' receptions'}>
+    <span className="ui-visually-hidden">{clock(i)} UTC · </span>
+    <span>{v}</span><i data-peak={peak>0 && v===peak} style={{height:'calc((100% - 3.35em) * '+(peak?v/peak:0)+')'}}/>
+    <small aria-hidden="true">{i%3===0?clock(i):' '}</small>
+  </div>)}</div>
+  <p className="archive-caption">
+    <span>5-minute intervals · One advert can reach multiple receivers.</span>
+    {peak>0 && <strong>Peak {peak} · {clock(values.indexOf(peak))} UTC</strong>}
+  </p>
  </section>
 }
 
@@ -80,32 +88,18 @@ function Finder({selected,search,query,input}:{
  query:(value:string)=>void;
  input:RefObject<HTMLInputElement|null>;
 }){
- const [alphabetical,sort]=useState(false);
+ const [order,sort]=useState<DirectoryOrder>('time');
  const {privacyGeneration}=useRuntimeFeatures();
  const site=getCurrentSite();
  const scope={network:site.networkFilter??site.network,observer:site.observerId,privacyGeneration};
  const {key,navigation,restored,remember}=useRepeaterReturn('archive',scope);
  const {nodes,status}=useNodeLookup(search.trim().length>=2?search:'',scope,0,'header');
  const live=nodes.filter(isPublicRepeater);
- const matches=matchRecords(search,alphabetical?byName:byLastHeard);
- const list=useRef<HTMLDivElement>(null);
- // Measure the results slot, independent of the number of rendered rows.
+ const matches=matchRecords(search,directoryOrder[order]);
+ const {list,perPage}=useDirectoryRows();
  // Use a record index as the anchor so resizing keeps a bookmark in view.
- const [perPage,resizePage]=useState(12);
  const [anchor,move]=useState(()=>Math.max(0,byLastHeard.findIndex(item=>item.index===selected)));
  const start=Math.floor(anchor/perPage)*perPage;
- useLayoutEffect(()=>{
-   const slot=list.current;
-   if (!slot) return;
-   const measure=()=>{
-     const target=parseFloat(getComputedStyle(slot).getPropertyValue('--row-height'));
-     resizePage(target ? Math.max(1, Math.floor(slot.clientHeight/target)) : 12);
-   };
-   const observer=new ResizeObserver(measure);
-   observer.observe(slot);
-   measure();
-   return ()=>observer.disconnect();
- },[]);
  const page=matches.slice(start,start+perPage);
  const [expanded,expand]=useState(false);
 
@@ -114,12 +108,12 @@ function Finder({selected,search,query,input}:{
  useLayoutEffect(()=>{
    if(navigation!=='POP')return;
    query(restored?.query??'');
-   sort(restored?.alphabetical??false);
+   sort(restored?.order??'time');
    jump(restored?.anchor??Math.max(0,byLastHeard.findIndex(item=>item.index===selected)));
    expand(Boolean(restored));
  },[key,navigation,restored,query,selected]);
  useEffect(()=>{if(restored)input.current?.focus()},[restored,input]);
- const filter={query:search,alphabetical,anchor};
+ const filter={query:search,order,anchor};
  return <section className="archive-list" data-expanded={expanded}>
    <div className="directory-heading">
      <label htmlFor="find-site">Find a repeater</label>
@@ -145,10 +139,11 @@ function Finder({selected,search,query,input}:{
    </div>
    <div className="directory-meta">
      <span aria-live="polite">{matches.length.toLocaleString('en-GB')} {matches.length===1?'repeater':'repeaters'} · 13 Dec</span>
-     <select aria-label="Sort repeaters" value={alphabetical?'name':'time'} onChange={e=>{sort(e.target.value==='name');jump(0)}}>
-       <option value="time">Last heard</option><option value="name">Name A–Z</option>
+     <select aria-label="Sort repeaters" value={order} onChange={e=>{sort(e.target.value as DirectoryOrder);jump(0)}}>
+       <option value="time">Last heard</option><option value="name">Name A–Z</option><option value="receptions">Receptions</option>
      </select>
    </div>
+   <div className="directory-columns" aria-hidden="true"><span>Repeater</span><span>Receptions</span><span>UTC</span></div>
    <div className="directory-results" ref={list} id="archive-results" onKeyDown={e=>{
       if(!['ArrowDown','ArrowUp','Escape'].includes(e.key))return;
       e.preventDefault();
@@ -157,12 +152,15 @@ function Finder({selected,search,query,input}:{
       if(e.key==='Escape'||next<0)input.current?.focus();else rows[next]?.focus()
    }}>
     {live.map(n=><Link key={n.node_id} onClick={e=>remember(filter,e)} to={'/repeater?'+new URLSearchParams({node:n.node_id})}><span>{n.name||'Repeater'}</span><small>DEV</small></Link>)}
-    {page.map((s,offset)=><Link key={s.index} aria-current={selected===s.index?'true':undefined} to={'/repeater?record='+s.index}
+    {page.map((s,offset)=><Link key={s.index} aria-label={s.name+', '+s.total+' receptions, last heard '+s.lastHeard+' UTC'} aria-current={selected===s.index?'true':undefined} to={'/repeater?record='+s.index}
        onClick={e=>{
          if(s.index===selected&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();expand(false);return}
          if(remember({...filter,anchor:start+offset},e)){move(start+offset);expand(false)}
        }}>
-       <span>{s.name}</span><time title="Last heard · UTC">{s.lastHeard}</time></Link>)}
+       <span>{s.name}</span>
+       <data value={s.total} title="Advert receptions · 15:30–16:30 UTC">{s.total.toLocaleString('en-GB')}</data>
+       <time title="Last heard · UTC">{s.lastHeard}</time>
+     </Link>)}
     {!matches.length&&!live.length&&<div className="no-repeaters">
       <p role="status">{status==='loading'?'Searching…':status==='error'?'No archive matches. DEV search unavailable.':'No matching repeaters.'}</p>
       <button onClick={()=>{change('');input.current?.focus()}}>Clear search</button>

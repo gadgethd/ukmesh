@@ -96,22 +96,22 @@ html[data-glass] .network-tool {
 .mesh-atlas .topology-page__legend-swatch--strong {width:9px;height:9px}
 .atlas-rail {
   display:flex;flex-direction:column;min-height:0;min-width:0;
-  gap:16px;padding:clamp(14px,1.5vw,24px);background:var(--bg-panel);
+  gap:min(12px,var(--page-gap));padding:var(--panel-inset);background:var(--bg-panel);
   overflow:auto;color:var(--text-primary);
 }
-.atlas-rail h2 {margin:0 0 6px;font:620 clamp(19px,1.32vw,22px)/1.2 var(--font-body);letter-spacing:-.04em}
-.atlas-rail h3 {font:600 18px var(--font-body);overflow-wrap:anywhere;margin:0}
-.atlas-rail :is(time,small),.atlas-label,.atlas-stats,.atlas-filter {font:13px/1.5 var(--font-body);color:var(--text-secondary)}
-.atlas-filter {display:grid;gap:6px}
-.atlas-filter select {width:100%;min-height:42px}
+.atlas-rail h2 {margin:0 0 3px;font:620 var(--panel-title)/1.2 var(--font-body);letter-spacing:-.04em}
+.atlas-rail h3 {font:600 var(--panel-title) var(--font-body);overflow-wrap:anywhere;margin:0}
+.atlas-rail :is(time,small),.atlas-label,.atlas-stats,.atlas-filter {font:var(--content-note)/1.4 var(--font-body);color:var(--text-secondary)}
+.atlas-filter {display:grid;gap:4px}
+.atlas-filter select {width:100%;min-height:var(--content-control)}
 .atlas-layers {display:grid;gap:8px;font-size:14px}
 .atlas-layers label {display:flex;align-items:center;gap:8px;cursor:pointer;min-height:26px}
 .atlas-layers input {width:17px;height:17px;margin:0}
 .atlas-label,.atlas-stats {display:flex;align-items:center;justify-content:space-between;gap:6px}
-.atlas-stats {padding-block:14px;border-block:1px solid var(--border)}
-.atlas-stats strong {display:block;color:var(--text-primary);font:550 24px var(--font-body);letter-spacing:-.04em}
+.atlas-stats {padding-block:clamp(6px,1dvh,12px);border-block:1px solid var(--border)}
+.atlas-stats strong {display:block;color:var(--text-primary);font:550 var(--content-value) var(--font-body);letter-spacing:-.04em}
 .atlas-modes {display:flex;gap:6px}
-.atlas-modes button,.atlas-ranking button {font:500 14px/1.45 var(--font-body);border:none;background:none;color:inherit;cursor:pointer;padding:10px 4px}
+.atlas-modes button,.atlas-ranking button {font:500 var(--content-text)/1.3 var(--font-body);border:none;background:none;color:inherit;cursor:pointer;padding:10px 4px}
 .atlas-modes button {flex:1;border-radius:var(--radius);border:1px solid var(--border)}
 .atlas-ranking {min-height:130px;overflow:auto;scrollbar-width:thin}
 .mesh-topology .atlas-ranking {flex:1}
@@ -159,25 +159,19 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
 /* Keep the map and its controls in the same viewport, including the first visit. */
 .mesh-check .network-tool {height:var(--usable-height)}
 .mesh-atlas .atlas-filter select {min-width:0;max-width:100%}
-.atlas-filters {display:grid;gap:12px}
+.atlas-filters {display:grid;gap:8px}
 .mesh-regions .atlas-layers {display:flex;gap:4px 16px;flex-wrap:wrap}
 .mesh-regions .atlas-layers label {font-size:13px}
 .mesh-regions .atlas-ranking {flex:1;min-height:110px}
-.mesh-regions .atlas-rail {gap:clamp(9px,1.5dvh,18px)}
-.mesh-regions .atlas-ranking button {padding-block:clamp(6px,1dvh,11px)}
+.mesh-regions .atlas-ranking button {padding-block:clamp(4px,.6dvh,8px);min-height:44px}
 .mesh-regions .atlas-rail>.site-btn {flex:none}
 .mesh-regions .atlas-rail>[role=status] {font-size:14px;color:var(--text-secondary)}
 @media(min-width:941px) {
  .mesh-atlas {height:max(520px,calc(var(--usable-height) - 2 * var(--page-y)))}
 }
-@media(max-height:820px) and (min-width:941px) {
- .mesh-regions .atlas-rail {padding:14px;gap:9px}
- .mesh-regions .atlas-filters {gap:9px}
- .mesh-regions .atlas-filter {gap:3px}
- .mesh-regions .atlas-filter select {min-height:35px;height:35px;padding-block:4px}
- .mesh-regions .atlas-stats {padding-block:8px}
- .mesh-regions .atlas-ranking button {padding-block:7px}
- .mesh-regions .atlas-ranking small {display:none}
+@media(min-width:941px) {
+ .mesh-regions .atlas-filters .atlas-filter {grid-template-columns:6.5em minmax(0,1fr);align-items:center}
+ .mesh-regions .atlas-filter select {font-size:clamp(13px,.8vw,14px)}
 }
 @media(max-width:940px) {
  .mesh-regions .atlas-ranking {flex:auto}
@@ -224,7 +218,7 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
 
 .atlas-search {
   width: 100%;
-  min-height: 40px;
+  min-height: var(--content-control);
   padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: 22px;
@@ -233,13 +227,29 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
   font: 14px var(--font-body);
 }
 .atlas-search::placeholder { color: var(--text-secondary) }
-.mesh-atlas .atlas-rail { gap: 12px; padding: var(--panel-inset) }
+.atlas-rail {font-variant-numeric:tabular-nums}
+.atlas-rail .atlas-label {padding-inline:4px;gap:8px;text-align:right}
+.atlas-rail .atlas-label span:first-child {margin-right:auto;text-align:left}
+.atlas-rail .atlas-label span:last-child,.atlas-rail .atlas-ranking :is(a,button)>b {width:var(--number-width);text-align:right}
+.atlas-rail .atlas-label span:nth-last-child(2):not(:first-child),
+.atlas-ranking :is(.link-reciprocal,.regional-share) {width:var(--secondary-width);text-align:right}
+.atlas-ranking :is(.link-reciprocal,.regional-share) {font-size:var(--content-note);color:var(--text-secondary)}
+.mesh-topology {--number-width:44px;--secondary-width:84px}
+.mesh-regions {--number-width:56px;--secondary-width:48px}
+.mesh-regions .atlas-ranking button:has(.regional-share) {grid-template-columns:10px minmax(0,1fr) auto auto}
 .mesh-atlas .atlas-ranking { flex: 1 1 160px; min-height: 112px }
 .mesh-atlas .atlas-ranking button small { font-size: 12px; font-variant-numeric: tabular-nums }
 @media(max-width:940px) {
   .mesh-atlas .atlas-ranking { flex: 0 1 auto; max-height: 340px }
 }
-@media(max-height:780px) and (min-width:941px) {
-  .mesh-atlas .atlas-rail { gap: 8px; padding: 12px }
-  .mesh-atlas .atlas-stats { padding-block: 8px }
+@media(min-width:941px) and (max-height:920px) {
+  .mesh-atlas .atlas-rail {gap:clamp(6px,.95dvh,9px)}
+}
+@media(max-width:940px) {
+  .mesh-atlas .atlas-rail {padding:max(12px,var(--panel-inset))}
+}
+@media(max-width:400px) {
+  .mesh-topology {--number-width:40px;--secondary-width:74px}
+  .mesh-regions {--number-width:47px;--secondary-width:43px}
+  .mesh-regions .atlas-ranking button {gap:5px}
 }
