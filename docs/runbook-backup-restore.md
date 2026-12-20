@@ -47,6 +47,26 @@ recorded value for future drills and releases, and update it when rotating the k
 openssl pkey -pubin -in /secure/meshcore-backup-keys/receipt-verify.pem -outform DER | sha256sum
 ```
 
+### VPS local retention
+
+For a single-host installation, set an absolute `BACKUP_OUTPUT_DIR`, the
+encryption and signing variables below, and `BACKUP_RECEIPT_VERIFY_KEY`.
+Use a private disk-backed `TMPDIR` with space for the uncompressed staging
+files. Schedule `scripts/local-backup.sh backup` nightly. It locks the
+directory, checks the signed receipts and latest archive hash, and keeps
+three complete sets. Host loss can destroy all three copies.
+
+Run `scripts/local-backup.sh restore` weekly with the restore variables
+below. The default preflight requires 60 GiB free on the staging filesystem
+and the disposable database has a 5 GiB memory limit. Check free space
+on the Docker volume filesystem as well. An optional `RESTORE_BACKEND_IMAGE`
+must be a locally available digest reference with the checkout revision
+label. Without it the drill builds from the checkout.
+
+Run `scripts/test-local-backup.sh` for a rotation test with signed fixtures.
+
+### Off-host target
+
 Mount an off-host backup target and attest it once:
 
 ```bash

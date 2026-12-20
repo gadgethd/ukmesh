@@ -57,7 +57,7 @@ services:
   corescope-public:
     <<: *core
     command: [-config-dir, /config, -db, /data/analyzer.db, -public, /public, -port, '3000', -packet-store-max-mib, '64']
-    networks: [companion_origin]
+    networks: [default, companion_origin]
     mem_limit: 512m
     memswap_limit: 512m
     environment: {GOMEMLIMIT: 256MiB}
