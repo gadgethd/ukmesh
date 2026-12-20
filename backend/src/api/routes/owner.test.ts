@@ -32,6 +32,7 @@ async function startOwnerRoutes(options: {
     mqttUsernameMaxLen: 128,
     mqttPasswordMaxLen: 128,
     ownerLoginLimiter: passThroughLimiter as Parameters<typeof registerOwnerRoutes>[1]['ownerLoginLimiter'],
+    ownerLoginUsernameLimiter: passThroughLimiter as Parameters<typeof registerOwnerRoutes>[1]['ownerLoginUsernameLimiter'],
     hasControlChars: (value) => /[\u0000-\u001F\u007F]/.test(value),
     verifyMqttCredentials: options.verifyCredentials ?? (async () => true),
     resolveOwnerNodeIds: async () => options.nodeIds ?? [NODE_ID],

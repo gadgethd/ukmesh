@@ -39,8 +39,9 @@ export function decryptOwnerSession(token: string): OwnerSession | null {
     const iv = Buffer.from(ivB64, 'base64url');
     const tag = Buffer.from(tagB64, 'base64url');
     const ciphertext = Buffer.from(ciphertextB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) return null;
     const key = getOwnerCookieKey();
-    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
     decipher.setAuthTag(tag);
     const decoded = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
     const parsed = JSON.parse(decoded) as Record<string, unknown>;

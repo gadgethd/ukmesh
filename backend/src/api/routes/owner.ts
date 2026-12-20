@@ -67,6 +67,7 @@ type OwnerRouteDeps = {
   mqttUsernameMaxLen: number;
   mqttPasswordMaxLen: number;
   ownerLoginLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
+  ownerLoginUsernameLimiter: ReturnType<typeof import('express-rate-limit').rateLimit>;
   hasControlChars: (value: string) => boolean;
   verifyMqttCredentials: VerifyMqttCredentialsFn;
   resolveOwnerNodeIds: ResolveOwnerNodeIdsFn;
@@ -129,7 +130,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     res.json({ csrfToken: setCsrfCookie(req, res) });
   });
 
-  router.post('/owner/login', deps.ownerLoginLimiter, csrfProtection, async (req, res) => {
+  router.post('/owner/login', deps.ownerLoginLimiter, csrfProtection, deps.ownerLoginUsernameLimiter, async (req, res) => {
     try {
       const body = req.body as { mqttUsername?: string; mqttPassword?: string } | undefined;
       const mqttUsername = String(body?.mqttUsername ?? '').trim();

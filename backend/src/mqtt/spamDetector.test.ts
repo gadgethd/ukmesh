@@ -66,6 +66,31 @@ test('concurrent refresh callers share one bounded refresh', async t => {
 });
 
 
+test('new nodes are baselined for location and hop anomalies at runtime', async () => {
+  const id = 'B'.repeat(64);
+  const first = await evaluateAdvert({ ...advert, publicKey: id, srcNodeId: id, lat: 51.5, lon: -0.1, hopCount: 2 });
+  assert.equal(first.verdict, 'clean');
+  const jump = await evaluateAdvert({ ...advert, publicKey: id, srcNodeId: id, lat: 55.0, lon: -3.5, hopCount: 3 });
+  const names = jump.signals.map(signal => signal.name);
+  assert.ok(names.includes('LOCATION_JUMP_LARGE'));
+  assert.equal(jump.verdict, 'suspect');
+  const hop = await evaluateAdvert({ ...advert, publicKey: id, srcNodeId: id, lat: 55.0, lon: -3.5, hopCount: 16 });
+  assert.ok(hop.signals.some(signal => signal.name === 'HOP_ANOMALY'));
+});
+
+test('runtime name rotation produces a suspect verdict', async () => {
+  const id = 'C'.repeat(64);
+  for (const name of ['Name One', 'Name Two', 'Name Three', 'Name Four']) {
+    const result = await evaluateAdvert({ ...advert, publicKey: id, srcNodeId: id, name });
+    if (name === 'Name Four') {
+      assert.ok(result.signals.some(signal => signal.name === 'PUBLIC_KEY_NAME_ROTATION'));
+      assert.equal(result.verdict, 'suspect');
+    } else {
+      assert.equal(result.verdict, 'clean');
+    }
+  }
+});
+
 test('tracker and name populations remain bounded under distinct-key churn', async t => {
   t.mock.method(performance, 'now', () => 1_000_000);
   for (let i = 0; i < 10_020; i++) {

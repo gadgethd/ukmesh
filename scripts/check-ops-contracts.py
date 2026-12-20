@@ -76,11 +76,37 @@ def link_queue_defaults(contract, compose, example):
     return {spec['env'] for spec in limits.values()}
 
 
+def env_contract(compose, example):
+    """Required deployment defaults must be explicit in Compose and .env.example."""
+    documented = {}
+    for line in example.splitlines():
+        match = re.fullmatch(r"\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*", line)
+        if match and not line.lstrip().startswith('#'):
+            documented.setdefault(match[1], []).append(match[2].strip("'\""))
+    requirements = (
+        ('backend', 'TRUSTED_PROXY_PEERS', '172.30.0.10,172.30.0.11,172.30.0.12'),
+        ('backend', 'MQTT_SELF_ENROLLMENT', 'false'),
+    )
+    for service, name, expected in requirements:
+        environment = compose['services'][service].get('environment', {})
+        if isinstance(environment, list):
+            environment = dict(entry.split('=', 1) if '=' in entry else (entry, None) for entry in environment)
+        value = str(environment.get(name, '')).strip()
+        expression = re.fullmatch(r"\$\{([A-Z_][A-Z0-9_]*):-([^}]*)\}", value)
+        if not expression or expression[1] != name or expression[2] != expected:
+            raise ValueError(f'{service}.{name} must default from {name} to {expected}')
+        values = documented.get(name, [])
+        if len(values) != 1 or values[0] != expected:
+            raise ValueError(f'.env.example must document {name}={expected} exactly once')
+    return [name for _, name, _ in requirements]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', type=Path)
     parser.add_argument('--monitoring', action='store_true')
     parser.add_argument('--queue-defaults', action='store_true')
+    parser.add_argument('--env-contract', action='store_true')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     load = lambda path: yaml.safe_load(path.read_text())
@@ -97,8 +123,14 @@ def main():
             (args.root / '.env.example').read_text(),
         )
         print(f'Link queue defaults verified ({len(names)} limits across backend, mqtt-ingest, link-worker and .env.example).')
-    if not args.release and not args.monitoring and not args.queue_defaults:
-        parser.error('select --release, --monitoring or --queue-defaults')
+    if args.env_contract:
+        names = env_contract(
+            load(args.root / 'docker-compose.yml'),
+            (args.root / '.env.example').read_text(),
+        )
+        print(f'Deployment env defaults verified ({len(names)} variables).')
+    if not args.release and not args.monitoring and not args.queue_defaults and not args.env_contract:
+        parser.error('select --release, --monitoring, --queue-defaults or --env-contract')
 
 
 if __name__ == '__main__':
