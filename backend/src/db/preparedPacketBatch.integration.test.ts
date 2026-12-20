@@ -29,7 +29,7 @@ test('prepared packet batches preserve fresh values, privacy generations, chunk 
   reserved = await runtime.ingestPool.connect();
   const entries = Array.from({ length: 18 }, (_, i) => ({ observationId: randomUUID(), input: { ...buildPacketBatchInput({
     packetHash: (i + 1).toString(16).padStart(64, '0'),
-    rxNodeId: 'AA'.repeat(32), topic: `meshcore/LHR/${'AA'.repeat(32)}/packets`,
+    rxNodeId: 'AA'.repeat(32), srcNodeId: 'BB'.repeat(32), topic: `meshcore/LHR/${'AA'.repeat(32)}/packets`,
     network: i % 2 ? 'teesside' : 'ukmesh', packetType: 3, routeType: 1,
     pathHashes: ['BBBB', 'CCCC'], pathHashSizeBytes: 2, hopCount: 2, rawHex: '00', payload: { direction: 'rx' },
   }), time: new Date(Date.now() - i * 86_400_000) } }));

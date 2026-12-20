@@ -170,6 +170,16 @@ export function estimateOrigin(
   const minHop = hops.length ? Math.min(...hops) : null;
   const maxHop = hops.length ? Math.max(...hops) : null;
 
+  // Beyond a few relays, signal strength describes only the final radio
+  // link. Do not publish the midpoint of distant receivers as a source.
+  if (minHop != null && minHop > cfg.originNearHopMax + 2) {
+    return {
+      lat: null, lon: null, radiusKm: null, region: 'Unknown', confidence: 0,
+      level: 'insufficient', observerCount,
+      reasons: [`Nearest reception was ${minHop} hops away. Receiver locations alone cannot establish the source area.`],
+    };
+  }
+
   // The closest-receiver cohort: observers within `min-hop + slack` hops (but at
   // least everyone inside `originNearHopMax`). These sit nearest the source and
   // anchor the estimate; the far end of the flood is excluded entirely.

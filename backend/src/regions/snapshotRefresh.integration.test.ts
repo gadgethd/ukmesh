@@ -44,6 +44,8 @@ test('region repair follows real privacy convergence, certifies complete empty r
   await bootstrapBaseSchemaFixture(pool);
   await generateSampleDataset(['--data-dir', directory, '--count', '25']);
   await loadSampleDataset(['--data-dir', directory, '--database-url', url.href, '--reset', '--fast']);
+  // Exercise full suppression with a private source, independent of its relay prefix.
+  await pool.query("UPDATE mesh.packets SET src_node_id = 'AABB' || repeat('22', 30)");
   await prepareSampleDataset(url.href);
   process.env['DATABASE_URL'] = url.href;
   process.env['MESHCORE_WORKER_DATABASE_URL'] = url.href;

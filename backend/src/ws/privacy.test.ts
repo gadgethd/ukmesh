@@ -14,8 +14,8 @@ test('F01 broadcast authority checks observers, sources, all path widths and net
   for (const network of ['ukmesh', 'northeast', 'teesside']) {
     assert.equal(authorizePublicWsMessage(message({ network, rxNodeId: privateId, visibilityOk: true }), policy), null);
     assert.equal(authorizePublicWsMessage(message({ network, srcNodeId: privateId, visibilityOk: true }), policy), null);
-    for (const size of [1, 2, 3]) assert.equal(authorizePublicWsMessage(message({ network,
-      path: [privateId.slice(0, size * 2)], pathHashSizeBytes: size, visibilityOk: true }), policy), null);
+    for (const size of [1, 2, 3]) assert.ok(authorizePublicWsMessage(message({ network,
+      path: [privateId.slice(0, size * 2)], pathHashSizeBytes: size, visibilityOk: true }), policy));
   }
   assert.ok(authorizePublicWsMessage(message({ network: 'othernet', rxNodeId: privateId, visibilityOk: false }), policy));
   assert.equal(authorizePublicWsMessage(message({ rxNodeId: privateId, visibilityOk: true }), policy), null);
@@ -28,7 +28,7 @@ test('live packets fail closed until the privacy index is ready', () => {
   assert.equal(privacy.filterMessage(message), null);
 });
 
-test('private identities and relay prefixes are suppressed', () => {
+test('private identities and stale non-visible packets are suppressed', () => {
   const privacy = new PublicWsPrivacyIndex();
   privacy.replace([{ node_id: privateId, name: 'Home 🚫' }]);
 
@@ -55,7 +55,7 @@ test('F01 known private observer or source suppresses a stale visibility flag', 
   assert.equal(privacy.packetHasPrivateParticipant({ srcNodeId: privateId, visibilityOk: true }), true);
   assert.equal(privacy.packetHasPrivateParticipant({
     path: [privateId.slice(0, 4)], pathHashSizeBytes: 2, visibilityOk: true,
-  }), true);
+  }), false);
 });
 
 test('private node and link events are suppressed and live opt-outs update the index', () => {

@@ -266,7 +266,7 @@ export async function loadPathContext(
     const [nodeRows, linkMetrics, learningModel] = await Promise.all([
       query<MeshNode>(
         `SELECT node_id, name, lat, lon, iata, role, elevation_m, last_seen::text AS last_seen
-       FROM core.nodes
+       FROM core.public_path_nodes
        WHERE ($1::text[] IS NULL OR network = ANY($1))
          AND (name IS NULL OR name NOT LIKE '%🚫%')`,
         [resolverScope(network)],

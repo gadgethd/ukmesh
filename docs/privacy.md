@@ -68,9 +68,20 @@ reviewed lifecycle allowlist, verified through the inventory above.
 - Retained packet-path history never gains `payload`, `raw_hex`, or coordinate
   columns. Current node/location state is a separate model with public/owner DTO
   rules. Content-bearing tables always have an explicit retention policy.
-- Retained path visibility is derived from the current private-node prefix
-  tables. Stored `packet_paths` flags are a trigger-maintained cache and are
-  never the authority for a public or derived read.
+- Check the current endpoint identities for retained paths. A short relay
+  prefix may match many repeaters, so it cannot suppress a reception.
+  Stored `packet_paths` flags are a cache. Direct packets from a marked
+  source and adverts carrying the marker remain protected.
+- For a repeater marked 🚫, the public map and path resolvers use **Private**
+  and a stored display point chosen once between 820 and 1,590 metres from
+  the first usable GPS fix. The public ID preserves the three radio prefix
+  bytes and randomises the remainder. The internal mapping in
+  `core.repeater_display_points` survives coordinate updates and reappearance.
+  If a later location is too close to that point, withhold the marker.
+  Include this mapping in a reviewed erasure or database restoration.
+- MQTT observers are public. The database strips the marker from an
+  observer's display name when `last_mqtt_observer_seen_at` is present.
+  Hearing a relay over the air does not make that relay an observer.
 - Decryption outputs land only in short-retention tables (30 days).
 - New derived tables get a lifecycle policy at creation.
 - Erasure requests require identifying the relevant node-linked records and a

@@ -480,6 +480,19 @@ export interface IncidentListOptions {
   offset?: number;
 }
 
+// Constrain Timescale chunk selection to the original observation. JS Date
+// truncates fractional milliseconds, so match the whole stored millisecond.
+// OFFSET 0 keeps this correlated lookup from becoming a hash join over
+// the entire retained packet history when there are very few incidents.
+const visibleMemberSql = `EXISTS (
+  SELECT 1 FROM mesh.packets p
+   WHERE p.packet_hash = m.packet_hash AND p.network = m.network
+     AND p.packet_type = 5 AND p.time >= m.observed_at
+     AND p.time < m.observed_at + INTERVAL '1 millisecond'
+     AND ${publicPacketPrivacySql('p')}
+   OFFSET 0
+)`;
+
 export async function getPublicIncidents(
   options: IncidentListOptions = {},
   runQuery: SpamSqlQuery = poolSqlQuery,
@@ -500,11 +513,7 @@ export async function getPublicIncidents(
   where.push(`EXISTS (
          SELECT 1
            FROM analytics.spam_message_members m
-           JOIN mesh.packets p
-             ON p.packet_hash = m.packet_hash
-            AND p.network = m.network
-          WHERE m.incident_key = i.incident_key
-            AND ${publicPacketPrivacySql('p')}
+           WHERE m.incident_key = i.incident_key AND ${visibleMemberSql}
        )`);
   const limit = Math.max(1, Math.min(200, Math.floor(options.limit ?? 100)));
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
@@ -583,11 +592,7 @@ export async function getPublicIncident(
         AND EXISTS (
               SELECT 1
                 FROM analytics.spam_message_members m
-                JOIN mesh.packets p
-                  ON p.packet_hash = m.packet_hash
-                 AND p.network = m.network
-               WHERE m.incident_key = i.incident_key
-                 AND ${publicPacketPrivacySql('p')}
+                WHERE m.incident_key = i.incident_key AND ${visibleMemberSql}
             )`,
     [key],
   );
@@ -606,13 +611,7 @@ export async function getPublicIncident(
             m.min_hop_count, m.best_rssi, m.best_snr
      FROM analytics.spam_message_members m
      WHERE m.incident_key = $1
-       AND EXISTS (
-             SELECT 1
-               FROM mesh.packets p
-              WHERE p.packet_hash = m.packet_hash
-                AND p.network = m.network
-                AND ${publicPacketPrivacySql('p')}
-           )
+       AND ${visibleMemberSql}
      ORDER BY m.observed_at ASC
      LIMIT 500`,
     [key],
