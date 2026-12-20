@@ -43,7 +43,7 @@ type GetNodesFn = (
   region?: string,
   options?: GetNodesOptions,
 ) => Promise<NodeRecord[]>;
-type GetNodeHistoryFn = (nodeId: string, hours: number, network: string) => Promise<unknown>;
+type GetNodeHistoryFn = (nodeId: string, hours: number, network: string) => Promise<Record<string, unknown>[]>;
 type GetNodeAdvertsFn = (publicKey: string, hours: number, limit: number, network: string) => Promise<unknown>;
 type GetTopAdvertingRepeatersFn = (hours: number, limit: number, network: string) => Promise<unknown[]>;
 type RequireLocalOnlyFn = (req: Request, res: Response) => boolean;
@@ -566,7 +566,10 @@ export function registerNodeRoutes(router: Router, deps: NodesRouteDeps): () => 
       const network = resolvePublicNetworkScope(req.query['network'], req.headers);
       await publicJson(res, getPublicVisibilityGeneration, generation => historyReads.run(
         JSON.stringify([generation, id, hours, network]), async () => {
-          const value = await getNodeHistory(id, hours, network);
+          const rows = await getNodeHistory(id, hours, network);
+          const value = rows.map(({ time, src_node_id, hop_count, rssi, snr }) => ({
+            time, src_node_id, hop_count, rssi, snr,
+          }));
           return PreparedJson(value, JSON.stringify(value), item => structuredClone(item));
         },
         LARGE_READ_BATCH_SIZE,
