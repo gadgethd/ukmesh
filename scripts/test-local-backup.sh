@@ -29,3 +29,22 @@ if DAY=5 ./local-backup.sh; then exit 1; fi
 sets=(backups/backup-*)
 [[ ${#sets[@]} == 12 && ${sets[0]} == backups/backup-20260102* ]]
 echo "Local rotation and failed verification checks passed"
+
+# Test the restore gate without allocating disk space or starting a database.
+cat >df <<'STUB'
+#!/usr/bin/env bash
+echo "$FREE_BYTES"
+STUB
+cat >restore-drill.sh <<'STUB'
+#!/usr/bin/env bash
+touch restore-started
+STUB
+chmod +x df restore-drill.sh
+export PATH="$root:$PATH"
+unset MIN_FREE_GB
+if FREE_BYTES=$((10 * 1024 ** 3 - 1)) ./local-backup.sh restore; then exit 1; fi
+[[ ! -e restore-started ]]
+FREE_BYTES=$((10 * 1024 ** 3)) ./local-backup.sh restore
+[[ -e restore-started ]]
+if MIN_FREE_GB=11 FREE_BYTES=$((10 * 1024 ** 3)) ./local-backup.sh restore; then exit 1; fi
+echo "Restore space threshold and override checks passed"
