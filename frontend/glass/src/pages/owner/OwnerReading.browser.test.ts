@@ -61,6 +61,10 @@ browserTest('owner reports have labelled UTC, readable status and only necessary
       await page.setViewportSize({ width, height: 844 });
       const panels = page.locator(regions);
       await expect(panels).toHaveCount(6);
+      // The four neighbour readings fit side by side even in the phone layout.
+      await expect.poll(() => page.locator('.owner-neighbors__table-wrap').evaluate(el =>
+        el.scrollWidth - el.clientWidth,
+      )).toBe(0);
       await expect.poll(() => panels.evaluateAll(elements => elements.every(el => {
         const needsKeyboard = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
         return needsKeyboard

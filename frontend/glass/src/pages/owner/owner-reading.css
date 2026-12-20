@@ -4,6 +4,28 @@
   border-radius: var(--radius);
 }
 
+/* The neighbours report can be narrow in a four-column grid or on a phone.
+   Keep all four readings together without shrinking the type or clipping IDs. */
+.owner-field .owner-neighbors {
+  container-type: inline-size;
+}
+@container (max-width: 320px) {
+  .owner-field .owner-neighbors__table :is(th, td) {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 360px) {
+  .owner-field .owner-reports[open] {
+    padding-inline: 8px;
+  }
+  .owner-field .owner-reports[open] > summary {
+    padding-inline: calc(var(--panel-inset) - 8px);
+  }
+  .owner-field .owner-reports .owner-panel {
+    padding-inline: 8px;
+  }
+}
+
 /* The selected card can sit over the brightest part of the animated sky. */
 .owner-node-identities .owner-node-identity__head > span {
   color: #d8e2e5;

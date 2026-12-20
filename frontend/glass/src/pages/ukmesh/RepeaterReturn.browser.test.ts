@@ -131,6 +131,12 @@ browserTest('empty DEV search leaves nearby access and dated archive matches in 
     const match = page.getByRole('option').first();
     await expect(match).toContainText('DEV archive · 13 Dec 2026');
     await expect(match).toContainText(first.name);
+    await input.press('Shift+Tab');
+    await expect(page.getByRole('link', { name: 'Archived repeaters' })).toBeFocused();
+    await expect(input).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Tab');
+    await expect(input).toBeFocused();
+    await expect(match).toContainText(first.name);
     // While the list is open the combobox hides outside controls from AT.
     // A sighted phone user can still tap Find nearby without dismissing it.
     await page.locator('.repeater-locate').tap({ trial: true });

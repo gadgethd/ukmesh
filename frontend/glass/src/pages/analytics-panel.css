@@ -188,7 +188,9 @@ html[data-glass] .site-main .analysis-view .stats-page__tabs .stats-page__tab:is
 .analysis-view .analysis-score { display:inline-flex; width:100%; min-width:56px; align-items:center; justify-content:end; gap:8px; font-family:var(--font-mono) }
 .analysis-view .analysis-score i { flex-shrink:1; height:6px; background:var(--accent); border-radius:2px }
 .analysis-view .stats-page__tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:0 0 var(--panel-gap) }
-html[data-glass] .site-main .analysis-view .stats-page__tabs .stats-page__tab { text-align:center; padding-inline:3px; font-size:14px; min-height:36px; width:auto }
+html[data-glass] .site-main .analysis-view .stats-page__tabs .stats-page__tab {
+  display:grid; place-items:center; text-align:center; padding-inline:3px; font-size:14px; min-height:36px; width:auto;
+}
 html[data-glass] .site-main .analysis-view .stats-page__tabs .stats-page__tab--active { background:var(--accent-dim) }
 .analysis-view .stats-page__tabpanel { min-width:0; padding:0 }
 .analysis-view .stats-page__tabpanel>.analysis-note { font-size:14px; margin:0 0 14px; color:var(--text-secondary) }

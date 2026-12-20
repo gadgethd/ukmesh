@@ -209,6 +209,15 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(page.locator('.stats-details dd')).toHaveText([
       'Adverts · 94,437', 'Flood · 112,520', '103,840 of 136,632', '3.5 dB',
     ]);
+    const offsets = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+      const range = document.createRange();
+      range.selectNodeContents(tab);
+      const label = range.getBoundingClientRect();
+      const target = tab.getBoundingClientRect();
+      return Math.abs((label.top + label.bottom - target.top - target.bottom) / 2);
+    }));
+    assert.equal(offsets.length, 4);
+    assert.ok(offsets.every(offset => offset <= 2), 'centre labels inside the Statistics tabs');
     await page.locator('.analysis-plot').press('Home');
     await expect(page.locator('.analysis-plot')).toHaveAttribute('aria-valuetext', '7 Dec · 00:00–01:00 UTC · 4,617 receptions');
     await page.getByLabel('Reporting window').selectOption('day');
