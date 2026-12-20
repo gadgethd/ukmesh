@@ -64,6 +64,10 @@ browserTest('topology preserves native layers, selection and controls across rep
     await expect(samples.first()).toHaveCSS('background-color', 'rgb(97, 234, 255)');
     await expect(samples.last()).toHaveCSS('background-color', 'rgb(195, 205, 211)');
     await expect(page.locator('.topology-page__map-legend')).toContainText('Bridge in this sample');
+    await expect.poll(() => canvas.evaluate(plot => {
+      const key = document.querySelector('.topology-page__map-legend')!;
+      return key.getBoundingClientRect().top - plot.getBoundingClientRect().bottom;
+    }), { message: 'the legend must leave all markers visible' }).toBeGreaterThanOrEqual(-1);
     await expect(page.locator('.topology-selected')).toContainText('Bridge in this sample');
     await expect(page.locator('.topology-link-sample.is-limited')).toHaveCSS('mask-image', /repeating-linear-gradient/);
     const map = await mapHandle(page);

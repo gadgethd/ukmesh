@@ -89,7 +89,21 @@ html[data-glass] .network-tool {
   border:1px solid var(--border);
   box-shadow:var(--preview-shadow);
 }
-.mesh-atlas .topology-page__map-legend {font:13px/1.45 var(--font-body);bottom:36px;color:#dbe5ed}
+/* Reserve a strip for the key so it never obscures stations when the map fits
+   its bounds or the operator pans to a different area. */
+.mesh-topology .topology-page__map {display:flex;flex-direction:column;container-type:inline-size}
+.mesh-topology .topology-page__map>.embedded-map {flex:1;min-height:0}
+.mesh-topology .topology-page__map-legend {
+  position:static;display:flex;flex-wrap:wrap;gap:4px 18px;
+  border-radius:0;border-width:1px 0 0;max-width:none;background:#102638;
+  padding:8px 12px;font:var(--content-note)/1.45 var(--font-body);color:#dbe5ed;
+}
+@container (min-width:390px) {
+  .mesh-topology .topology-page__map-legend {display:grid;grid-template-columns:auto auto;justify-content:center}
+}
+@container (min-width:680px) {
+  .mesh-topology .topology-page__map-legend {grid-template-columns:repeat(4,auto);column-gap:clamp(18px,3cqw,40px)}
+}
 .mesh-atlas .topology-page__map-legend span {display:grid;grid-template-columns:18px auto;column-gap:6px;align-items:center}
 .mesh-atlas .topology-page__map-legend i {justify-self:center;margin:0}
 .mesh-atlas .topology-link-sample {width:18px;height:3px;border-radius:2px}
@@ -126,7 +140,6 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
   .mesh-atlas {height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto}
   .mesh-atlas :is(.topology-page__map,.regions-page__map) {height:clamp(350px,54dvh,600px);grid-row:1}
   .mesh-topology .atlas-ranking {flex:none;max-height:360px}
-  .mesh-topology .topology-page__map-legend {font-size:12px;right:auto;left:12px}
   .atlas-layers {display:flex;flex-wrap:wrap;gap:8px 18px}
 }
 .tropo-page .forecast-run {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;color:var(--text-secondary);font-size:14px;margin-bottom:16px}
@@ -210,11 +223,6 @@ html[data-glass] .atlas-rail {backdrop-filter:blur(20px) saturate(145%)}
   font:500 13px/1.4 var(--font-body);
 }
 .mesh-atlas .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {border-top-color:#0a1c2f}
-@media(max-width:940px){
-  .mesh-atlas .topology-page__map:has(>.embedded-map) {display:flex;flex-direction:column}
-  .mesh-atlas .topology-page__map>.embedded-map {flex:1;min-height:0}
-  .mesh-topology .topology-page__map-legend {position:static;border-radius:0;border-width:1px 0 0;display:flex;flex-wrap:wrap;gap:4px 18px;max-width:none;background:#102638;padding:8px 12px}
-}
 
 .atlas-search {
   width: 100%;
