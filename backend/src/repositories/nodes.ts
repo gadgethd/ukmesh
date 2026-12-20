@@ -238,6 +238,12 @@ export function createNodeRepository(query: DatabaseQueryFn): NodeRepository {
           rowHydration: scopedCandidates?.rowHydration ?? 'ordered-scan',
         } : undefined,
       });
+      // Apply the same cursor, network, freshness and search checks to
+      // display points, before the final merged sort and page limit.
+      const mapSource = scopedCandidates ? source : `(
+        SELECT * FROM ${source} identities
+        UNION ALL SELECT * FROM core.public_repeater_masks n WHERE ${where}
+      )`;
       const selectedFields = fields
         .map((field) => {
           if (field === 'last_seen') {
@@ -251,7 +257,7 @@ export function createNodeRepository(query: DatabaseQueryFn): NodeRepository {
         .join(', ');
       const result = await query<Record<string, unknown>>(
         `/* ukmesh:node-map */ SELECT ${selectedFields}
-           FROM ${source} n
+           FROM ${mapSource} n
           ORDER BY n.node_id
           LIMIT $${limitParameter}`,
         [...filters.params, snapshot, cursor, limit + 1, ...(search ? [search] : []), ...(narrowSearch ? [literalPattern] : [])],

@@ -57,6 +57,10 @@ export async function getNodes(
   const optionalFields = fields === 'full'
     ? `, n.hardware_model, n.public_key, n.elevation_m`
     : ', n.elevation_m, n.public_key';
+  const source = scope.regionParam ? regionNodeSourceSql(scope.regionParam) : publicIdentityNodeSourceSql();
+  const mapSource = !scope.regionParam && !observer
+    ? `(SELECT * FROM ${source} identities UNION ALL SELECT * FROM core.public_repeater_masks)`
+    : source;
   const res = await query<{
     node_id: string;
     name: string | null;
@@ -79,7 +83,7 @@ export async function getNodes(
        ${nodeEffectiveOnlineSql('n')} AS is_online,
        n.advert_count
        ${optionalFields}
-     FROM ${scope.regionParam ? regionNodeSourceSql(scope.regionParam) : publicIdentityNodeSourceSql()} n
+     FROM ${mapSource} n
      ${whereClause}
      ORDER BY ${nodeEffectiveLastSeenSql('n')} DESC, n.node_id`,
     params,

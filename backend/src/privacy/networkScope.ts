@@ -38,14 +38,6 @@ export function packetExcludesPrivateNodesSql(packetAlias: string): string {
     SELECT 1 FROM core.nodes private_node
     WHERE private_node.name LIKE '%🚫%'
       AND ${privateNodePacketNetworkMatchSql('private_node', packet)}
-      AND (
-        private_node.node_id IN (${packet}.rx_node_id, ${packet}.src_node_id)
-        OR EXISTS (
-          SELECT 1
-          FROM unnest(COALESCE(${packet}.path_hashes, ARRAY[]::text[])) AS path_hash
-          WHERE ${packet}.path_hash_size_bytes BETWEEN 1 AND 3
-            AND UPPER(private_node.node_id) LIKE UPPER(path_hash) || '%'
-        )
-      )
+      AND private_node.node_id IN (${packet}.rx_node_id, ${packet}.src_node_id)
   )`;
 }

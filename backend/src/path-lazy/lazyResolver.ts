@@ -357,7 +357,7 @@ export async function lazyResolvePath(
       lon: number | null;
     }>(
       `SELECT node_id, name, lat, lon
-         FROM core.nodes
+         FROM core.public_path_nodes
         WHERE ($1::text[] IS NULL OR network = ANY($1))
           AND (name IS NULL OR name NOT LIKE '%🚫%')
           AND (${whereClauses.join(' OR ')})

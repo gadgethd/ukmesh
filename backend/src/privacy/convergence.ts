@@ -19,13 +19,18 @@ export type ConvergenceOptions = {
 
 // Fixed identifiers only. Both packet stores use the authoritative DB policy,
 // including framing validation and the shared UK privacy-network scope.
-// Normalize legacy lowercase hashes before calling the path helper, just as
-// the packet INSERT classifier compares UPPER(packet_prefix) in migration 046.
-const privateMatch = `meshcore_path_matches_private(network, rx_node_id, src_node_id,
-  ARRAY(SELECT UPPER(hash) FROM unnest(path_hashes) AS hash), path_hash_size_bytes)`;
-const validAndPublic = `(meshcore_path_is_valid(path_hashes, path_hash_size_bytes) IS TRUE) AND NOT ${privateMatch}`;
+function visibilityExpressions(target: Target) {
+  const endpoint = 'meshcore_path_matches_private(network, rx_node_id, src_node_id, path_hashes, path_hash_size_bytes)';
+  const privateMatch = target === 'packets'
+    ? `(${endpoint} OR (packet_type IS NOT DISTINCT FROM 4 AND
+        COALESCE(payload->'appData'->>'name',payload->>'name','') LIKE '%🚫%'))`
+    : endpoint;
+  const validAndPublic = `(meshcore_path_is_valid(path_hashes, path_hash_size_bytes) IS TRUE) AND NOT ${privateMatch}`;
+  return { privateMatch, validAndPublic };
+}
 
 function classification(target: Target): string {
+  const { privateMatch, validAndPublic } = visibilityExpressions(target);
   return `SELECT row_to_classify.*,
     ${privateMatch} AS expected_private,
     ${validAndPublic} AS expected_visible
@@ -136,6 +141,7 @@ export async function convergePacketVisibility(pool: Pick<pg.Pool, 'connect'>, o
     for (const target of ['packets', 'packet_paths'] as const) {
       // Compare to the very same expressions used for inspection. No blanket
       // flag resets, time cutoffs, node filters, or skipped compressed chunks.
+      const { privateMatch, validAndPublic } = visibilityExpressions(target);
       const result = await client.query(`UPDATE ${target} row_to_classify
         SET is_private = ${privateMatch}, visibility_ok = ${validAndPublic}
         WHERE is_private IS DISTINCT FROM ${privateMatch}

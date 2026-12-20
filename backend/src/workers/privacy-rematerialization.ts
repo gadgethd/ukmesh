@@ -33,85 +33,30 @@ type QueueRow = {
 };
 type Chunk = { range_start: Date; range_end: Date };
 
-// The two assignment expressions below are copied verbatim from migration 049.
-// Keep packet privacy semantics here aligned with the deployed DB function.
+// Recheck only endpoints. A relay prefix never changes packet visibility.
+const endpointPrivate = (alias: string) => `meshcore_path_matches_private(
+  ${alias}.network, ${alias}.rx_node_id, ${alias}.src_node_id,
+  ${alias}.path_hashes, ${alias}.path_hash_size_bytes)`;
+const packetPrivate = `(${endpointPrivate('p')} OR
+  (p.packet_type IS NOT DISTINCT FROM 4 AND
+   COALESCE(p.payload->'appData'->>'name', p.payload->>'name', '') LIKE '%🚫%'))`;
+
 const PACKET_UPDATE_SQL = `UPDATE mesh.packets p
-     SET is_private = EXISTS (
-           SELECT 1
-           FROM core.private_node_prefixes pp
-           WHERE (
-               pp.network = p.network
-               OR (
-                 pp.network IN ('ukmesh', 'northeast', 'teesside')
-                 AND p.network IN ('ukmesh', 'northeast', 'teesside')
-               )
-             )
-             AND (
-               pp.node_id IN (p.rx_node_id, p.src_node_id)
-               OR (
-                 p.path_hash_size_bytes = pp.prefix_size_bytes
-                 AND EXISTS (
-                   SELECT 1
-                   FROM unnest(COALESCE(p.path_hashes, ARRAY[]::text[])) AS packet_prefix
-                   WHERE UPPER(packet_prefix) = pp.prefix
-                 )
-               )
-             )
-         ),
-         visibility_ok = (
-           (COALESCE(cardinality(p.path_hashes), 0) = 0 OR p.path_hash_size_bytes BETWEEN 1 AND 3)
-           AND NOT EXISTS (
-             SELECT 1
-             FROM core.private_node_prefixes pp
-             WHERE (
-                 pp.network = p.network
-                 OR (
-                   pp.network IN ('ukmesh', 'northeast', 'teesside')
-                   AND p.network IN ('ukmesh', 'northeast', 'teesside')
-                 )
-               )
-               AND (
-                 pp.node_id IN (p.rx_node_id, p.src_node_id)
-                 OR (
-                   p.path_hash_size_bytes = pp.prefix_size_bytes
-                   AND EXISTS (
-                     SELECT 1
-                     FROM unnest(COALESCE(p.path_hashes, ARRAY[]::text[])) AS packet_prefix
-                     WHERE UPPER(packet_prefix) = pp.prefix
-                   )
-                 )
-               )
-           )
-         )
-   WHERE p.time >= $1 AND p.time < $2
-     AND (
-       p.rx_node_id = $3 OR p.src_node_id = $3
-       OR ((p.network = $4 OR (p.network IN ('ukmesh', 'northeast', 'teesside')
-         AND $4 IN ('ukmesh', 'northeast', 'teesside')))
-         AND EXISTS (
-           SELECT 1 FROM unnest(COALESCE(p.path_hashes, ARRAY[]::text[])) AS pp
-           WHERE UPPER(pp) IN (UPPER(LEFT($3, 2)), UPPER(LEFT($3, 4)), UPPER(LEFT($3, 6)))
-         ))
-     )`;
+   SET is_private = ${packetPrivate},
+       visibility_ok = meshcore_path_is_valid(p.path_hashes,p.path_hash_size_bytes) IS TRUE AND NOT ${packetPrivate}
+ WHERE p.time >= $1 AND p.time < $2
+   AND (p.rx_node_id = $3 OR p.src_node_id = $3)
+   AND (p.network = $4 OR (p.network IN ('ukmesh','northeast','teesside')
+        AND $4 IN ('ukmesh','northeast','teesside')))`;
 
 const PATH_UPDATE_SQL = `UPDATE mesh.packet_paths path
-       SET is_private = meshcore_path_matches_private(
-             path.network, path.rx_node_id, path.src_node_id,
-             path.path_hashes, path.path_hash_size_bytes
-           ),
-           visibility_ok = meshcore_path_is_valid(
-             path.path_hashes, path.path_hash_size_bytes
-           ) AND NOT meshcore_path_matches_private(
-             path.network, path.rx_node_id, path.src_node_id,
-             path.path_hashes, path.path_hash_size_bytes
-           )
-     WHERE path.time >= $1 AND path.time < $2
-       AND (path.rx_node_id = $3 OR path.src_node_id = $3
-         OR ((path.network = $4 OR (path.network IN ('ukmesh', 'northeast', 'teesside')
-           AND $4 IN ('ukmesh', 'northeast', 'teesside')))
-           AND path.path_hashes && ARRAY[
-             UPPER(LEFT($3, 2)), UPPER(LEFT($3, 4)), UPPER(LEFT($3, 6))
-           ]::text[]))`;
+   SET is_private = ${endpointPrivate('path')},
+       visibility_ok = meshcore_path_is_valid(path.path_hashes,path.path_hash_size_bytes) IS TRUE
+                       AND NOT ${endpointPrivate('path')}
+ WHERE path.time >= $1 AND path.time < $2
+   AND (path.rx_node_id = $3 OR path.src_node_id = $3)
+   AND (path.network = $4 OR (path.network IN ('ukmesh','northeast','teesside')
+        AND $4 IN ('ukmesh','northeast','teesside')))`;
 
 export type PrivacyClaimReconciliation = {
   /** Rows whose lease had expired and are now retryable or terminally failed. */

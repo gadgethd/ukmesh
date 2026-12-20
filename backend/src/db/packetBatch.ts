@@ -456,6 +456,8 @@ export async function persistEntriesCore(
          SELECT i.*,
            COALESCE(i.observation_id_in, gen_random_uuid()) AS observation_id,
            CASE
+             WHEN i.packet_type = 4 AND COALESCE(i.payload::jsonb->'appData'->>'name',
+               i.payload::jsonb->>'name','') LIKE '%🚫%' THEN TRUE
              WHEN visibility.generation > 0 AND (
                remat.active OR i.prefix_cache_generation IS DISTINCT FROM visibility.generation
              ) THEN meshcore_path_matches_private(
