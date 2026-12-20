@@ -20,7 +20,7 @@ import { createBeaconPublicAuthority } from '../beacon/publicAuthority.js';
 import { createApiRuntime } from './routes.js';
 import { initSpamMessageAnalyzer, stopSpamMessageAnalyzer } from '../spam/analyzer.js';
 import { createBackendSiteRoutes } from '../backend-site/routes.js';
-import { isTrustedProxyPeer } from '../http/trustedProxy.js';
+import { isTrustedProxyPeer, trustedProxyPeerCount } from '../http/trustedProxy.js';
 import { getConvergedOwnerAclReadiness, ownerAuthorizationAvailable, startOwnerAuthorizationReconciler, stopOwnerAuthorizationReconciler } from '../owner/ownerAclReconciler.js';
 import { createOwnerLastHopPrewarm } from '../owner/ownerLastHopPrewarm.js';
 import { applySecurityHeaders } from '../security/operatorAuth.js';
@@ -167,22 +167,28 @@ export async function startApiService(options: {
   });
 
   const app = express();
+  app.disable('x-powered-by');
   app.use(requestContextMiddleware);
   app.use(observeHttpRequest);
 
   // Only the fixed Compose Nginx peers may supply client identity. Broad
   // private-range trust lets a direct container or host caller spoof quotas.
   app.set('trust proxy', (ip: string) => isTrustedProxyPeer(ip));
+  if (trustedProxyPeerCount() === 0) {
+    console.warn('[security] TRUSTED_PROXY_PEERS is empty — per-IP rate limits and WebSocket admission will share one bucket');
+  }
 
   // Gzip compression for bounded JSON and static responses.
   app.use(compression());
 
-  // CORS — allow only our own domains for browser cross-origin requests
+  // CORS — allow only our own domains for browser cross-origin requests.
+  // Disallowed origins proceed without access-control headers instead of
+  // throwing through the error middleware (which answered 500).
   app.use(cors({
     origin: (origin, cb) => {
       // No origin = same-origin request (or curl/server-to-server) — allow
       if (!origin || ALLOWED_ORIGINS.includes(origin)) cb(null, true);
-      else cb(new Error('CORS: origin not allowed'));
+      else cb(null, false);
     },
   }));
 
@@ -193,7 +199,7 @@ export async function startApiService(options: {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org https://openstreetmap.org https://*.openstreetmap.org; connect-src 'self' wss: https:; font-src 'self' data:",
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org https://openstreetmap.org https://*.openstreetmap.org; connect-src 'self' wss://mqtt.ukmesh.com:443 wss://dev.ukmesh.com https://tiles.openfreemap.org https://*.openstreetmap.org https://openstreetmap.org https://api.open-meteo.com; font-src 'self' data:",
     );
     next();
   });

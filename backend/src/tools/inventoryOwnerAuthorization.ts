@@ -8,6 +8,7 @@ import {
 } from '../owner/ownerAuth.js';
 import { parseAcl, readAclFile, renderOwnerAcl } from '../mqtt/aclManager.js';
 import { parseOwnerGrantConfig } from '../owner/ownerGrantConfig.js';
+import { buildOwnerAclGrants } from '../owner/ownerAclGrants.js';
 import { getPublicFeedConfig } from '../owner/publicFeedConfig.js';
 import {
   getActivePublicFeedReaderUsernames,
@@ -47,25 +48,15 @@ async function main(): Promise<void> {
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
-  const explicitPublicFeedReaderSet = new Set(explicitPublicFeedReaders);
-  const grants = snapshot.map((account) => {
-    const publicFeedRead = explicitPublicFeedReaderSet.has(account.mqttUsername)
-      || (account.isActive && publicFeedReaders.has(account.mqttUsername));
-    return {
-      mqttUsername: account.mqttUsername,
-      nodeIds: account.isActive ? account.nodeIds : [],
-      ...(publicFeedRead ? { publicFeedRead: true } : {}),
-    };
-  });
-  const snapshotUsernames = new Set(grants.map((grant) => grant.mqttUsername));
-  for (const mqttUsername of explicitPublicFeedReaders) {
-    if (snapshotUsernames.has(mqttUsername)) continue;
-    grants.push({
-      mqttUsername,
-      nodeIds: [],
-      publicFeedRead: true,
-    });
-  }
+  const grants = buildOwnerAclGrants(
+    snapshot,
+    publicFeedReaders,
+    explicitPublicFeedReaders,
+    String(process.env['OWNER_ACL_ALLOW_EMPTY_USERS'] ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
   const unmanagedUsers = String(process.env['OWNER_ACL_UNMANAGED_USERS'] ?? 'backend,test,test2')
     .split(',')
     .map((value) => value.trim())
@@ -74,13 +65,7 @@ async function main(): Promise<void> {
     aclContent,
     grants,
     unmanagedUsers,
-    [
-      ...String(process.env['OWNER_ACL_ALLOW_EMPTY_USERS'] ?? '')
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean),
-      ...explicitPublicFeedReaders,
-    ],
+    explicitPublicFeedReaders,
     [String(process.env['MQTT_USERNAME'] ?? 'backend').trim() || 'backend'],
     String(process.env['OWNER_ACL_SYSTEM_READWRITE_TOPICS'] ?? 'public/#')
       .split(',')

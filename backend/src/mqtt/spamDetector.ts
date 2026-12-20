@@ -177,6 +177,19 @@ function evictOldest<K, V>(map: Map<K, V>, capacity: number): void {
   }
 }
 
+// Runtime baselines for nodes that are not (yet) in the established snapshot.
+// Newly enrolled identities otherwise bypass location and hop anomaly checks
+// until they accumulate enough history to become "established".
+type RuntimeNodeBaseline = { lat?: number; lon?: number; hopCount?: number };
+const runtimeNodeBaselines = new Map<string, RuntimeNodeBaseline>();
+
+function updateRuntimeBaseline(key: string, patch: RuntimeNodeBaseline): RuntimeNodeBaseline | undefined {
+  const previous = runtimeNodeBaselines.get(key);
+  if (!previous) evictOldest(runtimeNodeBaselines, SPAM_RUNTIME_TRACKER_MAX);
+  runtimeNodeBaselines.set(key, { ...previous, ...patch });
+  return previous;
+}
+
 // ---------------------------------------------------------------------------
 // Startup & refresh
 // ---------------------------------------------------------------------------
@@ -522,17 +535,26 @@ function isStrongKey(stats: IdentityKeyStats): boolean {
 function checkLocationJump(srcNodeId: string, lat?: number, lon?: number): Signal[] {
   if (lat == null || lon == null) return [];
   const established = establishedNodes.get(srcNodeId);
-  if (!established) return [];
+  let baseline: { lat: number; lon: number } | undefined = established;
+  if (!established) {
+    const key = trackerKey(srcNodeId);
+    const previous = runtimeNodeBaselines.get(key);
+    baseline = previous?.lat != null && previous.lon != null
+      ? { lat: previous.lat, lon: previous.lon }
+      : undefined;
+    updateRuntimeBaseline(key, { lat, lon });
+  }
+  if (!baseline) return [];
 
-  const dist = haversineKm(established.lat, established.lon, lat, lon);
+  const dist = haversineKm(baseline.lat, baseline.lon, lat, lon);
   if (dist >= LOCATION_JUMP_LARGE_KM) {
     return [sig('LOCATION_JUMP_LARGE',
-      `Established node jumped ${dist.toFixed(0)} km (was ${established.lat.toFixed(3)},${established.lon.toFixed(3)}; now ${lat.toFixed(3)},${lon.toFixed(3)})`
+      `${established ? 'Established node' : 'New node'} jumped ${dist.toFixed(0)} km (was ${baseline.lat.toFixed(3)},${baseline.lon.toFixed(3)}; now ${lat.toFixed(3)},${lon.toFixed(3)})`
     )];
   }
   if (dist >= LOCATION_JUMP_MEDIUM_KM) {
     return [sig('LOCATION_JUMP_MEDIUM',
-      `Established node jumped ${dist.toFixed(0)} km`
+      `${established ? 'Established node' : 'New node'} jumped ${dist.toFixed(0)} km`
     )];
   }
   return [];
@@ -617,10 +639,20 @@ function checkNameRotation(srcNodeId: string, name: string): Signal[] {
 function checkHopAnomaly(srcNodeId: string, hopCount?: number): Signal[] {
   if (hopCount == null) return [];
   const established = establishedNodes.get(srcNodeId);
-  if (!established) return [];
-  if (established.avgHops <= HOP_ANOMALY_ESTABLISHED && hopCount >= HOP_ANOMALY_THRESHOLD) {
+  if (established) {
+    if (established.avgHops <= HOP_ANOMALY_ESTABLISHED && hopCount >= HOP_ANOMALY_THRESHOLD) {
+      return [sig('HOP_ANOMALY',
+        `Established node (avg hops ${established.avgHops.toFixed(1)}) suddenly at ${hopCount} hops`
+      )];
+    }
+    return [];
+  }
+  const key = trackerKey(srcNodeId);
+  const previous = runtimeNodeBaselines.get(key)?.hopCount;
+  updateRuntimeBaseline(key, { hopCount });
+  if (previous != null && previous <= HOP_ANOMALY_ESTABLISHED && hopCount >= HOP_ANOMALY_THRESHOLD) {
     return [sig('HOP_ANOMALY',
-      `Established node (avg hops ${established.avgHops.toFixed(1)}) suddenly at ${hopCount} hops`
+      `Node observed at ${previous} hops is now at ${hopCount} hops`
     )];
   }
   return [];
@@ -732,20 +764,32 @@ export async function evaluateAdvert(advert: {
   );
 
   let verdict: Verdict = 'clean';
+  // Both the database-backed severe rotation and the runtime name-rotation
+  // signal count here; previously the runtime signal never reached a verdict.
+  const nameRotationSignal = signals.some((signal) => signal.name === 'PUBLIC_KEY_NAME_ROTATION');
   if (
     (identityBurst && ((nameStats?.evidencedKeys ?? 0) >= 6 || (nameStats?.strongKeys ?? 0) >= 2 || extremeFlood))
     || (identityConfirmed && (nameStats?.strongKeys ?? 0) >= 5 && (nameStats?.maxEvidencedKeysPerHour ?? 0) >= 3)
     || (keyRotationSevere && extremeFlood && totalScore >= BLOCK_THRESHOLD)
+    || (nameRotationSignal && extremeFlood && totalScore >= BLOCK_THRESHOLD)
   ) {
     verdict = 'spam';
   } else if (
     identityConfirmed
     || identityBurst
     || keyRotationSevere
+    || nameRotationSignal
     || largeLocationJump
     || (extremeFlood && supportingSignals.length > 0 && totalScore >= FLAG_THRESHOLD)
   ) {
     verdict = 'suspect';
+  }
+
+  if (verdict === 'clean' && signals.length > 0 && totalScore >= FLAG_THRESHOLD) {
+    console.log(
+      `[spam-detect] signals below verdict: score=${totalScore} key=${normalizedKey.slice(0, 12)}… `
+      + `signals=${signals.map((signal) => signal.name).join(',')}`,
+    );
   }
 
   return { signals, totalScore, verdict, canonicalKey };

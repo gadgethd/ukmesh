@@ -1,5 +1,5 @@
 import { rateLimit } from 'express-rate-limit';
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 
 export function parseApiRateLimitMax(
   value = process.env['API_RATE_LIMIT_MAX'],
@@ -46,6 +46,26 @@ export const OWNER_LOGIN_LIMITER = rateLimit({
   max: 8,
   standardHeaders: true,
   legacyHeaders: false,
+  message: { error: 'Too many login attempts, try again in 15 minutes' },
+});
+
+function ownerLoginUsername(req: Request): string | undefined {
+  const raw = (req.body as { mqttUsername?: unknown } | undefined)?.mqttUsername;
+  if (typeof raw !== 'string') return undefined;
+  const username = raw.trim().toLowerCase();
+  return username || undefined;
+}
+
+// Per-username failure budget so a distributed guesser cannot ride the
+// per-IP owner limiter across many source addresses.
+export const OWNER_LOGIN_USERNAME_LIMITER = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  skip: (req) => ownerLoginUsername(req) === undefined,
+  keyGenerator: (req) => ownerLoginUsername(req) ?? '',
   message: { error: 'Too many login attempts, try again in 15 minutes' },
 });
 

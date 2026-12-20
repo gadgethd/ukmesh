@@ -33,7 +33,9 @@ def require(condition, message):
 
 
 def object_id(data):
-    return hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+    # Git blob object id: SHA-1 is mandated by the Git object format here, not
+    # used as a security primitive (compared with stored git object hashes).
+    return hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data, usedforsecurity=False).hexdigest()
 
 
 @lru_cache(maxsize=None)

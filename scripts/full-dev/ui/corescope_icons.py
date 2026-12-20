@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+from defusedxml.ElementTree import fromstring as parse_svg_string
 
 SVG_NS = 'http://www.w3.org/2000/svg'
 SYMBOL = f'{{{SVG_NS}}}symbol'
@@ -24,7 +25,7 @@ def version(contents):
 
 
 def complete_sprite(contents):
-    existing = {symbol.get('id') for symbol in ET.fromstring(contents).iter(SYMBOL)}
+    existing = {symbol.get('id') for symbol in parse_svg_string(contents).iter(SYMBOL)}
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     extras = ET.parse(ADDITIONS, parser).getroot()
     missing = [symbol for symbol in extras if symbol.tag == SYMBOL and symbol.get('id') not in existing]

@@ -55,7 +55,12 @@ export function registerExportRoutes(router: Router, deps: Deps): void {
   });
 
   router.get('/v1/openapi.yaml', (_req, res) => {
-    const candidates = [path.resolve(process.cwd(), 'openapi.yaml'), path.resolve(process.cwd(), '../docs/openapi.yaml')];
+    const candidates = [
+      path.resolve(process.cwd(), 'openapi.public.yaml'),
+      path.resolve(process.cwd(), '../docs/openapi.public.yaml'),
+      path.resolve(process.cwd(), 'openapi.yaml'),
+      path.resolve(process.cwd(), '../docs/openapi.yaml'),
+    ];
     const file = candidates.find((candidate) => fs.existsSync(candidate));
     if (!file) {
       res.status(404).type('text/plain').send('OpenAPI document unavailable');

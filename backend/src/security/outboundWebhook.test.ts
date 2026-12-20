@@ -23,6 +23,17 @@ test('webhook address policy rejects private, reserved, mapped and multicast ran
   }
   assert.equal(isPublicWebhookAddress('8.8.8.8'), true);
   assert.equal(isPublicWebhookAddress('2606:4700:4700::1111'), true);
+  // NAT64 and 6to4 wrappers are judged by the IPv4 address they embed.
+  for (const address of [
+    '64:ff9b::7f00:0001', '64:ff9b::c0a8:0101', '64:ff9b::a9fe:a9fe',
+    '64:ff9b:1::a00:1', '64:ff9b:1::7f00:0001',
+    '2002:7f00:0001::', '2002:c0a8:0101::', '2002:a9fe:a9fe::',
+    '::7f00:1', '2001:0:0:0:0:0:7f00:1',
+  ]) {
+    assert.equal(isPublicWebhookAddress(address), false, address);
+  }
+  assert.equal(isPublicWebhookAddress('64:ff9b::808:808'), true);
+  assert.equal(isPublicWebhookAddress('2002:808:808::'), true);
 });
 
 test('webhook URL policy rejects parser ambiguity and unsafe URL features', async () => {

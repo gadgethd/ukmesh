@@ -73,7 +73,7 @@ def render(routes, address):
         ports.append(f'{host}:{port}:{port}')
         restricted = ''
         if host != '127.0.0.1':
-            restricted = '''    location ~* ^/(?:api/(?:v[0-9]+/)?)?(?:admin|internal|metrics|operations|observer-registrations|local-api)(?:/|$) {
+            restricted = '''    location ~* ^/(?:api/(?:v[0-9]+/)?)?(?:admin|internal|metrics|operations|observer-registrations|local-api|exports)(?:/|$) {
         return 404;
     }
 '''

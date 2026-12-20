@@ -46,6 +46,7 @@ COPY --from=backend-builder /build/backend/src/db/migrations ./dist/db/migration
 COPY --from=backend-builder /build/backend/src/db/owner-auth.sql ./dist/db/owner-auth.sql
 COPY --from=backend-builder /build/backend/src/backend-site/*.html ./dist/backend-site/
 COPY docs/openapi.yaml ./openapi.yaml
+COPY docs/openapi.public.yaml ./openapi.public.yaml
 
 # Copy frontend build into static dir served by backend
 COPY --from=frontend-builder /build/frontend/dist ./public

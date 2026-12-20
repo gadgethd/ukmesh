@@ -28,6 +28,7 @@ COPY --from=backend-builder /build/backend/src/db/migrations ./dist/db/migration
 COPY --from=backend-builder /build/backend/src/db/owner-auth.sql ./dist/db/owner-auth.sql
 COPY --from=backend-builder /build/backend/src/backend-site/*.html ./dist/backend-site/
 COPY docs/openapi.yaml ./openapi.yaml
+COPY docs/openapi.public.yaml ./openapi.public.yaml
 USER 1000:1000
 EXPOSE 3000 9091
 CMD ["node", "dist/index.js"]

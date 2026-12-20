@@ -23,6 +23,7 @@ function ownerRouteDeps(
     mqttUsernameMaxLen: 128,
     mqttPasswordMaxLen: 128,
     ownerLoginLimiter: passThroughLimiter,
+    ownerLoginUsernameLimiter: passThroughLimiter,
     hasControlChars: () => false,
     verifyMqttCredentials: async () => true,
     resolveOwnerNodeIds: async () => [nodeId],

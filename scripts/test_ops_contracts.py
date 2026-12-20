@@ -42,6 +42,21 @@ class OpsContractTests(unittest.TestCase):
             checks.worker_scrapes(compose, broken)
 
 
+    def test_deployment_env_defaults_are_documented_and_nonempty(self):
+        compose = yaml.safe_load((ROOT / 'docker-compose.yml').read_text())
+        example = (ROOT / '.env.example').read_text()
+        self.assertEqual(checks.env_contract(compose, example), ['TRUSTED_PROXY_PEERS', 'MQTT_SELF_ENROLLMENT'])
+        changed = copy.deepcopy(compose)
+        changed['services']['backend']['environment']['TRUSTED_PROXY_PEERS'] = '${TRUSTED_PROXY_PEERS:-}'
+        with self.assertRaisesRegex(ValueError, 'TRUSTED_PROXY_PEERS'):
+            checks.env_contract(changed, example)
+        changed = copy.deepcopy(compose)
+        changed['services']['backend']['environment']['MQTT_SELF_ENROLLMENT'] = '${MQTT_SELF_ENROLLMENT:-true}'
+        with self.assertRaisesRegex(ValueError, 'MQTT_SELF_ENROLLMENT'):
+            checks.env_contract(changed, example)
+        with self.assertRaisesRegex(ValueError, r'\.env\.example'):
+            checks.env_contract(compose, example.replace('MQTT_SELF_ENROLLMENT=false\n', ''))
+
     def test_shared_link_defaults_are_semantic_across_compose_and_example(self):
         contract = json.loads((ROOT / 'contracts/link-v3.json').read_text())
         compose = yaml.safe_load((ROOT / 'docker-compose.yml').read_text())

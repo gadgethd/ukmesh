@@ -41,7 +41,7 @@ export function decryptPacketShareSecret(ciphertext: string, keySecret?: string)
   if (iv.length !== 12 || tag.length !== 16 || body.length < 1) {
     throw new Error('invalid packet share secret encoding');
   }
-  const decipher = createDecipheriv('aes-256-gcm', keySecret ? keyFromSecret(keySecret) : configuredKey(), iv);
+  const decipher = createDecipheriv('aes-256-gcm', keySecret ? keyFromSecret(keySecret) : configuredKey(), iv, { authTagLength: 16 });
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
 }
