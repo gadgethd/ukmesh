@@ -192,16 +192,17 @@ test('summary preserves presence boundaries, role/privacy rules and internationa
       await client.query('DELETE FROM mesh.multibyte_path_facts');
       await client.query('DELETE FROM mesh.multibyte_path_fact_state');
       await client.query(`INSERT INTO mesh.packet_paths
-        (time, packet_hash, topic, network, observation_id, path_hashes, path_hash_size_bytes, hop_count)
-        SELECT NOW() - age::interval, hash, topic, network, gen_random_uuid(), hops, 2, cardinality(hops)
+        (time, packet_hash, topic, network, observation_id, path_hashes, path_hash_size_bytes, hop_count, src_node_id)
+        SELECT NOW() - age::interval, hash, topic, network, gen_random_uuid(), hops, 2, cardinality(hops),
+            CASE WHEN hash = 'private-source' THEN $1::text END
         FROM (VALUES
           ('1 minute', 'outside', 'meshcore/LHR/a/packets', 'test', ARRAY['7777','FFFF']),
           ('2 minutes', 'excluded-topic', 'meshcore-test/LHR/a/packets', 'ukmesh', ARRAY['7777','FFFF']),
-          ('3 minutes', 'private-hop', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['7777','8888']),
+          ('3 minutes', 'private-source', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['7777','8888']),
           ('4 minutes', 'latest-public', 'meshcore/LHR/a/packets', 'northeast', ARRAY['7777','FFFF']),
           ('5 minutes', 'unresolved', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['1111','FFFF']),
           ('2 days', 'older-public', 'meshcore/LHR/a/packets', 'ukmesh', ARRAY['7777','FFFF'])
-        ) fixture(age, hash, topic, network, hops)`);
+        ) fixture(age, hash, topic, network, hops)`, [key('8')]);
       let projections = 0;
       const workerQuery: DatabaseQueryFn = async (sql, params) => {
         assert.doesNotMatch(sql, /INSERT INTO mesh\.multibyte_path_fact/);
