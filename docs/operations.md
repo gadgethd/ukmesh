@@ -327,7 +327,9 @@ verification, checkpoint restart tests, and rollback. Do not delete the
 
 ## Public API and exports
 
-`GET /api/v1` is the stable discovery endpoint and links to `/api/v1/openapi.yaml`. Positioned nodes can be exported from `/api/v1/exports/nodes.csv` and `/api/v1/exports/nodes.geojson`; both formats are read-only, rate-limited, capped at 5,000 rows, network-scoped, and use the public-node redaction policy.
+`GET /api/v1` is the stable discovery endpoint and links to `/api/v1/openapi.yaml`. That route serves the public projection (`docs/openapi.public.yaml`: operator `/local-api/*` and owner session endpoints are excluded); the complete contract used by operator tooling remains in `docs/openapi.yaml`. Positioned nodes can be exported from `/api/v1/exports/nodes.csv` and `/api/v1/exports/nodes.geojson`; both formats are read-only, rate-limited, capped at 5,000 rows, network-scoped, and use the public-node redaction policy.
+
+Node names, packet summaries, and decoded text fields are untrusted text supplied through MQTT ingest. The public feed API returns the stored summary text as-is, so every consumer must render it as a text node (React JSX children, textContent) and never through `innerHTML`/`dangerouslySetInnerHTML`. The only exception in the site is the JSON-LD block, which serialises static route metadata only — anything that introduces dynamic data there must escape `<`, `>` and `&` first.
 
 The export routes (and `/api/v1/exports/path.gpx`) are **operator-local only**, not public downloads: every request passes `requireLocalOnly`, so it must arrive from the local network with the `OPERATOR_SITE_TOKEN` bearer (or `x-operator-token`) — use an SSH tunnel when remote access is required. Anonymous and public-proxied requests are refused before any query runs. Public node reads stay on the site's own endpoints; the site's `robots.txt` disallows `/api/`.
 
@@ -1002,3 +1004,42 @@ Accepted and duplicate submissions are counted separately in
 `meshcore_observer_registration_submissions_total{outcome}`. Duplicates are
 deliberately not announced, so a burst of duplicates with no accepted
 submissions cannot page.
+
+## Deployment, proxies and host verification
+
+- **Image revisions:** `scripts/full-dev/control.sh` compares every local
+  image's `org.opencontainers.image.revision` label against `git HEAD` before
+  starting (and after building) and rebuilds on a mismatch; release deploys use
+  `scripts/replace-container.sh`, which refuses a label mismatch. An image
+  label mismatch almost always means stale code — rebuild rather than probing
+  behaviour.
+- **Forwarded client identity:** `TRUSTED_PROXY_PEERS` (see `.env.example`,
+  defaulting to the three nginx edge container IPs) is the only list whose
+  `X-Forwarded-For` is believed. Every proxy hop between the public edge and
+  the backend must overwrite XFF with the real client (the edge does this via
+  `$mesh_client_ip`); a hop that sets XFF to its own `$remote_addr` collapses
+  every per-IP limiter and WebSocket admission into one bucket. The backend
+  logs a warning when `TRUSTED_PROXY_PEERS` is empty.
+- **Host firewall and SSH:** on the VPS keep `ufw default deny incoming` with
+  only 22/80/443 (or Tailscale-only SSH), verify with `ss -tlnp` that every
+  Compose-published port is bound to `127.0.0.1`, install fail2ban or disable
+  password SSH, and keep unattended-upgrades and time sync on. A `docker` group
+  member can read/write the Docker socket and is root-equivalent; treat the
+  docker socket as root-only access.
+- **Data stores:** the application Compose requires `REDIS_PASSWORD` (`redis://`
+  with `--requirepass`). Confirm the external infra Compose used for dev/prod
+  Redis does the same; Postgres must keep `scram-sha-256` for network clients
+  (only local/loopback sockets may use `trust`).
+- **Monitoring:** Prometheus (`:9090`) and Alertmanager (`:9095`) have no
+  built-in authentication and are loopback-bound on the host. Never republish
+  them on a LAN or public interface; if remote scraping is needed put them
+  behind an authenticating proxy. Keep Grafana anonymous access off and rotate
+  its admin password.
+- **Operator token:** `OPERATOR_SITE_TOKEN` must be at least 32 characters and
+  mode `0600` in `.env`. A missing or short token fails closed (operator login
+  returns 503); the operator site is only reachable locally.
+- **Owner ACL cuts:** owner accounts with no active node grants are dropped
+  from the managed snapshot on the next reconciliation, so revoking an
+  account's last node removes its stanza cleanly instead of failing cutover
+  validation. `OWNER_ACL_ALLOW_EMPTY_USERS` is only for accounts that must keep
+  an intentionally empty stanza.

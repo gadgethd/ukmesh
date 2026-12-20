@@ -230,7 +230,7 @@ export function renderOwnerAcl(
       .filter((directive) => directive.classification === 'malformed')
       .map((directive) => `${stanza.username}: ${directive.line}`));
   const emptyManagedUsers = sortedNormalized
-    .filter((grant) => grant.nodeIds.length === 0 && !allowedEmpty.has(grant.mqttUsername))
+    .filter((grant) => grant.nodeIds.length === 0 && !grant.publicFeedRead && !allowedEmpty.has(grant.mqttUsername))
     .map((grant) => grant.mqttUsername);
 
   const retained = parsed.stanzas.filter((stanza) => unmanaged.has(stanza.username));

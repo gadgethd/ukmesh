@@ -489,7 +489,7 @@ test('signed-in owners link another repeater without issuing credentials or tran
     ...guard, requireOwnerSession: createOwnerSessionGuard(guard),
     ownerLiveCache: new Map(), ownerLiveCacheTtlMs: 60_000, ownerDashboardCacheTtlMs: 60_000,
     ownerLastHopCacheTtlMs: 60_000, ownerSessionTtlMs: 600_000,
-    mqttUsernameMaxLen: 128, mqttPasswordMaxLen: 128, ownerLoginLimiter: rateLimit({ limit: 10 }),
+    mqttUsernameMaxLen: 128, mqttPasswordMaxLen: 128, ownerLoginLimiter: rateLimit({ limit: 10 }), ownerLoginUsernameLimiter: rateLimit({ limit: 10 }),
     hasControlChars: value => /[\u0000-\u001F\u007F]/.test(value),
     verifyMqttCredentials: async (name, password) => credentials.get(name) === password,
     autoLinkOwnerNodeIds: access.resolveOwnerNodeIds, buildOwnerDashboard: access.buildOwnerDashboard,

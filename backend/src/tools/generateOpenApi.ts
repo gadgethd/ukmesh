@@ -126,7 +126,16 @@ function buildPaths(): Record<string, Record<string, unknown>> {
   return Object.fromEntries(Object.entries(paths).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function buildDocument(): string {
+const PRIVATE_PATH_PREFIXES = ['/local-api/', '/api/owner/'];
+
+function publicPaths(paths: Record<string, Record<string, unknown>>): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(paths).filter(([pathname]) =>
+      !PRIVATE_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))),
+  );
+}
+
+function buildDocument(paths: Record<string, Record<string, unknown>> = buildPaths()): string {
   return `${JSON.stringify({
     openapi: '3.1.0',
     info: {
@@ -141,7 +150,7 @@ function buildDocument(): string {
       { name: 'owner', description: 'Owner-session scoped endpoints' },
       { name: 'operator', description: 'Local-only operator endpoints' },
     ],
-    paths: buildPaths(),
+    paths,
     components: {
       securitySchemes: {
         ownerSession: { type: 'apiKey', in: 'cookie', name: 'meshcore_owner_session' },
@@ -153,17 +162,34 @@ function buildDocument(): string {
   }, null, 2)}\n`;
 }
 
+function buildPublicDocument(): string {
+  const paths = publicPaths(buildPaths());
+  for (const pathname of Object.keys(paths)) {
+    if (PRIVATE_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+      throw new Error(`PUBLIC_CONTRACT_LEAKS_PRIVATE_PATH:${pathname}`);
+    }
+  }
+  return buildDocument(paths);
+}
+
 const outputPath = path.resolve(process.cwd(), '..', 'docs', 'openapi.yaml');
+const publicOutputPath = path.resolve(process.cwd(), '..', 'docs', 'openapi.public.yaml');
 const generated = buildDocument();
+const generatedPublic = buildPublicDocument();
 if (process.argv.includes('--check')) {
-  const current = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : '';
-  if (current !== generated) {
-    console.error('docs/openapi.yaml is stale; run npm run contract:generate');
+  const stale: string[] = [];
+  for (const [file, next] of [[outputPath, generated], [publicOutputPath, generatedPublic]] as const) {
+    const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (current !== next) stale.push(path.relative(path.resolve(process.cwd(), '..'), file));
+  }
+  if (stale.length > 0) {
+    console.error(`${stale.join(', ')} stale; run npm run contract:generate`);
     process.exitCode = 1;
   } else {
     console.log(`OpenAPI contract current: ${API_CONTRACTS.length} API and ${OPERATOR_CONTRACTS.length} operator routes`);
   }
 } else {
   fs.writeFileSync(outputPath, generated);
-  console.log(`Wrote ${outputPath}`);
+  fs.writeFileSync(publicOutputPath, generatedPublic);
+  console.log(`Wrote ${outputPath} and ${publicOutputPath}`);
 }
