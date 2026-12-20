@@ -76,6 +76,7 @@ jobs:
           node --test scripts/full-dev/replay/disk-reserve.test.mjs scripts/full-dev/alert-bootstrap.test.mjs
           node --test scripts/local-sample/broker-quiescence.test.mjs scripts/local-sample/broker-quiescence-coherent.test.mjs
           node --test scripts/lib/restore-mqtt.test.cjs
+          node --test deploy/companions/corescope-routes.test.cjs
       - name: Check package and local image release identity
         run: node ../scripts/check-release-identity.mjs
       - name: Check living documentation without executing runbooks

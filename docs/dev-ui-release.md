@@ -93,7 +93,9 @@ and versions the changed assets so cached references load the new sprite. Link
 raw packets document to hide Beacon's tab strip when Packets is its only tab.
 
 Build Beacon Web in companion mode with the base path `/tools/beacon/`. Publish
-its generated `index.html` at `/tools/beacon/` with the generated assets. Load
+its generated `index.html` at `/tools/beacon/` with the generated assets. Include
+`themes.json` from the same build alongside `packets.html`. The packet view
+loads this catalogue from `/tools/beacon/themes.json` on first use. Load
 the same-origin DEV Beacon runtime configuration before the entry script,
 with API base `/tools/beacon/api/v1` and WebSocket path `/tools/beacon/ws`. Keep
 the Packets-only runtime configuration and stylesheet on `packets.html`.
@@ -101,3 +103,11 @@ the Packets-only runtime configuration and stylesheet on `packets.html`.
 For the isolated DEV enrollment listener set the backend origin to its HTTPS
 host and build with `VITE_DEV_MQTT_URL=wss://dev.ukmesh.com/mqtt`. The UI shows
 the test packet topic alongside the DEV endpoint.
+
+On the isolated DEV stack, the backend also ingests MQTT. Mount the broker
+log directory read-only at `/mosquitto/log` for the connection monitor. Set
+`MQTT_DELIVERY_PROBE_TOPIC_PREFIX=ukmesh-local-control` and include the exact
+topic `ukmesh-local-control/_system/ingest/<MQTT_CLIENT_ID>` in the backend's
+existing `OWNER_ACL_SYSTEM_READWRITE_TOPICS`. Keep the probe outside the
+companion feeds. After a restart, check the backend's `/readyz` over several
+30-second probes. The website has a separate readiness check for static files.

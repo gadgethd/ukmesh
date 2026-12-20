@@ -54,10 +54,8 @@ test('an interrupted owner render cannot replace committed request callbacks or 
 });
 
 test('a scope commit closes its old socket before passive cleanup and rejects buffered callbacks', async ({ page }) => {
-  await fixtures(page); await vectorRoutes(page, () => false);
   const harness = '/test/e2e/socketScopeHarness.tsx';
-  await page.goto('/');
-  await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).mount(); }, harness);
+  await page.goto('/test/e2e/socket-replay.html?transport=fixture');
   try {
     await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).emitCurrent('first'); }, harness);
     await expect(page.getByTestId('fixture-socket-messages')).toHaveText('A:1:first');
@@ -76,11 +74,13 @@ test('a scope commit closes its old socket before passive cleanup and rejects bu
 });
 
 test('packet replay preserves current state on resume and marks an expired interval through snapshot recovery', async ({ page }) => {
-  await fixtures(page); await vectorRoutes(page, () => false);
   const harness = '/test/e2e/socketScopeHarness.tsx';
-  await page.goto('/');
-  await page.clock.install();
-  await page.evaluate(async path => { (await import(/* @vite-ignore */ path)).mount(); }, harness);
+  // Only explicit advances should reconnect. Otherwise a busy runner can read
+  // the replacement socket before it inspects the rejected resume's close code.
+  const now = Date.now();
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
+  await page.goto('/test/e2e/socket-replay.html?transport=fixture');
   const gap = page.getByText(/^Packet history gap/);
   try {
     await page.evaluate(async path => {

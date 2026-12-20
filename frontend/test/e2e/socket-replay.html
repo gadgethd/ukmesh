@@ -4,7 +4,7 @@
   <body>
     <script type="module">
       import { mount } from './socketScopeHarness.tsx';
-      mount('browser');
+      mount(new URLSearchParams(location.search).get('transport') === 'fixture' ? 'fixture' : 'browser');
     </script>
   </body>
 </html>
