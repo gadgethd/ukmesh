@@ -28,20 +28,8 @@
 .regional-methods p {margin:8px 0 0}
 .regional-selection {font-size:14px}
 .regional-key {
-  position:absolute;
-  bottom:36px;
-  left:12px;
-  display:flex;
-  flex-wrap:wrap;
-  gap:4px 14px;
-  max-width:calc(100% - 24px);
-  border:1px solid var(--border);
-  border-radius:var(--radius-md);
-  background:#0a1925ed;
-  padding:7px 12px;
-  color:#dbe5ed;
-  pointer-events:none;
-  font:13px/1.4 var(--font-body);
+  align-items:center;
+  justify-content:center;
 }
 .regional-key strong {font-weight:580}
 .regional-key span {display:inline-flex;align-items:center;gap:6px}
@@ -64,9 +52,8 @@
   .mesh-regions .atlas-rail > header button,.regional-selection button,.regional-methods summary,
   .mesh-regions .atlas-layers label,.mesh-regions .atlas-filter select {min-height:44px}
 }
-@media(max-width:560px) {
-  .regional-key {padding:6px 9px;gap:2px 12px;font-size:12px}
-  .regional-key strong {flex-basis:100%}
+@container (max-width:460px) {
+  .regional-key strong {flex-basis:100%;text-align:center}
 }
 @media(max-width:365px) {
   .mesh-regions .atlas-rail > header h2 {font-size:18px}

@@ -18,7 +18,6 @@
 .analysis-view .analysis-panel h3 { margin:0; font:610 var(--panel-title)/1.3 var(--font-body); letter-spacing:-.025em }
 .analysis-view .analysis-head label { display:flex; gap:10px; align-items:center; color:var(--text-secondary); font-size:14px; min-width:0 }
 .analysis-view .analysis-check { min-height:var(--content-control); cursor:pointer }
-html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox] { width:19px; height:19px; accent-color:var(--accent); cursor:pointer }
 .analysis-view :is(select,input[type=search]) {
   background:var(--bg-panel-alt); border:1px solid var(--border); border-radius:var(--radius-md);
   padding:6px 12px; min-height:var(--content-control); font:500 var(--content-text) var(--font-body); color:var(--text-primary); min-width:0; max-width:100%;
@@ -37,7 +36,10 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox] 
   background:var(--bg-panel); border:1px solid var(--border); border-radius:var(--ukmesh-radius);
   overflow:hidden;
 }
-.analysis-view .analysis-readouts>div { padding:calc(.7 * var(--panel-pad)) var(--panel-pad); min-width:0; border-left:1px solid var(--border) }
+.analysis-view .analysis-readouts>div {
+  display:flex; flex-direction:column; justify-content:space-between;
+  padding:calc(.7 * var(--panel-pad)) var(--panel-pad); min-width:0; border-left:1px solid var(--border);
+}
 .analysis-view .analysis-readouts>div:first-child { border-left:none }
 .analysis-view .analysis-readouts dt { font:500 var(--content-note)/1.4 var(--font-body); color:var(--text-secondary) }
 .analysis-view .analysis-readouts dd { color:var(--text-primary); font:570 var(--content-primary)/1.18 var(--font-body); letter-spacing:-.035em; margin:4px 0 0; overflow-wrap:anywhere }
@@ -269,6 +271,10 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox] 
   place-items:center;
   width:22px;
   height:22px;
+  /* The surrounding label provides the full touch target. */
+  min-height:0;
+  flex:none;
+  accent-color:var(--accent);
   margin:0;
   border:1px solid color-mix(in srgb,var(--text-secondary) 70%,transparent);
   border-radius:6px;
@@ -419,7 +425,6 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 .stats-page .stats-international strong { color:var(--text-primary) }
 .stats-page .stats-international details { max-width:72ch; margin-top:8px }
 .stats-page .stats-international summary { color:var(--accent); font-size:14px; cursor:pointer; padding-block:7px; width:fit-content }
-.stats-page .analysis-readouts>div { display:flex; flex-direction:column; justify-content:space-between }
 .stats-page .analysis-head time { white-space:nowrap }
 .stats-page .stats-details {
   display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--panel-gap);
