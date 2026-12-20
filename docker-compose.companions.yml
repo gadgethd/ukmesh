@@ -84,6 +84,26 @@ services:
         target: /srv/corescope/public
         read_only: true
         volume: {nocopy: true}
+  beacon-packets:
+    <<: *projection
+    image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
+    entrypoint: ["node", "/app/packets.cjs"]
+    command: []
+    user: "1000:1000"
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.6
+    pids_limit: 64
+    environment:
+      BEACON_PACKET_ORIGIN: ${BEACON_PACKET_ORIGIN:-http://meshcore-beacon-ukmesh-beacon-server-1:8080}
+    volumes:
+      - ./deploy/companions/packets.cjs:/app/packets.cjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8098,'127.0.0.1',()=>process.exit(0))"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
   beacon-public:
     <<: *projection
     image: ${BEACON_SERVER_RELEASE_IMAGE:?Verified Beacon server release digest required}
