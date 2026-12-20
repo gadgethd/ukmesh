@@ -147,14 +147,11 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await expect(page.locator('.analysis-history')).toContainText('18 Dec · 17:00–17:38 UTC · Partial · 0 receptions');
     await expect(page.locator('.analysis-head [role=status]')).toContainText('Stale snapshot');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
-    await expect(page.locator('.stats-international')).toContainText('Below reporting threshold');
-    const countRules = page.locator('.stats-international details');
-    await countRules.locator('summary').click();
-    await expect(countRules).toContainText('250 metres');
-    await expect(countRules).toContainText('20 recorded adverts');
-    await expect(countRules).toContainText('the UK and Crown dependencies');
-    await expect(countRules).toContainText('zero latitude or longitude');
-    await countRules.locator('summary').click();
+    const international = page.locator('.stats-international');
+    await expect(international.getByRole('status')).toContainText('Below reporting threshold');
+    await expect(international.locator('time')).toHaveAttribute('datetime', asOf);
+    await expect(international.locator('details')).toHaveCount(0);
+    await expect(international.getByRole('button')).toHaveCount(0);
     await expect(page.locator('.stats-page')).not.toContainText('200,930');
     await expect(page.locator('.analysis-archive')).toHaveCount(0);
     await page.goBack();
@@ -224,9 +221,14 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await page.locator('.analysis-plot').press('End');
     await expect(page.locator('.analysis-plot')).toHaveAttribute('aria-valuetext', '7 Dec · 00:00–8 Dec · 00:00 UTC · 200,930 receptions');
     await expect(page.locator('.analysis-plot')).toHaveAccessibleDescription(/7 Dec · 00:00–8 Dec · 00:00 UTC · 200,930 receptions$/);
-    state.international = 'reported';
+    state.international = 'unavailable';
     await source.selectOption('network');
+    await expect(international.getByRole('status')).toHaveText('Count unavailable');
+    const retry = international.getByRole('button', { name: 'Retry count' });
+    state.international = 'reported';
+    await retry.click();
     await expect(page.locator('.stats-international strong')).toHaveText('0');
+    await expect(retry).toHaveCount(0);
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
   } finally { release?.(); await browser.close(); }
 });

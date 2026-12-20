@@ -170,8 +170,9 @@ browserTest('topology restores focus through a search, peer, reload and Back, us
         await expect(row).toContainText('Both paths 1');
         await expect(row.locator(':scope > b')).toContainText('26');
       }
-      await page.locator('.topology-method summary').tap();
-      await expect(page.locator('.topology-method')).toContainText('cannot predict an outage');
+      const directory = page.getByRole('complementary', { name: 'Repeater links' });
+      await expect(directory.getByText('4+ distinct packets per link · Approximate positions')).toBeVisible();
+      await expect(directory.locator('details')).toHaveCount(0);
       for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 844 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

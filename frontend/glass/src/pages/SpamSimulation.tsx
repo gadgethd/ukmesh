@@ -49,10 +49,11 @@ export function SpamSimulation({showLow}:{showLow:boolean}){
             <div><dt>Sender names</dt><dd>{record.variants}</dd></div>
             <div><dt>Channel</dt><dd>Public</dd></div>
           </dl>
-          <details><summary>Message timeline · 30 min</summary>
-            <ol>{record.volume.map((count,i)=><li key={i}><span>{5*i}–{5*i+5} min</span>
-              <span><i style={{width:20*count+'%'}}/></span><b>{count}</b></li>)}</ol>
-          </details>
+          <h4 id="scenario-timeline">Message timeline · 30 min</h4>
+          <ol aria-labelledby="scenario-timeline">
+            {record.volume.map((count,i)=><li key={i}><span>{5*i}–{5*i+5} min</span>
+              <span><i style={{width:20*count+'%'}}/></span><b>{count}</b></li>)}
+          </ol>
           <p className="analysis-note">The shaded areas are fictional. No real report was filed.</p>
         </div>
       </div>

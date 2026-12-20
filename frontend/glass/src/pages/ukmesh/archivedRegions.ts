@@ -58,8 +58,6 @@ export function filterAreas(region: string | undefined, role: AreaRole, status: 
 // relay areas may have forwarded it, so never sum their counts for the total.
 export const namedPackets = regions.reduce((sum, region) => sum + region.packetsTotal, 0);
 const namedAreas = filterAreas(undefined, 'members', 'all').length;
-const sharedAreas = filterAreas(undefined, 'shared', 'all').length;
-export const overlap = { namedAreas, sharedAreas };
 
 export function scopeEvidence(region: RegionSummary | undefined, role: AreaRole, status: AreaStatus) {
   return {

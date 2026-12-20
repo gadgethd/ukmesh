@@ -81,6 +81,9 @@ browserTest('Spam Watch requires opt-in, keeps its map still, and changes confid
     const map = example.getByRole('region', {name:'Simulated incident map'});
     await expect(map.getByText('Example')).toBeVisible();
     await expect(example.locator('.scenario-badge')).toHaveText('Example');
+    const timeline = example.getByRole('list', { name: 'Message timeline · 30 min' });
+    await expect(timeline).toBeVisible();
+    await expect(timeline.locator('li b')).toHaveText(['1', '2', '1', '3', '4', '5']);
     await expect(map.locator('.simulation-area').first()).toBeVisible();
     const geometry = () => map.evaluate(el => {
       const {x,y,width,height} = el.getBoundingClientRect();
@@ -97,10 +100,12 @@ browserTest('Spam Watch requires opt-in, keeps its map still, and changes confid
     await low.check();
     await example.getByRole('group', {name:'Simulated areas'}).getByRole('button', {name:'Area B', exact:true}).click();
     await expect(example.getByRole('heading', {name:/Area B · 38%/})).toBeVisible();
+    await expect(timeline.locator('li b')).toHaveText(['1', '0', '1', '1', '0', '2']);
     // MapLibre adds provider attribution links. The example offers no incident action.
     await expect(example.locator('a:not(.maplibregl-ctrl-attrib a), form, .sm-watch')).toHaveCount(0);
     await example.getByRole('button', {name:'Hide example'}).click();
     await expect(map).toHaveCount(0);
+    await expect(timeline).toHaveCount(0);
     assert.equal(new URL(page.url()).searchParams.has('example'), false);
     assert.deepEqual(requests, before);
     await page.reload();

@@ -35,18 +35,6 @@ function LinkEvidence({ from, to }: { from: string; to: string }) {
   </>;
 }
 
-function EvidenceNote() {
-  return <details className="topology-method">
-    <summary>How links are counted</summary>
-    <p>A link needs {minimumPackets} distinct packets with the two repeaters next to each other on a flood path.
-      Only unambiguous three-byte hops count. Positions are approximate.</p>
-    <p>Out and In are relative to the selected repeater. Repeat receptions count once.
-      A packet recorded in both directions counts once under Both paths and only towards the total.</p>
-    <p>A bridge in this sample connects groups that would otherwise be separate in the recorded paths.
-      Other routes may exist. These counts cannot predict an outage or measure delivery rates.</p>
-  </details>;
-}
-
 type DirectoryProps = {
   selected: Station | null;
   rows: Station[];
@@ -154,7 +142,6 @@ function Directory({ selected, rows, restore, bridgesOnly, setBridgesOnly, query
       </>}
     </div>}
     <small>{minimumPackets}+ distinct packets per link · Approximate positions</small>
-    <EvidenceNote/>
   </aside>;
 }
 

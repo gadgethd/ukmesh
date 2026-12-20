@@ -111,10 +111,6 @@ export default function OwnerPreview() {
                   <span>Last seen {node.lastHeard} UTC</span>
                   <button disabled>Remove</button>
                 </div>
-                <details>
-                  <summary>Example {i+1} · 1 key</summary>
-                  <p>Public key hidden in preview.</p>
-                </details>
                 <p>{hourTotal(node.counts)} receptions in the archive hour</p>
               </article>)}
             </div>

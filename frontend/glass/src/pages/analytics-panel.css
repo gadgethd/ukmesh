@@ -328,10 +328,8 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 .analysis-view .scenario-values { margin:18px 0 0; display:grid; gap:12px; grid-template-columns:repeat(3,minmax(0,1fr)); padding:15px 0; border-block:1px solid var(--border) }
 .analysis-view .scenario-values dt { color:var(--text-secondary); font-size:13px }
 .analysis-view .scenario-values dd { margin:6px 0 0; font-size:21px; font-weight:550 }
-.analysis-view .scenario details { margin:5px 0 }
-.analysis-view .scenario summary { cursor:pointer; color:var(--accent); padding-block:14px; font-size:14px }
-.analysis-view .scenario summary:focus-visible { outline:2px solid var(--accent) }
-.analysis-view .scenario ol { margin:0; padding:0 0 12px; display:grid; gap:7px; list-style:none }
+.analysis-view .scenario h4 { margin:14px 0 10px; font:550 var(--content-text)/1.4 var(--font-body) }
+.analysis-view .scenario ol { margin:0; padding:0 0 12px; display:grid; gap:6px; list-style:none }
 .analysis-view .scenario li { display:grid; grid-template-columns:80px 1fr 16px; gap:8px; align-items:center; font:13px var(--font-mono); color:var(--text-secondary) }
 .analysis-view .scenario li i { display:block; height:6px; border-radius:3px; background:var(--accent) }
 .analysis-view .scenario-map+.analysis-panel { display:block }
@@ -421,10 +419,15 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
   .stats-page .analysis-breakdown b { font-size:14px }
 }
 
-.stats-page .stats-international { margin-top:var(--panel-gap) }
+.stats-page .stats-international {
+  margin-top:var(--panel-gap); padding-block:12px;
+  display:flex; flex-wrap:wrap; align-items:baseline; gap:4px var(--panel-gap);
+}
+.stats-page .stats-international p {
+  display:flex; flex:1 1 auto; flex-wrap:wrap; align-items:baseline; gap:2px var(--panel-gap); margin:0;
+}
 .stats-page .stats-international strong { color:var(--text-primary) }
-.stats-page .stats-international details { max-width:72ch; margin-top:8px }
-.stats-page .stats-international summary { color:var(--accent); font-size:14px; cursor:pointer; padding-block:7px; width:fit-content }
+.stats-page .stats-international time { font-size:var(--content-note) }
 .stats-page .analysis-head time { white-space:nowrap }
 .stats-page .stats-details {
   display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--panel-gap);
@@ -445,12 +448,7 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 @media(min-width:900px) {
   .stats-page .stats-refresh p { margin:0; font-size:var(--content-note) }
   .stats-page .stats-refresh { margin-top:calc(-.5 * var(--panel-gap)) }
-  .stats-page .stats-international {
-    display:grid; grid-template-columns:auto 1fr auto; align-items:baseline; gap:6px var(--panel-gap);
-  }
-  .stats-page .stats-international p,.stats-page .stats-international details { margin:0 }
-  .stats-page .stats-international details[open] { grid-column:1/-1 }
-  .stats-page .stats-international summary { padding-block:3px }
+  .stats-page .stats-international time { margin-inline-start:auto }
 }
 @media(max-width:760px) {
   .stats-page .stats-details { grid-template-columns:repeat(2,minmax(0,1fr)); padding-inline:0 }
@@ -461,5 +459,4 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
 @media(pointer:coarse) {
   .analysis-view :is(select,input[type=search]) { font-size:16px }
   html[data-glass] .site-main .analysis-view .stats-page__tabs .stats-page__tab { min-height:44px }
-  .stats-page .stats-international summary { padding-block:12px }
 }

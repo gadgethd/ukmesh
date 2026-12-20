@@ -77,21 +77,11 @@ function InternationalNodes({ inventory }: { inventory: InventoryResult }) {
     <p role="status">
       <strong>{reported ? data.internationalNodes?.toLocaleString('en-GB')
         : below ? 'Below reporting threshold' : loading ? 'Checking…' : 'Count unavailable'}</strong>
-      {asOf != null && ' · ' + utcTime(asOf)}
-      {failed && data && ' · Refresh failed'}
+      {failed && data && <span>Refresh failed</span>}
+      {asOf != null && <time dateTime={new Date(asOf).toISOString()}>{utcTime(asOf)}</time>}
     </p>
     {(failed || (!loading && !reported && !below)) &&
       <button type="button" className="site-btn site-btn--ghost" disabled={refreshing} onClick={reload}>Retry count</button>}
-    <details>
-      <summary>Which nodes count?</summary>
-      <p>We count public nodes heard in the last hour with positions in the mapped areas of
-        Belgium, Denmark, Finland, France, Germany, Italy, the Netherlands, Norway, Poland,
-        the Republic of Ireland, Spain and Sweden. A reply from the node isn’t required.</p>
-      <p>Coastal positions can fall up to 250 metres offshore. We exclude the UK and Crown dependencies
-        and skip records with missing or zero latitude or longitude.</p>
-      <p>To report a count, eligible nodes heard in the last seven days must have at least 20 recorded
-        adverts between them across their full history.</p>
-    </details>
   </section>;
 }
 

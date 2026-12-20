@@ -105,8 +105,13 @@ browserTest('Regions keeps scope counts, filtered points and layers consistent t
       return el.getBoundingClientRect().top - plot.getBoundingClientRect().bottom;
     }), {message:'A wrapped map credit must leave the relay key visible'}).toBeGreaterThanOrEqual(-1);
     assert.ok(await key.evaluate(el => el.scrollWidth <= el.clientWidth));
-    await page.locator('.regional-methods summary').click();
-    await expect(page.locator('.regional-methods')).toContainText('repeater membership');
+    await expect(page.locator('.mesh-regions .atlas-rail details')).toHaveCount(0);
+    await reset.click();
+    await role.selectOption('shared');
+    await expect(summary).toHaveText(archive ? ['3,307 packets', '43 of 66'] : ['40 packets', '0 of 16']);
+    const ranking = page.locator('.mesh-regions .atlas-ranking');
+    await expect(ranking.getByRole('button')).toHaveCount(regions.length);
+    assert.ok(await ranking.evaluate(el => el.scrollHeight <= el.clientHeight), 'All regions scroll with the page on mobile');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await expect(page.locator('.maplibregl-ctrl-zoom-in')).toHaveCount(1);
     await map.dispose();

@@ -55,7 +55,7 @@ export default function HealthCheckPage() {
         detach?.();
       };
     }}>
-      <RadioWorkspace tool="health">
+      <RadioWorkspace>
         <ToolFrame title="UK Mesh Health Check" heading="Health Check" src={src} fullViewUrl={false} />
       </RadioWorkspace>
     </div>

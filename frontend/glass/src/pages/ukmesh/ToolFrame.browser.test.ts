@@ -4,6 +4,30 @@ import { browserLane, browserLaunchOptions } from '../../../test/browserLane.js'
 const { browserTest, origin } = browserLane('UKMESH_GLASS_BROWSER', 'UKMESH_BROWSER_BASE_URL', 'http://127.0.0.1:3004');
 const expect = check.configure({ timeout: 12_000 });
 
+browserTest('HopReach opens immediately below the header and fills the remaining space', async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.addInitScript(() => localStorage.setItem('meshcore-cookie-consent-v1', '1'));
+    await page.route('**/tools/hopreach/**', route => route.fulfill({ contentType:'text/html', body:'<main>HopReach</main>' }));
+    await page.route('**/api/**', route => route.fulfill({ json: {
+      version:1, packetArcs:false, heatmap:false, refreshAfterSeconds:300, privacyGeneration:1,
+    } }));
+    await page.goto(origin + '/hopreach');
+    const frame = page.locator('.network-tool iframe');
+    await expect(frame).toHaveAttribute('src', '/tools/hopreach/?embed=1');
+    await expect(page.locator('.network-tool details')).toHaveCount(0);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height:844 });
+      await expect.poll(() => frame.evaluate(el => {
+        const frame = el.getBoundingClientRect();
+        const header = document.querySelector('.site-header')!.getBoundingClientRect();
+        return frame.top === header.bottom && frame.bottom === innerHeight;
+      })).toBe(true);
+    }
+  } finally { await browser.close(); }
+});
+
 browserTest('a companion error page cannot pass as started and retry works with an empty feed', {timeout:75_000}, async () => {
   const browser = await chromium.launch(browserLaunchOptions());
   try {
