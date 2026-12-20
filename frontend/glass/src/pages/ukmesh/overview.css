@@ -53,7 +53,7 @@
 .oh-scope{font-weight:500}
 .oh-scope em{color:var(--accent);font-style:normal;font-size:max(1.08em,14px);letter-spacing:-.015em;font-weight:610}
 .oh-daily{padding-inline:var(--oh-pad) 6px}
-.oh-daily b{font-size:clamp(22px,min(1.7vw,2.75dvh),31px);font-weight:570;line-height:1.18;color:var(--text-primary);letter-spacing:-.035em}
+.oh-daily b{font-size:var(--content-primary);font-weight:570;line-height:1.18;color:var(--text-primary);letter-spacing:-.035em}
 .oh-scope+.oh-daily,.oh-inventory{border-left:1px solid var(--border);align-self:stretch;align-content:center}
 .oh-readouts .oh-inventory{padding-left:var(--oh-pad);gap:.5em}
 .oh-inventory span{display:flex;gap:10px;align-items:center}

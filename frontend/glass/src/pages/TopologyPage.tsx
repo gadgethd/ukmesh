@@ -76,8 +76,14 @@ function Directory({ selected, rows, restore, bridgesOnly, setBridgesOnly, query
   // has been discarded on reload. The search never goes into browser history.
   useLayoutEffect(() => {
     const target = restored.current ?? heading.current;
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'nearest' });
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    // History traversal can restore the old scroll position after the layout
+    // effect, particularly when a phone is returning to a filtered list.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === target) target.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
   useLayoutEffect(() => {
     if (!paging.current) return;

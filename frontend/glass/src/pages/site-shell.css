@@ -25,6 +25,7 @@
   --content-text: 14px;
   --content-note: 12px;
   --content-value: 24px;
+  --content-primary: 24px;
   --content-control: 44px;
 }
 /* Use the same space as Network overview, below the header and above
@@ -39,6 +40,7 @@
     --content-text: clamp(14px, .82vw, 15px);
     --content-note: clamp(12px, .8vw, 14px);
     --content-value: clamp(19px, min(1.5vw, 2.45dvh), 27px);
+    --content-primary: clamp(22px, min(1.7vw, 2.75dvh), 31px);
     --content-control: clamp(36px, 4.25dvh, 40px);
   }
   html[data-glass] .site-main {

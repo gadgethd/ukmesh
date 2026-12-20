@@ -154,9 +154,21 @@ browserTest('Home and Statistics preserve chosen network, archive, window and Ba
     await page.goto(origin + '/stats');
     await expect(source).toHaveValue('network');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('0');
+    await expect(page.locator('.stats-details')).toHaveCount(0);
+    const choices = page.locator('.stats-archives');
+    await expect(choices.getByRole('link', {name:/Hourly traffic/})).toContainText('254,198 receptions');
+    await choices.getByRole('link', {name:/Daily traffic and paths/}).click();
+    await expect(source).toHaveValue('daily');
+    await expect(page.locator('.analysis-archive')).toContainText('545,080');
+    await page.goBack();
+    await expect(source).toHaveValue('network');
     await source.selectOption('example');
     await expect(page.locator('.stats-page')).toContainText('Simulated traffic');
     await expect(page.locator('.analysis-readouts dd').first()).toHaveText('200,930');
+    await expect(choices).toHaveCount(0);
+    await expect(page.locator('.stats-details dd')).toHaveText([
+      'Adverts · 94,437', 'Flood · 112,520', '103,840 of 136,632', '3.5 dB',
+    ]);
     await page.locator('.analysis-plot').press('Home');
     await expect(page.locator('.analysis-plot')).toHaveAttribute('aria-valuetext', '7 Dec · 00:00–01:00 UTC · 4,617 receptions');
     await page.getByLabel('Reporting window').selectOption('day');

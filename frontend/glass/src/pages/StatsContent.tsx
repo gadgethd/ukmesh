@@ -1,10 +1,12 @@
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
 import { Tab, TabList, TabPanel, Tabs } from '../components/ui/Tabs.js';
 import { channelLabel } from '../components/stats/StatsPrimitives.js';
 import type { StatsPageData, useInventory } from '../hooks/useStatsPageData.js';
 import { Readouts, TrafficHistory, utcTime } from './AnalyticsPanel.js';
-import { exampleStatistics } from './statisticsExample.js';
+import { exampleStatistics, type Statistics } from './statisticsExample.js';
+import { archivedTraffic } from './statsWindow.js';
+import { recordedDays } from './StatisticsArchive.js';
 
 const sections = [
   ['overview','Overview'],['traffic','Traffic'],['paths','Paths'],['signal','Signal'],
@@ -21,6 +23,43 @@ function Breakdown({title, rows}: {title:string; rows:[string,number][]}) {
         <b>{n.toLocaleString('en-GB')}</b>
       </div>)}
     </div>:<p>No records for this period.</p>}
+  </section>;
+}
+
+function mostFrequent(rows: { label: string; count: number }[]) {
+  const highest = rows.reduce((peak, row) => Math.max(peak, row.count), 0);
+  if (!highest) return '—';
+  const leaders = rows.filter(row => row.count === highest);
+  const name = leaders.length === 1 ? leaders[0].label : leaders.length + ' tied';
+  return name + ' · ' + highest.toLocaleString('en-GB');
+}
+
+function SnapshotDetails({ data }: { data: Statistics }) {
+  const { multibytePackets24h: paths, fullyDecodedMultibyte24h: decoded } = data.pathHashes;
+  const { medianSnr, snrSamples24h } = data.signalSummary;
+  return <dl className="stats-details" aria-label="Traffic and signal in the last 24 hours">
+    <div><dt>Top packet type · 24h</dt><dd>{mostFrequent(data.packetTypes)}</dd></div>
+    <div><dt>Top route type · 24h</dt><dd>{mostFrequent(data.routeTypes)}</dd></div>
+    <div><dt>Multibyte fully decoded · 24h</dt>
+      <dd>{paths ? decoded.toLocaleString('en-GB') + ' of ' + paths.toLocaleString('en-GB') : '—'}</dd>
+    </div>
+    <div><dt>Median SNR · 24h</dt><dd>{snrSamples24h > 0 && medianSnr != null ? medianSnr.toFixed(1) + ' dB' : '—'}</dd></div>
+  </dl>;
+}
+
+function ArchiveChoices() {
+  return <section className="analysis-panel stats-archives">
+    <h3>UK Mesh archives</h3>
+    <Link to="/stats?source=archive">
+      <span>Hourly traffic <small>{archivedTraffic.label}</small></span>
+      <span>{archivedTraffic.total.toLocaleString('en-GB')} receptions</span>
+      <span aria-hidden="true">→</span>
+    </Link>
+    <Link to="/stats?source=daily">
+      <span>Daily traffic and paths <small>10–13 Dec 2026 · Partial data</small></span>
+      <span>{recordedDays.total.toLocaleString('en-GB')} receptions</span>
+      <span aria-hidden="true">→</span>
+    </Link>
   </section>;
 }
 
@@ -72,7 +111,7 @@ export function StatsContent({ example, snapshot, inventory }: ContentProps) {
   const { summary, pathHashes:paths, signalSummary:signal } = data;
   const formatSignal=(n:number|null,unit:string)=>n==null?'—':n.toFixed(1)+' '+unit;
   return <>
-    {snapshot && <div className="analysis-head">
+    {snapshot && <div className="analysis-head stats-refresh">
       <div>
         <p role={failed ? 'alert' : 'status'}>
           {failed ? 'Refresh failed. ' : snapshot.stale && 'Stale snapshot · '}
@@ -104,7 +143,9 @@ export function StatsContent({ example, snapshot, inventory }: ContentProps) {
           {active==='overview' && <>
             {summary.totalPackets7d || params.has('hour') ? <TrafficHistory data={data} windowEnd={windowEnd}/> :
               <p className="analysis-empty">No receptions recorded on this network in the last seven days.</p>}
+            {summary.totalPackets24h > 0 && <SnapshotDetails data={data}/>}
             {inventory && <InternationalNodes inventory={inventory}/>}
+            {summary.totalPackets7d === 0 && !params.has('hour') && <ArchiveChoices/>}
           </>}
           {active==='traffic' && <>
             <p className="analysis-note">Receptions in the last 24 hours. A packet heard by two receivers counts twice.</p>

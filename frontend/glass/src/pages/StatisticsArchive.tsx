@@ -9,8 +9,9 @@ const totals = [
 const format = (value:number) => value.toLocaleString('en-GB');
 const sum = (key:'packets'|'multibyte'|'decoded') => totals.reduce((a,b)=>a+b[key],0);
 const total = sum('packets');
+export const recordedDays = { total, multibyte: sum('multibyte') };
 const highest = Math.max(...totals.map(day=>day.packets));
-const paths = sum('multibyte');
+const paths = recordedDays.multibyte;
 const decoded = sum('decoded');
 const percent = (100*decoded/paths).toFixed(1);
 

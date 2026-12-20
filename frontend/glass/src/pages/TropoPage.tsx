@@ -234,6 +234,7 @@ export const TropoPage: React.FC = () => {
     </div>
     <footer>
       <span>{data.model} · {data.cycle}</span>
+      <span>Frame {selected + 1} of {frames.length} · +{step.forecast_hour}h</span>
       <span className="forecast-stamp">
         <span>Updated {formatGenerated(data.generated_at)}</span>
         {moving && <span>Interpolated motion</span>}
