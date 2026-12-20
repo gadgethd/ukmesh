@@ -15,7 +15,12 @@ test('actual map HTTP encoding preserves the legacy body, page cursor, headers a
     { node_id: 'B'.repeat(64), name: 'Next public node', lat: 55, lon: -2, role: 2, firmware_version: 'v1' },
   ];
   const snapshot = new Date().toISOString();
-  const history = [{ time: new Date('2026-01-01T00:00:00.000Z'), data: { text: 'Public 🛰️ <>&', values: [1, null] } }];
+  const publicHistory = [
+    { time: new Date('2026-01-01T00:00:00.000Z'), src_node_id: rows[1]!.node_id, hop_count: 0, rssi: -82.5, snr: 0 },
+    { time: new Date('2025-12-31T23:59:59.000Z'), src_node_id: null, hop_count: null, rssi: null, snr: null },
+  ];
+  const history = publicHistory.map(row => ({ ...row, packet_hash: 'C'.repeat(64), packet_type: 3,
+    topic: 'meshcore/ZZZ/fixture/packets', payload: { text: 'History only 🛰️ <>&', values: [1, null] } }));
   const expected = { nodes: [rows[0]], page: { snapshot, nextCursor: encodePublicMapCursor(rows[0]!.node_id),
     complete: false, returned: 1, rowLimit: 1 } };
   const repository = createNodeRepository(async () => ({ rows: [] }));
@@ -32,7 +37,7 @@ test('actual map HTTP encoding preserves the legacy body, page cursor, headers a
     nodesLimiter: limiter as Parameters<typeof registerNodeRoutes>[1]['nodesLimiter'],
   });
   app.get('/legacy-body', (_req, res) => { res.json(expected); });
-  app.get('/legacy-history', (_req, res) => { res.json(history); });
+  app.get('/public-history', (_req, res) => { res.json(publicHistory); });
   app.use(router);
   const server = app.listen(0, '127.0.0.1');
   t.after(async () => {
@@ -61,11 +66,11 @@ test('actual map HTTP encoding preserves the legacy body, page cursor, headers a
     assert.equal(await cached.text(), '');
     assert.equal(reads, 2);
     reads = 0;
-    const historyControl = await fetch(base + '/legacy-history');
+    const historyControl = await fetch(base + '/public-history');
     const historyUrl = base + `/nodes/${rows[0]!.node_id}/history?network=ukmesh`;
     const historyActual = await fetch(historyUrl);
     assert.equal(historyActual.status, 200);
-    assert.equal(await historyActual.text(), await historyControl.text(), 'Date and JSON history wire bytes stay equivalent');
+    assert.equal(await historyActual.text(), await historyControl.text(), 'only public history fields reach either serializer');
     for (const header of ['content-type', 'content-length', 'etag']) {
       assert.equal(historyActual.headers.get(header), historyControl.headers.get(header), header);
     }

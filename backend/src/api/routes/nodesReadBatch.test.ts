@@ -27,7 +27,11 @@ async function fixture(t: test.TestContext) {
   });
   t.mock.method(console, 'error', () => undefined);
   const mapRow = { node_id: ID, name: 'Public node', lat: 54, lon: -1, role: 2 };
-  const historyRow = { time: new Date('2026-01-01T00:00:00.000Z'), data: { nested: { changes: 0 } } };
+  const historyRow = { time: new Date('2026-01-01T00:00:00.000Z'), src_node_id: OTHER, hop_count: 2, rssi: -90, snr: 0 };
+  const historyWire = { ...historyRow, time: historyRow.time.toISOString() };
+  const readMap = (response: Response) => response.json() as Promise<{
+    nodes: (typeof mapRow)[]; page: { snapshot: string };
+  }>;
   const repository = createNodeRepository(async () => ({ rows: [] }));
   let mapLoad: typeof repository.listPublicMapRows = async () => [mapRow];
   let historyLoad: Deps['getNodeHistory'] = async () => [historyRow];
@@ -56,7 +60,7 @@ async function fixture(t: test.TestContext) {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const snapshot = new Date().toISOString();
   return {
-    app, close, calls, mapRow, historyRow,
+    app, close, calls, mapRow, historyRow, historyWire, readMap,
     map: `/nodes/map?network=ukmesh&snapshot=${encodeURIComponent(snapshot)}`,
     history: `/nodes/${ID}/history?network=ukmesh`,
     get: (url: string) => fetch(base + url),
@@ -82,17 +86,15 @@ async function fixture(t: test.TestContext) {
 
 test('eight simultaneous map and history responses share only their respective body read', { timeout: 10_000 }, async t => {
   const f = await fixture(t);
-  const history = [f.historyRow];
-  f.setHistoryLoad(async () => history);
   let mapEncodes = 0, historyEncodes = 0, bodyClones = 0;
   const stringify = JSON.stringify, clone = structuredClone;
   t.mock.method(JSON, 'stringify', (value: unknown, ...args: unknown[]) => {
     if (value === f.mapRow) mapEncodes++;
-    if (value === history) historyEncodes++;
+    if (Array.isArray(value) && value[0]?.time === f.historyRow.time) historyEncodes++;
     return Reflect.apply(stringify, JSON, [value, ...args]);
   });
   t.mock.method(globalThis, 'structuredClone', (value: any, ...args: unknown[]) => {
-    if (value?.nodes || Array.isArray(value) && value[0] === f.historyRow) bodyClones++;
+    if (value?.nodes || Array.isArray(value) && value[0]?.time === f.historyRow.time) bodyClones++;
     return Reflect.apply(clone, globalThis, [value, ...args]);
   });
   f.cohort(16);
@@ -102,9 +104,8 @@ test('eight simultaneous map and history responses share only their respective b
   assert.equal(f.calls.reads, 32, 'each caller still makes two independent authority reads');
   for (const [i, response] of responses.entries()) {
     assert.equal(response.status, 200);
-    const body = await response.json();
-    if (i < 8) assert.deepEqual(body.nodes, [f.mapRow]);
-    else assert.equal(body[0].time, f.historyRow.time.toISOString());
+    if (i < 8) assert.deepEqual((await f.readMap(response)).nodes, [f.mapRow]);
+    else assert.deepEqual(await response.json(), [f.historyWire]);
   }
   assert.equal(mapEncodes, 1, 'the exact row-budget encoding belongs to the cohort, not each response');
   assert.equal(historyEncodes, 1, 'the history body is encoded once for the cohort');
@@ -122,9 +123,9 @@ test('first pages without a snapshot share the dispatched timestamp and each cal
   const responses = await Promise.all([first, f.get(route + '&snapshot='), f.get(f.map)]);
   const snapshots = await Promise.all(responses.map(async response => {
     assert.equal(response.status, 200);
-    const timestamp = (await response.json()).page.snapshot;
+    const timestamp = (await f.readMap(response)).page.snapshot;
     assert.equal(response.headers.get('x-map-snapshot'), timestamp);
-    return timestamp as string;
+    return timestamp;
   }));
   assert.equal(f.calls.map.length, 2);
   assert.equal(f.calls.reads, 6);
@@ -133,7 +134,7 @@ test('first pages without a snapshot share the dispatched timestamp and each cal
   assert.deepEqual(f.calls.map.map(args => args[2]).sort(), [snapshots[0], snapshots[2]].sort());
 
   const later = await f.get(route);
-  const next = (await later.json()).page.snapshot;
+  const next = (await f.readMap(later)).page.snapshot;
   assert.ok(Date.parse(next) > Date.parse(snapshots[0]!));
   assert.equal(f.calls.map.length, 3);
   assert.equal(f.calls.reads, 8);
@@ -198,35 +199,37 @@ test('a caller arriving during dispatched work and after completion always start
     const load = async () => {
       const first = f.calls[feature].length === 1;
       if (first) { entered.resolve(); await release.promise; }
-      return [{ node_id: ID, name: first ? 'first statement' : 'later statement' }];
+      return first ? ID : OTHER;
     };
-    if (feature === 'map') f.setMapLoad(load); else f.setHistoryLoad(load);
+    if (feature === 'map') f.setMapLoad(async () => [{ ...f.mapRow, node_id: await load() }]);
+    else f.setHistoryLoad(async () => [{ ...f.historyRow, src_node_id: await load() }]);
+    const checkId = async (response: Response, id: string) => {
+      if (feature === 'map') assert.equal((await f.readMap(response)).nodes[0]!.node_id, id);
+      else assert.deepEqual(await response.json(), [{ ...f.historyWire, src_node_id: id }]);
+    };
     const first = f.get(f[feature]);
     await entered.promise;
-    const second = await f.get(f[feature]);
-    const secondBody = await second.json();
-    assert.equal((feature === 'map' ? secondBody.nodes : secondBody)[0].name, 'later statement');
+    await checkId(await f.get(f[feature]), OTHER);
     assert.equal(f.calls[feature].length, 2, 'active work is never a join target');
     release.resolve();
-    const firstBody = await (await first).json();
-    assert.equal((feature === 'map' ? firstBody.nodes : firstBody)[0].name, 'first statement');
+    await checkId(await first, ID);
     await (await f.get(f[feature])).arrayBuffer();
     assert.equal(f.calls[feature].length, 3, 'there is no completed-result cache');
   }
 });
 
-test('each caller owns copied flat map rows and nested history JSON/Date through custom serialization', { timeout: 10_000 }, async t => {
+test('custom serialization gives each caller independent map rows, history rows and Dates', { timeout: 10_000 }, async t => {
   const f = await fixture(t);
   const clones = { map: 0, history: 0 }, clone = structuredClone;
   t.mock.method(globalThis, 'structuredClone', (value: any, ...args: unknown[]) => {
     if (value?.nodes) clones.map++;
-    if (Array.isArray(value) && value[0] === f.historyRow) clones.history++;
+    if (Array.isArray(value) && value[0]?.time === f.historyRow.time) clones.history++;
     return Reflect.apply(clone, globalThis, [value, ...args]);
   });
   f.app.set('json replacer', (key: string, value: any) => {
     if (key === '' && value?.nodes) value.nodes[0].name += '!';
     if (key === '' && Array.isArray(value)) {
-      value[0].data.nested.changes++;
+      value[0].snr++;
       assert.ok(value[0].time instanceof Date, 'Date survives the body copy');
       value[0].time.setUTCSeconds(value[0].time.getUTCSeconds() + 1);
     }
@@ -235,12 +238,11 @@ test('each caller owns copied flat map rows and nested history JSON/Date through
   f.cohort(16);
   const responses = await Promise.all(Array.from({ length: 16 }, (_, i) => f.get(i < 8 ? f.map : f.history)));
   for (const [i, response] of responses.entries()) {
-    const body = await response.json();
-    if (i < 8) assert.equal(body.nodes[0].name, 'Public node!');
-    else { assert.equal(body[0].data.nested.changes, 1); assert.equal(body[0].time, '2026-01-01T00:00:01.000Z'); }
+    if (i < 8) assert.equal((await f.readMap(response)).nodes[0]!.name, 'Public node!');
+    else assert.deepEqual(await response.json(), [{ ...f.historyWire, snr: 1, time: '2026-01-01T00:00:01.000Z' }]);
   }
   assert.equal(f.mapRow.name, 'Public node');
-  assert.equal(f.historyRow.data.nested.changes, 0);
+  assert.equal(f.historyRow.snr, 0);
   assert.equal(f.historyRow.time.toISOString(), '2026-01-01T00:00:00.000Z');
   assert.deepEqual(clones, { map: 8, history: 8 }, 'only custom delivery clones separately for every caller');
 });
