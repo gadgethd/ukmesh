@@ -82,7 +82,13 @@ async function fixture(t: TestContext) {
   };
   t.mock.method(pg.Pool.prototype, 'query', query);
   t.mock.method(pg.Pool.prototype, 'connect', async () => ({ query, release() { releases += 1; } }));
-  return { db, run, failMembers() { failMemberInsert = true; }, releases: () => releases };
+  async function alignPackets(records: MessageRecord[]) {
+    for (const record of records) {
+      await db.query('UPDATE mesh.packets SET time = $1 WHERE packet_hash = $2',
+        [new Date(record.observedAt), record.id]);
+    }
+  }
+  return { db, run, alignPackets, failMembers() { failMemberInsert = true; }, releases: () => releases };
 }
 
 function burst(count: number, lastSeen: number, offset: number): MessageRecord[] {
@@ -102,6 +108,7 @@ test('PostgreSQL publishes one merged campaign and serves row/JSON/timeline agre
   const now = Date.now();
   const old = burst(17, now - 180 * MIN, 0);
   const fresh = burst(8, now, 17);
+  await f.alignPackets([...old, ...fresh]);
   const items = buildIncidents([...old, ...fresh], now, CFG);
   assert.deepEqual(await persistIncidents(items, CFG, f.run), { upserted: 1, active: 1, removed: 0, lifecycleExpired: 0 });
   const rows = await f.db.query('SELECT * FROM analytics.spam_message_incidents');
@@ -134,6 +141,7 @@ test('PostgreSQL ignores older closed snapshots without replacing newer campaign
   const now = Date.now();
   const old = burst(17, now - 180 * MIN, 0);
   const fresh = burst(8, now, 17);
+  await f.alignPackets([...old, ...fresh]);
   const items = buildIncidents([...old, ...fresh], now, CFG);
   await persistIncidents(items, CFG, f.run);
   const before = await getPublicIncident(items[0]!.incident.key);
@@ -153,6 +161,7 @@ test('PostgreSQL keeps merged campaign counts while strictly bounding sampled ev
   const now = Date.now();
   const old = burst(17, now - 180 * MIN, 0);
   const fresh = burst(8, now, 17);
+  await f.alignPackets([...old, ...fresh]);
   const items = buildIncidents([...old, ...fresh], now, CFG);
   for (const limit of [1, 2, 3, 8]) {
     await persistIncidents(items, { ...CFG, maxEvidenceMembersPerIncident: limit }, f.run);
@@ -167,6 +176,7 @@ test('PostgreSQL keeps merged campaign counts while strictly bounding sampled ev
 test('PostgreSQL rolls back row/member changes and still enforces the publication fence', options, async (t) => {
   const f = await fixture(t);
   const now = Date.now();
+  await f.alignPackets(burst(8, now, 0));
   const items = buildIncidents(burst(8, now, 0), now, CFG);
   await persistIncidents(items, CFG, f.run);
   const before = await getPublicIncident(items[0]!.incident.key);
@@ -214,7 +224,9 @@ test('PostgreSQL loader retains a rotating burst on a busy day and reports cap r
 
 test('stored incident geometry is withheld when its publication generation changes', options, async (t) => {
   const f = await fixture(t);
-  const items = buildIncidents(burst(9, Date.now(), 0), Date.now(), CFG);
+  const records = burst(9, Date.now(), 0);
+  await f.alignPackets(records);
+  const items = buildIncidents(records, Date.now(), CFG);
   await persistIncidents(items, CFG, f.run);
   assert.equal((await getPublicIncidents()).length, 1);
   assert.ok(await getPublicIncident(items[0]!.incident.key));

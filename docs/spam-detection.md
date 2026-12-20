@@ -57,45 +57,29 @@ encrypted and are never inspected.
    window. Similar usernames lower the text-similarity bar but never create a
    cluster alone. A qualification gate then separates abuse from normal chatter
    (see below).
-4. **Estimate origin** — two methods, path-based preferred:
+4. **Estimate origin** (`spamResolver.ts` and `origin.ts`). Each distinct
+   transmission contributes at most one route. The resolver chooses its
+   shortest visible reception with deterministic tie breaks. Up to 40
+   transmissions are sampled by default. Only repeaters are relay candidates.
 
-   **a. Relay-path adjacency chain-walk** (`spamResolver.ts`, used first for
-   public incidents). Every reception carries its ordered relay path; the **first
-   repeater is the source of truth** (the spammer transmitted into it). We take
-   the **closest receivers** (lowest hop count) and **walk each path backward from
-   the observer**, hop by hop: at each step we pick the candidate node that has a
-   confirmed RF link (`node_links`) to the previously-resolved node, else the
-   nearest candidate within range. Because a consecutive `(AA,BB)` hash pair is
-   only realisable where two such repeaters sit within range, the adjacency chain
-   disambiguates the otherwise-ambiguous 1-byte hashes — and the **random
-   deviations in the middle of the paths** give many independent chains that
-   converge on the same source. The chain's first repeaters are then combined into
-   a geographic consensus. Confidence is **tempered by the closest observer's hop
-   count**: a 2-hop reception is trusted (short chain); a source only heard 5–7
-   hops out is honestly less certain (long chain, compounding per-hop error) even
-   when the chains agree. (`spamResolver.ts` is an independent copy of the lazy
-   path resolver so the production resolver is never touched.)
+   When a receiver is within two hops, the resolver traces short routes
+   backwards, preferring observed links and reducing confidence when it
+   relies on distance. Predicted or forced links alone do not count as
+   observations.
 
-   **b. Observer-signal fallback** (`origin.ts`) — when paths can't be resolved
-   (no path hashes, or no confident consensus), fall back to the observer
-   estimate below. A flood radiates outward from its source,
-   so an observer that heard it at a **low hop count** sits close to the source
-   while distant relays only heard it after it crossed the network. The estimate
-   is therefore **anchored on the closest-receiver cohort** (the lowest hop
-   counts available — `min-hop + originNearHopSlack`, at least everyone within
-   `originNearHopMax` hops); their location gives the centroid, and the radius is
-   their spread plus a per-hop allowance. Confidence comes from how close the
-   nearest reception was — both absolutely and *relative* to how far the flood
-   otherwise travelled (a 2-hop reception of something that otherwise relayed 14
-   hops is strong localisation). This works UK-wide: dense areas yield tight,
-   high-confidence pins; sparse areas (where the closest reception is several
-   hops out) honestly produce a broad radius and lower confidence rather than a
-   false-precise point. Snaps to a coarse named UK region.
+   For distant receivers the resolver compares the first two relay identifiers
+   with links supported by at least two multibyte observations and some link
+   activity in the past 30 days. It rejects ambiguous first repeaters and
+   gives each distinct pair equal total weight. A region needs two or more
+   distinct pairs, at least 60% of the resolved weight and at least a third
+   of the sampled transmissions. The default minimum is three supporting
+   transmissions across two receivers. Confidence is capped at medium.
+   The radius includes the furthest supporting repeater and a radio range
+   allowance. It describes a relay area, not a verified sender position.
 
-   **Coverage note:** localisation quality tracks observer density — strong
-   across England, broader/lower-confidence in the far north of Scotland and the
-   islands. With fewer than `originMinObservers` geolocated receivers the origin
-   is reported as `insufficient` (no map zone) rather than guessed.
+   Without a path consensus, nearby receiver locations can provide a coarse
+   estimate. If the shortest reception exceeds the near-hop threshold by
+   more than two hops, the receiver-only fallback reports insufficient data.
 5. **Sanitize** (`sanitize.ts`) — the single gate to public output (see Privacy).
 6. **Persist** (`repository.ts`) — merge qualifying bursts sharing a campaign
    key before origin estimation and sanitization, then upsert once per key.
