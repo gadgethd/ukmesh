@@ -91,11 +91,11 @@ html[data-glass] .network-tool {
 }
 /* Reserve a strip for the key so it never obscures stations when the map fits
    its bounds or the operator pans to a different area. */
-.mesh-topology .topology-page__map {display:flex;flex-direction:column;container-type:inline-size}
-.mesh-topology .topology-page__map>.embedded-map {flex:1;min-height:0}
-.mesh-topology .topology-page__map-legend {
-  position:static;display:flex;flex-wrap:wrap;gap:4px 18px;
-  border-radius:0;border-width:1px 0 0;max-width:none;background:#102638;
+.mesh-atlas :is(.topology-page__map,.regions-page__map) {display:flex;flex-direction:column;container-type:inline-size}
+.mesh-atlas :is(.topology-page__map,.regions-page__map)>.embedded-map {flex:1;min-height:0}
+.mesh-atlas :is(.topology-page__map-legend,.regional-key) {
+  position:static;display:flex;flex-wrap:wrap;flex:none;gap:4px 18px;
+  border-radius:0;border:solid var(--border);border-width:1px 0 0;max-width:none;background:#102638;
   padding:8px 12px;font:var(--content-note)/1.45 var(--font-body);color:#dbe5ed;
 }
 @container (min-width:390px) {

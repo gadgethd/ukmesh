@@ -98,6 +98,13 @@ browserTest('Regions keeps scope counts, filtered points and layers consistent t
       await show.click();
     }
     await page.setViewportSize({width:320,height:720});
+    const key = page.locator('.regional-key');
+    await expect(key).toBeVisible();
+    await expect.poll(() => key.evaluate(el => {
+      const plot = document.querySelector('.regions-page__map > .embedded-map')!;
+      return el.getBoundingClientRect().top - plot.getBoundingClientRect().bottom;
+    }), {message:'A wrapped map credit must leave the relay key visible'}).toBeGreaterThanOrEqual(-1);
+    assert.ok(await key.evaluate(el => el.scrollWidth <= el.clientWidth));
     await page.locator('.regional-methods summary').click();
     await expect(page.locator('.regional-methods')).toContainText('repeater membership');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

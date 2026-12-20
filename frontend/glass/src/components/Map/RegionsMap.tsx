@@ -384,8 +384,8 @@ export function RegionsMap({
       bounds.extend([-8.7, 49.8]);
       bounds.extend([2, 60.9]);
     }
-    map.fitBounds(bounds, { padding: { top: 48, bottom: showKey ? 86 : 58, left: 28, right: 28 }, maxZoom: network === 'ukmesh-archive' ? 9 : node ? 12 : 10, duration: 0 });
-  }, [map, selected, node, network, regions, repeaters, shapesVisible, repeatersVisible, showKey]);
+    map.fitBounds(bounds, { padding: { top: 48, bottom: 58, left: 28, right: 28 }, maxZoom: network === 'ukmesh-archive' ? 9 : node ? 12 : 10, duration: 0 });
+  }, [map, selected, node, network, regions, repeaters, shapesVisible, repeatersVisible]);
   useEffect(() => {
     if (!map) return;
     // Observation delivers the initial size as well as subsequent resizes.

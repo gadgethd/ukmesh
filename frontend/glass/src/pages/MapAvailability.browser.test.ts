@@ -140,7 +140,12 @@ browserTest('No WebGL or failed graphics startup leaves the directory usable and
 
 browserTest('Spam example supports selection before tiles and keeps it on completion', { timeout: 60_000 }, () =>
   visit('/spam?example=incident', async (page, release) => {
-    await page.getByRole('checkbox', { name: 'Include lower confidence' }).check();
+    const confidence = page.getByRole('checkbox', { name: 'Include lower confidence' });
+    await confidence.check();
+    assert.ok(await confidence.evaluate(box => {
+      const { width, height } = box.getBoundingClientRect();
+      return width === height && box.closest('label')!.getBoundingClientRect().height >= 44;
+    }), 'The confidence checkbox stays square inside its full-size touch target');
     const switcher = page.getByRole('group', { name: 'Simulated areas' });
     await switcher.getByRole('button', { name: 'Area B' }).click();
     const map = page.locator('.scenario-map .embedded-map');
@@ -149,6 +154,11 @@ browserTest('Spam example supports selection before tiles and keeps it on comple
     release();
     await expect(map).toHaveAttribute('data-basemap-state', 'healthy');
     await expect(page.getByRole('heading', { name: /Area B · 38%/ })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 640 });
+    const lastRow = page.locator('.analysis-readouts > div:nth-last-child(-n+2) dd');
+    await expect(lastRow).toHaveCount(2);
+    const [left, right] = await lastRow.evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().bottom));
+    assert.equal(left, right, 'A wrapped incident label keeps the two counts aligned');
   }));
 
 browserTest('Spam report areas and opened report details render without waiting for tiles', { timeout: 60_000 }, () => {
