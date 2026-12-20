@@ -167,13 +167,14 @@ The host team checks the frame and the fallback. For sign-off, ask each tool
 maintainer to verify the read-only task and the impact of missing resources
 on the deployed DEV versions. Record any disagreement before promotion.
 
-| Tool | Read-only check | Known gaps to verify |
+| Tool | Read-only check | Resources to verify |
 | --- | --- | --- |
-| CoreScope | Wait for visible map tiles, zoom once and check the new view. | The DEV proxy omits cache, area and geography configuration, statistics, packet timestamps and the neighbour graph. Local defaults still allow the map to open. Check filters, counters, playback and neighbour detail separately. |
-| Beacon | Open a packet and check for an observation. On an empty feed, open the type filter. | A missing theme catalogue uses the built-in palette. Check the two widths and empty state. |
+| CoreScope | Wait for visible map tiles, zoom once and check the new view. | Check cache, area and geography settings, the statistics counters, playback timestamps and the neighbour graph. |
+| Beacon | Open a packet and check for an observation. On an empty feed, open the type filter. | Check that the packet view loads its theme catalogue at both widths. |
 
-The lab classifies only these known 404 paths separately. All other unexpected
-failures stay visible. The second command above verifies the installed Beacon
+The lab reports missing companion resources as errors on DEV. Local previews
+can use the built-in defaults for these resources and list them separately.
+The second command above verifies the installed Beacon
 interface with synthetic history and detail responses confined to that browser.
 It blocks sockets, writes and third-party requests. Never use that result as
 evidence that the upstream packet feed contains live observations.

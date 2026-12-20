@@ -12,7 +12,8 @@ const routes = requested.length ? requested : Object.keys(journeys);
 if (profiles.length < 1 || !Number.isInteger(runs) || runs < 1 || runs > 10 ||
     routes.some(route => !Object.hasOwn(journeys, route))) throw new Error('Check profile, run count and route names');
 
-const optional404 = new Map([
+// Local previews may run without installed companion resources. DEV must serve them.
+const preview404 = new Map([
   ['/tools/corescope/api/config/cache','map-cache'],
   ['/tools/corescope/api/config/areas','map-areas'],
   ['/tools/corescope/api/config/geo-filter','map-geography'],
@@ -88,7 +89,8 @@ async function measure(browser, profile, route, run) {
     if (response.status() < 400) return;
     const url = new URL(response.url());
     const local = url.origin === base.origin;
-    const optional = local && response.status() === 404 && optional404.get(url.pathname);
+    const optional = local && base.hostname !== 'dev.ukmesh.com' &&
+      response.status() === 404 && preview404.get(url.pathname);
     if (optional) row.optional.push(optional);
     else if (!(local && response.status() === 401 && url.pathname.startsWith('/api/owner/'))) {
       row.errors.push([requestKind(url), response.status()]);

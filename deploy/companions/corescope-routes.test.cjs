@@ -3,6 +3,25 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+test('the isolated DEV map can load its controls with read-only requests', () => {
+  const config = fs.readFileSync(path.join(__dirname, 'dev-tool-locations.conf'), 'utf8');
+  const block = config.split('\n}').find(part => part.includes('^/tools/corescope/api/'));
+  const route = new RegExp(block.match(/location ~ "([^"]+)"/)[1]);
+  for (const endpoint of ['config/cache', 'config/areas', 'config/geo-filter', 'stats',
+    'analytics/neighbor-graph', 'packets/timestamps', 'packets/123', 'nodes/search']) {
+    assert.match('/tools/corescope/api/' + endpoint, route);
+  }
+  for (const endpoint of ['config', 'config/areas/polygons', 'config/admin', 'stats/private',
+    'analytics/unknown', 'analytics/neighbor-graph/edit', 'packets/observations',
+    'packets/timestamps/extra', 'mqtt/status', 'nodes/invalid']) {
+    assert.doesNotMatch('/tools/corescope/api/' + endpoint, route);
+  }
+  assert.ok(block.includes('if ($request_method !~ ^(GET|HEAD)$) { return 405; }'));
+  assert.ok(block.includes('proxy_set_header Authorization "";'));
+  assert.ok(block.includes('proxy_set_header Cookie "";'));
+  assert.ok(block.includes('proxy_hide_header Set-Cookie;'));
+});
+
 test('CoreScope website serves node and analytics reads from the public projection', () => {
   const config = fs.readFileSync(path.join(__dirname, 'origins.conf'), 'utf8');
   const pattern = config.split('location ~ "').map(line => line.split('"')[0])
