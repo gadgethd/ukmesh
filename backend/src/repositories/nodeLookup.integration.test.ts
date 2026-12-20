@@ -127,15 +127,15 @@ test('indexed node projections and search retain canonical view results for alia
       assert.ok(visible.includes(key('4')), 'the aliased source retains its canonical identity');
 
       await client.query(`INSERT INTO ops.privacy_rematerialization_queue(node_id,network,target,status)
-        VALUES ($1,'ukmesh','packets','pending')`, [key('D')]);
+        VALUES ($1,'ukmesh','packets','pending')`, [key('A')]);
       for (const status of ['pending', 'processing', 'failed']) {
         await client.query(`UPDATE ops.privacy_rematerialization_queue SET status=$1
-          WHERE node_id=$2 AND target='packets'`, [status, key('D')]);
+          WHERE node_id=$2 AND target='packets'`, [status, key('A')]);
         assert.deepEqual(await ids(), visible.filter(id => id !== key('A')),
-          `the queued private path prefix remains fenced while ${status}`);
+          `the queued private source remains fenced while ${status}`);
       }
 
-      await client.query('DELETE FROM ops.privacy_rematerialization_queue WHERE node_id=$1 AND target=\'packets\'', [key('D')]);
+      await client.query('DELETE FROM ops.privacy_rematerialization_queue WHERE node_id=$1 AND target=\'packets\'', [key('A')]);
       assert.deepEqual(await ids(), visible, 'clearing the queue restores eligible sources');
       await client.query(`UPDATE ops.public_visibility_state SET generation=generation+1 WHERE singleton`);
       assert.deepEqual(await ids(), visible.filter(id => id === key('1')),
