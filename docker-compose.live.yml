@@ -25,7 +25,10 @@ services:
     depends_on: !reset {}
 
   backend:
+    # The API can be deployed separately from workers on the live host.
+    image: ${UKMESH_API_IMAGE:-${BACKEND_IMAGE:-meshcore-analytics-backend:local}}
     environment:
+      BEACON_PUBLIC_READ_TOKEN: ${BEACON_PUBLIC_READ_TOKEN:-}
       TRUSTED_PROXY_PEERS: ${TRUSTED_PROXY_PEERS:-172.30.0.10,172.30.0.11,172.30.0.12}
 
   prometheus:
@@ -40,6 +43,8 @@ services:
         ipv4_address: 172.30.0.10
 
   website-ukmesh:
+    volumes:
+      - ./frontend/public/clanker-makes-a-newsletter:/usr/share/nginx/html/clanker-makes-a-newsletter:ro
     networks:
       default:
         ipv4_address: 172.30.0.11

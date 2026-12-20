@@ -46,7 +46,10 @@ restore_companions() {
   for layout in $layouts; do
     database="restore_beacon_$layout"
     docker exec "$container" createdb -U "$user" "$database"
-    if ! docker exec -i "$container" pg_restore -U "$user" -d "$database" --exit-on-error --no-owner --no-acl \
+    if [[ ${5:-} == restore_database ]]; then
+      # Use the drill's Timescale pre/post hooks for extension-bearing dumps.
+      restore_database "$database" "$payload/beacon-$layout.dump"
+    elif ! docker exec -i "$container" pg_restore -U "$user" -d "$database" --exit-on-error --no-owner --no-acl \
       < "$payload/beacon-$layout.dump" > "$stage/beacon-$layout-restore.log" 2>&1; then
       echo 'Beacon scratch restore failed' >&2; return 1
     fi

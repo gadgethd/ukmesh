@@ -107,3 +107,13 @@ and check that clearing it shows packet rows and the live count increases.
 On hosts using `corescope-indexed.yml`, public node paths and clock skew
 describe the configured rolling index. Observer reports and route patterns
 use the index for covered windows and fall back to the archive for older data.
+
+With the live overlay, set `UKMESH_API_IMAGE` to pin the API independently of
+the other backend processes. Leave it unset to follow `BACKEND_IMAGE`.
+The companion overlay requires a distinct `BEACON_PUBLIC_READ_TOKEN`.
+CoreScope joins the application bridge and the internal companion network.
+No additional host port is published.
+
+The live website mounts the newsletter directory read-only. The optional
+`scripts/rotate-mosquitto-log.sh` job rotates the infrastructure broker log.
+Run it hourly under `flock` with `MOSQUITTO_CONTAINER` set to the broker name.

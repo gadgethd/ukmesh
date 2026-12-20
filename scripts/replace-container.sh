@@ -449,7 +449,7 @@ smoke_service() {
 deploy_image() {
   local image="$1"
   if [ "$image_variable" = "BACKEND_IMAGE" ]; then
-    BACKEND_IMAGE="$image" \
+    UKMESH_API_IMAGE="$image" BACKEND_IMAGE="$image" \
       docker compose --project-name "$project_name" up \
         --detach --no-build --no-deps --wait --wait-timeout 240 "$service"
   else
