@@ -207,6 +207,29 @@ browserTest('former names stay in request headers across Home and DEV directory 
   }
 });
 
+browserTest('a repeater with traffic shows signal and link windows directly on a phone', async () => {
+  const { page } = await openPhone();
+  try {
+    const id = live[0].node_id;
+    const now = new Date().toISOString();
+    await page.route('**/api/nodes/' + id + '/history?**', route => route.fulfill({ json: [
+      { time: now, src_node_id: id, hop_count: 2, rssi: -103, snr: 4 },
+    ] }));
+    await page.route('**/api/nodes/' + id + '/links**', route => route.fulfill({ json: [
+      { peer_id: live[1].node_id, peer_name: live[1].name, observed_count: 5, itm_path_loss_db: 109,
+        count_this_to_peer: 3, count_peer_to_this: 2, last_observed: now, recent_count_72h: 1 },
+    ] }));
+    await page.goto(origin + '/repeater?node=' + id);
+    const signal = page.locator('.repeater-details-card__section').filter({ hasText: 'Signal & path health' });
+    await expect(signal.getByText('Packets sampled · 24h')).toBeVisible();
+    await expect(signal.getByText('Confirmed links · all time')).toBeVisible();
+    await expect(signal.getByText('Active links · 72h')).toBeVisible();
+    await expect(signal.getByText('109 dB')).toBeVisible();
+    await expect(signal.locator('details')).toHaveCount(0);
+    expect(await signal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  } finally { await page.close(); }
+});
+
 browserTest('opening the live map preserves the repeater without sending precise coordinates in request URLs', async () => {
   const { page, urls } = await openPhone();
   try {

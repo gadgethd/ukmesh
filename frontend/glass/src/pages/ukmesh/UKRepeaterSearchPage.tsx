@@ -669,7 +669,7 @@ const Directory: React.FC = () => {
                       <>
                         <p className="repeater-details-card__desc">{describeSignalHealth(signalHealth)}</p>
                         <TileGrid tiles={[
-                          ['Packets sampled', signalHealth.samples.toLocaleString()],
+                          ['Packets sampled · 24h', signalHealth.samples.toLocaleString()],
                           ['Median SNR', num(signalHealth.snrMedian, ' dB', 1)],
                           ['SNR p10', num(signalHealth.snrP10, ' dB', 1)],
                           ['Median RSSI', num(signalHealth.rssiMedian, ' dBm')],
@@ -695,34 +695,14 @@ const Directory: React.FC = () => {
                     ) : (
                       <>
                         <TileGrid tiles={[
-                          ['Confirmed links', String(linkHealth.total)],
-                          ['Active links (72h)', String(linkHealth.active72h)],
+                          ['Confirmed links · all time', String(linkHealth.total)],
+                          ['Active links · 72h', String(linkHealth.active72h)],
                           ['Median predicted loss', num(linkHealth.medianLossDb, ' dB')],
                         ]} />
                         <p className="repeater-details-card__meta">
-                          Link evidence covers all recorded history; “active” means at least one recorded packet in the last 72 hours.
+                          Link activity includes relayed packets.
                         </p>
                       </>
-                    )}
-
-                    {(signalHealth.samples > 0 || linkHealth.total > 0) && (
-                      <details className="repeater-details-card__explain">
-                        <summary>How this is measured</summary>
-                        <p>
-                          Signal figures come from the newest 500 packets in the last 24 hours that this node either
-                          received or originated — the same rows as the Recent Packets table below. RSSI and SNR are
-                          measured by whichever node received the packet, and hop counts are what the packet carried.
-                        </p>
-                        <p>
-                          Link figures are not limited to 24 hours. An active link has at least one recorded packet in
-                          the last 72 hours; those counts are source/receiver pairs including relayed traffic, so
-                          activity does not prove traffic crossed that path directly. Predicted loss is the terrain
-                          (ITM) estimate — a lower number is an easier path, not a measured signal.
-                        </p>
-                        <p>
-                          This is what our observers actually heard, not a coverage prediction and not a score.
-                        </p>
-                      </details>
                     )}
                   </div>
 

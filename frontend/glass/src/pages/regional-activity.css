@@ -7,7 +7,7 @@
 }
 .mesh-regions .atlas-rail > header h2 {margin:0}
 .mesh-regions .atlas-rail > header time,.regional-selection small {grid-column:1/-1}
-.mesh-regions .atlas-rail > header button,.regional-selection button,.regional-methods summary {
+.mesh-regions .atlas-rail > header button,.regional-selection button {
   background:none;
   border:none;
   color:var(--accent);
@@ -20,12 +20,6 @@
 .mesh-regions .atlas-stats > div:last-child {text-align:right}
 .mesh-regions .atlas-stats strong {margin-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .mesh-regions .atlas-stats small {letter-spacing:normal}
-.mesh-regions .atlas-rail .regional-methods {
-  font:13px/1.5 var(--font-body);
-  border-top:1px solid var(--border);
-  color:var(--text-secondary);
-}
-.regional-methods p {margin:8px 0 0}
 .regional-selection {font-size:14px}
 .regional-key {
   align-items:center;
@@ -49,7 +43,7 @@
   background:#0a1925;
 }
 @media(max-width:940px) {
-  .mesh-regions .atlas-rail > header button,.regional-selection button,.regional-methods summary,
+  .mesh-regions .atlas-rail > header button,.regional-selection button,
   .mesh-regions .atlas-layers label,.mesh-regions .atlas-filter select {min-height:44px}
 }
 @container (max-width:460px) {

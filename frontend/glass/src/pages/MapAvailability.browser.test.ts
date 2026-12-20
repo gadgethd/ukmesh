@@ -154,7 +154,19 @@ browserTest('Spam example supports selection before tiles and keeps it on comple
     release();
     await expect(map).toHaveAttribute('data-basemap-state', 'healthy');
     await expect(page.getByRole('heading', { name: /Area B · 38%/ })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(() => map.evaluate(el => el.clientWidth)).toBeGreaterThan(600);
     await page.setViewportSize({ width: 320, height: 640 });
+    await expect.poll(() => map.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const markers = Array.from(el.querySelectorAll('.simulation-area'));
+      return bounds.width <= 320 && markers.length === 2 && markers.every(marker => {
+        const box = marker.getBoundingClientRect();
+        return box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom;
+      });
+    }), {message: 'Both simulated areas stay on the map when the timeline moves below it'}).toBe(true);
+    await map.getByRole('button', { name: 'Area A' }).click();
+    await expect(page.getByRole('heading', { name: /Area A · 90%/ })).toBeVisible();
     const lastRow = page.locator('.analysis-readouts > div:nth-last-child(-n+2) dd');
     await expect(lastRow).toHaveCount(2);
     const [left, right] = await lastRow.evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().bottom));

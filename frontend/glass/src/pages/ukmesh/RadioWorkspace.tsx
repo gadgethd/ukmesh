@@ -1,5 +1,4 @@
 import type { ReactNode, SyntheticEvent } from 'react';
-import { NavigationIcon } from '../shared/SiteNavigation.js';
 import '../network-view.css';
 
 import embeddedStyle from './embedded-radio.css?inline';
@@ -27,21 +26,6 @@ function styleRadioFrame(event: SyntheticEvent<HTMLDivElement>) {
   doc.head.append(style);
 }
 
-export function RadioWorkspace({ tool, children }: { tool:'health' | 'planning'; children:ReactNode }) {
-  const health=tool==='health';
-  return <div className="network-tool" onLoadCapture={styleRadioFrame}>
-    {!health && <details>
-      <summary>
-        <NavigationIcon name="radar"/>
-        <span>Plan a repeater site and estimate its coverage</span>
-        <b>Quick guide</b>
-      </summary>
-      <ol>
-        <li>Select a candidate location for the repeater.</li>
-        <li>Set the antenna height and radio settings for the planned installation.</li>
-        <li>Compare predicted coverage with reports from nearby repeaters. Terrain and buildings can affect reception.</li>
-      </ol>
-    </details>}
-    {children}
-  </div>;
+export function RadioWorkspace({ children }: { children: ReactNode }) {
+  return <div className="network-tool" onLoadCapture={styleRadioFrame}>{children}</div>;
 }

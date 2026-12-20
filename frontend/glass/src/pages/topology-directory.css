@@ -52,17 +52,12 @@
   color:var(--text-primary);background:var(--bg-panel-alt);font:500 22px/1 var(--font-body);cursor:pointer;
 }
 .topology-paging button:disabled {opacity:.45;cursor:default}
-.topology-method {font-size:13px;line-height:1.5;color:var(--text-secondary)}
-.topology-method summary {cursor:pointer;color:var(--accent);padding-block:4px}
-.topology-method p {margin:6px 0 0}
 .topology-directory>p[role=status] {margin:0;color:#ffd77e;font-size:14px}
 @media (pointer:coarse) {
   .topology-paging button {width:44px;height:44px}
   .topology-directory .atlas-search {font-size:16px;min-height:44px}
-  .topology-method summary {padding-block:12px}
 }
 @media (max-width:940px) {
-  .mesh-topology .topology-directory .atlas-ranking {max-height:none;overflow:visible}
   .topology-directory :is(h3,.topology-result) {scroll-margin-top:80px}
   .mesh-topology .topology-page__map-legend {gap:3px 14px}
 }

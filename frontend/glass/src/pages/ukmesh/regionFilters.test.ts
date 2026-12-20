@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildRegionAreasGeoJSON } from '../../components/Map/regionOverlay.js';
-import { overlap, regions, scopeEvidence, type AreaStatus } from './archivedRegions.js';
+import { regions, scopeEvidence, type AreaStatus } from './archivedRegions.js';
 import { defaultRegionFilters, regionFilters, regionSearch } from './regionFilters.js';
 
 const archive = !!process.env.UKMESH_GLASS_ARCHIVE;
@@ -12,7 +12,7 @@ test('packet totals do not count a packet twice when several areas forwarded it'
   assert.equal(all.packets, archive ? 3307 : 40);
   assert.equal(all.areaTotal, archive ? 66 : 16);
   assert.equal(new Set(all.areas.map(area => area.nodeId)).size, all.areaTotal);
-  assert.equal(overlap.sharedAreas, archive ? 43 : 0);
+  assert.equal(scopeEvidence(undefined, 'shared', 'all').areas.length, archive ? 43 : 0);
   for (const region of regions) {
     const scoped = scopeEvidence(region, 'members', 'scoped');
     const mixed = scopeEvidence(region, 'members', 'both');

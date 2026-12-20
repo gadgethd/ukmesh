@@ -4,7 +4,7 @@ import { SitePageHeader } from './shared/SitePageHeader.js';
 import { LazyMapBoundary } from '../components/Map/LazyMapBoundary.js';
 import { regionNames as names } from './ukmesh/regionNames.js';
 import { regionColor } from '../features/regions/model.js';
-import { regions, namedPackets, overlap, roleOptions, scopeEvidence, statusOptions, type AreaRole, type AreaStatus } from './ukmesh/archivedRegions.js';
+import { regions, namedPackets, roleOptions, scopeEvidence, statusOptions, type AreaRole, type AreaStatus } from './ukmesh/archivedRegions.js';
 import { defaultRegionFilters, regionFilters, regionSearch, type RegionFilters } from './ukmesh/regionFilters.js';
 import './regions-page.css';
 import './network-view.css';
@@ -13,20 +13,6 @@ import './regional-activity.css';
 const RegionsMap = lazy(() => import('../components/Map/RegionsMap.js').then(module => ({ default: module.RegionsMap })));
 const format = new Intl.NumberFormat('en-GB').format;
 const percent = new Intl.NumberFormat('en-GB', { style: 'percent', maximumFractionDigits: 1 }).format;
-
-function RegionMethods() {
-  return <details className="regional-methods">
-    <summary>How we count</summary>
-    <p>Share is the proportion of the {format(namedPackets)} distinct flood packets in the listed scopes.
-      A packet can pass through several areas.
-      Filters change the dots. The outlines and totals use the whole scope.</p>
-    <p>We list scopes with at least four packets. A named area needs an unambiguous 2- or 3-byte
-      repeater ID on at least three packets and at least 10% of that scope’s traffic.</p>
-    <p>Locations are rounded to a 0.05° grid. {overlap.sharedAreas} of {overlap.namedAreas} named
-      areas appear in multiple scopes. Outlines need nearby evidence. The map cannot confirm
-      repeater membership or local coverage.</p>
-  </details>;
-}
 
 export function RegionsPage() {
   const [params, setParams] = useSearchParams();
@@ -123,7 +109,6 @@ export function RegionsPage() {
             <b>{format(cell?.regions[r.name] ?? r.packetsTotal)}</b>
           </button>)}
         </div>
-        <RegionMethods/>
       </aside>
       <LazyMapBoundary className="regions-page__map" label="Observed relay areas">
         <RegionsMap regions={regions} repeaters={areas} shapesVisible={shapes} repeatersVisible={points}

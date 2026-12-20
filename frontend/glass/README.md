@@ -58,9 +58,6 @@ current tool installations intact.
   `node scripts/generate-shared-contracts.mjs` at the repository root.
   `node frontend/glass/generate-coastline.mjs` redraws only the simplified
   outline. The archive already groups sites into approximate areas.
-- The topology view plots every pair with at least four distinct packets.
-  Cyan marks four or more packets in each direction. Grey links have fewer
-  than four in at least one direction. Selecting a repeater shows both counts.
 - Home and Statistics default to DEV network data. Packet receptions count
   observations, including copies heard by different receivers. Both views
   sum the same UTC intervals up to the chart snapshot cutoff. Zero, no
@@ -76,6 +73,39 @@ current tool installations intact.
 - Existing owners can open `/login?view=link-repeater`. The same signed-in
   account is required throughout verification. An existing device only needs
   proof of ownership. A new board can use the MCRS setup from this page.
+
+## Reading the counts
+
+**International nodes.** Statistics counts public nodes heard in the past
+hour in the mapped areas of Belgium, Denmark, Finland, France, Germany,
+Italy, the Netherlands, Norway, Poland, the Republic of Ireland, Spain and
+Sweden. No reply is required. The query skips missing or zero coordinates
+and excludes the UK and Crown dependencies. It allows up to 250 metres
+offshore along generalised coastlines. Land borders have no allowance.
+The [stats API](../../backend/src/api/contracts.ts) reports a number only
+when eligible nodes heard in the past seven days have at least 20 lifetime
+adverts between them. A count below that threshold appears as a status.
+
+**Regions.** Share uses distinct flood packets across the listed scopes.
+A scope needs four packets. A named area needs an unambiguous two- or
+three-byte repeater ID on at least three packets and at least 10% of the
+scope's traffic. A packet may cross several areas. The map rounds positions
+to a 0.05° grid and draws outlines where nearby observations support them.
+Relay and traffic filters change the dots. Totals and outlines cover the
+whole scope. These observations cannot confirm membership or coverage.
+
+**Topology.** Each link needs four distinct flood packets with adjacent,
+unambiguous three-byte repeater IDs. Out and In use the selected repeater
+as the reference. Repeated receptions count once. A packet seen in both
+directions counts once under Both paths and only towards the total. Cyan
+marks at least four packets each way. Grey links fall short in one or both
+directions. A bridge connects otherwise separate groups in this sample.
+Other routes may exist outside the recorded paths.
+
+**Repeater details.** Signal readings use up to 500 of the newest packet
+observations sent or received by the node in 24 hours. The receiver measures
+RSSI and SNR. A link counts as active after one recorded packet in 72 hours,
+including relayed traffic. The terrain model (ITM) estimates path loss.
 
 ## Measuring the site
 

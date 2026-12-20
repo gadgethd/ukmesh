@@ -62,8 +62,12 @@ export function SimulationMap({ showLow, active, select }: Props) {
       button.onclick = () => select(i);
       return new Marker({ element: button }).setLngLat([zone.lon, zone.lat]).addTo(map);
     });
-    fit(map);
+    // The map follows the timeline height on desktop and stacks above it on phones.
+    const fitAreas = () => fit(map);
+    fitAreas();
+    map.on('resize', fitAreas);
     return () => {
+      map.off('resize', fitAreas);
       map.off('style.load', install);
       for (const pin of markers.current) pin.remove();
       markers.current = [];

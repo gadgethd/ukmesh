@@ -50,6 +50,7 @@ browserTest('owner reports have labelled UTC, readable status and only necessary
     await page.locator('.owner-share > summary').click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator('.owner-manage > summary').click();
+    await expect(page.locator('.owner-node-identity details')).toHaveCount(0);
     await page.locator('.owner-reports > summary').click();
     await expect(page.locator('.owner-neighbors__meta')).toContainText('13 Dec 2026, 16:30:00 UTC');
     const labels = page.locator('.owner-node-identity__head > span');
