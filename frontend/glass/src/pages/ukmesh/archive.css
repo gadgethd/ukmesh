@@ -125,7 +125,7 @@
  .archive-list[data-expanded=false] :is(.directory-meta,.directory-columns,.directory-results,.archive-paging){display:none}
  .archive-menu-toggle{display:block;min-height:44px}
  .directory-results{max-height:clamp(180px,42dvh,470px);flex:auto;overflow-y:auto;overscroll-behavior:contain}
- .directory-results a{min-height:46px}
+ .directory-results a{min-height:46px;max-height:none;flex:0 0 auto}
  .archive-paging button{min-height:42px}
  .archive-query input{font-size:16px}
  .archive-title h2{white-space:normal}

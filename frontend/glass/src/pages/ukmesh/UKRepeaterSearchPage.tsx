@@ -1,6 +1,7 @@
 import { windMph } from '../../utils/ukUnits.js';
 import { loadCompleteNodeSnapshot } from './publicSnapshot.js';
 import { RecordBrowser } from './RecordBrowser.js';
+import { matchRecords } from './publicDirectory.js';
 import { SiteConditionsReadings } from './Readings.js';
 import { SitePageHeader } from '../shared/SitePageHeader.js';
 import '../../styles/repeater.css';
@@ -14,7 +15,7 @@ import { useRepeaterReturn } from './useRepeaterReturn.js';
 import { fetchJson, withScopeParams } from '../../utils/api.js';
 import { ScopedCache } from '../../utils/scopedCache.js';
 import { scopeKey } from '../../utils/scope.js';
-import { Combobox, type ComboboxOption } from '../../components/ui/Combobox.js';
+import { ComboBox, Input, Label, ListBox, ListBoxItem, Popover } from 'react-aria-components';
 import { ConfirmedNeighbours, type NodeLink } from '../../components/ConfirmedNeighbours.js';
 import { timeAgo } from '../../utils/time.js';
 import { isPublicRepeater } from './publicRepeater.js';
@@ -214,6 +215,8 @@ export const UKRepeaterSearchPage: React.FC = () => {
   if (!params.size || params.has('record')) return <RecordBrowser />;
   return <Directory />;
 };
+type RepeaterOption = {id: string; name: string; meta: string; record: number | null};
+
 const Directory: React.FC = () => {
   const site = getCurrentSite();
   const runtimeFeatures = useRuntimeFeatures();
@@ -230,7 +233,6 @@ const Directory: React.FC = () => {
   const [searchAttempt, setSearchAttempt] = useState(0);
   const canSearch = searchQuery.trim().length >= 2;
   const lookup = useNodeLookup(canSearch ? searchQuery : '', publicScope, searchAttempt, 'header');
-  const [showResults, setShowResults] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const [indexAttempt, setIndexAttempt] = useState(0);
   const [index, setIndex] = useState<{ key: string; attempt: number; nodes: MeshNode[] | null }>();
@@ -260,9 +262,8 @@ const Directory: React.FC = () => {
     pendingFocus.current = undefined;
     const query = restored?.query ?? urlQuery;
     setSearchQuery(query);
-    setShowResults(Boolean(query) && !nodeKey);
     if (nodeKey) searchInput.current?.blur();
-    else if (restored) searchInput.current?.focus();
+    else if (query) searchInput.current?.focus({ preventScroll: true });
   }, [key, navigation, restored, params, setParams, urlQuery, nodeKey]);
 
   useEffect(() => {
@@ -330,19 +331,24 @@ const Directory: React.FC = () => {
     }
     return [...matches.values()];
   }, [searchQuery, currentIndex, lookup.nodes]);
-  const searchOptions = useMemo<ComboboxOption[]>(() => searchResults.map((node) => ({
-    id: node.node_id,
-    label: node.name ?? node.node_id,
-    content: (
-      <>
-        <span className="repeater-search-box__result-name">{node.name || 'Unknown'}</span>
-        <span className="repeater-search-box__result-meta">
-          {node.iata ? `${node.iata} · ` : ''}
-          {node.public_key?.slice(0, 16)}... · {node.is_online ? 'Online' : 'Offline'}
-        </span>
-      </>
-    ),
-  })), [searchResults]);
+  // Keep archived matches in the same keyboard list. Only offer them after
+  // a successful current lookup with no public matches.
+  const searchOptions = useMemo<RepeaterOption[]>(() => {
+    if (searchResults.length) return searchResults.map(node => ({
+      id: node.node_id,
+      name: node.name || 'Unknown',
+      meta: (node.iata ? node.iata + ' · ' : '') + (node.public_key ?? node.node_id).slice(0, 16)
+        + '… · ' + (node.is_online ? 'Online' : 'Offline'),
+      record: null,
+    }));
+    if (nodeKey || currentNearby || !canSearch || lookup.status !== 'ready') return [];
+    return matchRecords(searchQuery).slice(0, 10).map(record => ({
+      id: 'archive-' + record.index,
+      name: record.name,
+      meta: 'DEV archive · 13 Dec 2026 · ' + record.lastHeard + ' UTC',
+      record: record.index,
+    }));
+  }, [nodeKey, currentNearby, canSearch, lookup.status, searchResults, searchQuery]);
 
   const prediction = useMemo(() => adverts?.length ? predictNextAdvert(adverts) : null, [adverts]);
   const signalHealth = useMemo(() => summarizeSignalHealth(history), [history]);
@@ -374,7 +380,7 @@ const Directory: React.FC = () => {
       if (searchQuery.trim()) remember({ query: searchQuery });
       setParams({ node });
     }
-    setShowResults(false);
+    searchInput.current?.blur();
     setNearby(undefined);
   };
 
@@ -388,11 +394,10 @@ const Directory: React.FC = () => {
     pendingFocus.current = undefined;
     setNearby(undefined);
     locationRequest.current += 1;
-    setShowResults(Boolean(nextQuery.trim()));
   };
 
   const findNearby = () => {
-    setShowResults(false);
+    searchInput.current?.blur();
     const request = ++locationRequest.current;
     if (!navigator.geolocation) {
       setNearby({ key: detailScopeKey, status: 'Location is unavailable. Search by name or observer code.' });
@@ -432,7 +437,6 @@ const Directory: React.FC = () => {
     else setIndexAttempt(value => value + 1);
   };
   const resolvingNode = Boolean(nodeKey) && directLookup.status === 'loading';
-
   return (
     <>
       <section className="repeater-page">
@@ -445,57 +449,66 @@ const Directory: React.FC = () => {
               <NavigationIcon name="topology" />
             </Link>
           </SitePageHeader>
-          <Link className="site-btn site-btn--ghost" to="/repeater"
-            onClick={event => { if (searchQuery.trim() && !nodeKey) remember({ query: searchQuery }, event); }}>Archived repeaters</Link>
+          <div className="directory-source">
+            <h2>DEV network</h2>
+            <div className="directory-actions">
+              <button type="button" className="site-btn site-btn--ghost repeater-locate" onClick={findNearby}>
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" />
+                  <path d="M12 1v3m0 16v3M1 12h3m16 0h3" />
+                </svg>
+                Find nearby
+              </button>
+              <Link className="site-btn site-btn--ghost" to="/repeater"
+                onClick={event => { if (searchQuery.trim() && !nodeKey) remember({ query: searchQuery }, event); }}>Archived repeaters</Link>
+            </div>
+          </div>
           <div className="repeater-search-tools">
             <span className="repeater-search-icon"><NavigationIcon name="search" /></span>
-            <Combobox
-              label="Search repeaters"
-              inputRef={searchInput}
-              value={searchQuery}
-              onValueChange={changeQuery}
-              onSelectionChange={selectNode}
-              options={searchOptions}
-              placeholder="Name, code or key prefix"
-              className="repeater-search-box"
-              inputClassName="repeater-search-box__input"
-              popoverClassName="repeater-search-box__results"
-              optionClassName="repeater-search-box__result"
-              isOpen={showResults}
-              onOpenChange={setShowResults}
-              emptyContent={searchQuery.trim() && !canSearch ? (
-                  <div className="repeater-search-box__no-results">Type at least two characters</div>
-                ) : lookup.status === 'loading' ? (
+            {/* Keep the popup and its accessible list under one controller,
+                including when Back restores an already populated input. */}
+            <ComboBox className="repeater-search-box" items={searchOptions}
+              inputValue={searchQuery} onInputChange={changeQuery} selectedKey={null}
+              menuTrigger="focus" allowsCustomValue allowsEmptyCollection
+              onSelectionChange={id => {
+                const option = searchOptions.find(item => item.id === id);
+                if (!option) return;
+                if (option.record === null) return selectNode(option.id);
+                remember({ query: searchQuery });
+                setParams({ record: String(option.record) });
+              }}>
+              <Label className="ui-visually-hidden">Search repeaters</Label>
+              <div className="ui-combobox__input-wrap">
+                <Input ref={searchInput} className="repeater-search-box__input"
+                  placeholder="Name, code or key prefix" maxLength={160} />
+              </div>
+              <Popover className="repeater-search-box__results" isNonModal>
+                <ListBox<RepeaterOption> className="ui-combobox__listbox" renderEmptyState={() =>
                   <div className="repeater-search-box__no-results">
-                    <LoadingIndicator label="Loading repeaters..." variant="inline" />
-                  </div>
-                ) : !canLoad || lookup.status === 'error' ? (
-                  <div className="repeater-search-box__no-results" role="alert">
-                    Could not complete repeater search.
-                  </div>
-                ) : searchQuery && searchResults.length === 0 ? (
-                  <div className="repeater-search-box__no-results">
-                    No repeaters found matching "{searchQuery}"
-                  </div>
-                ) : 'Type to search repeaters'}
-              footer={lookup.status === 'error' ? (
+                    {!canSearch ? 'Type at least two characters'
+                      : lookup.status === 'loading' ? <LoadingIndicator label="Loading repeaters..." variant="inline" />
+                      : !canLoad || lookup.status === 'error' ? <span role="alert">Could not complete repeater search.</span>
+                      : 'No matches on DEV or in the archive'}
+                  </div>}>
+                  {option => <ListBoxItem id={option.id} textValue={option.name} className="repeater-search-box__result">
+                    <span className="repeater-search-box__result-name">{option.name}</span>
+                    <span className="repeater-search-box__result-meta">{option.meta}</span>
+                  </ListBoxItem>}
+                </ListBox>
+                {lookup.status === 'error' ? (
                   <button className="site-btn site-btn--ghost" type="button" onClick={() => {
                     if (!canLoad) window.location.reload();
                     else setSearchAttempt(value => value + 1);
                   }}>Retry search</button>
-                ) : searchResults.length > 0 ? (
+                ) : searchOptions.length > 0 && (
                   <div className="repeater-search-box__count">
-                    {searchResults.length} result{searchResults.length !== 1 ? 's' : ''}
+                    {searchResults.length
+                      ? searchResults.length + (searchResults.length === 1 ? ' result' : ' results')
+                      : 'No current DEV matches · Archive only'}
                   </div>
-                ) : null}
-            />
-            <button type="button" className="site-btn repeater-locate" onClick={findNearby}>
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" />
-                <path d="M12 1v3m0 16v3M1 12h3m16 0h3" />
-              </svg>
-              Find nearby
-            </button>
+                )}
+              </Popover>
+            </ComboBox>
           </div>
           {currentNearby && <p className="repeater-search-feedback" role="status">{near
             ? near.length ? 'Nearest repeaters with public positions.' : 'No repeaters with public positions are available.'
