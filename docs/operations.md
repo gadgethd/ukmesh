@@ -341,14 +341,6 @@ website `/health` page moved to `/health-check`. This route embeds the
 Health Check service and keeps the site navigation visible. Keep maintenance
 text free of hostnames, credentials, addresses and private node identities.
 
-## Tagger service
-
-The tagger defaults to Jev. Set `TYPESAFE_API_URL`, `TYPESAFE_API_KEY` and
-`TYPESAFE_MODEL` for that service. To use a local model endpoint, set
-`TAGGER_BACKEND=local`, `TAGGER_URL` and `TAGGER_MODEL_ID`. Supply
-`TAGGER_API_KEY` when the endpoint requires authentication. The full DEV
-overlay selects its own local fixture endpoint.
-
 ## Operational runbooks
 
 - [Immutable release and rollback](runbook-release-rollback.md)

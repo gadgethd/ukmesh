@@ -83,7 +83,7 @@ for (const mode of ['before', 'after', 'cache-prototype'] as const) {
     },
     getRecentPackets: async () => [], getRecentPacketEvents: async () => [],
     getPacketDetail: async () => null, getChannelMessageHistory: async () => [],
-    getRecentMessageTags: async () => [], getPublicVisibilityGeneration: async () => 1,
+    getPublicVisibilityGeneration: async () => 1,
     packetDetailLimiter: passThrough as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });
   app.use(router);

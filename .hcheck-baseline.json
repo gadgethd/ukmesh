@@ -9,14 +9,6 @@
    "docker volume rm \"$cursor_volume\" \"$loki_volume\" >/dev/null 2>&1 || true"
   ]
  },
- "tagger-worker/tagger_worker.py": {
-  "H001": [
-   "except Exception: # noqa: BLE001"
-  ],
-  "H002": [
-   "for ph, ts, attempts in due:"
-  ]
- },
  "viewshed-worker/link_queue_v3.py": {
   "H001": [
    "except Exception:"

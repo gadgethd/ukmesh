@@ -30,7 +30,7 @@ COMMENT ON ROLE meshcore_migrate IS 'DDL/owner role; migration runner only, neve
 COMMENT ON ROLE meshcore_ingest IS 'MQTT ingest/packet batch writer';
 COMMENT ON ROLE meshcore_api IS 'public/owner API read path';
 COMMENT ON ROLE meshcore_owner IS 'owner auth/ACL database role';
-COMMENT ON ROLE meshcore_worker IS 'health/link/privacy/tagger worker role';
+COMMENT ON ROLE meshcore_worker IS 'health/link/privacy worker role';
 
 -- No passwords are set here. The operator must provision credentials via the
 -- secret store and verify `rolpassword IS NOT NULL` without printing values.

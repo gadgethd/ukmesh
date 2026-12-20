@@ -91,7 +91,7 @@ build_images() {
   bash "$repo/scripts/healthcheck-source.sh" --verify >/dev/null
   prepare_wiring
   build_sample_broker
-  for component in backend app-ukmesh website-ukmesh website-dev tagger-worker link-worker hopreach mesh-health-check mosquitto-reloader; do
+  for component in backend app-ukmesh website-ukmesh website-dev link-worker hopreach mesh-health-check mosquitto-reloader; do
     echo "Building $component (one image at a time)"
     "${compose_build[@]}" build "$component" > "$state/build-$component.log" 2>&1 || { tail -40 "$state/build-$component.log" >&2; return 1; }
   done
@@ -112,7 +112,7 @@ fi
 build_sample_broker
 "${sample_compose[@]}" up -d --no-build --wait db redis mqtt
 images_ready=true
-for image in "$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$TAGGER_WORKER_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE"; do
+for image in "$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE"; do
   docker image inspect "$image" >/dev/null 2>&1 || images_ready=false
 done
 if [[ $images_ready != true ]]; then build_images; fi

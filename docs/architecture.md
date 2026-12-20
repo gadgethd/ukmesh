@@ -217,9 +217,7 @@ do not publish uncommitted graph updates. Graph selection does not depend on a
 `search_path` convention.
 
 Link-v3 and retained viewshed-v2 share lease renewal infrastructure and keep
-their distinct Redis state transitions. Tagger configuration, SQL repository,
-classifier client and polling service are import-safe; its executable entrypoint
-owns environment parsing and signal registration.
+their distinct Redis state transitions.
 
 ## Data flow
 

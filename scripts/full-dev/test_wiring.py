@@ -19,7 +19,7 @@ class WiringPublication(unittest.TestCase):
             (root / 'logging/prometheus.yml').write_text('targets: [mosquitto:9001, backend:9091]\n')
             (root / 'rf-coverage').mkdir()
             policy = {'precision': {'chunk_mib': 128, 'resolution': 30},
-                      'gpu': {'mode': 'remote', 'remote': {'broker_addr': 'gpu.example.invalid:19100'}},
+                      'gpu': {'mode': 'cpu', 'remote': {'broker_addr': ''}},
                       'remote_worker': {'token': ''}}
             (root / 'rf-coverage/config.ukmesh.yaml').write_text(yaml.safe_dump(policy))
             for name in ('app', 'website'):

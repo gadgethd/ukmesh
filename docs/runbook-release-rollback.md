@@ -75,7 +75,7 @@ starts the migration job; the post-migration schema check uses that exact
 container ID.
 
 
-Repeat for each application service, including tagger, RF and HopReach workers,
+Repeat for each application service, including RF and HopReach workers,
 passing its digest as `--image` and the same signed backend digest as
 `--backend-image`. All application image revisions identify the UKMesh release
 commit; the vendored HopReach upstream revision remains in `UPSTREAM_COMMIT`.

@@ -85,7 +85,6 @@ declare -A image_variables=(
   [synthetic-monitor]=BACKEND_IMAGE
   [link-backfill-worker]=BACKEND_IMAGE
   [alert-receiver]=BACKEND_IMAGE
-  [tagger-worker]=TAGGER_WORKER_IMAGE
   [hopreach]=HOPREACH_IMAGE
   [link-worker]=RF_WORKER_IMAGE
   [viewshed-worker]=RF_WORKER_IMAGE

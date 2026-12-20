@@ -125,7 +125,7 @@ CHILD
                 snapshot_reader=lambda:actual,path=lock):
             self.assertEqual(validate_fd(int(os.environ[ENV]),path=lock),'WRITE')
         self.assertEqual(reads,['READ','WRITE'])
-        names=['ukmesh-full-backend-1','ukmesh-full-tagger-worker-1','ukmesh-companions-beacon-1',
+        names=['ukmesh-full-backend-1','ukmesh-full-link-worker-1','ukmesh-companions-beacon-1',
                'ukmesh-companions-beacon-migrate-1','ukmesh-companions-beacon-db-1','ukmesh-companions-beacon-redis-1',
                'ukmesh-companions-corescope-1','ukmesh-companions-corescope-ingestor-1']
         snap={'consumers':dict.fromkeys(names,{})}

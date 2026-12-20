@@ -12,7 +12,7 @@ import {
 } from './bootstrap/caches.js';
 import { getMultibytePathSegments } from '../repositories/topologyReads.js';
 import { getNodes, getNodeHistory, getNodeAdverts, getTopAdvertingRepeaters } from '../repositories/nodeReads.js';
-import { getPacketDetail, getChannelMessageHistory, getRecentMessageTags, getRecentPacketEvents, getRecentPackets } from '../repositories/packetReads.js';
+import { getPacketDetail, getChannelMessageHistory, getRecentPacketEvents, getRecentPackets } from '../repositories/packetReads.js';
 import { readCurrentVisibilityGeneration as getPublicVisibilityGeneration, readReadyVisibilityGeneration as getPublicResponseGeneration } from '../privacy/authority.js';
 import { analyticsBackfillQuery, analyticsQuery, pool, query, withTransaction } from '../db/runtime.js';
 import {
@@ -174,7 +174,6 @@ export function createApiRuntime(healthRuntime: HealthRuntime, pathResolution: R
     getRecentPacketEvents,
     getPacketDetail,
     getChannelMessageHistory,
-    getRecentMessageTags,
     getPublicVisibilityGeneration,
     packetDetailLimiter: PACKET_DETAIL_LIMITER,
   });
