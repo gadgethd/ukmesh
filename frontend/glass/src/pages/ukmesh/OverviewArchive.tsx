@@ -6,6 +6,7 @@ import { useVisibilityPoll } from '../../hooks/useVisibilityPoll.js';
 import { NavigationIcon } from '../shared/SiteNavigation.js';
 import { archivedTraffic, cutoff, shortStamp } from '../statsWindow.js';
 import { HourlyTraffic } from './HourlyTraffic.js';
+import { NetworkConditions, RegionalActivity } from './HomeSummaries.js';
 import { coastline } from './coastline.js';
 import { inUnitedKingdom, locatorViewBox, project } from './locator.js';
 import density from './density.json';
@@ -19,7 +20,8 @@ export function useArchiveChoice(section: 'sites' | 'traffic' | 'activity') {
   const [params, setParams] = useSearchParams();
   const archived = params.get(section) === 'archive';
   function chooseArchive(show: boolean) {
-    const next = new URLSearchParams(params);
+    // Another panel can replace the URL before React renders its new params.
+    const next = new URLSearchParams(window.location.search);
     if (show) next.set(section, 'archive');
     else next.delete(section);
     setParams(next, { replace: true, preventScrollReset: true });
@@ -61,18 +63,20 @@ function Locations({ network, generation }: { network: string; generation: numbe
       </div>
       <strong>{count == null ? '—' : format(count)}</strong>
     </div>
-    <div className="oh-locator">
-      <svg viewBox={locatorViewBox.join(' ')} role="img"
-        aria-label={count == null ? 'United Kingdom' : count + ' UK repeaters grouped by approximate area'}>
-        <path d={coastline} fill="var(--land)" stroke="var(--edge)" strokeWidth="1.6" strokeLinejoin="round"/>
-        {grid?.map(([y, x, n]) => {
-          const [cx, cy] = project(y / 10, x * .15);
-          return <circle key={y + ',' + x} cx={cx} cy={cy} r={2.3 + Math.sqrt(n) * 1.3}
-            fill="currentColor" opacity={Math.min(.95, .52 + n * .09)}>
-            <title>{n} {n === 1 ? 'repeater' : 'repeaters'}</title>
-          </circle>;
-        })}
-      </svg>
+    <div className="oh-coverage">
+      <div className="oh-locator">
+        <svg viewBox={locatorViewBox.join(' ')} role="img"
+          aria-label={count == null ? 'United Kingdom' : count + ' UK repeaters grouped by approximate area'}>
+          <path d={coastline} fill="var(--land)" stroke="var(--edge)" strokeWidth="1.6" strokeLinejoin="round"/>
+          {grid?.map(([y, x, n]) => {
+            const [cx, cy] = project(y / 10, x * .15);
+            return <circle key={y + ',' + x} cx={cx} cy={cy} r={2.3 + Math.sqrt(n) * 1.3}
+              fill="currentColor" opacity={Math.min(.95, .52 + n * .09)}>
+              <title>{n} {n === 1 ? 'repeater' : 'repeaters'}</title>
+            </circle>;
+          })}
+        </svg>
+      </div>
       {unavailable ? <div className="oh-map-note" role="status">
         {snapshot && 'Map refresh failed.'}
         <button type="button" onClick={() => generation < 1 ? window.location.reload() : reload()}>Retry map</button>
@@ -80,7 +84,7 @@ function Locations({ network, generation }: { network: string; generation: numbe
     </div>
     <div className="oh-foot">
       <button type="button" onClick={() => chooseArchive(!archived)}>{archived ? 'Show current sites' : 'View site archive'}</button>
-      <Link to="/regions">Regions →</Link>
+      <Link to="/repeater">Repeaters <span aria-hidden="true">→</span></Link>
     </div>
   </section>;
 }
@@ -118,11 +122,13 @@ export function OverviewArchive({ children, network, generation, traffic }: Over
   const chart = <Traffic key="traffic" result={traffic}/>;
   return <div className="oh-archive">
     {compact ? [chart, map] : [map, chart]}
-    <section className="oh-panel oh-start">
-      <h2>Radio setup</h2>
-      {([['/install','settings','Set up a companion'],['/flash','flash','Become an observer'],['/health-check','health','Test your connection'],['/docs','book','Radio guides']] as const).map(([to, name, label]) =>
-        <Link key={to} to={to}><NavigationIcon name={name}/>{label}</Link>)}
-    </section>
+    <RegionalActivity/>
+    <NetworkConditions generation={generation}/>
     {children}
+    <section className="oh-panel oh-tools" aria-labelledby="home-tools">
+      <h2 id="home-tools">Radio setup</h2>
+      {([['/install','settings','Set up a companion'],['/flash','flash','Become an observer'],['/health-check','health','Test your connection'],['/docs','book','Radio guides']] as const).map(([to, name, label]) =>
+        <Link key={to} to={to}><NavigationIcon name={name}/>{label}<span aria-hidden="true">→</span></Link>)}
+    </section>
   </div>;
 }

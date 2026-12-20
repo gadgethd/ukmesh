@@ -66,6 +66,14 @@ try {
   const read = name => JSON.parse(readFileSync(join(target, name + '.json'), 'utf8'));
   const records = prepareBookmarks(read('records'), read('repeater-directory'), read('recent-records'));
   writeFileSync(join(target, 'records.json'), JSON.stringify(records));
+  // The homepage needs the named scope totals, never the footprints or the
+  // location of each relay. A single packet can have several relay reports.
+  const busiest = read('region-snapshot')
+    .filter(row => row.packetsTotal >= 4)
+    .map(({ name, packetsTotal }) => ({ name, packetsTotal }))
+    .sort((a, b) => b.packetsTotal - a.packetsTotal)
+    .slice(0, 10);
+  writeFileSync(join(target, 'home-regions.json'), JSON.stringify(busiest));
   run('tsc', '--noEmit', '--tsBuildInfoFile', join(temporary, 'check.tsbuildinfo'));
   if (command === 'test') {
     const tests = readdirSync(join(cwd, 'src'), { recursive: true })

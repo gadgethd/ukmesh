@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium, expect as check, type Page } from '@playwright/test';
 import { browserLane, browserLaunchOptions } from '../../test/browserLane.js';
+import homeRegions from './ukmesh/home-regions.json';
 import { exampleStatistics } from './statisticsExample.js';
 
 const { browserTest, origin } = browserLane('UKMESH_GLASS_BROWSER', 'UKMESH_BROWSER_BASE_URL', 'http://127.0.0.1:3004');
@@ -29,6 +30,7 @@ async function mockDev(page: Page, firstVisit = false) {
   await page.route('**/*', async route => {
     const {pathname, searchParams, hostname} = new URL(route.request().url());
     if (hostname !== '127.0.0.1') return route.abort();
+    if (pathname === '/tropo/data/index.json') return route.fulfill({ status:204 });
     if (!pathname.startsWith('/api/')) return route.continue();
     if (pathname === '/api/runtime-config') return route.fulfill({ json: {
       version:1, packetArcs:false, heatmap:false, privacyGeneration:state.generation, refreshAfterSeconds:300,
@@ -198,6 +200,9 @@ browserTest('fast Back and source changes reuse only recent charts in the same p
     await expect(stats).toHaveText('42');
     assert.equal(state.fullRequests,2);
     await source.selectOption('archive');
+    // A visibility change while the previous screen is still mounted refreshes
+    // its live chart. Exercise the generation change with the archive on screen.
+    await expect(page.locator('.analysis-history h3')).toContainText('254,198 receptions');
     state.generation = 2;
     state.chart = charts(12);
     state.chart.snapshot.visibilityGeneration = 2;
@@ -284,7 +289,7 @@ browserTest('Home reading order follows the visible cards and hourly steps work 
       await page.goto(origin,{waitUntil:'domcontentloaded'});
       await expect(hour).toBeVisible();
       await expect(page.locator('.cookie-banner')).toHaveCount(first ? 1 : 0);
-      await expect(cards).toHaveText(['Packet receptions','Public repeaters','Radio setup','Recent activity']);
+      await expect(cards).toHaveText(['Packet receptions','Public repeaters','Regional activity','Network conditions','Recent activity','Radio setup']);
       await liveMap.focus();
       const top = await page.evaluate(() => window.scrollY);
       await page.keyboard.press('Tab');
@@ -312,7 +317,7 @@ browserTest('Home reading order follows the visible cards and hourly steps work 
     await previous.tap();
     const requests = state.overviewRequests;
     await page.setViewportSize({width:1440,height:900});
-    await expect(cards).toHaveText(['Public repeaters','Packet receptions','Radio setup','Recent activity']);
+    await expect(cards).toHaveText(['Public repeaters','Packet receptions','Regional activity','Network conditions','Recent activity','Radio setup']);
     await expect(hour).toHaveValue('24');
     await liveMap.focus();
     await page.keyboard.press('Tab');
@@ -330,5 +335,129 @@ browserTest('Home reading order follows the visible cards and hourly steps work 
     });
     await expect(page.locator('.oh-total b')).toHaveText('120');
     await expect(hour).toHaveAttribute('aria-valuetext','18 Dec · 16:00–17:00 UTC, 0 receptions, 23 of 25');
+  } finally { await browser.close(); }
+});
+
+browserTest('Home shows only verified UK land forecasts and aggregate incident status alongside the dated region ranking', {timeout:60_000}, async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ serviceWorkers:'block', reducedMotion:'reduce', viewport:{width:1920,height:1080} });
+    await page.clock.setFixedTime(new Date(asOf));
+    await mockDev(page);
+    const run = '2026-12-18T15:00:00Z';
+    const forecast = {
+      index_scope:'GBR-land', land_cells:535, bounds:{ north:62, south:49, west:-12, east:5 },
+      run, model:'GFS', cycle:'15Z', generated_at:'2026-12-18T16:00:00Z',
+      steps:[120,65,80].map((max_index,i) => ({
+        max_index, valid:new Date(Date.parse(run) + i * 3 * 3_600_000).toISOString(),
+        forecast_hour:3 * i, file:'frame-' + i + '.png', peak:{lat:51.5,lon:-.1},
+      })),
+    };
+    let forecasts = 0;
+    const reports: string[] = [];
+    const unneeded: string[] = [];
+    page.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      if (path.startsWith('/api/spam/messages/incidents') || /^\/tropo\/data\/.*\.png$/.test(path)) unneeded.push(path);
+    });
+    await page.route('**/tropo/data/index.json', route => {
+      forecasts++;
+      return route.fulfill({json:forecast});
+    });
+    await page.route('**/api/spam/messages/status*', route => {
+      reports.push(new URL(route.request().url()).search);
+      return route.fulfill({json:{
+        activeIncidents:2, ongoing:true, totalIncidents:3, lastIncidentAt:asOf,
+        updatedAt:asOf, messagesLast24h:19, observersInvolved:4,
+      }});
+    });
+    await page.goto(origin,{waitUntil:'domcontentloaded'});
+    const conditions = page.getByRole('region', {name:'Network conditions'});
+    const tropo = conditions.locator('a[href="/tropo"]');
+    const spam = conditions.locator('a[href="/spam"]');
+    await expect(tropo).toContainText('Fair');
+    await expect(tropo).toContainText('18 Dec · 18:00 UTC');
+    await expect(tropo).toContainText('UK land peak 65/150');
+    await expect(spam).toContainText('2 active');
+    await expect(spam).toContainText('19 flagged in 24h');
+    const ranking = page.getByRole('region', {name:'Regional activity'});
+    await expect(ranking).toContainText('Archive · 10 Nov 2026');
+    const top = ranking.locator('ol a').first();
+    await expect(top).toHaveAttribute('href', '/regions?region=' + homeRegions[0].name);
+    await expect(top).toContainText(homeRegions[0].packetsTotal.toLocaleString('en-GB') + ' packets');
+    // Switch all three sources in one browser task, before a router render.
+    const switchSources = (mode: 'current' | 'archive') => page.evaluate(value => {
+      document.querySelector<HTMLButtonElement>('.oh-geo .oh-foot button')!.click();
+      const traffic = document.querySelector<HTMLSelectElement>('.oh-traffic select')!;
+      traffic.value = value;
+      traffic.dispatchEvent(new Event('change', {bubbles:true}));
+      document.querySelector<HTMLButtonElement>('.oh-activity-source button')!.click();
+    }, mode);
+    await switchSources('archive');
+    await expect(page.locator('.oh-geo')).toContainText('DEV archive');
+    await expect(page.getByLabel('Traffic window')).toHaveValue('archive');
+    await expect(page.locator('.oh-recent')).toContainText('Last heard');
+    await switchSources('current');
+    await expect(page.locator('.oh-geo strong')).toHaveText('0');
+    await expect(page.getByLabel('Traffic window')).toHaveValue('current');
+    await expect(page.locator('.oh-recent')).toContainText('No recent activity');
+    assert.deepEqual(reports,['?minConfidence=0.5']);
+    assert.equal(forecasts,1);
+    assert.deepEqual(unneeded,[]);
+
+    // A forecast for the whole raster and a failed status response must never
+    // read as normal conditions or as a confirmed zero.
+    forecast.index_scope = 'full-area';
+    await page.route('**/api/spam/messages/status*', route => route.fulfill({status:503,json:{}}));
+    await page.reload({waitUntil:'domcontentloaded'});
+    await expect(tropo).toContainText('Unavailable');
+    await expect(spam).toContainText('Unavailable');
+    await expect(conditions).not.toContainText('0 active');
+    forecast.index_scope = 'GBR-land';
+    await page.clock.setFixedTime(new Date('2026-12-19T10:00:00Z'));
+    await page.reload({waitUntil:'domcontentloaded'});
+    await expect(tropo).toContainText('Expired');
+    await expect(tropo).not.toContainText('/150');
+  } finally { await browser.close(); }
+});
+
+browserTest('Populated Home fits the available viewport and keeps the panels aligned on desktop', {timeout:60_000}, async () => {
+  const browser = await chromium.launch(browserLaunchOptions());
+  try {
+    const page = await browser.newPage({ serviceWorkers:'block', reducedMotion:'reduce' });
+    await mockDev(page, true);
+    await page.goto(origin + '/?traffic=archive&sites=archive&activity=archive', {waitUntil:'domcontentloaded'});
+    await expect(page.locator('.oh-time-controls input')).toBeVisible();
+    await expect(page.locator('.oh-recent li').first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width,height] of [[1366,650],[1024,768],[1280,720],[1440,900],[1920,1080],[2532,1316],[3840,2160]]) {
+      await page.setViewportSize({width,height});
+      // Chromium can still use the previous dvh for several paints after a resize.
+      // Wait for the actual content and cookie notice to fill this viewport.
+      await expect.poll(() => page.evaluate(() => {
+        const home = document.querySelector('.oh-home')!.getBoundingClientRect();
+        const banner = document.querySelector('.cookie-banner')!.getBoundingClientRect();
+        return Math.round(home.bottom + banner.height);
+      }), {timeout:5_000, message:'resized homepage at ' + width}).toBe(height);
+      const layout = await page.evaluate(() => {
+        const [map, plot, regions, network, recent, tools, banner] = [
+          '.oh-geo', '.oh-traffic', '.oh-regions', '.oh-conditions', '.oh-recent', '.oh-tools', '.cookie-banner',
+        ].map(selector => document.querySelector(selector)!.getBoundingClientRect());
+        const overflows = [...document.querySelectorAll('.oh-home, .oh-archive, .oh-panel, .oh-readouts, .oh-time-controls')]
+          .filter(el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+          .map(el => el.className);
+        return {
+          overflows, height:document.documentElement.scrollHeight, width:document.documentElement.scrollWidth,
+          fit: recent.bottom <= banner.top + 1,
+          aligned:[map.top - plot.top, map.bottom - network.bottom, regions.left - plot.left,
+            recent.top - tools.top, tools.bottom - recent.bottom, network.right - tools.right],
+          chartHeight:plot.height, setupHeight:tools.height,
+        };
+      });
+      assert.deepEqual(layout.overflows, [], 'panel overflow at ' + width);
+      assert.ok(layout.width <= width && layout.height <= height + 1 && layout.fit, 'viewport at ' + width);
+      assert.ok(layout.aligned.every(diff => Math.abs(diff) < 1), 'shared edges at ' + width);
+      assert.ok(layout.chartHeight < 660 && layout.setupHeight < 370);
+    }
   } finally { await browser.close(); }
 });
