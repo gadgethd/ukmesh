@@ -17,13 +17,13 @@ test('CoreScope website serves node and analytics reads from the public projecti
     assert.match('/tools/corescope/api/' + node + '/' + endpoint, route);
   }
   for (const endpoint of ['analytics/rf', 'analytics/channels', 'analytics/hash-sizes', 'analytics/topology',
-    'analytics/hash-collisions', 'analytics/relay-airtime-share', 'nodes/network-status', 'network-status', 'scope-stats', 'stats', 'config/areas',
+    'analytics/hash-collisions', 'analytics/relay-airtime-share', 'nodes/network-status', 'network-status', 'scope-stats', 'scope-audit', 'stats', 'config/areas',
     'config/geo-filter', 'iata-coords', 'packets/timestamps', 'packets/123', 'packets/aBcD0123456789ef',
     'observers/clock-skew', 'analytics/subpaths']) {
     assert.match('/tools/corescope/api/' + endpoint, route);
   }
   for (const endpoint of ['nodes/abc/reach', node + '/other', 'analytics/unknown', 'debug/affinity',
-    'observers/abc', observer + '/other', observer + '0', 'packets/observations', 'packets/abcdef', 'packets/abcdefabcdefabcg', 'mqtt/status', 'channels/private/messages']) {
+    'observers/abc', observer + '/other', observer + '0', 'packets/observations', 'packets/abcdef', 'packets/abcdefabcdefabcg', 'mqtt/status', 'channels/private/messages', 'scope-audits', 'scope-audit/extra']) {
     assert.doesNotMatch('/tools/corescope/api/' + endpoint, route);
   }
   assert.ok(config.includes('location /tools/corescope/api/ { return 404; }'));
