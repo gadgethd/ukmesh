@@ -47,7 +47,7 @@ COPY third_party/hopreach/LICENSE /build/hopreach/LICENSE
 COPY --from=hopreach-wasm /out/ /build/hopreach/
 RUN if [ "$VITE_HOPREACH_ENABLED" = true ]; then node scripts/package-hopreach.mjs /build/hopreach dist/tools/hopreach; fi
 
-FROM nginx:alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df19ae88d72
+FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 # Keep the newer pinned base and apply the verified Brotli security update.
 RUN apk add --no-cache --upgrade brotli-libs=1.2.1-r0
 ARG SOURCE_REVISION=unknown
