@@ -1,7 +1,7 @@
-redis==8.2.0
+redis==8.2.1
 psycopg2-binary==2.9.13
 requests==2.34.2
-prometheus-client==0.26.0
+prometheus-client==0.27.0
 # shapely is inherited from the base image's python3-shapely apt package
 # (built for the image's Python 3.14 / GEOS 3.14 ABI). No pip wheel exists for
 # cp314, and source builds are incompatible with GEOS 3.14 headers, so it must
