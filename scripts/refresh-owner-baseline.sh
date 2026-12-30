@@ -95,6 +95,23 @@ if [ -n "$mesh_compose_project" ] \
   mesh_default_network="${mesh_compose_project}_default"
 fi
 mesh_network="${OWNER_BASELINE_NETWORK:-${mesh_default_network:-$(printf '%s\n' "$mesh_networks" | head -n1)}}"
+
+# Keep any extra compose files the running backend was created with (e.g. an
+# instrumentation overlay passed as a third -f). Without this a --recreate
+# would silently drop them.
+mesh_compose_config_files="$(docker inspect "$mesh_container" \
+  --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null || true)"
+if [ -n "$mesh_compose_config_files" ]; then
+  while IFS= read -r mesh_cf; do
+    [ -n "$mesh_cf" ] || continue
+    case "$(basename -- "$mesh_cf")" in
+      docker-compose.yml|docker-compose.live.yml) continue ;;
+    esac
+    if [ -f "$mesh_cf" ]; then
+      mesh_compose_files+=(-f "$mesh_cf")
+    fi
+  done < <(printf '%s\n' "$mesh_compose_config_files" | tr ',' '\n')
+fi
 if [ -z "$mesh_network" ]; then
   echo "could not determine the backend container network" >&2
   exit 66
