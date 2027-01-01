@@ -341,15 +341,25 @@ groups:
           owner: meshcore-operations
           runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#coretelemetrycompressionoverdue
 
-      - alert: PacketPathsGrowthHigh
-        expr: meshcore_packet_paths_rows_30d{role="health"} / 30 > 60000
+      # Steady growth from new mesh users is expected and must not page (Ben,
+      # 2027-01-01): only an abnormal burst is worth a look. The hourly MQTT
+      # ingest rate must exceed 3x its trailing 7-day median (robust against a
+      # sustained spike dragging the baseline up) and 40,000 messages/hour for
+      # 30 minutes.
+      - alert: PacketIngestSpikeHigh
+        expr: |
+          sum by (network) (increase(meshcore_mqtt_messages_total[1h]))
+            > 3 * quantile_over_time(0.5,
+                (sum by (network) (increase(meshcore_mqtt_messages_total[1h])))[7d:3h])
+          and
+          sum by (network) (increase(meshcore_mqtt_messages_total[1h])) > 40000
         for: 30m
         labels:
           severity: warning
         annotations:
-          summary: Durable packet path growth exceeds 60,000 rows per day
+          summary: MQTT packet ingest for network {{ $labels.network }} is more than 3x the trailing 7-day norm
           owner: meshcore-operations
-          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#packetpathscapacity
+          runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#packetingestspikehigh
 
       - alert: PacketPathsCompressionOverdue
         expr: meshcore_packet_paths_overdue_uncompressed_chunks{role="health"} > 0
