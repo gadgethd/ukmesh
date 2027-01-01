@@ -793,6 +793,15 @@ is overdue, inspect the `packet_paths` compression job and Timescale worker
 headroom; never add a retention job for this table. For genuine growth, forecast
 the next 12 months against free disk before changing storage or ingest policy.
 
+### PacketIngestSpikeHigh
+
+The hourly MQTT ingest rate (`meshcore_mqtt_messages_total`) for a network is
+more than three times its trailing 7-day median and above 40,000 messages per
+hour for 30 minutes. Steady growth from new mesh users is expected and does not
+page; treat this as an abnormal burst. Inspect the per-network rate and the
+`meshcore_mqtt_ingest_outcomes_total` outcomes, then look for a flooding,
+looping, or misconfigured observer or source before throttling or blocking it.
+
 ### Durable MQTT ingestion
 
 The MQTT client uses the library's inbound message callback for backpressure;
