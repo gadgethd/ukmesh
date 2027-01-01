@@ -3,7 +3,8 @@
   "excluded": {
     "cloudflared": "Public tunnel explicitly off in local DEV; supported tunnel profile retained",
     "build": "Finite companion compiler, invoked on source changes; not a runtime service",
-    "web-build": "Finite static asset compiler, invoked on source changes; not a runtime service"
+    "web-build": "Finite static asset compiler, invoked on source changes; not a runtime service",
+    "scotmesh-stream-bridge": "Live external feed needing ScotMesh Stream credentials; covered by production observations, not the local DEV fixture"
   },
   "services": [
     {

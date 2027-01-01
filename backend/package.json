@@ -22,6 +22,7 @@
     "owner-packet-share:encrypt-secret": "node dist/tools/encryptPacketShareSecret.js",
     "owner-packet-share:prepare-scotmesh": "node dist/tools/prepareScotmesh.js",
     "owner-packet-share:provision-scotmesh": "node dist/tools/provisionScotmesh.js",
+    "scotmesh:bridge": "node dist/tools/scotmeshStreamBridge.js",
     "analysis:cleanup-orphans": "node dist/tools/cleanupOrphanedAnalysisRuns.js",
     "bench:decode": "tsx src/tools/benchmarkPacketDecode.ts",
     "bench:mqtt-caches": "tsx src/tools/benchmarkMqttCacheSweeps.ts",

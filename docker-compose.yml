@@ -317,6 +317,43 @@ services:
       retries: 6
       start_period: 30s
 
+  # ScotMesh Stream -> UKMesh bridge. Subscribes to the public ScotMesh Stream
+  # (MeshCore observers across Scotland and the Island of Ireland) and
+  # republishes packet envelopes unchanged to the UKMesh broker, where normal
+  # ingest decodes and stores them as UKMesh data. Observers with their own
+  # UKMesh feed and observations already held are skipped.
+  scotmesh-stream-bridge:
+    <<: [*internal-hosts, *backend-image, *application-hardening]
+    restart: always
+    logging: *service-journal
+    mem_limit: &scotmesh-stream-bridge-memory "${SCOTMESH_BRIDGE_MEMORY_LIMIT:-128m}"
+    memswap_limit: *scotmesh-stream-bridge-memory
+    command: ["node", "dist/tools/scotmeshStreamBridge.js"]
+    environment:
+      SCOTMESH_STREAM_MQTT_URL: ${SCOTMESH_STREAM_MQTT_URL:-wss://stream.scotmesh.net/mqtt}
+      SCOTMESH_STREAM_USERNAME: ${SCOTMESH_STREAM_USERNAME:-}
+      SCOTMESH_STREAM_PASSWORD: ${SCOTMESH_STREAM_PASSWORD:-}
+      SCOTMESH_STREAM_TOPIC: ${SCOTMESH_STREAM_TOPIC:-meshcore/+/+/packets}
+      SCOTMESH_BRIDGE_BROKER_URL: ${SCOTMESH_BRIDGE_BROKER_URL:-mqtt://mosquitto:1883}
+      SCOTMESH_BRIDGE_MQTT_USERNAME: ${SCOTMESH_BRIDGE_MQTT_USERNAME:-}
+      SCOTMESH_BRIDGE_MQTT_PASSWORD: ${SCOTMESH_BRIDGE_MQTT_PASSWORD:-}
+      SCOTMESH_BRIDGE_DB_HOST: ${SCOTMESH_BRIDGE_DB_HOST:-timescaledb}
+      SCOTMESH_BRIDGE_DB_PORT: ${SCOTMESH_BRIDGE_DB_PORT:-5432}
+      SCOTMESH_BRIDGE_DB_NAME: ${POSTGRES_DB:-meshcore}
+      SCOTMESH_BRIDGE_DB_USER: ${SCOTMESH_BRIDGE_DB_USER:-scotmesh_bridge}
+      SCOTMESH_BRIDGE_DB_PASSWORD: ${SCOTMESH_BRIDGE_DB_PASSWORD:-}
+      SCOTMESH_BRIDGE_DEDUPE_MINUTES: ${SCOTMESH_BRIDGE_DEDUPE_MINUTES:-10}
+      SCOTMESH_BRIDGE_OWNERS_REFRESH_MS: ${SCOTMESH_BRIDGE_OWNERS_REFRESH_MS:-300000}
+      SCOTMESH_BRIDGE_PUBLISH_TIMEOUT_MS: ${SCOTMESH_BRIDGE_PUBLISH_TIMEOUT_MS:-15000}
+      SCOTMESH_BRIDGE_STATS_INTERVAL_MS: ${SCOTMESH_BRIDGE_STATS_INTERVAL_MS:-60000}
+      SCOTMESH_BRIDGE_MAX_QUEUE: ${SCOTMESH_BRIDGE_MAX_QUEUE:-2000}
+      SCOTMESH_BRIDGE_DRY_RUN: ${SCOTMESH_BRIDGE_DRY_RUN:-false}
+      SCOTMESH_BRIDGE_CLIENT_ID: ${SCOTMESH_BRIDGE_CLIENT_ID:-ukmesh-scotmesh-bridge}
+      NODE_ENV: production
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+
   path-learning-worker:
     <<: [*internal-hosts, *application-hardening]
     image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
