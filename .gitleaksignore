@@ -122,3 +122,7 @@ b3d7a03184264f74ea569eee21f59510076934e9:scripts/full-dev/qualification/test_rea
 14f0f6b1e3622bf653a35082ca8aa4e999dab38c:scripts/full-dev/test_memory_policy.py:generic-api-key:16
 069f9fc8aec0aa1974202aa9fe95a9bf6f2d9de5:scripts/full-dev/compose.yml:generic-api-key:132
 8eb87e981083c85f65d3df6855e81f0dd166fde7:scripts/test-lean-runtime.py:generic-api-key:25
+
+# 2027-01-01 website manifest re-baseline: asset sha256 digests trigger generic-api-key
+# on bundle names containing "api"; same reviewed hash manifest as the earlier captures.
+d97654af10455ad9218a27c3b2598bd8820bedf7:website-live-manifest.json:generic-api-key:***
