@@ -1,0 +1,46 @@
+/* Keep shared defaults above MapLibre's rules and below page-specific themes,
+   regardless of which map's lazy stylesheet arrives first. */
+div.maplibregl-popup-content {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.7);
+  color: var(--text-primary);
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  font-family: var(--font-body);
+}
+
+.maplibregl-popup .maplibregl-popup-close-button {
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+}
+
+.maplibregl-popup .maplibregl-popup-close-button:hover {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.maplibregl-popup-content:has(.maplibregl-popup-close-button) {
+  padding-right: 30px;
+}
+
+/* MapLibre draws the pointer with one coloured border, including at corners. */
+div:is(.maplibregl-popup-anchor-top, .maplibregl-popup-anchor-top-left, .maplibregl-popup-anchor-top-right) .maplibregl-popup-tip {
+  border-bottom-color: var(--bg-panel);
+}
+
+div:is(.maplibregl-popup-anchor-bottom, .maplibregl-popup-anchor-bottom-left, .maplibregl-popup-anchor-bottom-right) .maplibregl-popup-tip {
+  border-top-color: var(--bg-panel);
+}
+
+div.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--bg-panel);
+}
+
+div.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--bg-panel);
+}
