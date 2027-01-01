@@ -150,6 +150,8 @@ async function run(): Promise<void> {
   if (!pool) log('database_dedupe_disabled');
   let ownedObservers = new Set<string>();
   let lastDatabaseErrorAt = 0;
+  let databaseDegradedUntil = 0;
+  const databaseBackoffMs = 30_000;
 
   function noteDatabaseError(error: unknown): void {
     const now = Date.now();
@@ -175,15 +177,20 @@ async function run(): Promise<void> {
 
   async function alreadyObserved(envelope: ScotmeshStreamEnvelope): Promise<boolean> {
     if (!pool) return false;
+    if (Date.now() < databaseDegradedUntil) return false;
     try {
       const result = await pool.query(RECENT_OBSERVATION_SQL, [
         envelope.observerKey,
         config.dedupeMinutes,
         envelope.rawHex,
       ]);
+      databaseDegradedUntil = 0;
       return (result.rowCount ?? 0) > 0;
     } catch (error) {
-      // Fail open: a dedupe lookup outage must not silently stop the feed.
+      // Fail open: a dedupe lookup outage must not stop the feed, and a slow
+      // database must not stall the queue behind a timeout per message.
+      // UKMesh ingest still re-checks observation identity before inserting.
+      databaseDegradedUntil = Date.now() + databaseBackoffMs;
       noteDatabaseError(error);
       return false;
     }

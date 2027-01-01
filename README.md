@@ -385,9 +385,11 @@ Optional settings: `SCOTMESH_BRIDGE_DEDUPE_MINUTES` (default `10`),
 `SCOTMESH_BRIDGE_MAX_QUEUE` (default `2000`),
 `SCOTMESH_BRIDGE_PUBLISH_TIMEOUT_MS` (default `15000`),
 `SCOTMESH_BRIDGE_DRY_RUN` (default `false`), and `SCOTMESH_BRIDGE_MEMORY_LIMIT`
-(default `128m`). A database outage fails open: the bridge keeps forwarding
-with only the in-process guards and logs `database_error` at most once a
-minute.
+(default `128m`). A database outage fails open: the bridge logs `database_error`
+at most once a minute, pauses dedupe lookups for 30 seconds after an error so a
+slow database cannot stall the queue, and keeps forwarding with only the
+in-process guards — UKMesh ingest still re-checks observation identity before
+inserting.
 
 ---
 
