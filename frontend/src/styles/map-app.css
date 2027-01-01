@@ -967,34 +967,13 @@
   margin: 0 !important;
 }
 
-.leaflet-popup-tip,
-.maplibregl-popup-tip {
+.leaflet-popup-tip {
   background: var(--bg-panel) !important;
 }
 
-.maplibregl-popup-content {
-  background: var(--bg-panel) !important;
-  border: 1px solid var(--border-bright) !important;
-  border-radius: var(--radius-lg) !important;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.7) !important;
-  color: var(--text-primary) !important;
-  padding: 0 !important;
-  margin: 0 !important;
+.maplibregl-popup .maplibregl-popup-content {
+  padding: 0;
   min-width: 220px;
-  font-family: var(--font-body);
-}
-
-.maplibregl-popup-close-button {
-  color: var(--text-muted);
-  font-size: 16px;
-  line-height: 1;
-  padding: 6px 8px;
-  border-radius: var(--radius);
-}
-
-.maplibregl-popup-close-button:hover {
-  color: var(--text-primary);
-  background: transparent;
 }
 
 .node-popup {
