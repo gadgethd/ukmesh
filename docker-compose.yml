@@ -214,6 +214,16 @@ services:
       SPAM_MESSAGE_MAX_EVIDENCE_MEMBERS: ${SPAM_MESSAGE_MAX_EVIDENCE_MEMBERS:-256}
       SPAM_MESSAGE_ANALYSIS_BUDGET_MS: ${SPAM_MESSAGE_ANALYSIS_BUDGET_MS:-5000}
       SPAM_MESSAGE_DB_TIMEOUT_MS: ${SPAM_MESSAGE_DB_TIMEOUT_MS:-15000}
+      SPAM_PUBLIC_CHANNEL_ENABLED: ${SPAM_PUBLIC_CHANNEL_ENABLED:-true}
+      SPAM_PUBLIC_CHANNEL_DB: ${SPAM_PUBLIC_CHANNEL_DB:-/var/lib/meshcore-spam-public-channels/public-channels.sqlite}
+      SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS: ${SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS:-}
+      SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS: ${SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS:-}
+      SPAM_PUBLIC_HASHTAGS: ${SPAM_PUBLIC_HASHTAGS:-}
+      SPAM_PUBLIC_CHANNEL_SYNC_CANDIDATES: ${SPAM_PUBLIC_CHANNEL_SYNC_CANDIDATES:-64}
+      SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES: ${SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES:-20000}
+      SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS: ${SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS:-604800000}
+      SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB: ${SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB:-4096}
+      SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS: ${SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS:-2000}
       STATS_UNIQUE_INFLIGHT_MAX: ${STATS_UNIQUE_INFLIGHT_MAX:-32}
       LINK_REBUILD_LEASE_MS: ${LINK_REBUILD_LEASE_MS:-120000}
       WS_MAX_PAYLOAD_BYTES: ${WS_MAX_PAYLOAD_BYTES:-65536}
@@ -252,6 +262,7 @@ services:
       - ${OWNER_AUTH_INVENTORY_HOST_DIR:-./backup-receipts}:/owner-auth-inventory:ro
       - hopreach_plans_data:/var/lib/meshcore-hopreach
       - rf_coverage_data:/var/lib/meshcore-hopreach-rf:ro
+      - spam_public_channel_data:/var/lib/meshcore-spam-public-channels
     group_add:
       - "1883"
     healthcheck:
@@ -316,6 +327,43 @@ services:
       timeout: 10s
       retries: 6
       start_period: 30s
+
+  # ScotMesh Stream -> UKMesh bridge. Subscribes to the public ScotMesh Stream
+  # (MeshCore observers across Scotland and the Island of Ireland) and
+  # republishes packet envelopes unchanged to the UKMesh broker, where normal
+  # ingest decodes and stores them as UKMesh data. Observers with their own
+  # UKMesh feed and observations already held are skipped.
+  scotmesh-stream-bridge:
+    <<: [*internal-hosts, *backend-image, *application-hardening]
+    restart: always
+    logging: *service-journal
+    mem_limit: &scotmesh-stream-bridge-memory "${SCOTMESH_BRIDGE_MEMORY_LIMIT:-128m}"
+    memswap_limit: *scotmesh-stream-bridge-memory
+    command: ["node", "dist/tools/scotmeshStreamBridge.js"]
+    environment:
+      SCOTMESH_STREAM_MQTT_URL: ${SCOTMESH_STREAM_MQTT_URL:-wss://stream.scotmesh.net/mqtt}
+      SCOTMESH_STREAM_USERNAME: ${SCOTMESH_STREAM_USERNAME:-}
+      SCOTMESH_STREAM_PASSWORD: ${SCOTMESH_STREAM_PASSWORD:-}
+      SCOTMESH_STREAM_TOPIC: ${SCOTMESH_STREAM_TOPIC:-meshcore/+/+/packets}
+      SCOTMESH_BRIDGE_BROKER_URL: ${SCOTMESH_BRIDGE_BROKER_URL:-mqtt://mosquitto:1883}
+      SCOTMESH_BRIDGE_MQTT_USERNAME: ${SCOTMESH_BRIDGE_MQTT_USERNAME:-}
+      SCOTMESH_BRIDGE_MQTT_PASSWORD: ${SCOTMESH_BRIDGE_MQTT_PASSWORD:-}
+      SCOTMESH_BRIDGE_DB_HOST: ${SCOTMESH_BRIDGE_DB_HOST:-timescaledb}
+      SCOTMESH_BRIDGE_DB_PORT: ${SCOTMESH_BRIDGE_DB_PORT:-5432}
+      SCOTMESH_BRIDGE_DB_NAME: ${POSTGRES_DB:-meshcore}
+      SCOTMESH_BRIDGE_DB_USER: ${SCOTMESH_BRIDGE_DB_USER:-scotmesh_bridge}
+      SCOTMESH_BRIDGE_DB_PASSWORD: ${SCOTMESH_BRIDGE_DB_PASSWORD:-}
+      SCOTMESH_BRIDGE_DEDUPE_MINUTES: ${SCOTMESH_BRIDGE_DEDUPE_MINUTES:-10}
+      SCOTMESH_BRIDGE_OWNERS_REFRESH_MS: ${SCOTMESH_BRIDGE_OWNERS_REFRESH_MS:-300000}
+      SCOTMESH_BRIDGE_PUBLISH_TIMEOUT_MS: ${SCOTMESH_BRIDGE_PUBLISH_TIMEOUT_MS:-15000}
+      SCOTMESH_BRIDGE_STATS_INTERVAL_MS: ${SCOTMESH_BRIDGE_STATS_INTERVAL_MS:-60000}
+      SCOTMESH_BRIDGE_MAX_QUEUE: ${SCOTMESH_BRIDGE_MAX_QUEUE:-2000}
+      SCOTMESH_BRIDGE_DRY_RUN: ${SCOTMESH_BRIDGE_DRY_RUN:-false}
+      SCOTMESH_BRIDGE_CLIENT_ID: ${SCOTMESH_BRIDGE_CLIENT_ID:-ukmesh-scotmesh-bridge}
+      NODE_ENV: production
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
 
   path-learning-worker:
     <<: [*internal-hosts, *application-hardening]
@@ -395,37 +443,6 @@ services:
       - ${BACKUP_RECEIPT_HOST_DIR:-./backup-receipts}:/backup-receipts:ro
       - ${RESTORE_RECEIPT_TRUST_HOST_DIR:-${BACKUP_RECEIPT_VERIFY_KEY_HOST_DIR:-./restore-receipt-trust}}:/etc/meshcore/restore-receipt:ro
 
-  # Tags new public-channel messages with TypeSafe/Jev (shadow-mode trial,
-  # added 2026-09-17 by Hermes for Ben). Results land in message_tags; nothing
-  # user-visible reads it yet. Monitoring: tagger_state + container logs.
-  tagger-worker:
-    <<: [*internal-hosts, *application-hardening]
-    image: ${TAGGER_WORKER_IMAGE:-meshcore-analytics-tagger-worker:local}
-    build:
-      context: ./tagger-worker
-      dockerfile: Dockerfile
-    restart: always
-    logging: *service-journal
-    mem_limit: &tagger-worker-memory "${TAGGER_MEMORY_LIMIT:-128m}"
-    memswap_limit: *tagger-worker-memory
-    cpus: 1.0
-    environment:
-      <<: *worker-database
-      DATABASE_APPLICATION_NAME: ukmesh-tagger-worker
-      TYPESAFE_API_URL: ${TYPESAFE_API_URL:-https://api.typesafe.ai/v1/systemone}
-      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
-      TYPESAFE_MODEL: ${TYPESAFE_MODEL:-jev-latest}
-      TAGGER_BACKEND: ${TAGGER_BACKEND:-jev}
-      TAGGER_MODEL_ID: ${TAGGER_MODEL_ID:-ukmesh-tagger/run-base4}
-      TAGGER_URL: ${TAGGER_URL:-}
-      TAGGER_API_KEY: ${TAGGER_API_KEY:-}
-      TAGGER_START: ${TAGGER_START:-}
-      TAGGER_POLL_S: ${TAGGER_POLL_S:-5}
-      TAGGER_CALL_FLOOR_S: ${TAGGER_CALL_FLOOR_S:-0.5}
-      PYTHONDONTWRITEBYTECODE: "1"
-
-      MALLOC_ARENA_MAX: 2
-      MALLOC_TRIM_THRESHOLD_: 131072
   region-snapshot-worker:
     <<: [*internal-hosts, *application-hardening]
     image: ${BACKEND_IMAGE:-meshcore-analytics-backend:local}
@@ -460,6 +477,44 @@ services:
     depends_on:
       db-migrate:
         condition: service_completed_successfully
+
+  # Bounded verifier for the separate Spam Watch public-channel SQLite index.
+  # CPU/memory/blkio limits are explicit; the process also time-slices work.
+  spam-public-channel-worker:
+    <<: [*internal-hosts, *backend-image, *application-hardening]
+    restart: always
+    logging: *service-journal
+    cpus: ${SPAM_PUBLIC_CHANNEL_CPUS:-0.5}
+    cpu_shares: ${SPAM_PUBLIC_CHANNEL_CPU_SHARES:-256}
+    mem_limit: &spam-public-channel-worker-memory "${SPAM_PUBLIC_CHANNEL_MEMORY_LIMIT:-256m}"
+    memswap_limit: *spam-public-channel-worker-memory
+    blkio_config:
+      weight: 100
+    command: ["node", "dist/workers/public-channel.js"]
+    environment:
+      SPAM_PUBLIC_CHANNEL_ENABLED: ${SPAM_PUBLIC_CHANNEL_ENABLED:-true}
+      SPAM_PUBLIC_CHANNEL_DB: ${SPAM_PUBLIC_CHANNEL_DB:-/var/lib/meshcore-spam-public-channels/public-channels.sqlite}
+      SPAM_PUBLIC_CHANNEL_INCLUDE_REGISTRY: ${SPAM_PUBLIC_CHANNEL_INCLUDE_REGISTRY:-true}
+      SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS: ${SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS:-}
+      SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS: ${SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS:-}
+      SPAM_PUBLIC_HASHTAGS: ${SPAM_PUBLIC_HASHTAGS:-}
+      SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES: ${SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES:-20000}
+      SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS: ${SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS:-604800000}
+      SPAM_PUBLIC_CHANNEL_VERIFIED_CACHE_MAX: ${SPAM_PUBLIC_CHANNEL_VERIFIED_CACHE_MAX:-200000}
+      SPAM_PUBLIC_CHANNEL_NEGATIVE_CACHE_MAX: ${SPAM_PUBLIC_CHANNEL_NEGATIVE_CACHE_MAX:-200000}
+      SPAM_PUBLIC_CHANNEL_PENDING_MAX: ${SPAM_PUBLIC_CHANNEL_PENDING_MAX:-10000}
+      SPAM_PUBLIC_CHANNEL_PENDING_MAX_AGE_MS: ${SPAM_PUBLIC_CHANNEL_PENDING_MAX_AGE_MS:-604800000}
+      SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB: ${SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB:-4096}
+      SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS: ${SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS:-2000}
+      SPAM_PUBLIC_CHANNEL_WORKER_INTERVAL_MS: ${SPAM_PUBLIC_CHANNEL_WORKER_INTERVAL_MS:-1000}
+      SPAM_PUBLIC_CHANNEL_WORKER_CPU_SLICE_MS: ${SPAM_PUBLIC_CHANNEL_WORKER_CPU_SLICE_MS:-200}
+      SPAM_PUBLIC_CHANNEL_WORKER_MAX_ROWS: ${SPAM_PUBLIC_CHANNEL_WORKER_MAX_ROWS:-20}
+      SPAM_PUBLIC_CHANNEL_LIST_REFRESH_MS: ${SPAM_PUBLIC_CHANNEL_LIST_REFRESH_MS:-900000}
+      SPAM_PUBLIC_CHANNEL_WORKER_NICE: ${SPAM_PUBLIC_CHANNEL_WORKER_NICE:-10}
+      NODE_ENV: production
+      NODE_OPTIONS: ${SPAM_PUBLIC_CHANNEL_NODE_OPTIONS:---max-old-space-size=64 --max-semi-space-size=8}
+    volumes:
+      - spam_public_channel_data:/var/lib/meshcore-spam-public-channels
 
   privacy-remat-worker:
     <<: [*internal-hosts, *application-hardening]
@@ -595,7 +650,7 @@ services:
       db-migrate:
         condition: service_completed_successfully
 
-  # Coordinate and publish RF coverage using the private remote GPU worker.
+  # Coordinate and publish RF coverage on the local CPU by default.
   hopreach:
     <<: *internal-hosts
     image: ${HOPREACH_IMAGE:-meshcore-analytics-hopreach:local}
@@ -1266,3 +1321,4 @@ volumes:
   alertmanager_data:
   mesh_health_check_data:
   rf_coverage_data:
+  spam_public_channel_data:

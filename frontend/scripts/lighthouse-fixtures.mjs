@@ -88,7 +88,6 @@ export function publicFixture(path, query = new URLSearchParams()) {
       page: { complete: true, nextCursor: null, snapshot: at } };
     case '/api/packets/recent': return recent().slice(0, Number(query.get('limit')) || 50);
     case '/api/messages/recent': return recent();
-    case '/api/tags/recent': return [];
     case '/api/observer-activity': return [];
     case '/api/companion-activity': return [];
     default: return undefined;

@@ -314,6 +314,7 @@ test('synthetic loader and derived-state preparation work on the complete migrat
   });
   // A policy change after loading must remain authoritative. Preparation uses
   // the actual generation and the existing privacy implementation.
+  await pool.query("UPDATE mesh.packets SET src_node_id = 'AABB' || repeat('22', 30)");
   await pool.query("UPDATE core.nodes SET name='Synthetic private 🚫' WHERE node_id LIKE 'AABB%'");
   await assert.rejects(readPublicResponseGeneration((sql) => pool.query(sql)), /GENERATION_UNAVAILABLE/,
     'pending rematerialization must fence derived HTTP responses before generation advances');

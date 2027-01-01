@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Ed25519SignatureVerifier, MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
+import { parseFrameProtocol, type FrameProtocolFields } from './frameProtocol.js';
 
 type KeyStore = ReturnType<typeof MeshCoreDecoder.createKeyStore>;
 
@@ -35,6 +36,8 @@ export type CompatDecodedPacket = {
   metadataValid: boolean;
   /** SHA-256 of route/path-invariant wire content; safe to use as a packet identity. */
   canonicalPacketId?: string;
+  /** Unencrypted L1 frame metadata derived from the raw wire bytes. */
+  frameProtocol?: FrameProtocolFields;
 };
 
 /**
@@ -144,6 +147,32 @@ function parsePathMeta(rawHex: string): PathMeta | null {
   };
 }
 
+export interface CompatPacketHeader {
+  bytes: Uint8Array;
+  routeType: number;
+  payloadType: number;
+  payloadVersion: number;
+  payloadOffset: number;
+}
+
+/**
+ * Parse only the wire framing needed for a fast GroupText candidate prefilter.
+ * Full metadata validation still happens through decodePacketCompat() for any
+ * candidate whose 2-byte MAC matches.
+ */
+export function parseCompatPacketHeader(rawHex: string): CompatPacketHeader | null {
+  const meta = parsePathMeta(rawHex);
+  if (!meta) return null;
+  const header = meta.bytes[0]!;
+  return {
+    bytes: meta.bytes,
+    routeType: meta.routeType,
+    payloadType: (header >> 2) & 0x0f,
+    payloadVersion: (header >> 6) & 0x03,
+    payloadOffset: meta.payloadOffset,
+  };
+}
+
 function decodedMetadataMatches(meta: PathMeta, decoded: ReturnType<typeof MeshCoreDecoder.decode>): boolean {
   if (!decoded.isValid) return false;
   if (
@@ -200,5 +229,6 @@ export function decodePacketCompat(rawHex: string, keyStore: KeyStore): CompatDe
     routeType: metadataValid ? meta.routeType : undefined,
     transportCodes: metadataValid ? meta.transportCodes : undefined,
     canonicalPacketId: metadataValid ? canonicalPacketId(meta) : undefined,
+    frameProtocol: metadataValid ? parseFrameProtocol(rawHex) ?? undefined : undefined,
   };
 }

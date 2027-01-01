@@ -59,7 +59,7 @@ test('context loading owns cache reuse, visibility fences and cancellation', asy
     if (sql.includes('FROM ops.public_visibility_state')) {
       return { rows: [{ generation: String(generationReads.shift() ?? generation) }] };
     }
-    if (sql.includes('FROM core.nodes')) {
+    if (sql.includes('FROM core.public_path_nodes')) {
       nodeLoads += 1;
       onNodeRead?.();
       return { rows: [{ node_id: 'relay', name: null, lat: 54, lon: -1, role: 2 }] };

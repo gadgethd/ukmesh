@@ -22,10 +22,11 @@ browserTest('the built catalogue counts, filters, package versions and privacy l
     await expect(page.getByRole('link', {name:/Source on GitHub/})).toHaveAttribute('href', 'https://github.com/gadgethd/ukmesh');
     const categories = page.getByRole('combobox', {name:'Project category'});
     const cards = page.locator('.lib-card:visible');
-    await expect(cards).toHaveCount(55);
+    await expect(cards).toHaveCount(56);
+    await expect(page.getByRole('link', {name:/ScotMesh Stream/})).toHaveAttribute('href', 'https://stream.scotmesh.net/');
     await expect(page.locator('.lib-card__version')).toHaveCount(27);
     await expect(page.locator('.lib-card__name').first()).toHaveText(/^React v\d+\.\d+\.\d+/);
-    for (const title of ['Frontend 14', 'Integrated tools 5', 'Infrastructure 11', 'RF, maps and weather 13', 'Backend 12']) {
+    for (const title of ['Frontend 14', 'Integrated tools 5', 'Infrastructure 11', 'RF, maps and weather 14', 'Backend 12']) {
       const count = Number(title.split(' ').pop());
       const name = title.slice(0, title.lastIndexOf(' '));
       await categories.selectOption({label: name + ' (' + count + ')'});
@@ -38,7 +39,7 @@ browserTest('the built catalogue counts, filters, package versions and privacy l
     await expect(cards).toHaveCount(0);
     await page.getByRole('button', {name:'Clear filters'}).click();
     await expect(filter).toBeFocused();
-    await expect(cards).toHaveCount(55);
+    await expect(cards).toHaveCount(56);
     await page.setViewportSize({ width: 1440, height: 900 });
     const desktop = page.getByRole('group', {name:'Project category'});
     await desktop.getByRole('button', {name:'Backend 12'}).click();

@@ -283,32 +283,6 @@ export async function getRecentMessages(
 }
 
 /**
- * Recent message tags for live feed enrichment. Tags are produced by the
- * tagger-worker a few seconds after a packet arrives, so the live WS feed can
- * never carry them inline; the frontend polls this and patches rows by hash.
- * Only tags whose packet is publicly visible and in scope are returned.
- */
-export async function getRecentMessageTags(limit = 200, network?: string) {
-  const scope = buildScopePlaceholders(2, network);
-  const res = await query(
-    `SELECT mt.packet_hash, mt.tags, mt.confidence, mt.tagged_at
-       FROM mesh.message_tags mt
-      WHERE mt.tagged_at > NOW() - INTERVAL '24 hours'
-        AND EXISTS (
-          SELECT 1 FROM mesh.packets p
-           WHERE p.packet_hash = mt.packet_hash
-             AND p.time > NOW() - INTERVAL '24 hours'
-             ${buildPacketScopeClause(scope, 'p', network)}
-             ${buildPublicPacketPrivacyClause('p')}
-        )
-      ORDER BY mt.tagged_at DESC
-      LIMIT $1`,
-    [limit, ...scope.params],
-  );
-  return res.rows;
-}
-
-/**
  * Fetch one channel's decrypted GroupText history. The WebSocket snapshot stays
  * intentionally recent and bounded; this demand-driven read reaches back 90
  * days so quiet channels can still fill the feed's 50-row view.

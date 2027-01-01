@@ -1,3 +1,5 @@
+import { checkPublicChannel } from './publicChannelCheck.js';
+import { ENCRYPTED_CHANNEL } from './encrypted.js';
 import type { QueryResultRow } from 'pg';
 import { analyticsQuery, pool } from '../db/runtime.js';
 import { UKMESH_NETWORKS } from '../networks.js';
@@ -15,7 +17,7 @@ import {
 // ---------------------------------------------------------------------------
 // Persistence layer for message-spam detection.
 //
-// Reads decoded channel messages out of the existing `packets` hypertable and
+// Reads decoded messages and opaque group-text patterns out of the existing `packets` hypertable and
 // writes derived incidents into `analytics.spam_message_incidents` / `_members`.
 // ---------------------------------------------------------------------------
 
@@ -41,6 +43,10 @@ interface MsgRow {
   channel_hash: string | null;
   summary: string | null;
   claimed_ts: string | null;
+  encrypted_raw?: string | null;
+  encrypted_pattern?: string | null;
+  prior_key?: string | null;
+  prior_last_seen?: Date | null;
   observed_at: Date;
 }
 
@@ -64,7 +70,7 @@ function channelLabel(summary: string | null, channelHash: string | null): strin
 }
 
 /**
- * Load decoded channel messages (one logical transmission per packet_hash)
+ * Load decoded messages and encrypted group patterns (one logical transmission per packet_hash)
  * within the analysis window, each with its geolocated observers.
  */
 export type SpamAnalysisWindow = { start: Date; end: Date };
@@ -80,8 +86,12 @@ export async function countLogicalMessages(
         AND p.time >= $1
         AND p.time < $2
         AND p.network = ANY($3)
-        AND p.payload ? 'decrypted'
-        AND p.payload->'decrypted' ? 'message'`,
+        AND (p.payload->'decrypted' ? 'message' OR (
+          NOT (p.payload ? 'decrypted')
+          AND p.payload->>'channelHash' ~ '^[0-9A-Fa-f]{2}$'
+          AND p.payload->>'ciphertext' ~ '^([0-9A-Fa-f]{32}){2,15}$'
+        ))
+        AND ${publicPacketPrivacySql('p')}`,
     [window.start, window.end, NETWORKS],
     signal,
   );
@@ -105,8 +115,11 @@ export async function loadRecentMessages(
           p.network,
           p.payload->'decrypted'->>'sender'    AS sender,
           p.payload->'decrypted'->>'message'   AS message,
-          p.payload->>'channelHash'            AS channel_hash,
-          p.payload->>'_summary'               AS summary,
+          upper(p.payload->>'channelHash')     AS channel_hash,
+          CASE WHEN p.payload ? 'decrypted' THEN p.payload->>'_summary' END AS summary,
+          CASE WHEN NOT (p.payload ? 'decrypted') THEN p.raw_hex END AS encrypted_raw,
+          CASE WHEN NOT (p.payload ? 'decrypted')
+               THEN md5(lower(substr(p.payload->>'ciphertext', 33))) END AS encrypted_pattern,
           p.payload->'decrypted'->>'timestamp' AS claimed_ts,
           p.time                               AS observed_at
        FROM mesh.packets p
@@ -114,15 +127,19 @@ export async function loadRecentMessages(
          AND p.time >= $1
          AND p.time < $2
          AND p.network = ANY($3)
-         AND p.payload ? 'decrypted'
-         AND p.payload->'decrypted' ? 'message'
+         AND ((p.payload->'decrypted' ? 'message') OR (
+           NOT (p.payload ? 'decrypted')
+           AND p.payload->>'channelHash' ~ '^[0-9A-Fa-f]{2}$'
+           AND p.payload->>'ciphertext' ~ '^([0-9A-Fa-f]{32}){2,15}$'
+         ))
          AND COALESCE(p.payload->'decrypted'->>'sender', '') NOT LIKE '%🚫%'
          AND ${publicPacketPrivacySql('p')}
        ORDER BY p.packet_hash, p.time ASC
      ),
      signature_keys AS (
        SELECT logical_messages.*,
-              MD5(LOWER(BTRIM(COALESCE(message, '')))) AS signature,
+              CASE WHEN encrypted_pattern IS NULL THEN MD5(LOWER(BTRIM(COALESCE(message, ''))))
+                   ELSE channel_hash || ':' || encrypted_pattern END AS signature,
               LOWER(BTRIM(COALESCE(sender, ''))) AS normalized_sender
          FROM logical_messages
      ),
@@ -134,29 +151,58 @@ export async function loadRecentMessages(
          FROM signature_keys
         GROUP BY network, signature
      ),
+     -- Reconstruct signatures only from eligible packets still inside the
+     -- analysis window. Stored channel bytes alone cannot identify a campaign.
+     known_patterns AS (
+       SELECT DISTINCT ON (k.network, k.signature)
+              k.network, k.signature, i.incident_key AS prior_key,
+              i.first_seen AS prior_first_seen, i.last_seen AS prior_last_seen
+         FROM signature_keys k
+         JOIN analytics.spam_message_members m
+           ON m.network = k.network AND m.packet_hash = k.packet_hash
+          AND m.channel_hash = k.channel_hash
+         JOIN analytics.spam_message_incidents i ON i.incident_key = m.incident_key
+        WHERE k.encrypted_pattern IS NOT NULL
+          AND (m.channel_label = $7 OR (i.canonical_text = '' AND cardinality(i.sender_names) = 0))
+          AND m.observed_at >= $1 AND m.observed_at < $2
+          AND i.visibility_generation = (SELECT generation FROM ops.public_visibility_state WHERE singleton)
+        ORDER BY k.network, k.signature, i.last_seen DESC, i.incident_key
+     ),
      signature_ranked AS (
        SELECT signature_keys.*,
               signature_stats.signature_count,
-              signature_stats.distinct_sender_count
+              signature_stats.distinct_sender_count, known_patterns.prior_key, known_patterns.prior_last_seen
          FROM signature_keys
          JOIN signature_stats USING (network, signature)
+         LEFT JOIN known_patterns
+           ON known_patterns.network = signature_keys.network
+          AND known_patterns.signature = signature_keys.signature
+          AND signature_keys.observed_at >= known_patterns.prior_first_seen
      )
-     SELECT packet_hash, network, sender, message, channel_hash, summary, claimed_ts, observed_at
-       FROM signature_ranked
+     SELECT packet_hash, network, sender, message, channel_hash, summary, claimed_ts, observed_at, encrypted_pattern, encrypted_raw, prior_key, prior_last_seen
+       FROM (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY encrypted_pattern IS NULL ORDER BY observed_at DESC, packet_hash) AS lane_rank
+           FROM signature_ranked
+          WHERE encrypted_pattern IS NULL OR signature_count >= 3 OR prior_key IS NOT NULL
+       ) candidates
+      WHERE encrypted_pattern IS NULL OR lane_rank <= $6
       ORDER BY (
                  signature_count >= $4
                  AND distinct_sender_count <= $5
                ) DESC,
+               (encrypted_pattern IS NOT NULL) DESC,
                signature_count DESC,
                observed_at DESC,
                packet_hash
-      LIMIT $6`,
+      LIMIT $8`,
     [
       windowStart,
       windowEnd,
       NETWORKS,
       cfg.minTransmissions,
       cfg.maxIndependentSenders,
+      Math.floor(Math.min(cfg.maxMessagesPerRun, cfg.maxCandidatePacketRows) / 4),
+      ENCRYPTED_CHANNEL,
       cfg.maxCandidatePacketRows + 1,
     ],
     signal,
@@ -222,17 +268,24 @@ export async function loadRecentMessages(
 
   const records: MessageRecord[] = [];
   for (const r of selectedRows) {
-    const text = (r.message ?? '').slice(0, cfg.maxNormalizedChars);
-    if (text.trim().length === 0) continue;
+    const publicMatch = r.encrypted_pattern && r.encrypted_raw && r.channel_hash
+      ? checkPublicChannel(r.encrypted_raw, r.channel_hash) : undefined;
+    if (publicMatch === 'excluded' || (publicMatch && cfg.excludeChannels.includes(publicMatch.channel.replace(/^#/, '').toLowerCase()))) continue;
+    const text = r.encrypted_pattern ? '' : (r.message ?? '').slice(0, cfg.maxNormalizedChars);
+    if (!r.encrypted_pattern && text.trim().length === 0) continue;
     const claimed = r.claimed_ts != null && /^\d+$/.test(r.claimed_ts) ? Number(r.claimed_ts) : undefined;
     records.push({
       id: r.packet_hash,
       network: r.network,
-      sender: r.sender ?? 'unknown',
+      sender: r.encrypted_pattern ? '' : r.sender ?? 'unknown',
+      publicMatch,
+      encryptedPattern: r.encrypted_pattern ?? undefined,
+      priorCampaign: r.prior_key && r.prior_last_seen
+        ? { key: r.prior_key, lastSeen: r.prior_last_seen.getTime() } : undefined,
       text,
       norm: normalizeMessage(text),
       channelHash: r.channel_hash ?? '',
-      channelLabel: channelLabel(r.summary, r.channel_hash),
+      channelLabel: r.encrypted_pattern ? ENCRYPTED_CHANNEL : channelLabel(r.summary, r.channel_hash),
       observedAt: r.observed_at.getTime(),
       claimedTs: claimed,
       observers: obsByHash.get(r.packet_hash) ?? [],
@@ -480,6 +533,19 @@ export interface IncidentListOptions {
   offset?: number;
 }
 
+// Constrain Timescale chunk selection to the original observation. JS Date
+// truncates fractional milliseconds, so match the whole stored millisecond.
+// OFFSET 0 keeps this correlated lookup from becoming a hash join over
+// the entire retained packet history when there are very few incidents.
+const visibleMemberSql = `EXISTS (
+  SELECT 1 FROM mesh.packets p
+   WHERE p.packet_hash = m.packet_hash AND p.network = m.network
+     AND p.packet_type = 5 AND p.time >= m.observed_at
+     AND p.time < m.observed_at + INTERVAL '1 millisecond'
+     AND ${publicPacketPrivacySql('p')}
+   OFFSET 0
+)`;
+
 export async function getPublicIncidents(
   options: IncidentListOptions = {},
   runQuery: SpamSqlQuery = poolSqlQuery,
@@ -500,11 +566,7 @@ export async function getPublicIncidents(
   where.push(`EXISTS (
          SELECT 1
            FROM analytics.spam_message_members m
-           JOIN mesh.packets p
-             ON p.packet_hash = m.packet_hash
-            AND p.network = m.network
-          WHERE m.incident_key = i.incident_key
-            AND ${publicPacketPrivacySql('p')}
+           WHERE m.incident_key = i.incident_key AND ${visibleMemberSql}
        )`);
   const limit = Math.max(1, Math.min(200, Math.floor(options.limit ?? 100)));
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
@@ -583,11 +645,7 @@ export async function getPublicIncident(
         AND EXISTS (
               SELECT 1
                 FROM analytics.spam_message_members m
-                JOIN mesh.packets p
-                  ON p.packet_hash = m.packet_hash
-                 AND p.network = m.network
-               WHERE m.incident_key = i.incident_key
-                 AND ${publicPacketPrivacySql('p')}
+                WHERE m.incident_key = i.incident_key AND ${visibleMemberSql}
             )`,
     [key],
   );
@@ -606,13 +664,7 @@ export async function getPublicIncident(
             m.min_hop_count, m.best_rssi, m.best_snr
      FROM analytics.spam_message_members m
      WHERE m.incident_key = $1
-       AND EXISTS (
-             SELECT 1
-               FROM mesh.packets p
-              WHERE p.packet_hash = m.packet_hash
-                AND p.network = m.network
-                AND ${publicPacketPrivacySql('p')}
-           )
+       AND ${visibleMemberSql}
      ORDER BY m.observed_at ASC
      LIMIT 500`,
     [key],

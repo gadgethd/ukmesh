@@ -24,7 +24,7 @@ test('private prefix cache preserves public-family and exact-network matching', 
   assert.equal(cache.classify({
     network: 'teesside', rxNodeId: null, srcNodeId: null,
     pathHashes: ['abcd'], pathHashSizeBytes: 2,
-  }).isPrivate, true);
+  }).isPrivate, false);
   assert.equal(cache.classify({
     network: 'ukmesh', rxNodeId: privateId.toLowerCase(), srcNodeId: null,
     pathHashes: [], pathHashSizeBytes: null,

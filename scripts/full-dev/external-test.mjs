@@ -1,7 +1,7 @@
 import http from 'node:http';
 
-const counts = {tags: 0, alerts: 0, failures: 0, lastAlertProbe: '', alertProbes: [], failedAlertProbes: []};
-let fault = {status: 0, delayMs: 0, route: '/tag', alertProbe: null};
+const counts = {alerts: 0, failures: 0, lastAlertProbe: '', alertProbes: [], failedAlertProbes: []};
+let fault = {status: 0, delayMs: 0, route: '/alerts', alertProbe: null};
 function remember(values, value) {
   if (!values.includes(value)) values.push(value);
   if (values.length > 64) values.shift();
@@ -27,21 +27,19 @@ async function handle(request, response) {
   }
   if (url.pathname === '/failure') {
     const value = JSON.parse(body);
-    const route = value?.route ?? '/tag';
+    const route = value?.route ?? '/alerts';
     const delayMs = value?.delayMs ?? 0;
     const alertProbe = value?.alertProbe ?? null;
-    const validTagFault = route === '/tag' && [0, 429].includes(value?.status) && alertProbe === null;
+    const validReset = route === '/alerts' && value?.status === 0 && delayMs === 0 && alertProbe === null;
     const validAlertFault = route === '/alerts' && value?.status === 503 && delayMs === 0
       && typeof alertProbe === 'string' && /^[a-f0-9]{32}$/.test(alertProbe);
-    if ((!validTagFault && !validAlertFault) || !Number.isInteger(delayMs)
-      || delayMs < 0 || delayMs > 2000) { response.writeHead(400); response.end(); return; }
+    if (!validReset && !validAlertFault) { response.writeHead(400); response.end(); return; }
     fault = {status: value.status, delayMs, route, alertProbe};
     response.writeHead(204); response.end(); return;
   }
   const probe = url.pathname === '/alerts' ? body.match(/(?<![A-Za-z0-9_-])OwnedFullStackProbe-([a-f0-9]{32})(?![A-Za-z0-9_-])/)?.[1] : null;
   const applies = url.pathname === fault.route && (fault.alertProbe === null || probe === fault.alertProbe);
   const currentFault = applies ? fault : {status: 0, delayMs: 0};
-  if (currentFault.delayMs) await new Promise(resolve => setTimeout(resolve, currentFault.delayMs));
   if (currentFault.status) {
     counts.failures++;
     if (probe) remember(counts.failedAlertProbes, probe);
@@ -53,12 +51,6 @@ async function handle(request, response) {
       remember(counts.alertProbes, probe);
     }
     counts.alerts++; response.writeHead(204); response.end(); return;
-  }
-  if (url.pathname === '/tag') {
-    counts.tags++;
-    response.writeHead(200, {'content-type': 'application/json'});
-    response.end(JSON.stringify({answers: {speaker: {choice: 'human', confidence: 0.99}, kind: {choice: 'test-ping', confidence: 0.99}, directed: {noul: false, confidence: 0.99}, safety: {noul: false, confidence: 0.99}}}));
-    return;
   }
   response.writeHead(404); response.end();
 }

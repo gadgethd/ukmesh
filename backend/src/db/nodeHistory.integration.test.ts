@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import test from 'node:test';
+import express from 'express';
 import pg from 'pg';
+import { createApiRuntime } from '../api/routes.js';
+import { apiErrorMiddleware, requestContextMiddleware } from '../api/errors.js';
+import { createHealthRuntime } from '../health/runtime.js';
+import { createPathResolutionRuntime } from '../path-beta/liveResolution.js';
 import { createDisposableDatabase } from './fixtures/disposableDatabase.js';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from './fixtures/baseSchema.js';
 import { createDatabaseRuntime } from './databaseRuntime.js';
@@ -91,7 +98,10 @@ test('prepared history retains real rows, aliases, privacy and boundaries after 
         label === 'invalid-path' ? ['ZZ'] : []]);
       return row;
     }
-    await add('upper-bound', 0, subject!, source!);
+    const marker = 'HISTORY_ONLY_SYNTHETIC_73D1';
+    await add('upper-bound', 0, subject!, source!, {
+      payload: { label: 'upper-bound', nested: { text: marker, flags: [true] } },
+    });
     await add('unknown-source', -50_000, subject!, null, { rssi: null, snr: null, payload: null });
     await add('null-receiver-origin', -60_000, null, subject!);
     await add('north', -90_000, subjectAlias!, source!, { network: 'northeast' });
@@ -117,6 +127,10 @@ test('prepared history retains real rows, aliases, privacy and boundaries after 
     await add('test-network', -70_000, subject!, source!, { network: 'test', topicPrefix: 'meshcore-test' });
     await add('other-network', -80_000, subject!, source!, { network: 'differentnet' });
     await add('new-alias-reception', -30_000, addedAlias!, source!);
+    // Different receivers can report the same advert. The predictor needs both hashes and times.
+    const advert = await add('advert', -600_000, source!, other!, { packetType: 4 });
+    await add('repeat-advert', -480_000, sourceAlias!, other!, { packetType: 4, hash: advert.hash });
+    await add('next-advert', -60_000, source!, other!, { packetType: 4 });
     const capLabels: string[] = [];
     for (let index = 1; index <= 505; index++) {
       const label = `cap-${index}`;
@@ -173,6 +187,57 @@ test('prepared history retains real rows, aliases, privacy and boundaries after 
       assert.deepEqual(await getNodeHistory(id('0'), 24, 'ukmesh'), []);
       assert.deepEqual(await getNodeHistory(capNode!, 24, 'ukmesh'), expected(capLabels.slice(0, 500)));
     });
+    // Route and repository share the same frozen SQL clock and read-only API connection.
+    const unused = () => { throw new Error('Unexpected background work'); };
+    const paths = createPathResolutionRuntime({ run: unused, runBackground: unused, close: async () => {} });
+    const health = createHealthRuntime();
+    const api = createApiRuntime(health, paths, unused);
+    const app = express();
+    app.use(requestContextMiddleware);
+    app.use('/api', api.router);
+    app.use(apiErrorMiddleware);
+    const server = app.listen(0, '127.0.0.1');
+    fixture.addCleanup(async () => {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      api.close(); health.close(); await paths.close();
+    });
+    await once(server, 'listening');
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/nodes`;
+    const history = (node: string, query = '') => fetch(`${base}/${node}/history${query}`);
+
+    await t.test('public history omits only the four packet fields, preserving ordered rows and nulls', async () => {
+      const cases: [string, string, string[]][] = [
+        [subject!, '', public24],
+        [subjectAlias!.toLowerCase(), '?network=ukmesh&hours=1', public24.slice(0, -2)],
+        [subject!, '?hours=48', [...public24, 'lower-bound', 'old']],
+        [subject!, '?network=test', ['test-network']],
+        [privateNode!, '', []],
+        [id('0'), '', []],
+        [capNode!, '', capLabels.slice(0, 500)],
+      ];
+      assert.ok(JSON.stringify(expected(public24)).includes(marker));
+      for (const [node, query, labels] of cases) {
+        const response = await history(node, query);
+        assert.equal(response.status, 200);
+        const body = await response.text();
+        assert.ok(!body.includes(marker), 'synthetic payload must not reach public history');
+        const publicRows = expected(labels).map(({ payload, topic, packet_hash, packet_type, time, ...row }) =>
+          ({ time: time.toISOString(), ...row }));
+        assert.deepEqual(JSON.parse(body), publicRows, node + query);
+      }
+      assert.equal((await history(subject!, '?network=all')).status, 400);
+      assert.equal((await history(subject!, '?hours=673')).status, 400);
+    });
+
+    await t.test('adverts retain time and packet_hash even for repeated receptions', async () => {
+      const response = await fetch(`${base}/${other}/adverts?hours=168&network=ukmesh`);
+      assert.equal(response.status, 200);
+      const adverts = expected(['next-advert', 'repeat-advert', 'advert']);
+      assert.deepEqual(await response.json(), adverts.map(({ time, packet_hash }) =>
+        ({ time: time.toISOString(), packet_hash })));
+    });
+
     await t.test('existing generic definition sees newly committed aliases and canonical DTO values', async () => {
       const before = await generation();
       await writer.query(`UPDATE core.node_identity_aliases SET canonical_node_id=$1
@@ -194,6 +259,10 @@ test('prepared history retains real rows, aliases, privacy and boundaries after 
     await t.test('privacy revocation and restoration are fresh after generic execution', async () => {
       await writer.query("UPDATE core.nodes SET name='History private 🚫' WHERE node_id=$1", [source]);
       await assert.rejects(authority(), /PUBLIC_VISIBILITY_GENERATION_UNAVAILABLE/);
+      const withheld = await history(subject!);
+      assert.equal(withheld.status, 500);
+      assert.equal(withheld.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await withheld.json(), { error: 'Internal server error' });
       const safeRows = expected([
         'unknown-source', 'null-receiver-origin', 'teesside-origin', 'reception-and-origin-once',
         'origin', 'alias-reception',

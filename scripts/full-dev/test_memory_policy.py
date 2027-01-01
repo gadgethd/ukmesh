@@ -17,6 +17,7 @@ def compose(*files,**overrides):
         'OPERATOR_SITE_TOKEN':'owned-fixture-only','ALERT_RECEIVER_TOKEN':'owned-fixture-only',
         'ANUBIS_ED25519_PRIVATE_KEY_HEX':'00'*64,'GRAFANA_ADMIN_PASSWORD':'owned-fixture-only',
         'HEALTHCHECK_SOURCE_REF':'0'*40,'CLOUDFLARE_TUNNEL_TOKEN':'',
+        'BEACON_PUBLIC_READ_TOKEN':'owned-beacon-fixture-only',
         'BACKEND_IMAGE':'owned-backend:local','APP_IMAGE':'owned-app:local',
         'HEALTHCHECK_IMAGE':'owned-health:local','MOSQUITTO_RELOADER_IMAGE':'owned-reloader:local'})
     env.update(overrides)
@@ -96,6 +97,16 @@ class LocalMemoryPolicy(unittest.TestCase):
             self.assertEqual(int(service['mem_limit']), 512 * MIB)
             self.assertEqual(int(service['memswap_limit']), 512 * MIB)
             self.assertEqual(service['environment']['GOMEMLIMIT'], '256MiB')
+
+    def test_api_and_public_channel_worker_share_the_same_database_volume(self):
+        services = compose('docker-compose.yml', 'scripts/full-dev/compose.yml')
+        directory = '/var/lib/meshcore-spam-public-channels'
+        for name in ('backend', 'spam-public-channel-worker'):
+            service = services[name]
+            self.assertEqual(service['environment']['SPAM_PUBLIC_CHANNEL_DB'], directory + '/public-channels.sqlite')
+            mounts = [m for m in service['volumes'] if m['target'] == directory]
+            self.assertEqual([m['source'] for m in mounts], ['spam_public_channel_data'])
+            self.assertFalse(mounts[0].get('read_only', False))
 
     def test_sample_redis_has_a_stable_persistent_store(self):
         redis = compose('scripts/local-sample/compose.yml')['redis']

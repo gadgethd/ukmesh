@@ -63,6 +63,11 @@ services:
       - loki_data:/health-volumes/logs:ro
       - hopreach_plans_data:/var/lib/meshcore-hopreach
       - rf_coverage_data:/var/lib/meshcore-hopreach-rf:ro
+      - spam_public_channel_data:/var/lib/meshcore-spam-public-channels
+  # The bridge consumes the live ScotMesh Stream feed; DEV has no feed
+  # credentials, so keep it out of the local stack (like other opt-in tools).
+  scotmesh-stream-bridge:
+    profiles: ["tools"]
   mqtt-ingest:
     networks: [default, sample]
     environment:
@@ -89,12 +94,6 @@ services:
       - redis_data:/health-volumes/redis:ro
       - srtm_data:/health-volumes/terrain:ro
       - loki_data:/health-volumes/logs:ro
-  tagger-worker:
-    networks: [default, sample]
-    environment:
-      TAGGER_BACKEND: jev
-      TYPESAFE_API_URL: http://external-test:8080/tag
-      TYPESAFE_API_KEY: local-fixture-key
   region-snapshot-worker:
     networks: [default, sample]
     ports: ["127.0.0.1:9092:9091"]

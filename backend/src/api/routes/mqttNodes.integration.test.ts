@@ -123,7 +123,7 @@ test('MQTT node SQL preserves the original scoped contract and reads changes imm
     },
     getRecentPackets: async () => [], getRecentPacketEvents: async () => [],
     getPacketDetail: async () => null, getChannelMessageHistory: async () => [],
-    getRecentMessageTags: async () => [], getPublicVisibilityGeneration: async () => 1,
+    getPublicVisibilityGeneration: async () => 1,
     packetDetailLimiter: passThrough as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });
   const app = express();

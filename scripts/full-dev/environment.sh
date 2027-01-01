@@ -15,7 +15,7 @@ export HEALTHCHECK_SOURCE_REF
 export CLOUDFLARE_TUNNEL_TOKEN= SOURCE_REVISION="$(git -C "$repo" rev-parse HEAD)"
 export BACKEND_IMAGE=ukmesh-full-backend:local APP_IMAGE=ukmesh-full-app:local
 export WEBSITE_IMAGE=ukmesh-full-website:local WEBSITE_DEV_IMAGE=ukmesh-full-website-dev:local
-export TAGGER_WORKER_IMAGE=ukmesh-full-tagger:local RF_WORKER_IMAGE=ukmesh-full-link:local
+export RF_WORKER_IMAGE=ukmesh-full-link:local
 export HOPREACH_IMAGE=ukmesh-full-hopreach:local HEALTHCHECK_IMAGE=ukmesh-full-health-check:local
 export MOSQUITTO_RELOADER_IMAGE=ukmesh-full-reloader:local
 export JOURNAL_GID="$(stat -c '%g' /var/log/journal)"

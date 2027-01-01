@@ -343,14 +343,6 @@ website `/health` page moved to `/health-check`. This route embeds the
 Health Check service and keeps the site navigation visible. Keep maintenance
 text free of hostnames, credentials, addresses and private node identities.
 
-## Tagger service
-
-The tagger defaults to Jev. Set `TYPESAFE_API_URL`, `TYPESAFE_API_KEY` and
-`TYPESAFE_MODEL` for that service. To use a local model endpoint, set
-`TAGGER_BACKEND=local`, `TAGGER_URL` and `TAGGER_MODEL_ID`. Supply
-`TAGGER_API_KEY` when the endpoint requires authentication. The full DEV
-overlay selects its own local fixture endpoint.
-
 ## Operational runbooks
 
 - [Immutable release and rollback](runbook-release-rollback.md)
@@ -802,6 +794,15 @@ reviewed 10,000–23,000 rows/day and roughly 1 kB/row baseline. If compression
 is overdue, inspect the `packet_paths` compression job and Timescale worker
 headroom; never add a retention job for this table. For genuine growth, forecast
 the next 12 months against free disk before changing storage or ingest policy.
+
+### PacketIngestSpikeHigh
+
+The hourly MQTT ingest rate (`meshcore_mqtt_messages_total`) for a network is
+more than three times its trailing 7-day median and above 40,000 messages per
+hour for 30 minutes. Steady growth from new mesh users is expected and does not
+page; treat this as an abnormal burst. Inspect the per-network rate and the
+`meshcore_mqtt_ingest_outcomes_total` outcomes, then look for a flooding,
+looping, or misconfigured observer or source before throttling or blocking it.
 
 ### Durable MQTT ingestion
 

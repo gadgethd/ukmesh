@@ -29,7 +29,7 @@ compose_build=(docker compose)
 export SOURCE_REVISION=fixture-revision
 UKMESH_DATABASE=lean_fixture_owned OWNER_DATABASE=lean_owner_owned
 BACKEND_IMAGE=ready APP_IMAGE=ready WEBSITE_IMAGE=ready WEBSITE_DEV_IMAGE=ready
-TAGGER_WORKER_IMAGE=ready RF_WORKER_IMAGE=ready HOPREACH_IMAGE=ready HEALTHCHECK_IMAGE=ready MOSQUITTO_RELOADER_IMAGE=ready
+RF_WORKER_IMAGE=ready HOPREACH_IMAGE=ready HEALTHCHECK_IMAGE=ready MOSQUITTO_RELOADER_IMAGE=ready
 refresh_wiring_revisions() { :; }
 ''')
             library = root / 'scripts/lib'

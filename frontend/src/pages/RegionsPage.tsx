@@ -377,6 +377,7 @@ export const RegionsPage: React.FC = () => {
               <summary>How to read this map</summary>
               <p>Regions can overlap. Shared relays carry less weight. Select a region to isolate it.</p>
               <p>Amber outlines show unnamed traffic.</p>
+              <p>Scotland and Island of Ireland data includes observations from <a href="https://stream.scotmesh.net/" target="_blank" rel="noopener noreferrer">ScotMesh Stream</a>.</p>
             </details>
             <span>Last {summary.windowDays ?? 92} days{generatedLabel ? ` · Updated ${generatedLabel}` : ''}</span>
           </div>

@@ -87,7 +87,7 @@ build_sample_broker() {
   }
 }
 
-images_for_revision_check=("$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$TAGGER_WORKER_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE")
+images_for_revision_check=("$BACKEND_IMAGE" "$APP_IMAGE" "$WEBSITE_IMAGE" "$WEBSITE_DEV_IMAGE" "$RF_WORKER_IMAGE" "$HOPREACH_IMAGE" "$HEALTHCHECK_IMAGE" "$MOSQUITTO_RELOADER_IMAGE")
 
 verify_image_revisions() {
   # Compare against the same revision passed to Compose for this build.
@@ -109,7 +109,7 @@ build_images() {
   bash "$repo/scripts/healthcheck-source.sh" --verify >/dev/null
   prepare_wiring
   build_sample_broker
-  for component in backend app-ukmesh website-ukmesh website-dev tagger-worker link-worker hopreach mesh-health-check mosquitto-reloader; do
+  for component in backend app-ukmesh website-ukmesh website-dev link-worker hopreach mesh-health-check mosquitto-reloader; do
     echo "Building $component (one image at a time)"
     "${compose_build[@]}" build "$component" > "$state/build-$component.log" 2>&1 || { tail -40 "$state/build-$component.log" >&2; return 1; }
   done
@@ -166,7 +166,7 @@ done
 # and released the persistent broker identity. Already split services can start independently.
 legacy=$(legacy_backend_id)
 if [[ -n $legacy ]]; then "${compose[@]}" stop backend; fi
-excluded='db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared'
+excluded='db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared|scotmesh-stream-bridge'
 restore_originals=false
 if python3 "$repo/scripts/full-dev/qualification/target_entry.py" restoring-originals; then
   restore_originals=true

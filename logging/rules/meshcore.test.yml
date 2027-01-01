@@ -658,34 +658,42 @@ tests:
       - eval_time: 23m
         alertname: HostDiskSpaceLow
         exp_alerts: []
-  - name: durable packet path growth stays quiet at current traffic
+  - name: packet ingest spike stays quiet on steady growth
     interval: 1m
     input_series:
-      - series: 'meshcore_packet_paths_rows_30d{job="meshcore-workers",role="health",instance="health-worker:9091"}'
-        values: 1650000x40
+      - series: 'meshcore_mqtt_messages_total{network="ukmesh"}'
+        values: '0+300x240'
     alert_rule_test:
-      - eval_time: 35m
-        alertname: PacketPathsGrowthHigh
+      - eval_time: 4h
+        alertname: PacketIngestSpikeHigh
         exp_alerts: []
 
-  - name: durable packet path growth warns above the retuned ceiling
+  - name: packet ingest spike warns on an abnormal burst
     interval: 1m
     input_series:
-      - series: 'meshcore_packet_paths_rows_30d{job="meshcore-workers",role="health",instance="health-worker:9091"}'
-        values: 1950000x40
+      - series: 'meshcore_mqtt_messages_total{network="ukmesh"}'
+        values: '0+250x480 120000+6000x180'
     alert_rule_test:
-      - eval_time: 35m
-        alertname: PacketPathsGrowthHigh
+      - eval_time: 9h
+        alertname: PacketIngestSpikeHigh
         exp_alerts:
           - exp_labels:
-              job: meshcore-workers
-              role: health
-              instance: health-worker:9091
+              network: ukmesh
               severity: warning
             exp_annotations:
-              summary: Durable packet path growth exceeds 60,000 rows per day
+              summary: MQTT packet ingest for network ukmesh is more than 3x the trailing 7-day norm
               owner: meshcore-operations
-              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#packetpathscapacity
+              runbook_url: https://github.com/gadgethd/ukmesh/blob/main/docs/operations.md#packetingestspikehigh
+
+  - name: packet ingest spike ignores a rise below the absolute floor
+    interval: 1m
+    input_series:
+      - series: 'meshcore_mqtt_messages_total{network="ukmesh"}'
+        values: '0+250x480 120000+600x180'
+    alert_rule_test:
+      - eval_time: 9h
+        alertname: PacketIngestSpikeHigh
+        exp_alerts: []
 
   - name: region snapshot warning waits for convergence and recovers
     interval: 1m

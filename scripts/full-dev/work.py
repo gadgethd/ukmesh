@@ -95,6 +95,18 @@ def check(name):
         assert session['matchedAt'] > 0 and session['observedCount'] >= 2 and len(session['receipts']) >= 2
         assert session['useCount'] == 1, 'duplicate reception consumed another session use'
         return {'observer_receipts': len(session['receipts'])}
+    if name == 'spam-public-channel-worker':
+        # Read from the API container to verify the worker's import is shared.
+        probe = """
+          const { DatabaseSync } = require('node:sqlite');
+          const db = new DatabaseSync(process.env.SPAM_PUBLIC_CHANNEL_DB, { readOnly: true });
+          const row = db.prepare('SELECT entry_count FROM channel_sources WHERE source = ?').get('published:registry');
+          db.close();
+          console.log(row?.entry_count ?? 0);
+        """
+        entries = int(docker(['exec', 'ukmesh-full-backend-1', 'node', '-e', probe], timeout=15).stdout)
+        assert entries > 0, 'the API cannot see the published registry imported by the worker'
+        return {'published_entries': entries}
     if name == 'privacy-remat-worker':
         database = current_targets()['ukmesh']
         done = sql('ukmesh-sample-db', database, 'meshcore',

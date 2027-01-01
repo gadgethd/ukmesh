@@ -3,7 +3,8 @@
   "excluded": {
     "cloudflared": "Public tunnel explicitly off in local DEV; supported tunnel profile retained",
     "build": "Finite companion compiler, invoked on source changes; not a runtime service",
-    "web-build": "Finite static asset compiler, invoked on source changes; not a runtime service"
+    "web-build": "Finite static asset compiler, invoked on source changes; not a runtime service",
+    "scotmesh-stream-bridge": "Live external feed needing ScotMesh Stream credentials; covered by production observations, not the local DEV fixture"
   },
   "services": [
     {
@@ -79,21 +80,6 @@
       ]
     },
     {
-      "name": "tagger-worker",
-      "container": "ukmesh-full-tagger-worker-1",
-      "kind": "container",
-      "required": true,
-      "work": [
-        {
-          "kind": "sql",
-          "container": "ukmesh-sample-db",
-          "user": "meshcore",
-          "database_target": "ukmesh",
-          "query": "SELECT count(*) FROM mesh.message_tags"
-        }
-      ]
-    },
-    {
       "name": "region-snapshot-worker",
       "container": "ukmesh-full-region-snapshot-worker-1",
       "kind": "container",
@@ -103,6 +89,23 @@
           "kind": "metric",
           "url": "http://127.0.0.1:9092/metrics",
           "pattern": "^meshcore_worker_outcomes_total\\{worker=\"region_scope\",phase=\"rebuild\",outcome=\"success\"\\} (\\d+)"
+        }
+      ]
+    },
+    {
+      "name": "spam-public-channel-worker",
+      "container": "ukmesh-full-spam-public-channel-worker-1",
+      "kind": "container",
+      "required": true,
+      "work": [
+        {
+          "kind": "command",
+          "command": [
+            "python3",
+            "scripts/full-dev/work.py",
+            "spam-public-channel-worker"
+          ],
+          "timeout": 30
         }
       ]
     },

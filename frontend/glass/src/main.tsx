@@ -10,7 +10,6 @@ import {
 import './styles/tokens.css';
 import './styles/globals.css';
 import "./styles/themes.css";
-import { installProductionAnalytics } from './telemetry/productionAnalytics.js';
 import { installPublicWebVitals } from './telemetry/webVitals.js';
 
 // Dedicated release targets eliminate routes belonging to the other host.
@@ -51,8 +50,6 @@ async function bootstrap(): Promise<void> {
   if (/^\/(regions|topology|tropo)\/?$/.test(location.pathname)) {
     preconnect('https://tiles.openfreemap.org', { crossOrigin: 'anonymous' });
   }
-  // Client error capture must be installed before any module can throw.
-  if (buildSite !== 'dev' && !devWebsite) installProductionAnalytics();
   if (!isAppDomain && buildSite !== 'dev') installPublicWebVitals(window.location.pathname);
   // The map is not mounted until its same-origin kill switches have resolved.
   // initializeRuntimeFeatures handles timeout/malformed/offline failures by

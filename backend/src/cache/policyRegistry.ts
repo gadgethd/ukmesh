@@ -2,6 +2,7 @@ import type { CachePolicyRecord } from './policy.js';
 import { MQTT_CACHE_POLICIES } from '../mqtt/cachePolicies.js';
 import { API_CACHE_POLICIES } from '../api/cachePolicies.js';
 import { API_BOOTSTRAP_CACHE_POLICIES } from '../api/bootstrap/cachePolicies.js';
+import { SPAM_CACHE_POLICIES } from '../spam/cachePolicies.js';
 import { STATS_CACHE_POLICIES } from '../stats/cachePolicies.js';
 import { PATH_CACHE_POLICIES } from '../path-beta/cachePolicies.js';
 import { TIMELINE_CACHE_POLICIES } from '../timeline/cachePolicies.js';
@@ -54,6 +55,7 @@ export const CACHE_POLICY_REGISTRY: readonly CachePolicyRecord[] = Object.freeze
   ...Object.values(MQTT_CACHE_POLICIES),
   ...Object.values(API_CACHE_POLICIES),
   ...Object.values(API_BOOTSTRAP_CACHE_POLICIES),
+  ...Object.values(SPAM_CACHE_POLICIES),
   ...Object.values(STATS_CACHE_POLICIES),
   ...Object.values(PATH_CACHE_POLICIES),
   ...Object.values(TIMELINE_CACHE_POLICIES),

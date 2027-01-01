@@ -20,7 +20,7 @@ test('one batch keeps the maximum for every network and UTC day, including repla
     await admin.end();
   });
   await bootstrapBaseSchemaFixture(pool);
-  // Public reads must also work when the optional tagger has never started.
+  // Public reads must also work without stored message tags.
   const db = { ...await import('../repositories/packetReads.js'), ...await import('./runtime.js') };
   try {
     assert.deepEqual(await db.getRecentPackets(5, 'ukmesh', undefined, 'slim', undefined, (sql, params) => pool.query(sql, params)), []);

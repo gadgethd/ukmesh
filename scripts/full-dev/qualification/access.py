@@ -20,7 +20,7 @@ def application_sessions(stores: dict) -> list[dict]:
     sessions=json.loads(sql(main['container'],main['database'],main['user'],
         "SELECT coalesce(json_agg(json_build_object('database',datname,'role',usename,'application',application_name)),'[]') "
         "FROM pg_stat_activity WHERE backend_type='client backend' AND datname IN ('"+main['database']+"','"+owner['database']+"') "
-        "AND (application_name LIKE 'meshcore-%' OR application_name='ukmesh-tagger-worker')"))
+        "AND application_name LIKE 'meshcore-%'"))
     checks=[]
     for row in sessions:
         application=row['application']

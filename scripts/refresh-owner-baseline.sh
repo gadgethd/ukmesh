@@ -85,8 +85,33 @@ mesh_image="$(docker inspect "$mesh_container" --format '{{.Config.Image}}')"
 if [ "$mesh_activate_live" = true ]; then
   mesh_image="$(docker inspect "$mesh_container" --format '{{.Image}}')"
 fi
-mesh_network="${OWNER_BASELINE_NETWORK:-$(docker inspect "$mesh_container" \
-  --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' | head -n1)}"
+mesh_networks="$(docker inspect "$mesh_container" \
+  --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}')"
+mesh_compose_project="$(docker inspect "$mesh_container" \
+  --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+mesh_default_network=""
+if [ -n "$mesh_compose_project" ] \
+  && printf '%s\n' "$mesh_networks" | grep -qx "${mesh_compose_project}_default"; then
+  mesh_default_network="${mesh_compose_project}_default"
+fi
+mesh_network="${OWNER_BASELINE_NETWORK:-${mesh_default_network:-$(printf '%s\n' "$mesh_networks" | head -n1)}}"
+
+# Keep any extra compose files the running backend was created with (e.g. an
+# instrumentation overlay passed as a third -f). Without this a --recreate
+# would silently drop them.
+mesh_compose_config_files="$(docker inspect "$mesh_container" \
+  --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' 2>/dev/null || true)"
+if [ -n "$mesh_compose_config_files" ]; then
+  while IFS= read -r mesh_cf; do
+    [ -n "$mesh_cf" ] || continue
+    case "$(basename -- "$mesh_cf")" in
+      docker-compose.yml|docker-compose.live.yml) continue ;;
+    esac
+    if [ -f "$mesh_cf" ]; then
+      mesh_compose_files+=(-f "$mesh_cf")
+    fi
+  done < <(printf '%s\n' "$mesh_compose_config_files" | tr ',' '\n')
+fi
 if [ -z "$mesh_network" ]; then
   echo "could not determine the backend container network" >&2
   exit 66
@@ -176,7 +201,7 @@ if live == "true":
     active = Path(export_dir) / "current.json"
     if active.is_symlink() or not active.is_file():
         sys.exit("live baseline activation requires an existing regular current.json")
-skip = {"PATH", "HOSTNAME", "HOME", "NODE_VERSION", "YARN_VERSION", "PWD", "SHLVL", "TERM", "container"}
+skip = {"PATH", "HOSTNAME", "HOME", "NODE_VERSION", "YARN_VERSION", "PWD", "SHLVL", "TERM", "container", "NODE_OPTIONS"}
 kept = [entry for entry in envs if entry.split("=", 1)[0] not in skip]
 with open(destination, "w", encoding="utf-8") as handle:
     handle.write("\n".join(kept) + "\n")

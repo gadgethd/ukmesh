@@ -442,13 +442,11 @@ class RecoverySafety(unittest.TestCase):
                 with self.assertRaises(ValueError):recovery.provider(**settings)
                 network.assert_not_called()
 
-    def test_fault_control_scopes_tag_and_exact_owned_alert(self):
+    def test_fault_control_scopes_exact_owned_alert(self):
         with patch.object(recovery,'urlopen') as network:
             network.return_value.__enter__.return_value.status=204
-            recovery.provider(status=429)
-            self.assertEqual(json.loads(network.call_args.args[0].data),{'status':429,'delayMs':0,'route':'/tag'})
-            recovery.provider(delay_ms=2000)
-            self.assertEqual(json.loads(network.call_args.args[0].data),{'status':0,'delayMs':2000,'route':'/tag'})
+            recovery.provider()
+            self.assertEqual(json.loads(network.call_args.args[0].data),{'status':0,'delayMs':0,'route':'/alerts'})
             recovery.provider(status=503,alert_probe='a'*32)
             self.assertEqual(json.loads(network.call_args.args[0].data),
                 {'status':503,'delayMs':0,'route':'/alerts','alertProbe':'a'*32})

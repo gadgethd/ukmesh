@@ -628,7 +628,7 @@ test('privacy rename commits and rematerializes a compressed chunk above the old
   const smallPackets: PacketBatchInput[] = [0, 1, 2].map((index) => ({
     time: new Date(now.getTime() + index),
     packetHash: `incident-small-${index}`,
-    rxNodeId: nodeId,
+    rxNodeId: 'D'.repeat(64),
     srcNodeId: nodeId,
     topic: 'meshcore/ZZZ/incident',
     topicPrefix: 'meshcore',
@@ -746,7 +746,7 @@ test('privacy rename commits and rematerializes a compressed chunk above the old
   assert.equal(privateRows.rows[0]?.count, String(fixtureRows));
   const privatePaths = await pool.query<{ count: string }>(`
     SELECT COUNT(*)::text AS count FROM packet_paths
-     WHERE rx_node_id = $1 AND is_private AND NOT visibility_ok
+     WHERE src_node_id = $1 AND is_private AND NOT visibility_ok
   `, [nodeId]);
   assert.equal(privatePaths.rows[0]?.count, '4');
 
@@ -1155,16 +1155,21 @@ test('packet batch atomically coalesces observer, sighting, and stats writes', {
     }
     assert.deepEqual(shadowWarnings, []);
 
+    // Only a non-observer endpoint can change visibility. MQTT names are normalized.
+    await pool.query(
+      `INSERT INTO nodes (node_id, name, network) VALUES ($1, 'integration source', $2)`,
+      [sourceId, network],
+    );
     const beforePrivateGeneration = await visibilityPair();
     await pool.query(
-      `UPDATE nodes SET name = 'integration observer 🚫' WHERE node_id = $1`,
-      [observerId],
+      `UPDATE nodes SET name = 'integration source 🚫' WHERE node_id = $1`,
+      [sourceId],
     );
     assert.equal((await pool.query<{ name: string }>(
-      'SELECT name FROM nodes WHERE node_id = $1', [observerId],
-    )).rows[0]?.name, 'integration observer 🚫');
+      'SELECT name FROM nodes WHERE node_id = $1', [sourceId],
+    )).rows[0]?.name, 'integration source 🚫');
     assert.equal(await visibilityPair(), beforePrivateGeneration);
-    await runQueuedRemat(observerId);
+    await runQueuedRemat(sourceId);
     assert.ok(await visibilityPair() > beforePrivateGeneration);
     const privateBeforeRetention = await pool.query<{
       private_packets: string;
@@ -1183,11 +1188,11 @@ test('packet batch atomically coalesces observer, sighting, and stats writes', {
 
     const beforePublicGeneration = await visibilityPair();
     await pool.query(
-      `UPDATE nodes SET name = 'integration observer' WHERE node_id = $1`,
-      [observerId],
+      `UPDATE nodes SET name = 'integration source' WHERE node_id = $1`,
+      [sourceId],
     );
     assert.equal(await visibilityPair(), beforePublicGeneration);
-    await runQueuedRemat(observerId);
+    await runQueuedRemat(sourceId);
     const publicBeforeRetention = await pool.query<{
       public_packets: string;
       public_paths: string;
@@ -1212,10 +1217,10 @@ test('packet batch atomically coalesces observer, sighting, and stats writes', {
     );
     await pool.query('DELETE FROM packets WHERE network = $1', [network]);
     await pool.query(
-      `UPDATE nodes SET name = 'integration observer 🚫' WHERE node_id = $1`,
-      [observerId],
+      `UPDATE nodes SET name = 'integration source 🚫' WHERE node_id = $1`,
+      [sourceId],
     );
-    await runQueuedRemat(observerId);
+    await runQueuedRemat(sourceId);
     const privateAfterRetention = await pool.query<{
       packet_count: string;
       private_paths: string;
@@ -1230,10 +1235,10 @@ test('packet batch atomically coalesces observer, sighting, and stats writes', {
       private_paths: '3',
     });
     await pool.query(
-      `UPDATE nodes SET name = 'integration observer' WHERE node_id = $1`,
-      [observerId],
+      `UPDATE nodes SET name = 'integration source' WHERE node_id = $1`,
+      [sourceId],
     );
-    await runQueuedRemat(observerId);
+    await runQueuedRemat(sourceId);
 
     const visibility = await pool.query<{ generation: string }>(
       `SELECT generation::text FROM ops.public_visibility_state WHERE singleton = TRUE`,

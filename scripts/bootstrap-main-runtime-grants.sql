@@ -128,11 +128,11 @@ GRANT INSERT, UPDATE, DELETE ON
   analytics.path_transition_priors, analytics.spam_message_incidents, analytics.spam_message_members,
   ops.public_visibility_state, ops.packet_visibility_materialization_state,
   ops.privacy_rematerialization_queue, ops.worker_health_current, ops.worker_health_snapshots,
-  ops.tagger_state, ops.tagger_retry, ops.link_job_commits, ops.link_rebuild_runs,
+  ops.link_job_commits, ops.link_rebuild_runs,
   core.owner_alert_rules, core.owner_alert_deliveries, core.owner_alert_delivery_attempts
 TO meshcore_worker;
 GRANT UPDATE, DELETE ON core.nodes TO meshcore_worker;
-GRANT INSERT, UPDATE ON core.node_name_history, mesh.message_tags,
+GRANT INSERT, UPDATE ON core.node_name_history,
   ops.operational_check_results, ops.maintenance_removed_records TO meshcore_worker;
 -- Chart refresh uses the analytics pool (worker role) for bounded fact
 -- backfill, coverage publication and the generation-fenced stored snapshot.
@@ -145,7 +145,7 @@ GRANT DELETE ON ops.frontend_error_events, ops.operational_check_results,
   ops.public_feed_deliveries, analytics.ml_model_variant_packet_results,
   mesh.packet_decryptions, core.observer_registration_requests, ops.operator_audit_events
 TO meshcore_worker;
-GRANT SELECT ON ops.tagger_state, ops.tagger_retry, ops.maintenance_removed_records TO meshcore_worker;
+GRANT SELECT ON ops.maintenance_removed_records TO meshcore_worker;
 GRANT USAGE ON SEQUENCE ops.privacy_rematerialization_queue_id_seq,
   ops.maintenance_removed_records_archive_id_seq,
   core.owner_alert_deliveries_id_seq, core.owner_alert_delivery_attempts_id_seq TO meshcore_worker;

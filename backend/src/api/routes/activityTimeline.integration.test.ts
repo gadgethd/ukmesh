@@ -143,5 +143,11 @@ test('real timeline SQL preserves alias weights, duplicate receptions and null o
   await prepareSampleDataset(url.href);
   const repaired = await fetch(target, conditional); assert.equal(repaired.status, 200);
   assert.equal(repaired.headers.get('cache-control'), PUBLIC_REVALIDATE);
-  assert.deepEqual((await repaired.json()).buckets, []);
+  // Five transmissions came from the private peer. Matching relay prefixes
+  // alone must not hide the remaining twenty or reveal the peer identity.
+  const { buckets } = await repaired.json();
+  assert.equal(buckets.length, 1);
+  assert.deepEqual(buckets[0].activeNodeIds, [receiver]);
+  assert.equal(buckets[0].observerCount, 1);
+  assert.equal(buckets[0].packetCount, 20);
 });

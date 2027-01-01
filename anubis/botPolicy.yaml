@@ -140,7 +140,7 @@ thresholds:
     action: CHALLENGE
     challenge:
       algorithm: fast
-      difficulty: 2
+      difficulty: 4
   - name: mild-proof-of-work
     expression:
       all:

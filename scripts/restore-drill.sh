@@ -270,7 +270,7 @@ docker volume create "$mosquitto_config_volume" >/dev/null
 
 docker run -d \
   --name "$postgres_name" \
-  --shm-size=1g \
+  --cpus=2 --memory=5g --memory-swap=5g --shm-size=1g \
   --network "$network_name" \
   --network-alias timescaledb \
   -e POSTGRES_DB=meshcore \
@@ -278,7 +278,12 @@ docker run -d \
   -e "POSTGRES_PASSWORD=$restore_password" \
   -v "$postgres_volume:/var/lib/postgresql/data" \
   "$timescale_image" \
-  postgres -c autovacuum=off >/dev/null
+  postgres -c autovacuum=off \
+    -c max_wal_size=1GB -c wal_compression=on -c shared_buffers=128MB \
+    -c maintenance_work_mem=64MB -c work_mem=4MB -c jit=off \
+    -c max_parallel_workers_per_gather=0 -c max_wal_senders=0 -c wal_level=minimal \
+    -c max_connections=50 \
+    -c max_parallel_maintenance_workers=0 >/dev/null
 for _ in $(seq 1 240); do
   postgres_logs="$(docker logs "$postgres_name" 2>&1)"
   if grep -q 'PostgreSQL init process complete' <<<"$postgres_logs" &&
@@ -298,13 +303,15 @@ timescale_evidence="$tmp_dir/timescale-restore.jsonl"
 : >"$timescale_evidence"
 restore_database() {
   local database="$1" dump_path="$2" toc_path jobs_before extension_version
+  local -a acl_options=()
+  if [[ "$database" == restore_beacon_* ]]; then acl_options=(--no-acl); fi
   toc_path="$tmp_dir/${database}-restore.toc"
   docker exec -i "$postgres_name" pg_restore --list <"$dump_path" >"$toc_path"
   if awk '$4 == "EXTENSION" && $6 == "timescaledb" { found = 1 } END { exit !found }' "$toc_path"; then
     docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 \
       -c 'CREATE EXTENSION IF NOT EXISTS timescaledb; SELECT timescaledb_pre_restore();' >/dev/null
     docker exec -i "$postgres_name" pg_restore \
-      -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
+      -U meshcore -d "$database" --no-owner "${acl_options[@]}" --exit-on-error <"$dump_path"
     jobs_before="$(docker exec "$postgres_name" psql -U meshcore -d "$database" -v ON_ERROR_STOP=1 -Atc \
       "SELECT COALESCE(json_agg(json_build_object('job_id', job_id, 'proc_schema', proc_schema, 'proc_name', proc_name, 'scheduled', scheduled) ORDER BY job_id), '[]'::json) FROM timescaledb_information.jobs")"
     # Retain the restored scheduling inventory, then prevent retention or other
@@ -322,7 +329,7 @@ restore_database() {
       >>"$timescale_evidence"
   else
     docker exec -i "$postgres_name" pg_restore \
-      -U meshcore -d "$database" --no-owner --exit-on-error <"$dump_path"
+      -U meshcore -d "$database" --no-owner "${acl_options[@]}" --exit-on-error <"$dump_path"
   fi
   for _ in $(seq 1 60); do
     if docker exec -e 'PGOPTIONS=-c statement_timeout=3000' "$postgres_name" \
@@ -334,6 +341,9 @@ restore_database() {
   echo 'Restored PostgreSQL did not answer a query' >&2
   return 75
 }
+# The main database dump can contain grants to the companion reader roles.
+docker exec "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d meshcore \
+  -c 'CREATE ROLE ukmesh2_beacon_source NOLOGIN; CREATE ROLE ukmesh2_corescope_source NOLOGIN; CREATE ROLE ukmesh2_beacon_runtime NOLOGIN;'
 restore_database meshcore "$payload_dir/analytics.dump"
 if [[ "$owner_db" == meshcore_owner_auth ]]; then
   docker exec "$postgres_name" createdb -U meshcore "$owner_db"
@@ -350,7 +360,7 @@ if jq -e '.datasets | any(. == "corescope_projection" or . == "beacon_projection
   done < <(jq -r '.[]' "$payload_dir/companion-layout.json")
   source "$script_dir/lib/analytics-snapshot.sh"
   source "$script_dir/lib/companion-recovery.sh"
-  restore_companions "$postgres_name" meshcore "$payload_dir" "$tmp_dir"
+  restore_companions "$postgres_name" meshcore "$payload_dir" "$tmp_dir" restore_database
 elif [[ ${BACKUP_REQUIRE_COMPANIONS:-false} == true ]]; then
   echo "Archive lacks the required companion stores" >&2; exit 65
 fi
@@ -453,12 +463,19 @@ docker run -d \
   -v "$mosquitto_config_volume:/mosquitto/config:ro" \
   -v "$mosquitto_volume:/mosquitto/data" \
   "$mosquitto_image" >/dev/null
-echo "Building current application for migration and smoke verification..."
-docker build \
-  --file "$project_dir/Dockerfile.backend" \
-  --build-arg "SOURCE_REVISION=$application_source_revision" \
-  --tag "$application_image" \
-  "$project_dir" >/dev/null
+if [[ -n "${RESTORE_BACKEND_IMAGE:-}" ]]; then
+  [[ "$RESTORE_BACKEND_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || { echo 'Expected a pinned restore image' >&2; exit 1; }
+  revision="$(docker image inspect "$RESTORE_BACKEND_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+  [[ "$revision" == "$application_source_revision" ]] || { echo 'Restore image revision mismatch' >&2; exit 1; }
+  docker tag "$RESTORE_BACKEND_IMAGE" "$application_image"
+else
+  echo "Building current application for migration and smoke verification..."
+  docker build \
+    --file "$project_dir/Dockerfile.backend" \
+    --build-arg "SOURCE_REVISION=$application_source_revision" \
+    --tag "$application_image" \
+    "$project_dir" >/dev/null
+fi
 application_image_id="$(docker image inspect "$application_image" --format '{{.Id}}')"
 docker run --rm -i -e DRILL_USERNAME -e DRILL_PASSWORD --network "container:$mosquitto_name" \
   -v "$script_dir/lib/restore-mqtt.cjs:/app/restore-mqtt.cjs:ro" \

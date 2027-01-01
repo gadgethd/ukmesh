@@ -472,7 +472,7 @@ test('local TimescaleDB visibility-fence reproduction, regression and convergenc
     for (const status of ['pending', 'processing', 'failed']) {
       await pool.query('UPDATE ops.privacy_rematerialization_queue SET status = $1', [status]);
       assert.deepEqual((await pool.query(select)).rows,
-        [{ packet_hash: 'external' }, { packet_hash: 'public' }], status);
+        [{ packet_hash: 'external' }, { packet_hash: 'path' }, { packet_hash: 'public' }], status);
     }
     assert.ok((await loops()).some(count => count > 0));
     await pool.query("UPDATE ops.privacy_rematerialization_queue SET status = 'done'");
@@ -485,7 +485,7 @@ test('local TimescaleDB visibility-fence reproduction, regression and convergenc
     const inventory = await convergePacketVisibility(pool);
     assert.equal(inventory.mode, 'dry-run');
     assert.equal(inventory.before.needsConvergence, true);
-    assert.deepEqual(inventory.before.tables.map((row) => row.mismatches), ['7', '7']);
+    assert.deepEqual(inventory.before.tables.map((row) => row.mismatches), ['3', '3']);
     assert.deepEqual(await snapshot(), before, 'dry-run must not modify flags, queue, generations or timestamps');
     // Run the actual CLI with a DB role that cannot write anything. Its
     // default must succeed, proving that inventory cannot silently mutate.
@@ -506,16 +506,16 @@ test('local TimescaleDB visibility-fence reproduction, regression and convergenc
     assert.equal(JSON.parse(cli.stdout).mode, 'dry-run');
     assert.deepEqual(await snapshot(), before);
     const result = await repair();
-    assert.deepEqual(result.updated, { packets: 7, packet_paths: 7, queue: 2 });
+    assert.deepEqual(result.updated, { packets: 3, packet_paths: 3, queue: 2 });
     const expected = [
       ['bad-width', false, false], ['direct', true, false], ['external', false, true],
-      ['lowercase', true, false], ['malformed', false, false], ['path1', true, false],
-      ['path2', true, false], ['path3-old', true, false], ['public', false, true],
+      ['lowercase', false, true], ['malformed', false, false], ['path1', false, true],
+      ['path2', false, true], ['path3-old', false, true], ['public', false, true],
     ].map(([packet_hash, is_private, visibility_ok]) => ({ packet_hash, is_private, visibility_ok }));
     assert.deepEqual(await flags('packets'), expected);
     assert.deepEqual(await flags('packet_paths'), expected);
     assert.deepEqual((await pool.query(`SELECT packet_hash FROM packets p WHERE ${publicPacketPrivacySql('p')} ORDER BY packet_hash`)).rows,
-      [{ packet_hash: 'external' }, { packet_hash: 'public' }]);
+      expected.filter(row => row.visibility_ok).map(({ packet_hash }) => ({ packet_hash })));
     const converged = await snapshot();
     assert.deepEqual((await repair()).updated, { packets: 0, packet_paths: 0, queue: 0 });
     assert.deepEqual(await snapshot(), converged);

@@ -32,7 +32,7 @@ async function fixture(t: TestContext) {
     CREATE TABLE core.nodes (node_id TEXT PRIMARY KEY, name TEXT, lat DOUBLE PRECISION, lon DOUBLE PRECISION);
     CREATE TABLE mesh.packets (
       packet_hash TEXT, time TIMESTAMPTZ, network TEXT, packet_type INTEGER,
-      payload JSONB, rx_node_id TEXT, src_node_id TEXT, is_private BOOLEAN DEFAULT FALSE,
+      raw_hex TEXT, payload JSONB, rx_node_id TEXT, src_node_id TEXT, is_private BOOLEAN DEFAULT FALSE,
       visibility_ok BOOLEAN DEFAULT TRUE, path_hashes TEXT[],
       hop_count INTEGER, rssi DOUBLE PRECISION, snr DOUBLE PRECISION
     );
@@ -82,7 +82,13 @@ async function fixture(t: TestContext) {
   };
   t.mock.method(pg.Pool.prototype, 'query', query);
   t.mock.method(pg.Pool.prototype, 'connect', async () => ({ query, release() { releases += 1; } }));
-  return { db, run, failMembers() { failMemberInsert = true; }, releases: () => releases };
+  async function alignPackets(records: MessageRecord[]) {
+    for (const record of records) {
+      await db.query('UPDATE mesh.packets SET time = $1 WHERE packet_hash = $2',
+        [new Date(record.observedAt), record.id]);
+    }
+  }
+  return { db, run, alignPackets, failMembers() { failMemberInsert = true; }, releases: () => releases };
 }
 
 function burst(count: number, lastSeen: number, offset: number): MessageRecord[] {
@@ -102,6 +108,7 @@ test('PostgreSQL publishes one merged campaign and serves row/JSON/timeline agre
   const now = Date.now();
   const old = burst(17, now - 180 * MIN, 0);
   const fresh = burst(8, now, 17);
+  await f.alignPackets([...old, ...fresh]);
   const items = buildIncidents([...old, ...fresh], now, CFG);
   assert.deepEqual(await persistIncidents(items, CFG, f.run), { upserted: 1, active: 1, removed: 0, lifecycleExpired: 0 });
   const rows = await f.db.query('SELECT * FROM analytics.spam_message_incidents');
@@ -134,6 +141,7 @@ test('PostgreSQL ignores older closed snapshots without replacing newer campaign
   const now = Date.now();
   const old = burst(17, now - 180 * MIN, 0);
   const fresh = burst(8, now, 17);
+  await f.alignPackets([...old, ...fresh]);
   const items = buildIncidents([...old, ...fresh], now, CFG);
   await persistIncidents(items, CFG, f.run);
   const before = await getPublicIncident(items[0]!.incident.key);
@@ -153,6 +161,7 @@ test('PostgreSQL keeps merged campaign counts while strictly bounding sampled ev
   const now = Date.now();
   const old = burst(17, now - 180 * MIN, 0);
   const fresh = burst(8, now, 17);
+  await f.alignPackets([...old, ...fresh]);
   const items = buildIncidents([...old, ...fresh], now, CFG);
   for (const limit of [1, 2, 3, 8]) {
     await persistIncidents(items, { ...CFG, maxEvidenceMembersPerIncident: limit }, f.run);
@@ -167,6 +176,7 @@ test('PostgreSQL keeps merged campaign counts while strictly bounding sampled ev
 test('PostgreSQL rolls back row/member changes and still enforces the publication fence', options, async (t) => {
   const f = await fixture(t);
   const now = Date.now();
+  await f.alignPackets(burst(8, now, 0));
   const items = buildIncidents(burst(8, now, 0), now, CFG);
   await persistIncidents(items, CFG, f.run);
   const before = await getPublicIncident(items[0]!.incident.key);
@@ -214,7 +224,9 @@ test('PostgreSQL loader retains a rotating burst on a busy day and reports cap r
 
 test('stored incident geometry is withheld when its publication generation changes', options, async (t) => {
   const f = await fixture(t);
-  const items = buildIncidents(burst(9, Date.now(), 0), Date.now(), CFG);
+  const records = burst(9, Date.now(), 0);
+  await f.alignPackets(records);
+  const items = buildIncidents(records, Date.now(), CFG);
   await persistIncidents(items, CFG, f.run);
   assert.equal((await getPublicIncidents()).length, 1);
   assert.ok(await getPublicIncident(items[0]!.incident.key));
@@ -222,4 +234,64 @@ test('stored incident geometry is withheld when its publication generation chang
     UPDATE ops.packet_visibility_materialization_state SET visibility_generation = 2`);
   assert.deepEqual(await getPublicIncidents(), []);
   assert.equal(await getPublicIncident(items[0]!.incident.key), null);
+});
+
+test('encrypted group patterns use only visible packets and publish an anonymous timeline', options, async t => {
+  const f = await fixture(t);
+  await f.db.exec(`
+    INSERT INTO core.nodes VALUES ('a','A',51,-1), ('b','B',51,-1);
+    INSERT INTO mesh.packets (packet_hash,time,network,packet_type,payload,rx_node_id,is_private)
+      SELECT 'encrypted-' || i, NOW() - i * INTERVAL '15 seconds', 'ukmesh',
+             CASE WHEN i = 9 THEN 2 ELSE 5 END,
+             jsonb_build_object('channelHash','AE','_summary','[hidden-name] hidden-body',
+                                'ciphertext',md5(i::text) || repeat('f',32)), rx, i = 10
+        FROM generate_series(1,10) i CROSS JOIN unnest(ARRAY['a','b']) rx;
+  `);
+  const records = await loadRecentMessages(CFG);
+  assert.equal(records.length, 8);
+  const items = buildIncidents(records, Date.now(), CFG);
+  assert.equal(items.length, 1);
+  await persistIncidents(items, CFG, f.run);
+  const detail = await getPublicIncident(items[0]!.incident.key);
+  assert.equal(detail!.timeline.length, 8);
+  assert.ok(detail!.timeline.every(row => row.channel === 'Unknown channel (encrypted)'));
+  assert.doesNotMatch(JSON.stringify(detail), /hidden-|ffffffff|\bAE\b/);
+
+  for (const [index, row] of records.entries()) {
+    if (index !== 1) row.publicMatch = { channel: '#example', digest: 'repeat', sample: 'safe [link]' };
+  }
+  const verified = buildIncidents(records, Date.now(), CFG);
+  await persistIncidents(verified, CFG, f.run);
+  const verifiedDetail = await getPublicIncident(items[0]!.incident.key);
+  assert.deepEqual(verifiedDetail!.channels, ['#example']);
+  assert.equal(verifiedDetail!.sampleMessage, 'safe [link]');
+  assert.equal(verifiedDetail!.timeline.filter(row => row.channel === '#example').length, 7);
+  assert.equal(verifiedDetail!.timeline.filter(row => row.channel === 'Unknown channel (encrypted)').length, 1);
+  records.forEach((row, i) => { if (row.publicMatch) row.publicMatch.digest = String(i); });
+  assert.doesNotMatch(buildIncidents(records, Date.now(), CFG)[0]!.incident.representativeText, /safe/);
+  records[0]!.publicMatch!.channel = '#other';
+  assert.deepEqual(buildIncidents(records, Date.now(), CFG)[0]!.incident.channels, ['Unknown channel (encrypted)']);
+
+  // The original burst is gone. One visible member remains to authenticate
+  // a sparse follow-up. A channel-byte collision and private copy arrive later.
+  await f.db.exec(`
+    UPDATE mesh.packets SET time = time - INTERVAL '2 days' WHERE packet_hash <> 'encrypted-1';
+    INSERT INTO mesh.packets (packet_hash,time,network,packet_type,payload,rx_node_id,is_private)
+      SELECT 'follow-' || i, NOW() - i * INTERVAL '1 second', 'ukmesh', 5,
+             jsonb_build_object('channelHash','AE','ciphertext',md5(i::text) ||
+               repeat(CASE WHEN i=2 THEN 'd' ELSE 'f' END,32)), 'a', i=1
+        FROM generate_series(1,3) i;
+  `);
+  const follow = await loadRecentMessages(CFG);
+  assert.equal(follow.length, 2);
+  const continued = buildIncidents(follow, Date.now(), CFG);
+  assert.equal(continued.length, 1);
+  assert.equal(continued[0]!.incident.key, items[0]!.incident.key);
+  assert.equal(continued[0]!.incident.members.at(-1)!.id, 'follow-3');
+  await persistIncidents(continued, CFG, f.run);
+  const updated = await getPublicIncident(items[0]!.incident.key);
+  assert.equal(updated!.lastSeen, updated!.timeline.at(-1)!.observedAt);
+  assert.equal(Date.parse(updated!.firstSeen), Date.parse(detail!.firstSeen));
+  await f.db.exec('UPDATE ops.public_visibility_state SET generation=2; UPDATE ops.packet_visibility_materialization_state SET visibility_generation=2;');
+  assert.equal((await loadRecentMessages(CFG)).length, 0);
 });

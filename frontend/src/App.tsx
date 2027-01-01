@@ -25,7 +25,6 @@ import { useRfCoverage } from './hooks/useRfCoverage.js';
 import { useDashboardStats, type DashboardStats } from './hooks/useDashboardStats.js';
 import { linkStateStore } from './features/realtime/linkStore.js';
 import { useAppMessageHandler } from './hooks/useAppMessageHandler.js';
-import { useMessageTags } from './hooks/useMessageTags.js';
 import {
   HEATMAP_CAPABLE,
   PACKET_ARCS_CAPABLE,
@@ -507,8 +506,6 @@ export const App: React.FC = () => {
     scopeState.nodeEpoch,
     scopeReady,
   );
-  // Live tag enrichment for the feed panel (tags land ~2s after a packet).
-  useMessageTags({ network: networkFilter, observer: observerFilter }, realtimeScopeKey, scopeReady);
   const wsState = wsConnection.readyState;
   wsConnectedRef.current = wsState === 'connected';
 

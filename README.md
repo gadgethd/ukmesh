@@ -355,6 +355,44 @@ Authenticated destinations also set `broker_username` and the encrypted
 
 ---
 
+## ScotMesh Stream bridge
+
+The `scotmesh-stream-bridge` service imports the public
+[ScotMesh Stream](https://stream.scotmesh.net/) feed — MeshCore observers
+across Scotland and the Island of Ireland — so those regions are covered in
+the UK Mesh dataset. It subscribes to the Stream's MQTT broker
+(`wss://stream.scotmesh.net/mqtt`) with a feed login and republishes each
+packet envelope unchanged to the UK Mesh broker on the same mctomqtt topic
+shape (`meshcore/{IATA}/{OBSERVER_PUBLIC_KEY}/packets`). The normal ingest
+pipeline then decodes, stores and attributes the observations to UK Mesh.
+
+Two guards avoid duplicating what UK Mesh already hears directly:
+
+- Observers linked to an active UK Mesh owner account (`core.owner_account_nodes`)
+  publish their own packets directly, so their stream copies are skipped.
+- An observation (observer + received wire bytes) already present in
+  `mesh.packets` within `SCOTMESH_BRIDGE_DEDUPE_MINUTES` is not republished.
+
+The bridge needs three credentials, none of them committed:
+
+| Credential | Where it comes from |
+|---|---|
+| `SCOTMESH_STREAM_USERNAME` / `SCOTMESH_STREAM_PASSWORD` | The Stream feed login shown once at `stream.scotmesh.net` → My account |
+| `SCOTMESH_BRIDGE_MQTT_USERNAME` / `SCOTMESH_BRIDGE_MQTT_PASSWORD` | A dedicated Mosquitto user allowed to write `meshcore/+/+/packets` (kept as an `OWNER_ACL_UNMANAGED_USERS` entry so the owner ACL renderer preserves its stanza) |
+| `SCOTMESH_BRIDGE_DB_USER` / `SCOTMESH_BRIDGE_DB_PASSWORD` | A read-only PostgreSQL role with `USAGE` on `core` and `mesh` and `SELECT` on `core.owner_account_nodes` and `mesh.packets` |
+
+Optional settings: `SCOTMESH_BRIDGE_DEDUPE_MINUTES` (default `10`),
+`SCOTMESH_BRIDGE_MAX_QUEUE` (default `2000`),
+`SCOTMESH_BRIDGE_PUBLISH_TIMEOUT_MS` (default `15000`),
+`SCOTMESH_BRIDGE_DRY_RUN` (default `false`), and `SCOTMESH_BRIDGE_MEMORY_LIMIT`
+(default `128m`). A database outage fails open: the bridge logs `database_error`
+at most once a minute, pauses dedupe lookups for 30 seconds after an error so a
+slow database cannot stall the queue, and keeps forwarding with only the
+in-process guards — UKMesh ingest still re-checks observation identity before
+inserting.
+
+---
+
 ## Mosquitto Setup
 
 Mosquitto is configured for WebSocket-only access with password authentication.
@@ -490,13 +528,13 @@ MeshCore Devices
 | `backend` | Built from `Dockerfile.backend` | MQTT ingest, decoding, API, WebSocket |
 | `db-migrate` | Same backend image | Explicit one-shot schema migration before application startup |
 | `privacy-remat-worker` | Same backend image | Retained packet/path privacy rematerialization |
+| `spam-public-channel-worker` | Same backend image | Bounded Spam Watch public-channel index imports and verification |
 | `region-snapshot-worker` | Same backend image | Bounded repair and refresh of privacy-certified region snapshots |
 | `path-learning-worker` | Built from `Dockerfile.backend` | Hourly path-learning model rebuilds |
 | `health-worker` | Built from `Dockerfile.backend` | Periodic health snapshot capture |
 | `link-backfill-worker` | Built from `Dockerfile.backend` | One-shot historical link backfill |
 | `synthetic-monitor` | Built from `Dockerfile.backend` | Independent HTTP/WebSocket journey checks and alert delivery |
 | `link-worker` | Built from `viewshed-worker/Dockerfile` | Link/path-loss processing from observed paths |
-| `tagger-worker` | Built from `tagger-worker/Dockerfile` | Bounded message classification |
 | `hopreach` | Built from `third_party/hopreach/Dockerfile` | Canonical terrain RF calculation and progressive raster publication |
 | `app-ukmesh` | Built from `Dockerfile.app` | Interactive dashboard frontend |
 | `website-ukmesh` | Built from `Dockerfile.website` | Public website frontend |

@@ -9,6 +9,9 @@
     "spam:recompute": "node dist/tools/recomputeSpamSuspects.js",
     "identity:backfill": "node dist/tools/backfillPacketIdentity.js",
     "spam:messages": "node dist/tools/recomputeSpamMessages.js",
+    "spam:public-channels": "node dist/tools/importPublicChannels.js",
+    "spam:public-channels:import": "node dist/tools/importPublicChannels.js",
+    "bench:public-channels": "tsx src/tools/benchmarkPublicChannels.ts",
     "regions:rebuild": "node dist/tools/rebuildRegionParticipation.js",
     "db:migrate": "node dist/tools/migrate.js",
     "stats:parity-audit": "node dist/tools/statsParityAudit.js",
@@ -22,6 +25,7 @@
     "owner-packet-share:encrypt-secret": "node dist/tools/encryptPacketShareSecret.js",
     "owner-packet-share:prepare-scotmesh": "node dist/tools/prepareScotmesh.js",
     "owner-packet-share:provision-scotmesh": "node dist/tools/provisionScotmesh.js",
+    "scotmesh:bridge": "node dist/tools/scotmeshStreamBridge.js",
     "analysis:cleanup-orphans": "node dist/tools/cleanupOrphanedAnalysisRuns.js",
     "bench:decode": "tsx src/tools/benchmarkPacketDecode.ts",
     "bench:mqtt-caches": "tsx src/tools/benchmarkMqttCacheSweeps.ts",
@@ -63,7 +67,8 @@
     "bench:lookup-soak": "tsx src/tools/soakDatabaseLookups.ts",
     "sample:scale-lookups": "tsx src/tools/scaleLookupFixture.ts",
     "sample:lookup-scope": "tsx src/tools/prepareLookupScope.ts",
-    "sample:refresh-recent": "tsx src/tools/refreshSampleRecent.ts"
+    "sample:refresh-recent": "tsx src/tools/refreshSampleRecent.ts",
+    "frames:backfill": "node dist/tools/backfillFrameFields.js"
   },
   "dependencies": {
     "@michaelhart/meshcore-decoder": "^0.3.0",

@@ -19,7 +19,6 @@ test('channel feed history route forwards its bounded channel and scope', async 
       call = args;
       return [{ packet_hash: 'history-row' }];
     },
-    getRecentMessageTags: async () => [],
     getPublicVisibilityGeneration: async () => 1,
     packetDetailLimiter: passThroughLimiter as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });
@@ -73,7 +72,6 @@ test('public MQTT node status omits owner-only and unknown telemetry fields', as
     getRecentPacketEvents: async () => [],
     getPacketDetail: async () => null,
     getChannelMessageHistory: async () => [],
-    getRecentMessageTags: async () => [],
     getPublicVisibilityGeneration: async () => 1,
     packetDetailLimiter: passThroughLimiter as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });
@@ -119,7 +117,6 @@ test('MQTT node contract keeps count strings, null counters and the anonymous pr
     getRecentPacketEvents: async () => [],
     getPacketDetail: async () => null,
     getChannelMessageHistory: async () => [],
-    getRecentMessageTags: async () => [],
     getPublicVisibilityGeneration: async () => 1,
     packetDetailLimiter: passThroughLimiter as Parameters<typeof registerMiscRoutes>[1]['packetDetailLimiter'],
   });

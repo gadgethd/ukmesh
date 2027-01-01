@@ -39,7 +39,7 @@ export interface LivePacketData {
   ts:           number;
 }
 
-/** Message tags produced by the tagger-worker (TypeSafe/Jev). Flags are 0..1
+/** Historical message tags. Flags are 0..1
  *  confidences; kind/topic/speaker are choices with their own confidences. */
 export type MessageTags = {
   kind?: string;

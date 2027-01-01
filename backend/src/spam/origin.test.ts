@@ -103,8 +103,10 @@ test('a flood heard only via distant relays stays humble (not high confidence)',
     ],
     CFG,
   );
-  assert.notEqual(e.level, 'high');
-  assert.ok(e.reasons.some((r) => /broad area|several hops/.test(r)));
+  assert.equal(e.level, 'insufficient');
+  assert.equal(e.lat, null);
+  assert.equal(e.lon, null);
+  assert.equal(e.region, 'Unknown');
 });
 
 // Generality across the UK: a low-hop receiver near the source should anchor the
