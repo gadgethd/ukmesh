@@ -151,7 +151,7 @@ done
 # and released the persistent broker identity. Already split services can start independently.
 legacy=$(legacy_backend_id)
 if [[ -n $legacy ]]; then "${compose[@]}" stop backend; fi
-excluded='db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared'
+excluded='db-migrate|mesh-health-check-data-init|alert-bootstrap|link-backfill-worker|region-snapshot-worker|cloudflared|scotmesh-stream-bridge'
 restore_originals=false
 if python3 "$repo/scripts/full-dev/qualification/target_entry.py" restoring-originals; then
   restore_originals=true

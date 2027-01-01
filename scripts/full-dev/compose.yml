@@ -63,6 +63,10 @@ services:
       - loki_data:/health-volumes/logs:ro
       - hopreach_plans_data:/var/lib/meshcore-hopreach
       - rf_coverage_data:/var/lib/meshcore-hopreach-rf:ro
+  # The bridge consumes the live ScotMesh Stream feed; DEV has no feed
+  # credentials, so keep it out of the local stack (like other opt-in tools).
+  scotmesh-stream-bridge:
+    profiles: ["tools"]
   mqtt-ingest:
     networks: [default, sample]
     environment:
