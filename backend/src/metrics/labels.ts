@@ -29,6 +29,7 @@ const METRIC_CACHES = new Set([
   'hopreach-node-count',
   'hopreach-node-pages',
   'hopreach-observed-links',
+  'spam_public_packets',
   'stats_channel',
   'stats_observer',
   'stats_observer_live',

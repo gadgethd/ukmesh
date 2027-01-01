@@ -36,6 +36,11 @@ export interface MessageRecord {
   /** Raw message text (kept local; never exposed publicly). */
   text: string;
   norm: NormalizedMessage;
+  /** In-memory digest of encrypted blocks after the timestamp block. */
+  encryptedPattern?: string;
+  publicMatch?: import('./publicChannelCheck.js').PublicMatch;
+  /** From a still-visible member with an identical network, channel and encrypted tail. */
+  priorCampaign?: { key: string; lastSeen: number };
   channelHash: string;
   channelLabel: string;
   /** Earliest observed time (ms epoch). */

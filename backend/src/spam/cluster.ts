@@ -1,3 +1,4 @@
+import { encryptedIncidents } from './encrypted.js';
 import { createHash } from 'node:crypto';
 import type { Incident, IncidentStatus, MessageRecord } from './types.js';
 import type { SpamMessageConfig } from './config.js';
@@ -458,8 +459,8 @@ export function clusterMessages(records: MessageRecord[], cfg: SpamMessageConfig
       ? records.filter((r) => !excluded.has((r.channelLabel ?? '').toLowerCase()))
       : records;
   reportSpamAnalysisTruncation('messages', eligible.length, cfg.maxMessagesPerRun);
-  const sorted = [...eligible]
-    .slice(0, cfg.maxMessagesPerRun)
+  const bounded = eligible.slice(0, cfg.maxMessagesPerRun);
+  const sorted = bounded.filter(r => !r.encryptedPattern)
     .sort((a, b) => a.observedAt - b.observedAt);
   // Corpus-wide sender frequency within this analysis batch: rotating-ID
   // detection needs to know whether each sender is a one-shot identity.
@@ -588,6 +589,7 @@ export function clusterMessages(records: MessageRecord[], cfg: SpamMessageConfig
   }
 
   const campaigns = mergeIncidentBursts(incidents);
+  campaigns.push(...encryptedIncidents(bounded, cfg));
   campaigns.sort((a, b) => b.lastSeen - a.lastSeen || a.key.localeCompare(b.key));
   reportSpamAnalysisTruncation('incidents', campaigns.length, cfg.maxIncidentsPerRun);
   return campaigns.slice(0, cfg.maxIncidentsPerRun);

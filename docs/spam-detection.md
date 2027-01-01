@@ -11,7 +11,7 @@ system is about **chat-message** abuse.
 ## How it works
 
 ```
-packets (type 5, decoded channel msgs)
+packets (type 5, decoded messages or encrypted group patterns)
         │  loadRecentMessages()       backend/src/spam/repository.ts
         ▼
 MessageRecord[]  (one per packet_hash, with observers)
@@ -38,9 +38,128 @@ of similar origin estimates, not confirmed sender attribution: incident records,
 counts, details, and individual origin maps remain independent. Redacted sender
 prefixes and sanitized message placeholders are not evidence of a shared source.
 
-Only decoded channel messages are used (MeshCore public/known-key channels where
-`payload.decrypted.message` exists). Direct messages and unknown-key channels stay
-encrypted and are never inspected.
+Direct messages are excluded. Publicly visible group packets without a decoded
+body can qualify as **Unknown channel (encrypted)**. The database skips the
+first 16-byte block, which includes the timestamp, and hashes the remaining
+encrypted blocks for comparison. The analyser discards the digest after each run.
+At most a quarter of the candidate and message budgets go to encrypted traffic.
+
+To start an incident on a network and channel byte, a pattern must recur at least three times
+in the qualifying window. Defaults require eight qualifying transmissions in
+ten minutes or 25 in 30 minutes, plus two geolocated observers across the
+evidence. Copies heard by multiple receivers count once.
+
+After qualification, a later transmission with the same network, channel byte
+and exact encrypted tail advances the incident’s last seen time even if the
+rate falls. Each pass recovers patterns from still-visible incident members
+within the analysis window and current visibility generation. This lets the
+same incident reopen when a matching transmission arrives after the usual
+30-minute active period. A channel byte may
+collide and repeated blocks can occur in automated traffic, so the result is
+a suspicion. The public timeline, status and coarse origin use the usual
+visibility checks. Channel bytes and sender hints stay hidden.
+Spam Watch identifies a public channel for encrypted group packets with a
+separate, disk-backed **public-channel index database**
+(`SPAM_PUBLIC_CHANNEL_DB`, default
+`/var/lib/meshcore-spam-public-channels/public-channels.sqlite`). It is a
+standalone SQLite file with its own worker and budgets — not part of the
+website channel registry, decrypt/ingest configuration, or Postgres schema.
+The website's committed documented public list is read as one *published* source
+and copied into the index; the index never writes back to that registry.
+
+The index imports two source kinds:
+
+- **published** — the committed documented public channel list
+  (`published:registry`) plus files named in
+  `SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS`.
+- **operator** — files named in `SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS` plus the
+  legacy comma-separated `SPAM_PUBLIC_HASHTAGS` setting (`operator:env`).
+
+List files are auto-detected and streamed line-by-line: `#hashtag` lines, a
+two-column `name<TAB|,>secret` text format, CSV with `name,secret` (or
+`hashtag`/`label` + `key`) headers, JSON Lines objects, or a JSON array
+(small files). A hashtag's key is the first 16 bytes of
+`SHA-256(utf8 hashtag)`, exact case included; explicit-key entries supply a
+32-hex secret. Duplicate fingerprints are deduplicated; a channel shared by
+several sources stays active until the last source removes it. Operator
+names take precedence over published names. Re-imports are skipped when a
+file's size/mtime signature and the normalised source revision are unchanged.
+Every list change increments a registry version and invalidates cached
+verdicts so new colliding entries cannot be masked by old misses.
+Use `npm run spam:public-channels -- --help` (backend image:
+`node dist/tools/importPublicChannels.js`) or `--file`/`--published-list`/
+`--operator-list`, `--stats` to import and inspect; the worker refreshes
+configured lists on startup and every `SPAM_PUBLIC_CHANNEL_LIST_REFRESH_MS`.
+
+**Collision safety.** The wire channel identifier is one byte, so millions of
+documented entries collide by design (the index's primary lookup is an
+indexed `channel_hash` candidate query). A name is only returned when, after
+the 2-byte HMAC prefilter over every candidate in the bucket, full decoder
+metadata validation succeeds for the complete packet and **exactly one**
+distinct channel fingerprint verifies it. Zero verified keys → `none`; two or
+more distinct verifying keys → `ambiguous` (never a guessed name). A bucket
+larger than `SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES` fails closed as ambiguous.
+The old single-channel-hash shortcut is never used for attribution.
+
+**Persistent caching and bounded work.** Verified matches are stored in the
+index (`verified_matches`, joined to the current channel name) and misses,
+exclusions and ambiguities in `negative_cache` with the registry version and
+`SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS`. The request/analyzer path only
+verifies buckets up to `SPAM_PUBLIC_CHANNEL_SYNC_CANDIDATES` inline; larger
+buckets are inserted into a bounded `pending_lookups` queue and the packed
+checker returns "unknown channel" until the background worker resolves them
+on a later pass. Cache rows contain sanitised samples, never raw plaintext;
+the pending queue holds the encrypted packet hex temporarily and is bounded
+by `SPAM_PUBLIC_CHANNEL_PENDING_MAX` / `PENDING_MAX_AGE_MS`. Pruning is
+budgeted in the worker.
+
+**Background limits.** `spam-public-channel-worker` (compose service, command
+`node dist/workers/public-channel.js`) runs a cooperative slice capped by
+`SPAM_PUBLIC_CHANNEL_WORKER_CPU_SLICE_MS` and `..._WORKER_MAX_ROWS`, sleeps
+between slices, uses SQLite `cache_size=-SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB`,
+`mmap_size=0`, `temp_store=FILE`, WAL + synchronous=NORMAL, and is additionally
+constrained by compose `cpus`, `mem_limit`/`memswap_limit`, `cpu_shares` and
+`blkio_config.weight`, with `NODE_OPTIONS=--max-old-space-size=64`. List
+imports stream from disk into a staging table in the SQLite file (not the
+container's small tmpfs), so memory and `/tmp` use stay bounded for
+multi-million-row lists. The worker never touches Postgres or packet
+plaintext.
+
+At least three distinct transmissions and 80% of the incident must match one
+public channel without conflicting matches. Only verified timeline entries
+receive the name. A sanitised sample requires three identical verified message
+bodies before redaction (`sanitizeVerifiedSample` strips links, mentions,
+emails, phone-like runs, long ids and redacts profanity). Unverified incidents
+keep the encrypted placeholder. Confidential keys are excluded from this
+extra check. Public visibility is checked by the database before lookup on
+every run.
+
+A private relay does not disqualify a packet. The origin estimator uses its
+masked point. Protected source packets remain excluded.
+
+### Operator check for a reported public hashtag
+
+From the backend directory run `node dist/tools/checkSpamChannel.js '#example' < packets.txt`
+with up to 5,000 raw group packet hex lines from an authorised sample. Use the
+exact case. The command checks just the supplied public hashtag with the packet
+decoder, deduplicates relay copies and prints counts. A matching channel byte
+alone is insufficient. Add `--samples` in an interactive terminal to inspect
+up to five sanitized repeated messages locally. Samples can contain sensitive
+free text. The command does not update the registry or save any plaintext.
+
+### Tests and benchmark
+
+Unit tests cover list parsing, separate-database imports/provenance, cache and
+negative-cache persistence, collision-safe verification, the bounded worker
+queue and sanitisation behaviour. Run the performance benchmark
+with synthetic hashtags (default 200,000 entries; pass `--entries=1000000` for
+the million-entry target):
+
+```
+cd backend
+npm run bench:public-channels -- --entries=1000000 --json
+npm run spam:public-channels -- --db /tmp/spam-public-channels.sqlite --file list.jsonl --stats
+```
 
 ### Pipeline stages
 

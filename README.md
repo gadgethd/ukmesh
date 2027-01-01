@@ -528,6 +528,7 @@ MeshCore Devices
 | `backend` | Built from `Dockerfile.backend` | MQTT ingest, decoding, API, WebSocket |
 | `db-migrate` | Same backend image | Explicit one-shot schema migration before application startup |
 | `privacy-remat-worker` | Same backend image | Retained packet/path privacy rematerialization |
+| `spam-public-channel-worker` | Same backend image | Bounded Spam Watch public-channel index imports and verification |
 | `region-snapshot-worker` | Same backend image | Bounded repair and refresh of privacy-certified region snapshots |
 | `path-learning-worker` | Built from `Dockerfile.backend` | Hourly path-learning model rebuilds |
 | `health-worker` | Built from `Dockerfile.backend` | Periodic health snapshot capture |

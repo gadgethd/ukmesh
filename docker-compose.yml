@@ -214,6 +214,16 @@ services:
       SPAM_MESSAGE_MAX_EVIDENCE_MEMBERS: ${SPAM_MESSAGE_MAX_EVIDENCE_MEMBERS:-256}
       SPAM_MESSAGE_ANALYSIS_BUDGET_MS: ${SPAM_MESSAGE_ANALYSIS_BUDGET_MS:-5000}
       SPAM_MESSAGE_DB_TIMEOUT_MS: ${SPAM_MESSAGE_DB_TIMEOUT_MS:-15000}
+      SPAM_PUBLIC_CHANNEL_ENABLED: ${SPAM_PUBLIC_CHANNEL_ENABLED:-true}
+      SPAM_PUBLIC_CHANNEL_DB: ${SPAM_PUBLIC_CHANNEL_DB:-/var/lib/meshcore-spam-public-channels/public-channels.sqlite}
+      SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS: ${SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS:-}
+      SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS: ${SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS:-}
+      SPAM_PUBLIC_HASHTAGS: ${SPAM_PUBLIC_HASHTAGS:-}
+      SPAM_PUBLIC_CHANNEL_SYNC_CANDIDATES: ${SPAM_PUBLIC_CHANNEL_SYNC_CANDIDATES:-64}
+      SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES: ${SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES:-20000}
+      SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS: ${SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS:-604800000}
+      SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB: ${SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB:-4096}
+      SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS: ${SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS:-2000}
       STATS_UNIQUE_INFLIGHT_MAX: ${STATS_UNIQUE_INFLIGHT_MAX:-32}
       LINK_REBUILD_LEASE_MS: ${LINK_REBUILD_LEASE_MS:-120000}
       WS_MAX_PAYLOAD_BYTES: ${WS_MAX_PAYLOAD_BYTES:-65536}
@@ -252,6 +262,7 @@ services:
       - ${OWNER_AUTH_INVENTORY_HOST_DIR:-./backup-receipts}:/owner-auth-inventory:ro
       - hopreach_plans_data:/var/lib/meshcore-hopreach
       - rf_coverage_data:/var/lib/meshcore-hopreach-rf:ro
+      - spam_public_channel_data:/var/lib/meshcore-spam-public-channels
     group_add:
       - "1883"
     healthcheck:
@@ -466,6 +477,44 @@ services:
     depends_on:
       db-migrate:
         condition: service_completed_successfully
+
+  # Bounded verifier for the separate Spam Watch public-channel SQLite index.
+  # CPU/memory/blkio limits are explicit; the process also time-slices work.
+  spam-public-channel-worker:
+    <<: [*internal-hosts, *backend-image, *application-hardening]
+    restart: always
+    logging: *service-journal
+    cpus: ${SPAM_PUBLIC_CHANNEL_CPUS:-0.5}
+    cpu_shares: ${SPAM_PUBLIC_CHANNEL_CPU_SHARES:-256}
+    mem_limit: &spam-public-channel-worker-memory "${SPAM_PUBLIC_CHANNEL_MEMORY_LIMIT:-256m}"
+    memswap_limit: *spam-public-channel-worker-memory
+    blkio_config:
+      weight: 100
+    command: ["node", "dist/workers/public-channel.js"]
+    environment:
+      SPAM_PUBLIC_CHANNEL_ENABLED: ${SPAM_PUBLIC_CHANNEL_ENABLED:-true}
+      SPAM_PUBLIC_CHANNEL_DB: ${SPAM_PUBLIC_CHANNEL_DB:-/var/lib/meshcore-spam-public-channels/public-channels.sqlite}
+      SPAM_PUBLIC_CHANNEL_INCLUDE_REGISTRY: ${SPAM_PUBLIC_CHANNEL_INCLUDE_REGISTRY:-true}
+      SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS: ${SPAM_PUBLIC_CHANNEL_PUBLISHED_LISTS:-}
+      SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS: ${SPAM_PUBLIC_CHANNEL_OPERATOR_LISTS:-}
+      SPAM_PUBLIC_HASHTAGS: ${SPAM_PUBLIC_HASHTAGS:-}
+      SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES: ${SPAM_PUBLIC_CHANNEL_MAX_CANDIDATES:-20000}
+      SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS: ${SPAM_PUBLIC_CHANNEL_NEGATIVE_TTL_MS:-604800000}
+      SPAM_PUBLIC_CHANNEL_VERIFIED_CACHE_MAX: ${SPAM_PUBLIC_CHANNEL_VERIFIED_CACHE_MAX:-200000}
+      SPAM_PUBLIC_CHANNEL_NEGATIVE_CACHE_MAX: ${SPAM_PUBLIC_CHANNEL_NEGATIVE_CACHE_MAX:-200000}
+      SPAM_PUBLIC_CHANNEL_PENDING_MAX: ${SPAM_PUBLIC_CHANNEL_PENDING_MAX:-10000}
+      SPAM_PUBLIC_CHANNEL_PENDING_MAX_AGE_MS: ${SPAM_PUBLIC_CHANNEL_PENDING_MAX_AGE_MS:-604800000}
+      SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB: ${SPAM_PUBLIC_CHANNEL_SQLITE_CACHE_KB:-4096}
+      SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS: ${SPAM_PUBLIC_CHANNEL_BUSY_TIMEOUT_MS:-2000}
+      SPAM_PUBLIC_CHANNEL_WORKER_INTERVAL_MS: ${SPAM_PUBLIC_CHANNEL_WORKER_INTERVAL_MS:-1000}
+      SPAM_PUBLIC_CHANNEL_WORKER_CPU_SLICE_MS: ${SPAM_PUBLIC_CHANNEL_WORKER_CPU_SLICE_MS:-200}
+      SPAM_PUBLIC_CHANNEL_WORKER_MAX_ROWS: ${SPAM_PUBLIC_CHANNEL_WORKER_MAX_ROWS:-20}
+      SPAM_PUBLIC_CHANNEL_LIST_REFRESH_MS: ${SPAM_PUBLIC_CHANNEL_LIST_REFRESH_MS:-900000}
+      SPAM_PUBLIC_CHANNEL_WORKER_NICE: ${SPAM_PUBLIC_CHANNEL_WORKER_NICE:-10}
+      NODE_ENV: production
+      NODE_OPTIONS: ${SPAM_PUBLIC_CHANNEL_NODE_OPTIONS:---max-old-space-size=64 --max-semi-space-size=8}
+    volumes:
+      - spam_public_channel_data:/var/lib/meshcore-spam-public-channels
 
   privacy-remat-worker:
     <<: [*internal-hosts, *application-hardening]
@@ -1272,3 +1321,4 @@ volumes:
   alertmanager_data:
   mesh_health_check_data:
   rf_coverage_data:
+  spam_public_channel_data:
