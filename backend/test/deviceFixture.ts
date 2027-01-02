@@ -22,7 +22,10 @@ export function identity() {
 }
 
 export async function fixture(t: TestContext) {
-  const db = await createDisposableDatabase(t, endpoint!, 'signed_device');
+  // CI supplies a target database name which may not exist yet.
+  const admin = new URL(endpoint!);
+  admin.pathname = '/postgres';
+  const db = await createDisposableDatabase(t, admin.href, 'signed_device');
   const sql = new pg.Pool({ connectionString: db.url, max: 4 });
   db.addCleanup(() => sql.end());
   for (const file of ['owner-auth.sql', 'migrations/170_device_observers.sql', 'migrations/170_device_observers.sql']) {
