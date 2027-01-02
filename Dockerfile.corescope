@@ -17,7 +17,7 @@ RUN grep -Fq 'new WebSocket(`${proto}//${location.host}`)' /assets/app.js \
     && sed -i 's|${proto}//${location.host}`)|${proto}//${location.host}/tools/corescope/ws`)|' /assets/app.js
 
 FROM scratch
-ARG UKMESH_VERSION=2.0.0
+ARG UKMESH_VERSION=2.5.0
 ARG SOURCE_REVISION=unknown
 ARG COMPANION_REVISION=unknown
 LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \

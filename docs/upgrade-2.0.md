@@ -1,7 +1,7 @@
-# Upgrading to UKMesh 2.0
+# Upgrading to UKMesh 2.5
 
 This reference covers schema, configuration and rollback compatibility for
-the 2.0 upgrade. Follow the operator sequence in the
+the 2.5 upgrade. Follow the operator sequence in the
 [production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md). For
 isolated setup and rehearsal, use the
 [DEV migration guide](dev-migration-2.0.md).
@@ -10,14 +10,14 @@ For a running 2.0 site on main, use the [main to ukmesh-dev sequence](runbook-mi
 
 ## Release identity
 
-The backend, frontend and contributor scripts identify version `2.0.0`, including
+The backend, frontend and contributor scripts identify version `2.5.0`, including
 the root metadata in their lockfiles. Dependency versions are unchanged by this
 identity bump. Run `node scripts/check-release-identity.mjs` from the repository
-root to check package/lock consistency and the eight owned Dockerfile defaults.
+root to check package/lock consistency and the ten UKMesh Dockerfile defaults.
 
-Local images report `org.opencontainers.image.version=2.0.0` and the supplied
+Local images report `org.opencontainers.image.version=2.5.0` and the supplied
 `SOURCE_REVISION` through their OCI labels. Build them with the actual clean
-candidate SHA. The release workflow adds `io.ukmesh.release.version=2.0.0` to all
+candidate SHA. The release workflow adds `io.ukmesh.release.version=2.5.0` to all
 bundle images; Docker metadata supplies the published tag/SHA version label.
 The vendored HopReach build keeps its own upstream `VERSION` argument. A label
 alone proves neither the image contents nor a signature: inspect the actual
@@ -162,7 +162,7 @@ section selection is opt-in, scope-isolated and documented in the generated
 privacy-generation changes and feature kill switches remain authoritative.
 
 Retain the existing `410 Gone` legacy coverage/planned-coverage contracts and
-inactive rollback helpers through the 2.0 rollback window. Removal is a later
+inactive rollback helpers through the 2.5 rollback window. Removal is a later
 reviewed change, after deployment verification and expiry of that window.
 Do not silently reactivate their queues or revive legacy workers.
 

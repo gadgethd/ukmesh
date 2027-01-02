@@ -1,11 +1,11 @@
-# Move from main to UKMesh 2.0 in DEV
+# Move from main to UKMesh 2.5 in DEV
 
 For a site running main through migration 171, start with the
 [production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md#current-main-to-ukmesh-dev).
 
-Use this guide to start the 2.0 DEV stack or rehearse an upgrade on isolated
+Use this guide to start the 2.5 DEV stack or rehearse an upgrade on isolated
 stores restored from the deployed system. Both current branches use Node 26
-and carry 2.0.0 package metadata. Inventory the running deployment and its
+with main at 2.0.0 and the DEV candidate at 2.5.0. Inventory the running deployment and its
 migration ledger to identify the actual upgrade starting point.
 
 ## Differences between the live and DEV layouts
@@ -128,7 +128,7 @@ covers themed assets and rollback.
    `MESHCORE_MIGRATE_DATABASE_URL`. Use the bounded identity and read-model
    backfills, then verify privacy convergence and region publication. Use a
    fresh database for Beacon 2 if the previous deployment used Beacon 1.
-   Follow the [2.0 rehearsal procedure](upgrade-2.0.md#rehearsal-order) and
+   Follow the [2.5 rehearsal procedure](upgrade-2.0.md#rehearsal-order) and
    [owner authorization instructions](upgrade-2.0.md#owner-authorization-and-configuration).
    Rehearse the [separate packet switch](runbook-migrate-ukmesh-1-to-2.md#switch-packet-storage) on the restore after validating the original table with the new backend.
 5. Validate the restored candidate using the checks below. Rehearse starting

@@ -7,7 +7,7 @@ throughout. Keep credentials, raw backups and account details out of GitHub.
 ## Before merging
 
 - [ ] Fetch both branches. Record the original main SHA, tested DEV SHA and
-  actual deployed revisions separately. Both branches identify as 2.0.0.
+  actual deployed revisions separately. The baseline is 2.0.0 and UKMesh 2.5 uses 2.5.0.
   Confirm main is an ancestor of DEV and review the complete diff from live.
   For main `cd14ced1`, expect 172 unchanged SQL files plus 13 additions.
   Reconcile any other starting ledger before running migrations.

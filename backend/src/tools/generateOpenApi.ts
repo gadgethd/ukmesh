@@ -146,7 +146,7 @@ function buildDocument(paths: Record<string, Record<string, unknown>> = buildPat
     openapi: '3.1.0',
     info: {
       title: 'MeshCore Analytics API',
-      version: '2.0.0',
+      version: JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')).version,
       description: 'Runtime-validated contracts for privacy-filtered public, test, owner, and local operator endpoints.',
     },
     servers: [{ url: 'https://ukmesh.com' }],

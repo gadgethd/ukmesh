@@ -23,7 +23,7 @@ Run the launcher from the repository root. It prepares owned local storage
 and starts UKMesh, CoreScope and Beacon. Open `http://127.0.0.1:5173`. See the
 [lean runtime guide](docs/lean-runtime.md) for service URLs and configuration.
 
-## UKMesh 2.0
+## UKMesh 2.5
 
 - For an existing production deployment, start with the
   [live promotion checklist](docs/live-upgrade-handoff.md) and follow the
@@ -137,7 +137,7 @@ and starts UKMesh, CoreScope and Beacon. Open `http://127.0.0.1:5173`. See the
 
 The local helper above supplies invented credentials, owned databases and local
 service endpoints. A deployment uses its reviewed environment and immutable
-release images. Select the actual prior revision and follow the [2.0 upgrade
+release images. Select the actual prior revision and follow the [2.5 upgrade
 guide](docs/upgrade-2.0.md), [migration contract](backend/src/db/migrations/README.md)
 and [release runbook](docs/runbook-release-rollback.md).
 

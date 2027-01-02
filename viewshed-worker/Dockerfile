@@ -38,7 +38,7 @@ RUN useradd --system --uid 10001 --home-dir /app meshcore \
     && chown -R meshcore:meshcore /app /data/srtm /opt/venv
 USER 10001:10001
 ARG SOURCE_REVISION=unknown
-ARG UKMESH_VERSION=2.0.0
+ARG UKMESH_VERSION=2.5.0
 LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/gadgethd/ukmesh"

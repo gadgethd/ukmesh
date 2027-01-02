@@ -17,7 +17,7 @@ COPY --from=healthcheck-source /LICENSES ./LICENSES
 
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 ARG SOURCE_REVISION=unknown
-ARG UKMESH_VERSION=2.0.0
+ARG UKMESH_VERSION=2.5.0
 ARG MESH_HEALTH_CHECK_REF
 RUN echo "$MESH_HEALTH_CHECK_REF" | grep -Eq '^[0-9a-f]{40}$'
 LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \

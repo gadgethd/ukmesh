@@ -9,7 +9,7 @@ RUN npm run build && sh native/build-region-mac.sh
 
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runtime
 ARG SOURCE_REVISION=unknown
-ARG UKMESH_VERSION=2.0.0
+ARG UKMESH_VERSION=2.5.0
 LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/gadgethd/ukmesh" \

@@ -1,6 +1,6 @@
 FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 ARG SOURCE_REVISION=unknown
-ARG UKMESH_VERSION=2.0.0
+ARG UKMESH_VERSION=2.5.0
 LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/gadgethd/ukmesh"

@@ -8,7 +8,13 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = file => readFileSync(path.join(root, file), 'utf8');
 const version = JSON.parse(read('backend/package.json')).version;
-assert.equal(version, '2.0.0', 'This candidate must identify UKMesh 2.0.0');
+assert.equal(version, '2.5.0', 'This candidate must identify UKMesh 2.5.0');
+const displayVersion = version.split('.').slice(0, 2).join('.');
+assert.ok(read('frontend/index.html').includes(`<meta name="generator" content="UKMesh ${displayVersion}"`),
+  'Website release identifier differs');
+for (const file of ['docs/openapi.yaml', 'docs/openapi.public.yaml']) {
+  assert.equal(JSON.parse(read(file)).info.version, version, `${file} API version differs`);
+}
 for (const component of ['backend', 'frontend', 'scripts']) {
   const manifest = JSON.parse(read(`${component}/package.json`));
   const lock = JSON.parse(read(`${component}/package-lock.json`));

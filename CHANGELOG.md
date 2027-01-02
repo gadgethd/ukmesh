@@ -1,6 +1,13 @@
 # Changelog
 
-## 2.0.0 — candidate, unreleased
+## 2.5.0 — candidate, unreleased
+
+UKMesh 2.5 upgrades the existing 2.0 deployment. It adds signed observer
+registration behind opt-in controls, owner setup names and staged packet
+storage upgrades. See the [live checklist](docs/live-upgrade-handoff.md)
+and [signed registration requirements](docs/device-observers/production.md).
+
+## 2.0.0 — original candidate
 
 This records the prepared candidate. Publication and production cutover require
 completion of the candidate gates and separate release authorization.

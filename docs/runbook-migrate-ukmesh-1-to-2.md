@@ -8,8 +8,8 @@ private endpoints and receipts in protected operator storage.
 
 ## Current main to ukmesh-dev
 
-Use this route for an existing site on GitHub `main`. Both branches already
-identify as 2.0.0. On 2 January 2027 the source was
+Use this route for an existing site on GitHub `main`. The source identifies
+as 2.0.0 and the UKMesh 2.5 candidate as 2.5.0. On 2 January 2027 the source was
 `cd14ced1857609303ceee5b81c8d824f2592684f`. Its 172 SQL migration files
 through `171_packet_frame_fields.sql` are unchanged in this candidate.
 The [Dev evidence](performance/storage-20270102.md) includes a restored
@@ -241,7 +241,7 @@ digest for the API, MQTT ingest and migration job.
 The following example checks the candidate backend with the operator's
 configured keyless trust policy. Run the corresponding verification for the
 other deployed images. Use the key-pair procedure if that is the enrolled
-release policy. During the release window, place the reviewed 2.0 checkout at
+release policy. During the release window, place the reviewed 2.5 checkout at
 the existing application path and select the reviewed live overlays. Run the
 adoption check from that checkout before replacing a container.
 
@@ -260,7 +260,7 @@ docker compose config --quiet
 bash scripts/check-compose-adoption.sh backend
 ```
 
-| Area | What to carry into 2.0 |
+| Area | What to carry into 2.5 |
 | --- | --- |
 | Database | Use the same external infrastructure, volumes and reviewed role settings. Keep the separate owner database and session schema if the installation uses them. Bootstrap missing roles before running grant migrations. |
 | MQTT | Keep the production endpoint, login, `MQTT_CLIENT_ID`, session store and reviewed ingest mode. Check the password directory bind before starting the dedicated service. Keep `MQTT_SELF_ENROLLMENT=false` for the initial upgrade if the physical pilot is pending. |

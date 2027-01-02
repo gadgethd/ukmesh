@@ -31,7 +31,7 @@ FROM nginx:alpine@sha256:fed7e14be83cbd2661a75cdc5b872d936cf155d46c327084d30b8df
 # Keep the newer pinned base and apply the verified Brotli security update.
 RUN apk add --no-cache --upgrade brotli-libs=1.2.1-r0
 ARG SOURCE_REVISION=unknown
-ARG UKMESH_VERSION=2.0.0
+ARG UKMESH_VERSION=2.5.0
 LABEL org.opencontainers.image.version="${UKMESH_VERSION}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.source="https://github.com/gadgethd/ukmesh"
