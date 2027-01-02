@@ -76,7 +76,7 @@ export function serve(current) {
 export async function start(file,port=8080,load=latestRelease,host='127.0.0.1') {
   let current,timer,failures=0,stale=true;
   try { current=await restore(file); }
-  catch (error) { if (error.code!=='ENOENT') console.warn('Discarding an invalid DEV update snapshot'); }
+  catch (error) { if (error.code!=='ENOENT') console.warn('Discarding an invalid MCRS update snapshot'); }
   const server=serve(()=>({snapshot:current,stale:stale || !current || Date.now()-current.checkedAt>26*3600_000}));
   server.listen(port,host);
   server.once('close',()=>clearTimeout(timer));
@@ -92,11 +92,11 @@ export async function start(file,port=8080,load=latestRelease,host='127.0.0.1') 
       current=next;
       failures=0;
       stale=false;
-      console.info('DEV firmware check',next.latest,'eligible',next.catalog?.version ?? 'none');
+      console.info('MCRS firmware check',next.latest,'eligible',next.catalog?.version ?? 'none');
     } catch {
       failures++;
       stale=true;
-      console.warn('DEV firmware discovery unavailable. Retaining the last verified snapshot.');
+      console.warn('MCRS firmware discovery unavailable. Retaining the last verified snapshot.');
     }
     const now=Date.now();
     const midnight=untilMidnight(now);
@@ -109,8 +109,9 @@ export async function start(file,port=8080,load=latestRelease,host='127.0.0.1') 
 }
 
 if (import.meta.main) {
-  if (process.env.UKMESH_DEVICE_ENV!=='dev' || process.env.UKMESH_DEVICE_ORIGIN!=='https://dev.ukmesh.com') {
-    throw new Error('This service is only for the isolated UK Mesh DEV stack.');
-  }
+  const { UKMESH_DEVICE_ENV: site, UKMESH_DEVICE_ORIGIN: origin } = process.env;
+  const dev = site==='dev' && origin==='https://dev.ukmesh.com';
+  const production = site==='production' && origin==='https://www.ukmesh.com';
+  if (!dev && !production) throw new Error('Unrecognised UK Mesh firmware host');
   await start('/data/latest.json',8080,latestRelease,'0.0.0.0');
 }

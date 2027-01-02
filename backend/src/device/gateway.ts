@@ -31,7 +31,7 @@ export async function startGateway({ host, port, config, ready, publish }: Gatew
         || req.headers['sec-websocket-protocol'] !== 'mqtt') return false;
       try {
         auth.take('all', 300);
-        // This port is private. Only the DEV proxy may supply a single real IP.
+        // This port is private. Only the configured site proxy may supply a single real IP.
         const proxy = process.env['UKMESH_DEVICE_PROXY'];
         const remote = req.socket.remoteAddress;
         if (proxy && remote !== proxy) throw new DeviceError('proxy');

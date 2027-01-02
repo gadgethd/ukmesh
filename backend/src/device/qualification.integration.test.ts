@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
 import { connectFrame, fixture, identity, publishFrame, skip } from '../../test/deviceFixture.js';
 import { day, matchAllowance } from './config.js';
@@ -15,6 +16,13 @@ test('decoded RX from two independent routes qualifies automatically and never b
     const { assess } = await import('./assessment.js');
     const { decodePacketCompat } = await import('../mqtt/decodePacket.js');
     const device = await register('field-trial');
+    const activation = readFileSync(new URL('../../../scripts/device-production/activate-network.sql',import.meta.url),'utf8');
+    if (config.production) {
+      await sql.query(activation); // rerunning provisioning must preserve the registered observer
+      await assert.rejects(sql.query("UPDATE core.device_observers SET expires_at=now()+interval '1 hour'"),{code:'23514'});
+    } else {
+      await assert.rejects(sql.query(activation),/fresh device store/);
+    }
     const legacy = legacyIndex(config);
     const witnesses = [identity().key, identity().key];
     for (const [i, key] of witnesses.entries()) {
@@ -55,11 +63,16 @@ test('decoded RX from two independent routes qualifies automatically and never b
     const state = async () => (await sql.query(`SELECT state,first_rx_at,next_check,trusted_at,witness_at
       FROM core.device_observers WHERE node_id=$1`, [device.key])).rows[0];
     const privateState = await state();
+    const opposite = config.production ? 'test' : 'ukmesh';
+    assert.deepEqual((await sql.query('SELECT DISTINCT network FROM core.device_receipts')).rows,[{network:config.network}]);
+    await assert.rejects(sql.query('UPDATE core.device_receipts SET network=$1',[opposite]),{code:'23514'});
     assert.equal(privateState.state, 'probation');
     assert.equal(+privateState.first_rx_at, first);
     assert.equal(+privateState.next_check, first + day);
     assert.equal(await assess(config, new Date(decision)), 0);
     await legacy.flush(decision);
+    assert.deepEqual((await sql.query('SELECT DISTINCT network FROM core.device_witnesses')).rows,[{network:config.network}]);
+    await assert.rejects(sql.query('UPDATE core.device_witnesses SET network=$1',[opposite]),{code:'23514'});
     await auth.withEnrollmentTransaction(client => advance(client, 'signed', decision));
     assert.equal(await assess(config, new Date(decision - 1)), 0);
     assert.deepEqual(published, []);

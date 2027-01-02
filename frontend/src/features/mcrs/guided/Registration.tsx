@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import * as enrollment from './enrollment.js';
 import { Secret, Tick } from './Fields.js';
 import { ExpiredRegistration, RegistrationDeadline, useRegistrationExpired } from './RegistrationDeadline.js';
+import { publicSetup } from './radio.js';
 import type { Wizard } from './useSetup.js';
 
 export function Password({w}:{w:Wizard}) {
@@ -23,10 +24,10 @@ export function Password({w}:{w:Wizard}) {
     catch { note('Clipboard access was blocked. Use Show to copy the password manually or download the sign-in details.'); }
   }
   function download() {
-    const blob=new Blob(['UK Mesh DEV owner portal\nUsername '+username+'\nPassword '+password+'\n'],{type:'text/plain;charset=utf-8'});
+    const blob=new Blob([(publicSetup?'UK Mesh':'UK Mesh DEV')+' owner portal\nUsername '+username+'\nPassword '+password+'\n'],{type:'text/plain;charset=utf-8'});
     const url=URL.createObjectURL(blob);
     const link=document.createElement('a');
-    link.href=url;link.download='ukmesh-dev-owner.txt';
+    link.href=url;link.download=publicSetup?'ukmesh-owner.txt':'ukmesh-dev-owner.txt';
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     note('The file contains your password in plain text. Store it somewhere private.');

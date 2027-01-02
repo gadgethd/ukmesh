@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { readClaim, type Binding } from './claims.js';
-import { DeviceError } from './config.js';
+import { DeviceError, network } from './config.js';
 import { withEnrollmentTransaction as transaction } from '../owner/ownerAuth.js';
 
 async function observer(client: PoolClient, key: string, username: string) {
@@ -36,7 +36,7 @@ export async function ownerVerification(key: string, username: string) {
   return transaction(async client => {
     const row = await observer(client, key, username);
     const stats = (await client.query(`SELECT count(DISTINCT packet_id)::int AS total FROM core.device_receipts
-      WHERE node_id=$1 AND received_at>=$2 AND received_at>=now()-interval '7 days'`, [key,row.first_rx_at])).rows[0];
+      WHERE node_id=$1 AND network=$3 AND received_at>=$2 AND received_at>=now()-interval '7 days'`, [key,row.first_rx_at,network])).rows[0];
     const previous = (await client.query(`SELECT outcome, end_at FROM core.device_windows WHERE node_id=$1 AND end_at>$2
       ORDER BY end_at DESC LIMIT 1`, [key,row.first_rx_at])).rows[0];
     // This allowlist deliberately excludes flags, the witness graph and policy details.

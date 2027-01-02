@@ -22,7 +22,9 @@ const TopologyPage = lazy(() => import('../../pages/TopologyPage.js').then(({ To
 const RegionsPage = lazy(() => import('../../pages/RegionsPage.js').then(({ RegionsPage: Component }) => ({ default: Component })));
 const TropoPage = lazy(() => import('../../pages/TropoPage.js').then(({ TropoPage: Component }) => ({ default: Component })));
 const StatsPage = lazy(() => import('../../pages/StatsPage.js').then(({ StatsPage: Component }) => ({ default: Component })));
-const McrsFlashPage = import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
+const McrsFlashPage = typeof __UKMESH_PUBLIC_GUIDED__ !== 'undefined' && __UKMESH_PUBLIC_GUIDED__
+  ? lazy(() => import('../../features/mcrs/PublicMcrsFlashPage.js'))
+  : import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
   ? lazy(() => import('../../features/mcrs/McrsFlashPage.js').then(({ McrsFlashPage: Component }) => ({ default: Component })))
   : null;
 const NotFoundPage = lazy(() => import('../../pages/NotFoundPage.js').then(({ NotFoundPage: Component }) => ({ default: Component })));

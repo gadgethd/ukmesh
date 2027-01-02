@@ -12,6 +12,8 @@ import pg from 'pg';
 import { WebSocket } from 'ws';
 import { createDisposableDatabase } from '../src/db/fixtures/disposableDatabase.ts';
 import { bootstrapBaseSchemaFixture, POST_MOVE_SEARCH_PATH } from '../src/db/fixtures/baseSchema.ts';
+import { fileURLToPath } from 'node:url';
+const publicAssets=fileURLToPath(new URL('../../frontend/dist/',import.meta.url));
 import { origin } from '../src/device/config.ts';
 import { topic } from '../src/device/wire.ts';
 import { connectFrame, fixture, identity, publishFrame, statusPayload } from './deviceFixture.ts';
@@ -149,7 +151,8 @@ test('browser, one-time account, live signed session, isolated probation, operat
   const device=identity();
   const browser=await launch();
   addCleanup(()=>browser.close());
-  const app=await openPage(browser,{origin,identity:device.key,api:api.api,webgl:false});
+  const assetsFor = config.production ? () => publicAssets : undefined;
+  const app=await openPage(browser,{origin,identity:device.key,api:api.api,webgl:false,assetsFor});
   const {page,click,step,go}=app;
   const saveAlert=()=>page.evaluate(async nodeId=>{
     const {csrfToken}=await (await fetch('/api/owner/csrf')).json();
@@ -183,7 +186,11 @@ test('browser, one-time account, live signed session, isolated probation, operat
     assert.equal(secret.length,24);
     await tick(/I have saved/);await click('Connect to UK Mesh');await step('waiting');
     await expect(page.locator('.guided-status')).toContainText('Connected, waiting for the first received packet');
-    assert.equal((await app.fixture()).commands.some(cmd=>cmd.includes(secret)),false);
+    const usb=await app.fixture();
+    assert.equal(usb.commands.some(cmd=>cmd.includes(secret)),false);
+    assert.equal(usb.settings['mqtt.1.host'],config.origin.replace('https:', 'wss:')+'/mqtt-device');
+    assert.equal(usb.settings['mqtt.1.topic.root'],config.topicRoot+'/{IATA}/{PUBLIC_KEY}/packets');
+    assert.equal(usb.settings['mqtt.1.auth'],'device');
     await app.check();
     send({cmd:'publish',qos:0,retain:true,dup:false,topic:topic('LHR',device.key,'status'),payload:statusPayload(device.key)});
     send(publishFrame(device.key,{direction:'tx'}));
@@ -199,7 +206,9 @@ test('browser, one-time account, live signed session, isolated probation, operat
     assert.equal((await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,document.cookie]))).includes(secret),false);
     await page.reload();
     await expect(page.locator('.observer-check')).toContainText('Verification in progress');
-    await expect(page.locator('.owner-manage > summary')).toContainText('Field test');
+    await expect(page.locator(config.production ? '.owner-node-identity__view' : '.owner-manage > summary')).toContainText('Field test');
+    await expect(page.locator('#owner-access')).toHaveCount(0);
+    if (config.production) await expect(page.locator('body')).not.toContainText('DEV test');
     const sharing=await page.evaluate(async key=>{
       const get=path=>fetch('/api/owner/'+path).then(response=>response.json());
       const feed=await get('public-feed');
@@ -258,11 +267,20 @@ test('browser, one-time account, live signed session, isolated probation, operat
   assert.equal((await saveAlert())[0],201);
   assert.equal((await store.query('SELECT 1 FROM core.owner_alert_rules WHERE node_id=$1',[device.key])).rowCount,1);
 
+  await page.context().close();
+  await operator.context().close();
   await ingest.stopSigned();
   const original=identity();
   await ingest.processor.process(publishFrame(original.key,{raw:'0D00DDEEFF01'}));
   assert.equal(ingest.activity.packets,2);
   assert.equal(ingest.activity.legacy,1);
   assert.equal((await store.query('SELECT 1 FROM mesh.packets WHERE rx_node_id=$1',[original.key])).rowCount,1);
+  // Ordinary ingestion can receive both feeds. The other site cannot be a
+  // witness even when the radio identity and packet envelope are well formed.
+  const opposite=publishFrame(original.key,{raw:'0D00DDEEFF02'});
+  opposite.topic=opposite.topic.replace(/^[^/]+/,config.production?'meshcore-test':'meshcore');
+  await ingest.processor.process(opposite);
+  assert.equal(ingest.activity.packets,3);
+  assert.equal(ingest.activity.legacy,1);
   socket.close();
 });

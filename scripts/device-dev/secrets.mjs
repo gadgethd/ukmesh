@@ -1,4 +1,4 @@
-// Generate only new DEV relay secrets. Never use the conventional broker files.
+// Generate new secrets for one isolated relay. Never use the conventional broker files.
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { randomBytes, pbkdf2Sync } from 'node:crypto';
 import { join, resolve } from 'node:path';

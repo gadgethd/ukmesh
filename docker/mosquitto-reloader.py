@@ -298,10 +298,13 @@ class Handler(BaseHTTPRequestHandler):
         expected = f"Bearer {TOKEN}"
         enroll = self.path in ("/enroll", "/username-available") and os.environ.get("MQTT_SELF_ENROLLMENT") == "true"
         # Signed owner accounts may check names without ever enabling /enroll.
-        inventory = (self.path == "/username-available"
-                     and os.environ.get("UKMESH_DEVICE_INVENTORY") == "true"
-                     and os.environ.get("UKMESH_DEVICE_ENV") == "dev"
-                     and os.environ.get("UKMESH_DEVICE_ORIGIN") == "https://dev.ukmesh.com")
+        site = (os.environ.get("UKMESH_DEVICE_ENV"), os.environ.get("UKMESH_DEVICE_ORIGIN"))
+        signed_site = site == ("dev", "https://dev.ukmesh.com") or (
+            site == ("production", "https://www.ukmesh.com")
+            and os.environ.get("UKMESH_DEVICE_TEMPORARY") == "false"
+            and os.environ.get("MQTT_SELF_ENROLLMENT") == "false")
+        inventory = (self.path == "/username-available" and signed_site
+                     and os.environ.get("UKMESH_DEVICE_INVENTORY") == "true")
         if self.path != "/reload" and not (enroll or inventory):
             self._send(404, b'{"error":"not found"}')
             return

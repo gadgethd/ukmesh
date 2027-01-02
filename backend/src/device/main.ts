@@ -1,5 +1,6 @@
 // Separate process. No legacy broker, API listener, or general bridge here.
 import { deviceConfig, DeviceError } from './config.js';
+import { requireDeviceStore } from './store.js';
 import { startGateway } from './gateway.js';
 import { relayClient, relaySecret, relayTopic, seal } from './relay.js';
 import { closeOwnerAuthDb } from '../owner/ownerAuth.js';
@@ -8,6 +9,7 @@ import { startMetricsServer, closeMetricsServer } from '../metricsServer.js';
 export async function serveGateway(host: string, port: number) {
   const config = deviceConfig();
   if (!config.transport) throw new DeviceError('disabled');
+  await requireDeviceStore();
   const secret = relaySecret('SEAL');
   const publisher = relayClient('gateway');
   const gateway = await startGateway({

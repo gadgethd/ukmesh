@@ -22,7 +22,9 @@ import { OwnerPanel, OwnerPanelState } from './owner/OwnerPanelState.js';
 import { OwnerHeardNeighbors } from './owner/OwnerHeardNeighbors.js';
 import { OwnerStatusFields } from './owner/OwnerStatusFields.js';
 
-const LinkExistingRepeater = import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
+const LinkExistingRepeater = typeof __UKMESH_PUBLIC_GUIDED__ !== 'undefined' && __UKMESH_PUBLIC_GUIDED__
+  ? React.lazy(() => import('../features/mcrs/PublicMcrsFlashPage.js').then(module => ({ default: module.LinkSignedRepeater })))
+  : import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website'
   ? React.lazy(() => import('../features/mcrs/LinkExistingRepeater.js').then(module => ({ default: module.LinkExistingRepeater })))
   : null;
 
@@ -45,13 +47,21 @@ export const OwnerPortalPage: React.FC = () => {
       setSelectedNodeId, ownerSessionKey, clearOwnerSession: session.clearOwnerSession });
 
   const canCompare = (dashboard?.nodes.filter(node => !node.pending).length ?? 0) > 1;
-  const selectedPending = dashboard?.nodes.some(node => node.node_id === selectedNodeId && node.pending);
   const now = Date.now();
   const nodes = dashboard?.nodes ?? [];
-  const signed = hasGuidedFlasher() ? dashboard?.signedKeys?.filter(key => nodes.find(node=>node.node_id===selectedNodeId)?.members.includes(key)) ?? [] : [];
+  const selected = nodes.find(node => node.node_id === selectedNodeId);
+  const selectedPending = selected?.pending;
+  const signed = hasGuidedFlasher() ? dashboard?.signedKeys?.filter(key => selected?.members.includes(key)) ?? [] : [];
+  const linked = (node: OwnerNode) => node.pending && node.members.some(key => dashboard?.signedKeys?.includes(key));
+  const label = (node: OwnerNode) => node.name || (linked(node) ? 'Repeater ' + node.node_id.slice(0, 8)
+    : node.pending ? 'New repeater' : 'Unnamed node');
+  const showPackets = isPacketSharingOwner(ownerSessionKey) &&
+    (packetSharing ? packetSharing.featureEnabled : !!packetSharingError);
+  const showFeed = !dashboard?.portalOnly && (publicFeed ? publicFeed.featureEnabled : !!publicFeedError);
   const active = nodes.filter(node => activeRepeater(node, now));
   const inactive = nodes.filter(node => node.role === 2 && !node.pending && !activeRepeater(node, now));
-  const other = nodes.filter(node => node.role !== 2 || node.pending);
+  const linkedNodes = nodes.filter(linked);
+  const other = nodes.filter(node => !linked(node) && (node.role !== 2 || node.pending));
   const [removing, setRemoving] = React.useState(false);
   const [removeError, setRemoveError] = React.useState('');
   const removal = React.useRef<AbortController | null>(null);
@@ -107,18 +117,18 @@ export const OwnerPortalPage: React.FC = () => {
       ) : null}
       <div className="owner-node-identity__head">
         <button type="button" className="owner-node-identity__view"
-          aria-label={`View ${node.name ?? 'unnamed node'}`}
+          aria-label={`View ${label(node)}`}
           aria-pressed={node.node_id === selectedNodeId}
           onClick={() => {
             setSelectedNodeId(node.node_id);
             if (compareNodeIds.length > 1) setCompareNodeIds([node.node_id]);
           }}>
-          {node.name ?? (node.pending ? 'New repeater' : 'Unnamed node')}
+          {label(node)}
         </button>
-        <span>{node.pending ? dashboard?.signedKeys?.includes(node.node_id) ? 'Linked' : 'Awaiting first report' : activeRepeater(node, now) ? 'Active' : node.role === 2 ? 'Inactive' : nodeRoleLabel(node.role)}</span>
+        <span>{linked(node) ? 'Linked' : node.pending ? 'Awaiting first report' : activeRepeater(node, now) ? 'Active' : node.role === 2 ? 'Inactive' : nodeRoleLabel(node.role)}</span>
       </div>
       <div className="owner-key">
-        <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No reports'}</span>
+        <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No public reports'}</span>
         <button type="button" disabled={removing} onClick={() => void remove(node)}>Remove</button>
       </div>
       <details>
@@ -168,7 +178,7 @@ export const OwnerPortalPage: React.FC = () => {
               <nav className="owner-field__sections" aria-label="Owner portal sections">
                 <a href="#owner-overview">Overview</a>
                 {!selectedPending && <a href="#owner-links">Telemetry and links</a>}
-                <a href="#owner-access">Access and sharing</a>
+                {(showPackets || showFeed) && <a href="#owner-access">Access and sharing</a>}
               </nav>
               {dashboard.mqttDiagnostic ? (
                 <div className="prose-note" role="status">
@@ -179,7 +189,8 @@ export const OwnerPortalPage: React.FC = () => {
                 </div>
               ) : null}
               <div role="group" aria-label="Owned repeater identities">
-                <h2>Active · last 14 days ({active.length})</h2>
+                {linkedNodes.length > 0 && <div className="owner-node-identities">{linkedNodes.map(card)}</div>}
+                {active.length > 0 && <h2>Active · last 14 days ({active.length})</h2>}
                 {active.length > 0 && <div className="owner-node-identities">{active.map(card)}</div>}
                 {inactive.length > 0 && <details open={!active.length}>
                   <summary>Inactive repeaters ({inactive.length})</summary>
@@ -350,9 +361,9 @@ export const OwnerPortalPage: React.FC = () => {
             </div>
 
             </>}
-            <section id="owner-access" aria-labelledby="owner-access-title">
+            {(showPackets || showFeed) && <section id="owner-access" aria-labelledby="owner-access-title">
             <h2 id="owner-access-title">Access and sharing</h2>
-            {isPacketSharingOwner(ownerSessionKey) ? (
+            {showPackets ? (
               <OwnerPacketSharingSection
                 settings={packetSharing}
                 loading={packetSharingLoading}
@@ -364,7 +375,7 @@ export const OwnerPortalPage: React.FC = () => {
                 onDestination={changePacketSharingDestination}
               />
             ) : null}
-            {!dashboard.portalOnly && <OwnerPublicFeedSection
+            {showFeed && <OwnerPublicFeedSection
               settings={publicFeed}
               loading={publicFeedLoading}
               saving={publicFeedSaving}
@@ -373,7 +384,7 @@ export const OwnerPortalPage: React.FC = () => {
               draftEnabled={publicFeedDraft}
               onRetry={retryPublicFeed}
           />}
-            </section>
+            </section>}
           </>
         ) : null}
       </div>

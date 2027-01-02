@@ -109,6 +109,7 @@ export function createMqttRuntime(deps: { events: IngestEvents; committedFollowU
     const config = deviceConfig();
     if (config.transport) {
       try {
+        await (await import('../device/store.js')).requireDeviceStore();
         const { startConnector } = await import('../device/connector.js');
         if (!mqttStopping) connector = startConnector(config, packet =>
           processor.process({ topic: packet.topic, payload: packet.payload, qos: 0 }, undefined, true),

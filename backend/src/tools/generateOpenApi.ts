@@ -88,7 +88,8 @@ function operation(contract: ApiContract): Record<string, unknown> {
     };
   }
   if (contract.path.startsWith('/device-enrollment/') || contract.path.startsWith('/owner/observers/')) {
-    result['servers'] = [{ url: 'https://dev.ukmesh.com', description: 'UK Mesh DEV only' }];
+    result['servers'] = [{ url: 'https://dev.ukmesh.com', description: 'UK Mesh DEV' },
+      { url: 'https://www.ukmesh.com', description: 'UK Mesh with signed registration enabled' }];
     result['x-cache-control'] = 'private, no-store';
   }
   if (contract.access === 'operator') {

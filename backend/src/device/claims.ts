@@ -6,6 +6,7 @@ import { checkUsername, InvalidEnrollmentUsername } from '../owner/enrollmentSto
 import { withEnrollmentTransaction as transaction } from '../owner/ownerAuth.js';
 import { parseOwnerGrantConfig, usernameVariants } from '../owner/ownerGrantConfig.js';
 import type { OwnerSession } from '../owner/ownerSession.js';
+import { checkDeviceStore } from './store.js';
 import { DeviceError, iatas, origin, type DeviceConfig } from './config.js';
 import { incident } from './abuse.js';
 import { newPortalPassword } from './password.js';
@@ -76,6 +77,7 @@ export async function startClaim(input: Start, owner: OwnerSession | null, confi
     iata, expires, randomBytes(32).toString('hex')])).digest('hex');
   await transaction(async client => {
     await client.query(registrationLock);
+    await checkDeviceStore(client);
     await client.query('DELETE FROM core.device_claims WHERE expires_at <= now()');
     if (!owner) await assertNameFree(client, username);
     const inserted = await client.query(`INSERT INTO core.device_claims

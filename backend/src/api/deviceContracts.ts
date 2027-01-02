@@ -28,13 +28,13 @@ const errors=Object.fromEntries(Object.entries({
 
 const devicePost=(name:string,summary:string,requestSchema:Schema,responseSchema:Schema):ApiContract=>({
   method:'POST',access:'public',path:'/device-enrollment/'+name,summary,requestSchema,responseSchema,
-  queryParameters:[header('Origin',{const:'https://dev.ukmesh.com'}),csrf,...(name==='start'||name==='availability'?[]:[registration])],
+  queryParameters:[header('Origin',{enum:['https://dev.ukmesh.com','https://www.ukmesh.com'],description:'Must match the selected site exactly'}),csrf,...(name==='start'||name==='availability'?[]:[registration])],
   additionalResponses:errors,
 });
 
 export const deviceContracts: ApiContract[]=[
   {method:'GET',access:'public',path:'/device-enrollment/options',
-    summary:'Check DEV availability, reporting regions and current owner. Only the proving browser sees an unissued delivery.',
+    summary:'Check signed registration availability, reporting regions and current owner. Only the proving browser sees an unissued delivery.',
     responseSchema:{oneOf:[object({enabled:{const:false}}),object({enabled:{const:true},transport:flag,owner:{type:['string','null']},
       temporary:{type:'boolean',description:'New DEV observers expire one hour after USB proof. Reporting stays private.'},
       migration:flag,regions:list({type:'string',pattern:'^[A-Z]{3}$'}),
@@ -67,7 +67,7 @@ const base={key:publicKey,owner:username,state,iata,registered_at:time,next_chec
 const queue='/local-api/operator/observer-verification';
 const filter=(name:string,schema:Schema)=>({name,in:'query',required:false,schema});
 export const verificationContracts:ApiContract[]=[
-  {method:'GET',path:queue,access:'operator',summary:'Filter the local DEV observer review queue, 50 devices per page',
+  {method:'GET',path:queue,access:'operator',summary:'Filter the local observer review queue, 50 devices per page',
     queryParameters:[filter('state',state),filter('iata',{type:'string',pattern:'^[A-Z]{3}$'}),filter('flags',{enum:['open']}),
       filter('age',{...count,maximum:9999,description:'Minimum age in hours'}),filter('offset',{...count,maximum:999999})],
     responseSchema:object({items:list(object({...base,age_hours:count,flags:count,totals:{anyOf:[totals,{type:'null'}]}})),offset:count,more:flag})},

@@ -36,7 +36,7 @@ async function recordRx(client: PoolClient, key: string, packetId: string, at: D
   if (!await reserve(client,'signed',1,config.maxRows,at.getTime())) return;
   const id = Buffer.from(packetId,'hex');
   const inserted = await client.query(`INSERT INTO core.device_receipts(network,packet_id,node_id,received_at)
-    VALUES ('test',$1,$2,$3) ON CONFLICT DO NOTHING`, [id,key,at]);
+    VALUES ($4,$1,$2,$3) ON CONFLICT DO NOTHING`, [id,key,at,config.network]);
   if (!inserted.rowCount) {
     await client.query("UPDATE core.device_watermark SET stored=stored-1 WHERE source='signed'");
     return;
@@ -80,7 +80,7 @@ export async function routeSigned(event: Delivery, config: DeviceConfig, publish
       if (!trusted) await recordRx(client,event.key,accepted.packetId,at,config);
       else if (record.witness_at && at >= record.witness_at && await reserve(client,'signed',1,config.maxRows,now)) {
         const stored = await client.query(`INSERT INTO core.device_witnesses(network,packet_id,node_id,mqtt_username,received_at,source)
-          VALUES ('test',$1,$2,$3,$4,'signed') ON CONFLICT DO NOTHING`, [Buffer.from(accepted.packetId,'hex'),event.key,record.mqtt_username,at]);
+          VALUES ($5,$1,$2,$3,$4,'signed') ON CONFLICT DO NOTHING`, [Buffer.from(accepted.packetId,'hex'),event.key,record.mqtt_username,at,config.network]);
         if (!stored.rowCount) await client.query("UPDATE core.device_watermark SET stored=stored-1 WHERE source='signed'");
       }
     }
@@ -124,9 +124,9 @@ export function legacyIndex(config: DeviceConfig) {
             AND n.verification_method IN ('operator-config','operator-database','device-signature'),false))
         )
         INSERT INTO core.device_witnesses(network,packet_id,node_id,mqtt_username,received_at)
-          SELECT 'test',decode(i.hex,'hex'),i.node_id,o.username,i.at FROM input i JOIN owners o USING(node_id)
+          SELECT $4,decode(i.hex,'hex'),i.node_id,o.username,i.at FROM input i JOIN owners o USING(node_id)
           WHERE o.since<=i.at ON CONFLICT DO NOTHING`,
-      [batch.map(v=>v.key),batch.map(v=>v.packetId),batch.map(v=>new Date(v.at))]);
+      [batch.map(v=>v.key),batch.map(v=>v.packetId),batch.map(v=>new Date(v.at)),config.network]);
       const stored = rows.rowCount ?? 0;
       if (stored < batch.length) await client.query("UPDATE core.device_watermark SET stored=stored-$1 WHERE source='legacy'", [batch.length-stored]);
       outcomes.inc({ operation: 'legacy', outcome: 'indexed' }, stored);

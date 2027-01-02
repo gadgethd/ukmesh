@@ -1,0 +1,112 @@
+# Optional UK Mesh application override, with the shared broker left intact.
+# Use the matching infra override for the username inventory. See production.md.
+x-site: &site
+  UKMESH_DEVICE_ENV: production
+  UKMESH_DEVICE_ORIGIN: https://www.ukmesh.com
+  UKMESH_DEVICE_TEMPORARY: "false"
+  UKMESH_DEVICE_MIGRATION: "false"
+  MQTT_SELF_ENROLLMENT: "false"
+  UKMESH_DEVICE_MQTT: ${UKMESH_DEVICE_MQTT:-false}
+
+x-limits: &limits
+  profiles: [signed]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: on-failure:3
+  pids_limit: 64
+  logging:
+    driver: local
+    options: {max-size: 2m, max-file: "2"}
+
+services:
+  backend:
+    environment:
+      <<: *site
+      UKMESH_DEVICE_REGISTRATION: ${UKMESH_DEVICE_REGISTRATION:-false}
+      UKMESH_DEVICE_OPERATOR: ${UKMESH_DEVICE_OPERATOR:-false}
+  mqtt-ingest:
+    networks: {default: {}, device-relay: {}}
+    environment:
+      <<: *site
+      UKMESH_DEVICE_PROMOTION: ${UKMESH_DEVICE_PROMOTION:-false}
+      UKMESH_DEVICE_RELAY: mqtt://device-broker:1883
+      UKMESH_DEVICE_CONNECTOR_FILE: /run/device/connector
+      UKMESH_DEVICE_SEAL_FILE: /run/device/seal
+    volumes:
+      - ${SIGNED_STATE:?absolute production state path required}/relay/connector:/run/device/connector:ro
+      - ${SIGNED_STATE}/relay/seal:/run/device/seal:ro
+
+  website-ukmesh:
+    build:
+      args:
+        VITE_NETWORK: ukmesh
+        VITE_PUBLIC_GUIDED_MCRS: ${VITE_PUBLIC_GUIDED_MCRS:-false}
+    networks:
+      device-edge:
+        ipv4_address: ${DEVICE_SITE_IP:-172.31.247.2}
+    volumes:
+      - ./scripts/device-production/locations.conf:/etc/nginx/ukmesh-signed/routes.conf:ro
+      - ${SIGNED_STATE}/mcrs-firmware:/usr/share/nginx/html/mcrs-firmware:ro
+  anubis-website-ukmesh:
+    volumes:
+      - ${SIGNED_STATE}/botPolicy.yaml:/data/botPolicy.yaml:ro
+
+  device-broker:
+    <<: *limits
+    image: eclipse-mosquitto:2@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
+    networks: [device-relay]
+    user: "1883:1883"
+    mem_limit: 64m
+    cpus: 0.5
+    volumes:
+      - ./mosquitto/device:/mosquitto/config:ro
+      - ${SIGNED_STATE}/relay/passwd:/run/device/passwd:ro
+    command: [mosquitto, -c, /mosquitto/config/mosquitto.conf]
+
+  device-gateway:
+    <<: *limits
+    image: ${BACKEND_IMAGE:?reviewed backend image required}
+    networks: [device-edge, device-relay, default]
+    depends_on: [device-broker]
+    user: "1000:1000"
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      <<: *site
+      UKMESH_DEVICE_RELAY: mqtt://device-broker:1883
+      UKMESH_DEVICE_SEAL_FILE: /run/device/seal
+      UKMESH_DEVICE_GATEWAY_FILE: /run/device/gateway
+      UKMESH_DEVICE_HOST: 0.0.0.0
+      UKMESH_DEVICE_PROXY: ${DEVICE_SITE_IP:-172.31.247.2}
+      DATABASE_ROLE_ENFORCEMENT: "true"
+      OWNER_DATABASE_APPLICATION_NAME: ukmesh-device-gateway
+      OWNER_DATABASE_POOL_MAX: "4"
+      OWNER_DATABASE_URL: ${OWNER_DATABASE_URL:?dedicated owner database role required}
+    volumes:
+      - ${SIGNED_STATE}/relay/gateway:/run/device/gateway:ro
+      - ${SIGNED_STATE}/relay/seal:/run/device/seal:ro
+    command: [node, dist/device/main.js]
+
+  device-updates:
+    <<: *limits
+    image: node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+    networks: [device-edge, updates-egress]
+    user: "1000:1000"
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      <<: *site
+    volumes:
+      - ./scripts/device-dev/updates:/app/scripts/device-dev/updates:ro
+      - ./frontend/src/features/mcrs/release.mjs:/app/frontend/src/features/mcrs/release.mjs:ro
+      - ${SIGNED_STATE}/updates:/data
+    command: [node, /app/scripts/device-dev/updates/server.mjs]
+
+networks:
+  device-relay: {internal: true}
+  device-edge:
+    internal: true
+    ipam:
+      config: [{subnet: "${DEVICE_EDGE_SUBNET:-172.31.247.0/29}"}]
+  updates-egress: {}

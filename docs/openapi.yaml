@@ -645,7 +645,11 @@
             "name": "Origin",
             "required": true,
             "schema": {
-              "const": "https://dev.ukmesh.com"
+              "enum": [
+                "https://dev.ukmesh.com",
+                "https://www.ukmesh.com"
+              ],
+              "description": "Must match the selected site exactly"
             }
           },
           {
@@ -882,7 +886,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store",
@@ -935,7 +943,11 @@
             "name": "Origin",
             "required": true,
             "schema": {
-              "const": "https://dev.ukmesh.com"
+              "enum": [
+                "https://dev.ukmesh.com",
+                "https://www.ukmesh.com"
+              ],
+              "description": "Must match the selected site exactly"
             }
           },
           {
@@ -1162,7 +1174,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store",
@@ -1202,7 +1218,11 @@
             "name": "Origin",
             "required": true,
             "schema": {
-              "const": "https://dev.ukmesh.com"
+              "enum": [
+                "https://dev.ukmesh.com",
+                "https://www.ukmesh.com"
+              ],
+              "description": "Must match the selected site exactly"
             }
           },
           {
@@ -1447,7 +1467,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store",
@@ -1475,7 +1499,7 @@
     },
     "/api/device-enrollment/options": {
       "get": {
-        "summary": "Check DEV availability, reporting regions and current owner. Only the proving browser sees an unissued delivery.",
+        "summary": "Check signed registration availability, reporting regions and current owner. Only the proving browser sees an unissued delivery.",
         "operationId": "get-device-enrollment-options",
         "tags": [
           "public"
@@ -1643,7 +1667,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store"
@@ -1663,7 +1691,11 @@
             "name": "Origin",
             "required": true,
             "schema": {
-              "const": "https://dev.ukmesh.com"
+              "enum": [
+                "https://dev.ukmesh.com",
+                "https://www.ukmesh.com"
+              ],
+              "description": "Must match the selected site exactly"
             }
           },
           {
@@ -1910,7 +1942,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store",
@@ -1960,7 +1996,11 @@
             "name": "Origin",
             "required": true,
             "schema": {
-              "const": "https://dev.ukmesh.com"
+              "enum": [
+                "https://dev.ukmesh.com",
+                "https://www.ukmesh.com"
+              ],
+              "description": "Must match the selected site exactly"
             }
           },
           {
@@ -2205,7 +2245,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store",
@@ -2538,7 +2582,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store"
@@ -6220,7 +6268,11 @@
         "servers": [
           {
             "url": "https://dev.ukmesh.com",
-            "description": "UK Mesh DEV only"
+            "description": "UK Mesh DEV"
+          },
+          {
+            "url": "https://www.ukmesh.com",
+            "description": "UK Mesh with signed registration enabled"
           }
         ],
         "x-cache-control": "private, no-store",
@@ -12525,7 +12577,7 @@
     },
     "/local-api/operator/observer-verification": {
       "get": {
-        "summary": "Filter the local DEV observer review queue, 50 devices per page",
+        "summary": "Filter the local observer review queue, 50 devices per page",
         "operationId": "get-local-api-operator-observer-verification",
         "tags": [
           "operator"

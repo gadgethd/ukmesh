@@ -57,14 +57,14 @@ export async function expireTemporaryObservers(): Promise<Expired[]> {
 
 // Run independently of broker health, approval workers and incoming requests.
 // A restart catches up immediately, including when registration is disabled.
-export function startExpiry(invalidate: (username:string)=>void) {
+export function startExpiry(invalidate: (username:string)=>void, sweepTrials: boolean) {
   let running=false;
   let lastMaintenance=0;
   async function sweep() {
     if (running) return;
     running=true;
     try {
-      const rows=await expireTemporaryObservers();
+      const rows=sweepTrials ? await expireTemporaryObservers() : [];
       for (const username of new Set(rows.map(row=>row.mqtt_username))) invalidate(username);
       if (Date.now()-lastMaintenance>=60_000) {
         await transaction(async client=>{

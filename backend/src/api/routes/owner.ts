@@ -115,7 +115,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
   const stopDevice = registerDeviceEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
   const stopEnrollment = registerMqttEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
   const deviceAccess = async (username: string) => {
-    if (!deviceConfig().dev) return undefined;
+    if (!deviceConfig().enabled) return undefined;
     return (await import('../../device/status.js')).ownerDeviceAccess(username);
   };
   // Apply private labels after dashboard caching and public identity grouping.
@@ -128,7 +128,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     }) };
   };
   const publicOwnerNodes = async (username: string, owned: string[]) => {
-    if (!deviceConfig().dev) return owned;
+    if (!deviceConfig().enabled) return owned;
     const { getOwnerNodeIdsForUsername } = await import('../../owner/ownerAuth.js');
     const approved = new Set(await getOwnerNodeIdsForUsername(username, 'public'));
     return owned.filter(key => approved.has(key));
@@ -202,7 +202,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
       res.json({ ok: true, dashboard: { ...ownerView(dashboard, access), mqttDiagnostic: mqttOnboardingDiagnostics.get(mqttUsername) } });
     } catch (err) {
       if ((err as Error).message === 'INVALID_MQTT_CREDENTIALS') {
-        res.status(403).json({ error: deviceConfig().dev ? 'Invalid username or password' : 'Invalid MQTT credentials' });
+        res.status(403).json({ error: deviceConfig().enabled ? 'Invalid username or password' : 'Invalid MQTT credentials' });
         return;
       }
       if ((err as Error).message === 'NO_ACTIVE_OWNER_NODE') {

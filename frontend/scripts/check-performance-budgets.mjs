@@ -5,10 +5,13 @@ import path from 'node:path';
 const KIB = 1024;
 const outputDir = path.resolve('dist/assets');
 const files = await readdir(outputDir);
-const { target = 'combined' } = JSON.parse(await readFile(path.resolve('dist/build-target.json'), 'utf8'));
+const { target = 'combined', publicGuided = false } = JSON.parse(await readFile(path.resolve('dist/build-target.json'), 'utf8'));
 const devTarget = target === 'dev-website';
 const flasherScript = (file) => /^(?:McrsFlashPage|LinkExistingRepeater|espFlasher|esptool)-[^.]+\.js$/.test(file);
 const flasherStyles = (file) => /^McrsFlashPage-[^.]+\.css$/.test(file);
+const signedWebsite = target === 'public-website' && publicGuided === true;
+const guidedScript = file => /^(?:PublicMcrsFlashPage|GuidedFlasher|studio|RegistrationDeadline|OwnerVerification|LocationMap)-[^.]+\.js$/.test(file);
+const guidedStyles = file => /^(?:mcrs-flash|GuidedFlasher|OwnerVerification)-[^.]+\.css$/.test(file);
 const websiteTarget = target === 'public-website' || target === 'dev-website';
 
 async function measure(matcher) {
@@ -47,7 +50,7 @@ const budgets = [
   },
   {
     name: 'website and app JavaScript',
-    measure: await measure((file) => file.endsWith('.js') && !flasherScript(file)),
+    measure: await measure((file) => file.endsWith('.js') && !flasherScript(file) && !guidedScript(file)),
     // The two website artifacts also ship the on-demand statistics page.
     // Its cold graph is checked separately and other route limits still apply.
     raw: (websiteTarget ? 3_006 : 2_900) * KIB,
@@ -58,17 +61,33 @@ const budgets = [
   },
   {
     name: 'website and app CSS',
-    measure: await measure((file) => file.endsWith('.css') && !flasherStyles(file)),
+    measure: await measure((file) => file.endsWith('.css') && !flasherStyles(file) && !guidedStyles(file)),
     raw: 230 * KIB,
     gzip: (websiteTarget ? 43 : 42) * KIB,
   },
   {
-    name: 'DEV-only MCRS setup and linking JavaScript',
+    name: 'MCRS serial tooling and conventional DEV setup',
     measure: await measure(flasherScript),
     raw: 390 * KIB,
     gzip: 160 * KIB,
-    atLeastOne: devTarget,
-    forbidden: !devTarget,
+    atLeastOne: devTarget || signedWebsite,
+    forbidden: !devTarget && !signedWebsite,
+  },
+  {
+    name: 'Signed registration, verification and board viewer JavaScript',
+    measure: await measure(guidedScript),
+    raw: 700 * KIB,
+    gzip: 196 * KIB,
+    atLeastOne: signedWebsite,
+    forbidden: !signedWebsite,
+  },
+  {
+    name: 'Signed registration and verification CSS',
+    measure: await measure(guidedStyles),
+    raw: 27 * KIB,
+    gzip: 7 * KIB,
+    atLeastOne: signedWebsite,
+    forbidden: !signedWebsite,
   },
   {
     name: 'DEV-only MCRS flasher CSS',

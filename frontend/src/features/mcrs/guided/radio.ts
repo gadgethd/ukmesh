@@ -8,7 +8,9 @@ import { type Display, readDisplay } from './hardware/oled.mjs';
 import { SetupError, wait } from './safety.mjs';
 import manifest from './setup.json';
 
-export const signedUrl='wss://dev.ukmesh.com/mqtt-device';
+export const publicSetup = typeof __UKMESH_PUBLIC_GUIDED__ !== 'undefined' && __UKMESH_PUBLIC_GUIDED__;
+export const signedUrl = publicSetup ? 'wss://www.ukmesh.com/mqtt-device' : 'wss://dev.ukmesh.com/mqtt-device';
+const packetTopic = publicSetup ? 'meshcore/{IATA}/{PUBLIC_KEY}/packets' : devPacketTopic;
 export const setupBuild='0.3.1+'+manifest.revision.slice(0,8);
 export type Radio = { board: Board; build: string; key: string; display?: Display };
 export type Profile = RepeaterSettings & { powerSaving:boolean; wifi:boolean; location:boolean };
@@ -198,7 +200,7 @@ export async function proveWithRadio(port:SerialPort,expected:Radio,digest:strin
     requireSetupBuild(await identify(command,expected));
     let signature:string;
     try { signature=await signChallenge(command,expected.key,digest); }
-    catch { throw new SetupError('USB ownership signing failed. Reconnect the original board running the supported DEV firmware.'); }
+    catch { throw new SetupError('USB ownership signing failed. Reconnect the original board running the supported MCRS firmware.'); }
     // A missing display label shouldn't prevent an otherwise valid proof.
     const name=verifiedName ?? (await peek('get name',line=>line.startsWith('> ')))?.slice(2) ?? '';
     return {signature,setupName:serialText(name,1,31)?name:undefined};
@@ -206,7 +208,7 @@ export async function proveWithRadio(port:SerialPort,expected:Radio,digest:strin
 }
 
 async function slotMatches(command:Command,iata:string,host:string) {
-  for (const [field,value] of Object.entries({host,auth:'device',iata,'topic.root':devPacketTopic,username:'',password:'','auth.audience':''})) {
+  for (const [field,value] of Object.entries({host,auth:'device',iata,'topic.root':packetTopic,username:'',password:'','auth.audience':''})) {
     if (await get(command,'mqtt.1.'+field)!==value) return false;
   }
   return true;
@@ -235,7 +237,7 @@ export async function configureReporting(command:Command,expected:Radio,iata:str
   await set('auth.audience','""');
   await set('auth','device');
   await set('iata',iata);
-  await set('topic.root',devPacketTopic);
+  await set('topic.root',packetTopic);
   if (!await slotMatches(command,iata,'')) {
     throw new SetupError('The reporting check failed. The endpoint has been left disabled. Recheck slot 1.');
   }

@@ -1,5 +1,5 @@
-// Verify an existing DEV catalogue without ever following a moving upstream
-// branch. Publication is limited to the separate, locally built Glass tree.
+// Verify the pinned catalogue. Staging requires an explicit opt-in that matches
+// the local build metadata. This script never publishes files to a server.
 import { readFile, mkdir, lstat, rename, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,6 @@ import { boards, matchesApp, sha256, tableHash } from '../../frontend/src/featur
 import pinned from '../../frontend/src/features/mcrs/guided/setup.json' with { type:'json' };
 
 const licenseDigest='a54e8dc14dec1b8985a62c0f7f976ad409fb6535c9522d941aa614b396d87abf';
-const dist=fileURLToPath(new URL('../../frontend/glass/guided-dist/',import.meta.url));
 export async function checkSetup(source) {
   const manifest=await readFile(join(source,'catalog.json'));
   assert.deepEqual(JSON.parse(manifest),pinned,'Unexpected catalogue revision, sources or hashes');
@@ -28,14 +27,17 @@ export async function checkSetup(source) {
   return {files,manifest};
 }
 
-async function stage(source) {
-  assert.equal(process.env.VITE_BUILD_TARGET,'dev-website');
-  assert.equal(process.env.VITE_GUIDED_MCRS,'true');
+async function stage(source,production) {
+  const dist=fileURLToPath(new URL(production?'../../frontend/dist/':'../../frontend/glass/guided-dist/',import.meta.url));
+  const targetName=production?'public-website':'dev-website';
+  assert.equal(process.env.VITE_BUILD_TARGET,targetName);
+  assert.equal(process.env[production?'VITE_PUBLIC_GUIDED_MCRS':'VITE_GUIDED_MCRS'],'true');
   assert.ok((await lstat(dist)).isDirectory() && (await lstat(join(dist,'index.html'))).isFile());
   const targetInfo=JSON.parse(await readFile(join(dist,'build-target.json'),'utf8'));
-  assert.equal(targetInfo.target,'dev-website','Refusing to stage outside the DEV website build');
+  assert.equal(targetInfo.target,targetName);
+  assert.equal(targetInfo.publicGuided===true,production);
   const build=JSON.parse(await readFile(join(dist,'.vite/manifest.json'),'utf8'));
-  assert.ok(Object.keys(build).some(key=>key.endsWith('/guided/GuidedFlasher.tsx')),'Missing guided DEV entry');
+  assert.ok(Object.keys(build).some(key=>key.endsWith('/guided/GuidedFlasher.tsx')),'Missing guided flasher entry');
   const {files,manifest}=await checkSetup(source);
   const target=join(dist,'mcrs-firmware');
   await mkdir(target,{recursive:true});
@@ -55,7 +57,9 @@ async function stage(source) {
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const source=process.argv[2];
   assert.ok(source,'Pass the reviewed mcrs-firmware directory');
-  if (process.argv[3]==='--stage') await stage(source);
+  if (process.argv[3]==='--stage') await stage(source,false);
+  else if (process.argv[3]==='--stage-public') await stage(source,true);
+  else if (process.argv[3]) throw new Error('Unknown staging option');
   else await checkSetup(source);
-  console.log('Verified three UK Mesh DEV setup images and licence at '+pinned.revision);
+  console.log('Verified three UK Mesh setup images and licence at '+pinned.revision);
 }

@@ -63,7 +63,7 @@ test('one-hour DEV registrations expire without a visitor or a connected broker'
   await expire(linked.key);
   const done=new Promise<string>(resolve=>{
     const timer=setTimeout(()=>resolve('timeout'),4000);
-    const close=startExpiry(user=>{clearTimeout(timer);resolve(user);});
+    const close=startExpiry(user=>{clearTimeout(timer);resolve(user);},true);
     t.after(close);
   });
   assert.equal(await done,'trial');

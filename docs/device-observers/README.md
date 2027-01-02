@@ -17,10 +17,10 @@ their original access. See [the live deployment record](live-dev.md).
 | --- | --- |
 | Set up a home repeater | `/flash`. Install, check over USB, then choose Wi-Fi, optional location and reporting. |
 | Set up a remote repeater | `/flash?mode=remote`. Power saving on, optional location, no Wi-Fi or registration step. |
-| Connect an existing repeater | `/flash?mode=register`. Leave firmware and the radio profile alone. Confirm the slot change to enable signed reporting. |
+| Connect an existing repeater | `/flash?mode=register`. Leave firmware and the radio profile alone. Choose UK Mesh to configure signed reporting in slot 1. |
 | Check an upgrade | `/flash?mode=update`. The reviewed application catalogue is empty. No stock pairing or automatic flash. |
 | Link an identity without changing the device | Sign in, then `/login?view=link-repeater`. Proof only. |
-| Keep the previous setup path | `/flash?mode=manual` |
+| Request manual registration from an operator | `/flash?mode=manual` |
 | See progress | `/login`. Select the repeater. The time bar measures elapsed time in this window. |
 | Review a device | Operator controls are disabled on the live one-hour service. They remain available in the isolated rehearsal. |
 
@@ -43,6 +43,7 @@ Proof, login, fresh status and a received packet appear separately in the UI.
 
 - [DEV baseline, revisions and backup rehearsal](baseline.md)
 - [Deployment boundaries, isolated tests, controls and rollback](runbook.md)
+- [Permanent registration build, local rehearsal and deployment controls](production.md)
 - [Automated results, evidence and outstanding hardware gates](qualification.md)
 - [Blank physical board and real-time trial worksheet](bench.md)
 - [Exact setup images and source commits](firmware.json)

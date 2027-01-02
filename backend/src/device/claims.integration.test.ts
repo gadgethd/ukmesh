@@ -24,7 +24,7 @@ test('signed enrolment, private owner sessions and legacy publishing', { skip },
   await once(server, 'listening');
   t.after(() => { server.close(); });
   const base = 'http://127.0.0.1:' + (server.address() as {port: number}).port + '/api/';
-  async function post(path: string, body: object, cookie = '', from = origin, csrf = 'csrf') {
+  async function post(path: string, body: object, cookie = '', from: string = origin, csrf = 'csrf') {
     const response = await fetch(base + 'device-enrollment/' + path, { method: 'POST', headers: {
       'content-type': 'application/json', origin: from, 'x-csrf-token': csrf, cookie: 'meshcore_owner_csrf=csrf; ' + cookie,
     }, body: JSON.stringify(body) });

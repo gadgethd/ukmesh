@@ -28,6 +28,12 @@ export async function fixture(t: TestContext) {
   for (const file of ['owner-auth.sql', 'migrations/170_device_observers.sql', 'migrations/170_device_observers.sql']) {
     await sql.query(readFileSync(new URL('../src/db/' + file, import.meta.url), 'utf8'));
   }
+  const production = deviceConfig().production;
+  if (production) {
+    const activate = readFileSync(new URL('../../scripts/device-production/activate-network.sql', import.meta.url), 'utf8');
+    await sql.query(activate);
+    await sql.query(activate);
+  }
   const dir = mkdtempSync(join(tmpdir(), 'signed-device-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const brokerRequests: string[] = [];
@@ -47,7 +53,7 @@ export async function fixture(t: TestContext) {
     MESHCORE_INGEST_DATABASE_URL: db.url, MESHCORE_WORKER_DATABASE_URL: db.url,
     MQTT_BROKER_URL: 'mqtt://127.0.0.1:1', MQTT_TOPIC_PREFIXES: 'meshcore,ukmesh,meshcore-test',
     OWNER_MQTT_USERNAME_MAP: '', OWNER_AUTHORIZATION_MODE: 'enforce',
-    UKMESH_DEVICE_ORIGIN: origin, UKMESH_DEVICE_ENV: 'dev',
+    UKMESH_DEVICE_ORIGIN: origin, UKMESH_DEVICE_ENV: production ? 'production' : 'dev',
     UKMESH_DEVICE_MQTT: 'true', UKMESH_DEVICE_REGISTRATION: 'true', UKMESH_DEVICE_OPERATOR: 'true',
     UKMESH_DEVICE_PROMOTION: 'true', UKMESH_DEVICE_MIGRATION: 'true', UKMESH_DEVICE_STARTS_PER_HOUR: '100',
     MOSQUITTO_ACL_PATH: join(dir, 'acl'), OWNER_ACL_RELOAD_TOKEN: randomBytes(32).toString('hex'),

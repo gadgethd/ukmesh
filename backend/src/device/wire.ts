@@ -3,14 +3,14 @@ import { Point, verifyAsync } from '@noble/ed25519';
 import mqttPacket, { type Packet, type IConnectPacket, type IPublishPacket } from 'mqtt-packet';
 import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
 import { decodePacketCompat, verifyAdvertSignature } from '../mqtt/decodePacket.js';
-import { audience, DeviceError } from './config.js';
+import { audience, DeviceError, topicRoot } from './config.js';
 
 const header = Buffer.from('{"alg":"Ed25519","typ":"JWT"}').toString('base64url');
 const keyStore = MeshCoreDecoder.createKeyStore({ channelSecrets: [] });
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const models = new Set(['Heltec V3','Heltec V4','Heltec Wireless Stick Lite V3']);
 export const maxFrame = 4096;
-export const topic = (iata: string, key: string, type: 'status'|'packets') => `meshcore-test/${iata}/${key}/${type}`;
+export const topic = (iata: string, key: string, type: 'status'|'packets') => `${topicRoot}/${iata}/${key}/${type}`;
 
 function reject(category: string): never { throw new DeviceError(category, 403); }
 

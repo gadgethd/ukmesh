@@ -243,8 +243,10 @@ existing identifiable MCRS images and the running model after boot.
 - At **Report to UK Mesh**, a proposed username is checked before applying
   settings. That check does not reserve the name or reload Mosquitto. The
   server checks again when issuing the challenge and accepting USB proof.
-  Signed-in owners reuse their account. Leaving the field blank requests a
-  generated username.
+  An occupied or invalid name has a red outline, a warning icon and a
+  linked explanation. An unavailable check offers a retry. Continue remains
+  disabled until the name is available or the field is cleared. Leaving
+  it blank requests a generated username. Signed-in owners reuse their account.
 - Existing registration checks the reviewed build and identity without a new
   flash. If incompatible, choose manual setup or deliberately start a supported
   install after backup. The owner link path performs USB proof only. Never put

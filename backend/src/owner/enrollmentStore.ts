@@ -52,7 +52,7 @@ export function startEnrollment(origin: string, key: string, owner: string | nul
   return withEnrollmentTransaction(async client => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-cap'))");
     await expireBrowserClaims(client);
-    if (deviceConfig().dev) {
+    if (deviceConfig().enabled) {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-proofs'))");
       if (!owner && (await client.query(`SELECT 1 FROM core.device_claims
         WHERE mqtt_username=ANY($1::text[]) AND expires_at>now()`,[usernameVariants(request.username)])).rowCount) {
@@ -105,7 +105,7 @@ export async function confirmEnrollment(session: string, signature: string, owne
        AND event_type='grant' AND occurred_at > now() - interval '1 day') AS total`);
     if (Number(volume.rows[0].total) >= 256) throw new EnrollmentCapacityError();
 
-    if (deviceConfig().dev && !row.additional && (await client.query(`SELECT 1 FROM core.device_claims
+    if (deviceConfig().enabled && !row.additional && (await client.query(`SELECT 1 FROM core.device_claims
         WHERE mqtt_username=ANY($1::text[]) AND expires_at>now()`,[usernameVariants(row.mqtt_username)])).rowCount) {
       throw new InvalidEnrollmentUsername();
     }

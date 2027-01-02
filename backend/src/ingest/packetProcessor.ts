@@ -1,3 +1,4 @@
+import { network as deviceNetwork } from '../device/config.js';
 import type { Sighting } from '../device/evidence.js';
 import type { OrderedPacketWrite } from '../mqtt/durableIntake.js';
 import type { IngestEvents } from './events.js';
@@ -775,7 +776,7 @@ export function createPacketProcessor(deps: { observeLegacy?: (item: Sighting) =
       }
       // The source is a private call-site argument, never a field in MQTT JSON.
       // Signed receipts and witness eligibility are resolved before this boundary.
-      if (!signed && !redelivered && !retained && network === 'test' && direction === 'rx'
+      if (!signed && !redelivered && !retained && network === deviceNetwork && direction === 'rx'
         && validWire && canonicalPacketId && (packetType === undefined || packetType === resolvedPacketType)
         && typeof json['origin_id'] === 'string' && json['origin_id'].toUpperCase() === observerKey
         && statusEnvelopeTargetsObserver(observerKey, json)) {

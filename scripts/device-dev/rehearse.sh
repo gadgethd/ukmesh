@@ -6,7 +6,7 @@ if [[ ${1-} != --clean-fixture-environment ]]; then
   exec env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH-}" \
     PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH-}" \
     GUIDED_EVIDENCE="${GUIDED_EVIDENCE-}" DEVICE_BACKEND_IMAGE="${DEVICE_BACKEND_IMAGE-}" \
-    bash "$0" --clean-fixture-environment
+    bash "$0" --clean-fixture-environment "${1-}"
 fi
 cd -- "$(dirname -- "$0")/../.."
 umask 077
@@ -15,7 +15,15 @@ postgres=timescale/timescaledb@sha256:22e8a5ae7aef121d1537afe946dd7cc5deeeb63ab3
 redis=redis@sha256:8b81dd37ff027bec4e516d41acfbe9fe2460070dc6d4a4570a2ac5b9d59df065
 broker=eclipse-mosquitto@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
 
-node scripts/device-dev/verify-setup.mjs frontend/glass/guided-dist/mcrs-firmware
+case "${2-}" in
+  --public)
+    export UKMESH_DEVICE_ENV=production UKMESH_DEVICE_ORIGIN=https://www.ukmesh.com
+    export UKMESH_DEVICE_TEMPORARY=false MQTT_SELF_ENROLLMENT=false
+    node -e 'const info=require("./frontend/dist/build-target.json"); if (!info.publicGuided || info.target!=="public-website") process.exit(1)'
+    node scripts/device-dev/verify-setup.mjs frontend/dist/mcrs-firmware ;;
+  '') node scripts/device-dev/verify-setup.mjs frontend/glass/guided-dist/mcrs-firmware ;;
+  *) echo "Usage: bash $0 [--public]" >&2; exit 2 ;;
+esac
 for image in "$postgres" "$redis" "$broker" ${DEVICE_BACKEND_IMAGE:+"$DEVICE_BACKEND_IMAGE"}; do
   docker image inspect "$image" >/dev/null
 done
@@ -68,13 +76,17 @@ done
 docker exec "$pg_id" pg_isready -h 127.0.0.1 -U meshcore
 (
   cd backend
-  npm run test:owner-integration
-  npm run test:owner-acl-integration
-  npm run test:owner-last-hop-integration
-  npm run test:device
+  if [[ ${2-} == --public ]]; then
+    node --import tsx --test --test-concurrency=1 src/device/{wire,qualification.integration}.test.ts
+  else
+    npm run test:owner-integration
+    npm run test:owner-acl-integration
+    npm run test:owner-last-hop-integration
+    npm run test:device
+  fi
   npm run test:device:journey
 )
-if [[ -n "$DEVICE_BACKEND_IMAGE" ]]; then
+if [[ -n "$DEVICE_BACKEND_IMAGE" && ${2-} != --public ]]; then
   APP_IMAGE="$DEVICE_BACKEND_IMAGE" bash scripts/test-restore-owner-layouts.sh
   (cd backend && npm run test:device:relay)
 fi

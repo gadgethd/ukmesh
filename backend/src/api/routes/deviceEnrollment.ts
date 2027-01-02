@@ -35,13 +35,14 @@ export function registerDeviceEnrollment(router: Router, ports: Ports) {
     const owner = ports.getOwnerSession(req);
     if (owner && !await ports.requireOwnerSession(req, res)) return;
     try {
+      await (await import('../../device/store.js')).requireDeviceStore();
       const pending = owner ? undefined : await (await import('../../device/claims.js')).pendingDelivery(readCookie(req.headers.cookie, cookie) ?? undefined);
       res.json({ enabled: true, transport: config.transport, owner: owner?.mqttUsername ?? null, regions: iatas, pending,
         ...(config.temporary ? { temporary: true } : {}), migration: config.migration && !!owner });
     } catch { res.sendStatus(503); }
   });
   router.get('/owner/observers/:key/verification', noStore, throttle(120), async (req, res) => {
-    if (!config.dev) { res.sendStatus(404); return; }
+    if (!config.enabled) { res.sendStatus(404); return; }
     if (!ports.isSecureRequest(req) || forbiddenOrigin(req)) { res.status(403).json({error:'origin'}); return; }
     const ids = await ports.requireOwnerSession(req, res);
     if (!ids) return;
@@ -120,12 +121,12 @@ export function registerDeviceEnrollment(router: Router, ports: Ports) {
   router.get(path + '/status', throttle(40), handle('status'));
   let closed = false;
   let stop: (()=>void) | undefined;
-  if (config.dev) {
+  if (config.enabled) {
     void import('../../device/expiry.js').then(({startExpiry}) => {
       if (!closed) stop = startExpiry(username => {
         ports.invalidateOwnerNodeIdCache(username);
         ports.clearOwnerCache(username);
-      });
+      }, config.dev);
     });
   }
   return () => { closed = true; stop?.(); };

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import mqtt from 'mqtt';
-import { DeviceError } from './config.js';
+import { DeviceError, network } from './config.js';
 import { outcomes } from './metrics.js';
 import type { Lease } from './sessions.js';
 import type { Accepted } from './wire.js';
@@ -17,7 +17,7 @@ export function relaySecret(name: string) {
   if (secret.length < 32) throw new DeviceError('relay_configuration');
   return secret;
 }
-export function relayClient(role: 'gateway'|'connector', clientId = 'dev-device-' + role) {
+export function relayClient(role: 'gateway'|'connector', clientId = (network === 'test' ? 'dev' : 'ukmesh') + '-device-' + role) {
   const url = process.env['UKMESH_DEVICE_RELAY'];
   if (!url || !/^mqtt:\/\/(?:device-broker:1883|127\.0\.0\.1:\d{4,5})$/.test(url)) throw new DeviceError('relay_configuration');
   const client = mqtt.connect(url, {

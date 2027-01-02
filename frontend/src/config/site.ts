@@ -52,81 +52,78 @@ export const mountedTools = {
   fullFeedUrl: '/tools/beacon/',
   packetFeedUrl: '/tools/beacon/packets.html',
 };
-const devHttpsTools = import.meta.env['VITE_DEV_TOOL_EMBEDS'] === 'true'
-  ? mountedTools : undefined;
-
-function envValue(key: keyof ImportMetaEnv, fallback: string): string {
-  const value = String(import.meta.env[key] ?? '').trim();
-  return value || fallback;
-}
-
-const DEV_OBSERVER_ID = String(import.meta.env['VITE_OBSERVER_ID'] ?? '').trim().toLowerCase() || undefined;
-
 const mqttEnrollmentDefaults = {
   mqttEnrollmentUrl: 'wss://mqtt.ukmesh.com:443',
   mqttEnrollmentTopic: 'meshcore/{IATA}/{PUBLIC_KEY}/packets',
 };
-const configuredDevMqttUrl = envValue('VITE_DEV_MQTT_URL', mqttEnrollmentDefaults.mqttEnrollmentUrl);
-const devEnrollmentUrl = configuredDevMqttUrl.startsWith('wss://') && URL.canParse(configuredDevMqttUrl)
-  ? configuredDevMqttUrl
-  : mqttEnrollmentDefaults.mqttEnrollmentUrl;
+const ukmesh: SiteConfig = {
+  id: 'ukmesh',
+  displayName: 'UK Mesh',
+  footerName: 'UK Mesh Network',
+  network: 'ukmesh',
+  networkFilter: 'ukmesh',
+  appUrl: 'https://www.ukmesh.com/live-map',
+  embeddedTools: mountedTools,
+  appHomeUrl: 'https://www.ukmesh.com',
+  mapHomeUrl: 'https://www.ukmesh.com/live-map',
+  ...mqttEnrollmentDefaults,
+  ...devLinks,
+};
 
-const SITE_CONFIGS: Record<SiteId, SiteConfig> = {
-  ukmesh: {
-    id: 'ukmesh',
-    displayName: 'UK Mesh',
-    footerName: 'UK Mesh Network',
-    network: 'ukmesh',
-    networkFilter: 'ukmesh',
-    appUrl: 'https://www.ukmesh.com/live-map',
-    embeddedTools: mountedTools,
-    appHomeUrl: 'https://www.ukmesh.com',
-    mapHomeUrl: 'https://www.ukmesh.com/live-map',
-    ...mqttEnrollmentDefaults,
-    ...devLinks,
-  },
-  dev: {
+// Keep DEV hosts and test broker settings out of the public site bundle.
+function devSite(): SiteConfig {
+  const configured = import.meta.env.VITE_DEV_MQTT_URL?.trim() || mqttEnrollmentDefaults.mqttEnrollmentUrl;
+  const devEnrollmentUrl = configured.startsWith('wss://') && URL.canParse(configured)
+    ? configured : mqttEnrollmentDefaults.mqttEnrollmentUrl;
+  const devHttpsTools = import.meta.env.VITE_DEV_TOOL_EMBEDS === 'true' ? mountedTools : undefined;
+  return {
     id: 'dev',
-    displayName: envValue('VITE_SITE_DISPLAY_NAME', 'UK Mesh Test'),
-    footerName: envValue('VITE_SITE_FOOTER_NAME', 'UK Mesh Test'),
+    displayName: import.meta.env.VITE_SITE_DISPLAY_NAME?.trim() || 'UK Mesh Test',
+    footerName: import.meta.env.VITE_SITE_FOOTER_NAME?.trim() || 'UK Mesh Test',
     network: 'test',
     networkFilter: 'test',
-    observerId: DEV_OBSERVER_ID,
-    appUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
-    appHomeUrl: envValue('VITE_SITE_HOME_URL', 'https://test.ukmesh.com'),
-    mapHomeUrl: envValue('VITE_SITE_APP_URL', 'https://test.ukmesh.com'),
+    observerId: import.meta.env.VITE_OBSERVER_ID?.trim().toLowerCase() || undefined,
+    appUrl: import.meta.env.VITE_SITE_APP_URL?.trim() || 'https://test.ukmesh.com',
+    appHomeUrl: import.meta.env.VITE_SITE_HOME_URL?.trim() || 'https://test.ukmesh.com',
+    mapHomeUrl: import.meta.env.VITE_SITE_APP_URL?.trim() || 'https://test.ukmesh.com',
     mqttEnrollmentUrl: devEnrollmentUrl,
     mqttEnrollmentTopic: devEnrollmentUrl === mqttEnrollmentDefaults.mqttEnrollmentUrl
       ? mqttEnrollmentDefaults.mqttEnrollmentTopic
       : devPacketTopic,
     ...devLinks,
     ...(devHttpsTools && { embeddedTools: devHttpsTools }),
-  },
-};
+  };
+}
+
+const dev = import.meta.env.VITE_SITE === 'ukmesh' ? undefined : devSite();
 
 export function getCurrentSite(): SiteConfig {
+  if (!dev) return ukmesh;
   const siteEnv = String(import.meta.env['VITE_SITE'] ?? '').trim().toLowerCase();
-  if (siteEnv === 'dev') return SITE_CONFIGS.dev;
-  if (siteEnv === 'ukmesh') return SITE_CONFIGS.ukmesh;
+  if (siteEnv === 'dev') return dev;
+  if (siteEnv === 'ukmesh') return ukmesh;
 
   const networkEnv = String(import.meta.env['VITE_NETWORK'] ?? '').trim().toLowerCase();
-  if (networkEnv === 'test') return SITE_CONFIGS.dev;
-  if (networkEnv === 'ukmesh') return SITE_CONFIGS.ukmesh;
+  if (networkEnv === 'test') return dev;
+  if (networkEnv === 'ukmesh') return ukmesh;
 
   if (typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
     if (host === 'test.ukmesh.com' || host.includes('app-dev.ukmesh.com') || host === 'dev.ukmesh.com') {
-      return SITE_CONFIGS.dev;
+      return dev;
     }
   }
 
-  return SITE_CONFIGS.ukmesh;
+  return ukmesh;
 }
 
-// Only the isolated DEV website may write the DEV broker configuration.
+// Never offer to write a production broker on a preview or a different site.
 export function hasMcrsFlasher(): boolean {
+  if (typeof __UKMESH_PUBLIC_GUIDED__ !== 'undefined' && __UKMESH_PUBLIC_GUIDED__) {
+    return typeof window !== 'undefined' && window.location.origin === 'https://www.ukmesh.com' && getCurrentSite().id === 'ukmesh';
+  }
   return (import.meta.env.DEV || import.meta.env.VITE_BUILD_TARGET === 'dev-website')
-    && getCurrentSite().id === 'dev' && devEnrollmentUrl === devMqttUrl;
+    && getCurrentSite().id === 'dev' && dev?.mqttEnrollmentUrl === devMqttUrl;
 }
 
 export function observerRegistrationLink(): string {

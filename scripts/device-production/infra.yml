@@ -1,0 +1,9 @@
+# Apply to the project that owns mosquitto-reloader, independently of the app.
+services:
+  mosquitto-reloader:
+    environment:
+      UKMESH_DEVICE_ENV: production
+      UKMESH_DEVICE_ORIGIN: https://www.ukmesh.com
+      UKMESH_DEVICE_TEMPORARY: "false"
+      UKMESH_DEVICE_INVENTORY: ${UKMESH_DEVICE_REGISTRATION:-false}
+      MQTT_SELF_ENROLLMENT: "false"

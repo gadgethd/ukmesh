@@ -13,23 +13,31 @@ const productionTarget = process.env.VITE_BUILD_TARGET || (
 );
 // Resolve the opt-in before Rolldown discovers any dynamic imports. A runtime
 // route check alone can still emit unreachable USB, guide and dashboard chunks.
-const guidedMcrs = productionTarget === 'dev-website' && process.env.VITE_SITE === 'dev'
+const publicGuided = process.env.VITE_PUBLIC_GUIDED_MCRS === 'true';
+if (publicGuided && !(process.env.VITE_BUILD_TARGET === 'public-website'
+    && process.env.VITE_SITE === 'ukmesh' && process.env.VITE_NETWORK === 'ukmesh'
+    && process.env.VITE_APP_HOSTNAME === 'www.ukmesh.com'
+    && process.env.VITE_GUIDED_MCRS !== 'true' && !process.env.VITE_DEV_MQTT_URL)) {
+  throw new Error('Public signed registration requires the dedicated www.ukmesh.com website build');
+}
+const guidedMcrs = publicGuided || productionTarget === 'dev-website' && process.env.VITE_SITE === 'dev'
   && process.env.VITE_NETWORK === 'test' && process.env.VITE_GUIDED_MCRS === 'true';
 const localApiTarget = process.env.UKMESH_DEV_API_TARGET || 'http://localhost:3000';
 export default defineConfig(({ command }) => ({
   define: {
+    __UKMESH_PUBLIC_GUIDED__: JSON.stringify(publicGuided),
     __UKMESH_GUIDED_MCRS__: JSON.stringify(guidedMcrs),
     ...command === 'build' ? { 'import.meta.env.VITE_BUILD_TARGET': JSON.stringify(productionTarget) } : {},
   },
   plugins: [{
-    name: 'guided-flasher-dev-boundary',
+    name: 'guided-flasher-site-boundary',
     apply: 'build',
     generateBundle(_, output) {
       if (guidedMcrs) return;
       for (const item of Object.values(output)) {
         if (item.type === 'chunk' && Object.keys(item.modules).some(id =>
           /\/features\/mcrs\/guided\/(?!Entry\.tsx$)/.test(id.replaceAll('\\', '/')))) {
-          this.error('Guided flasher modules require the opt-in UK Mesh DEV website build');
+          this.error('Guided flasher modules require an opted-in UK Mesh website build');
         }
       }
     },
@@ -69,9 +77,9 @@ export default defineConfig(({ command }) => ({
       return `export default import.meta.ROLLUP_FILE_URL_${reference};`;
     },
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'build-target.json', source: JSON.stringify({ target: productionTarget }) });
+      this.emitFile({ type: 'asset', fileName: 'build-target.json', source: JSON.stringify({ target: productionTarget, ...(publicGuided ? { publicGuided: true } : {}) }) });
       this.emitFile({ type: 'asset', fileName: 'assets/maplibre-LICENSE.txt', source: fs.readFileSync(path.resolve('node_modules/maplibre-gl/LICENSE.txt'), 'utf8') });
-      if (productionTarget === 'dev-website') {
+      if (productionTarget === 'dev-website' || publicGuided) {
         const packages = [
           ['esptool-js', 'LICENSE'],
           ['@noble/hashes', 'LICENSE'],

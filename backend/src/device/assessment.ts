@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { withEnrollmentTransaction as transaction } from '../owner/ownerAuth.js';
-import { day, matchAllowance, type DeviceConfig } from './config.js';
+import { day, matchAllowance, network, type DeviceConfig } from './config.js';
 import { checkStreams } from './abuse.js';
 import { gauges, outcomes } from './metrics.js';
 
@@ -25,7 +25,7 @@ export async function evidence(client: PoolClient, key: string, owner: string, f
   const result = (await client.query<{ distinct: number; matched: number; witnesses: string[]; timeline: number[]; serious: number }>(
     `WITH candidate AS MATERIALIZED (
        SELECT packet_id,network,received_at FROM core.device_receipts
-         WHERE node_id=$1 AND received_at >= $2 AND received_at < $3
+         WHERE node_id=$1 AND network=$6 AND received_at >= $2 AND received_at < $3
      ), matches AS MATERIALIZED (
        SELECT c.packet_id,c.received_at,w.mqtt_username FROM candidate c
          JOIN core.device_witnesses w ON w.network=c.network AND w.packet_id=c.packet_id
@@ -53,7 +53,7 @@ export async function evidence(client: PoolClient, key: string, owner: string, f
        ARRAY(SELECT DISTINCT mqtt_username FROM matches ORDER BY mqtt_username) AS witnesses,
        ARRAY(SELECT DISTINCT hour FROM earliest ORDER BY hour) AS timeline,
        (SELECT count(*)::int FROM core.device_incidents WHERE node_id=$1 AND serious AND resolved_at IS NULL) AS serious`,
-    [key,start,end,owner,first])).rows[0]!;
+    [key,start,end,owner,first,network])).rows[0]!;
   const { distinct,matched,serious,witnesses,timeline } = result;
   return { start, totals: { distinct, matched, owners: witnesses.length, hours: timeline.length, serious }, witnesses, timeline };
 }

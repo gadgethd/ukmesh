@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+declare const __UKMESH_PUBLIC_GUIDED__: boolean;
 declare const __UKMESH_GUIDED_MCRS__: boolean;
 
 interface ImportMetaEnv {
@@ -7,6 +8,8 @@ interface ImportMetaEnv {
   readonly VITE_BUILD_TARGET: string | undefined;
   readonly VITE_SITE:         string; // 'ukmesh' | 'dev'
   readonly VITE_NETWORK:      string; // 'ukmesh' | 'test'
+  readonly VITE_DEV_MQTT_URL: string | undefined;
+  readonly VITE_DEV_TOOL_EMBEDS: string | undefined;
   readonly VITE_OBSERVER_ID: string;
   readonly VITE_SITE_DISPLAY_NAME: string;
   readonly VITE_SITE_FOOTER_NAME: string;

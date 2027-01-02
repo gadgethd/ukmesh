@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mqttPacket, { type IConnectPacket, type IPublishPacket } from 'mqtt-packet';
-import { deviceConfig } from './config.js';
+import { deviceConfig, network } from './config.js';
 import { frame, topic, validatePublish, verifyConnect, verifyToken, verifyWill } from './wire.js';
 import { identity, connectFrame, statusPayload, publishFrame, login } from '../../test/deviceFixture.js';
 import { seal, unseal } from './relay.js';
@@ -9,6 +9,31 @@ import { seal, unseal } from './relay.js';
 test('default switches cannot enable registration on other origins', () => {
   assert.equal(deviceConfig({}).registration,false);
   assert.equal(deviceConfig({ UKMESH_DEVICE_REGISTRATION:'true',UKMESH_DEVICE_ENV:'dev',UKMESH_DEVICE_ORIGIN:'https://ukmesh.com' }).registration,false);
+});
+test('permanent registration requires an explicit signed-only public site', () => {
+  const input = { UKMESH_DEVICE_REGISTRATION:'true', UKMESH_DEVICE_MQTT:'true', UKMESH_DEVICE_PROMOTION:'true',
+    UKMESH_DEVICE_MIGRATION:'true', UKMESH_DEVICE_TEMPORARY:'false', MQTT_SELF_ENROLLMENT:'false',
+    UKMESH_DEVICE_ORIGIN:'https://www.ukmesh.com', UKMESH_DEVICE_ENV:'production' };
+  const config = deviceConfig(input);
+  assert.ok(config.registration && config.transport && config.promotion);
+  assert.ok(!config.migration && !config.temporary && !config.dev);
+  assert.equal(config.network,'ukmesh');
+  assert.equal(config.topicRoot,'meshcore');
+  for (const settings of [{ UKMESH_DEVICE_ENV:'dev' }, { UKMESH_DEVICE_ORIGIN:'https://dev.ukmesh.com' },
+    { UKMESH_DEVICE_TEMPORARY:'true' }, { UKMESH_DEVICE_TEMPORARY:'' }, { MQTT_SELF_ENROLLMENT:'true' }]) {
+    const disabled = deviceConfig({...input,...settings});
+    assert.ok(!disabled.enabled && !disabled.registration && !disabled.transport && !disabled.promotion);
+  }
+});
+test('other site device topics and token audiences are never accepted', async () => {
+  const device = identity();
+  const now = Math.floor(Date.now()/1000);
+  const aud = network === 'ukmesh' ? 'dev.ukmesh.com' : 'www.ukmesh.com';
+  const prefix = network === 'ukmesh' ? 'meshcore-test' : 'meshcore';
+  await assert.rejects(verifyToken(connectFrame(device,now).username!,login(device,now,{aud}),now), /audience/);
+  const packet = publishFrame(device.key);
+  packet.topic = [prefix,'LHR',device.key,'packets'].join('/');
+  await assert.rejects(validatePublish(packet,device.key,'LHR',Date.now()), /topic/);
 });
 test('firmware header, full key, signature, audience, one hour lifetime and clock skew', async () => {
   const device = identity();
