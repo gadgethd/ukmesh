@@ -213,8 +213,10 @@ Password: <your password>`}</pre>
               to flash a firmware build with the MQTT bridge built in directly to your repeater node — no separate Linux device needed.
             </>}
           </div>
-          <h3>Topic settings for password-based observers</h3>
-          {hasGuidedFlasher() && <p>Skip these manual settings if you used the USB guide. It has already set the topic and device authentication.</p>}
+          {hasGuidedFlasher() ? <>
+            <h3>Topic settings for password-based observers</h3>
+            <p>Skip these manual settings if you used the USB guide. It has already set the topic and device authentication.</p>
+          </> : <h3>Firmware MQTT settings: change the default topic root</h3>}
           <p>
             The firmware default <code>meshcore</code> is incomplete for this broker. Your MQTT login may succeed
             while the broker denies every publish, leaving the device invisible on the dashboard.
