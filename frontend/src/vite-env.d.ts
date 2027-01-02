@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+declare const __UKMESH_GUIDED_MCRS__: boolean;
+
 interface ImportMetaEnv {
   readonly VITE_APP_HOSTNAME: string;
   readonly VITE_BUILD_TARGET: string | undefined;

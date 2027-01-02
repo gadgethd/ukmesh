@@ -4,6 +4,8 @@
 !.env.example
 **/node_modules
 **/dist
+**/guided-dist
+**/.device-dev
 **/.vite
 **/__pycache__
 **/.pytest_cache

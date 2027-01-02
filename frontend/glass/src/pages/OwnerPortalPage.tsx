@@ -5,6 +5,7 @@ import './owner-portal.css';
 import './owner/owner-reading.css';
 import './radio-journey.css';
 import { NavigationIcon } from './shared/SiteNavigation.js';
+import { hasGuidedFlasher } from '../features/mcrs/guidedEnabled.js';
 import React from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
@@ -50,16 +51,16 @@ function OwnerAccount() {
               <p>Sign in with your existing UK Mesh account. Once you verify the repeater, it will appear in My repeaters.</p>
             </> : <>
               <h2>Owner portal</h2>
-              <p>Manage the repeaters linked to your MQTT account, compare signal strength and choose where to share packets.</p>
+              <p>{hasGuidedFlasher()?'Check reporting, follow verification and manage your linked repeaters.':'Manage the repeaters linked to your MQTT account, compare signal strength and choose where to share packets.'}</p>
               <nav aria-label="Observer help">
-                {hasMcrsFlasher() && <Link to="/flash?mode=manual"><NavigationIcon name="register"/>Register an observer</Link>}
+                {hasMcrsFlasher() && <Link to={hasGuidedFlasher()?'/flash?mode=register':'/flash?mode=manual'}><NavigationIcon name="register"/>Register an observer</Link>}
                 <Link to="/docs#topic-4"><NavigationIcon name="book"/>MQTT troubleshooting</Link>
                 <Link to="/health-check"><NavigationIcon name="health"/>Check radio reception</Link>
               </nav>
             </>}
           </div>
           <div className="owner-signin">
-            <OwnerLoginSection username={mqttUsername} password={mqttPassword} submitting={submitting} error={error}
+            <OwnerLoginSection guided={hasGuidedFlasher()} username={mqttUsername} password={mqttPassword} submitting={submitting} error={error}
               onUsername={setMqttUsername} onPassword={setMqttPassword} onSubmit={handleLogin} />
             {Preview && !linkingRepeater && <Link className="site-btn site-btn--ghost owner-preview-button" to="?view=preview">
               <NavigationIcon name="stats"/>Preview dashboard · read only

@@ -56,7 +56,9 @@ export function planOperatorConfiguredOwnerGrantSync(
   const currentByKey = new Map(current.map((grant) => [grantKey(grant), grant]));
   const actions: OwnerGrantReconciliationAction[] = [];
 
+  const reservedKeys = new Set(current.filter(row => row.verificationMethod === 'usb-proof').map(row => row.nodeId));
   for (const grant of desired) {
+    if (reservedKeys.has(grant.nodeId)) continue;
     const row = currentByKey.get(grantKey(grant));
     if (row?.revokedAt && row.revocationReason === OWNER_REMOVAL_REASON) continue;
     if (row && !row.revokedAt &&

@@ -48,6 +48,23 @@ export function retentionDeleteSql(target: RetentionTarget): string {
   // Identifiers come from the closed RetentionTarget union above. PostgreSQL
   // cannot parameterize identifiers, but the retention interval and batch size
   // remain parameters.
+  if (policyForTarget(target.table).kind === 'row-table') {
+    // A whole delivery batch can have the same timestamp. Select physical
+    // tuples for this statement only, including the partition in their key.
+    // An updated row gets a new ctid and is reconsidered on the next pass.
+    // SELECT FOR UPDATE would require extra runtime grants on audit tables.
+    return `WITH expired AS MATERIALIZED (
+         SELECT tableoid AS relation, ctid AS location
+         FROM ${target.qualifiedTable ?? target.table}
+         WHERE ${target.timestampColumn} < NOW() - $1::interval
+           ${target.extraPredicate ? `AND ${target.extraPredicate}` : ''}
+         ORDER BY ${target.timestampColumn} ASC, tableoid, ctid
+         LIMIT $2
+       )
+       DELETE FROM ${target.qualifiedTable ?? target.table} AS target USING expired
+       WHERE target.tableoid = expired.relation AND target.ctid = expired.location
+         ${target.extraPredicate ? `AND ${target.extraPredicate}` : ''}`;
+  }
   // Compressed hypertables reject ctid (transparent decompression only
   // supports tableoid), so bound the batch by the oldest retained timestamp
   // instead of physical row identity. A NULL boundary (nothing expired) makes

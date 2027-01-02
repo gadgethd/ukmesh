@@ -1,0 +1,438 @@
+{
+  "window": [
+    "2026-11-26T23:13:57.546Z",
+    "2026-11-27T23:13:57.546Z"
+  ],
+  "results": {
+    "api_recent_packets": {
+      "count": 100,
+      "sha256": "07d3250917ffcee58843793ff726f8b664f24d076ac26a0394e806c56a26659f"
+    },
+    "ml_networks": {
+      "count": 2,
+      "sha256": "f6bbeed022e64eac99bb84aa41ad166ec820cd4c8426c03f1b64720474294c5f"
+    },
+    "ml_training": {
+      "count": 1053,
+      "sha256": "7e851389d3925b13ecca6fd977061dc7045895e60ea4d2f2ab2cd761f447349f"
+    },
+    "privacy_endpoint": {
+      "count": 1,
+      "sha256": "1114782a33e8e7103d027253c8f879cf43f9ab7b24665fe80b06f5fee26de2bf"
+    },
+    "historical_paths": {
+      "count": 2,
+      "sha256": "4b308612b9df16a0e4252d994ffe12a6e335fd362ec564ef1850e0414f124cf4"
+    },
+    "path_trend_raw": {
+      "count": 8,
+      "sha256": "f2c1312052c115e7dede41640e0ad003032a512dfa79c81e688c83410e1e07fb"
+    }
+  },
+  "engine": {
+    "postgres": "16.11",
+    "timescale": "2.25.1"
+  },
+  "stages": {
+    "legacy": {
+      "recordedAt": "2027-01-02T01:23:36.878Z",
+      "databaseBytes": 14005465571,
+      "packetTable": "mesh.packets",
+      "dictionaryBytes": 0,
+      "packetBytesIncludingDictionaries": 10532765696,
+      "hypertables": {
+        "mesh.packets": {
+          "chunks": 19,
+          "compressed": 0,
+          "total_bytes": 10532765696,
+          "index_bytes": 4535705600,
+          "residual_index_bytes": 0
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 0,
+          "total_bytes": 388079616,
+          "index_bytes": 237944832,
+          "residual_index_bytes": 0
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 0,
+          "total_bytes": 1505550336,
+          "index_bytes": 575119360,
+          "residual_index_bytes": 0
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 0,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            253.9,
+            51.5,
+            61.3
+          ],
+          "medianMs": 61.3
+        },
+        "ml_networks": {
+          "ms": [
+            3758.1,
+            1453.8,
+            801.1
+          ],
+          "medianMs": 1453.8
+        },
+        "ml_training": {
+          "ms": [
+            772.4,
+            720.7,
+            546.1
+          ],
+          "medianMs": 720.7
+        },
+        "privacy_endpoint": {
+          "ms": [
+            1014.8,
+            1098.6,
+            1050.9
+          ],
+          "medianMs": 1050.9
+        },
+        "historical_paths": {
+          "ms": [
+            834.4,
+            546.6,
+            491
+          ],
+          "medianMs": 546.6
+        },
+        "path_trend_raw": {
+          "ms": [
+            99.5,
+            44.2,
+            39
+          ],
+          "medianMs": 44.2
+        },
+        "path_trend_daily": {
+          "ms": [
+            36.9,
+            32.8,
+            28.7
+          ],
+          "medianMs": 32.8
+        }
+      }
+    },
+    "compressed": {
+      "recordedAt": "2027-01-02T01:35:09.645Z",
+      "databaseBytes": 2662027747,
+      "packetTable": "mesh.packets",
+      "dictionaryBytes": 0,
+      "packetBytesIncludingDictionaries": 921198592,
+      "hypertables": {
+        "mesh.packets": {
+          "chunks": 19,
+          "compressed": 17,
+          "total_bytes": 921198592,
+          "index_bytes": 29753344,
+          "residual_index_bytes": 3063808
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 28475392,
+          "index_bytes": 1966080,
+          "residual_index_bytes": 294912
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 126984192,
+          "index_bytes": 3579904,
+          "residual_index_bytes": 98304
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 1,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            129.3,
+            56.1,
+            53.7
+          ],
+          "medianMs": 56.1
+        },
+        "ml_networks": {
+          "ms": [
+            1634,
+            243.6,
+            247.9
+          ],
+          "medianMs": 247.9
+        },
+        "ml_training": {
+          "ms": [
+            1427.9,
+            765.9,
+            919.4
+          ],
+          "medianMs": 919.4
+        },
+        "privacy_endpoint": {
+          "ms": [
+            78.6,
+            54.8,
+            90.6
+          ],
+          "medianMs": 78.6
+        },
+        "historical_paths": {
+          "ms": [
+            1030,
+            829.2,
+            818.4
+          ],
+          "medianMs": 829.2
+        },
+        "path_trend_raw": {
+          "ms": [
+            431.1,
+            40.3,
+            31.5
+          ],
+          "medianMs": 40.3
+        },
+        "path_trend_daily": {
+          "ms": [
+            25.6,
+            21.8,
+            21.6
+          ],
+          "medianMs": 21.8
+        }
+      }
+    },
+    "split": {
+      "recordedAt": "2027-01-02T02:12:31.258Z",
+      "databaseBytes": 5214278115,
+      "packetTable": "packet_store.packets",
+      "dictionaryBytes": 40976384,
+      "packetBytesIncludingDictionaries": 3470852096,
+      "hypertables": {
+        "packet_store.packets": {
+          "chunks": 19,
+          "compressed": 0,
+          "total_bytes": 3429875712,
+          "index_bytes": 1529208832,
+          "residual_index_bytes": 0
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 27787264,
+          "index_bytes": 1277952,
+          "residual_index_bytes": 458752
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 126984192,
+          "index_bytes": 3579904,
+          "residual_index_bytes": 98304
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 1,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            188.9,
+            80.9,
+            64
+          ],
+          "medianMs": 80.9
+        },
+        "ml_networks": {
+          "ms": [
+            1008.6,
+            482.5,
+            153.3
+          ],
+          "medianMs": 482.5
+        },
+        "ml_training": {
+          "ms": [
+            865.4,
+            402.8,
+            346.8
+          ],
+          "medianMs": 402.8
+        },
+        "privacy_endpoint": {
+          "ms": [
+            875.9,
+            899.4,
+            592.6
+          ],
+          "medianMs": 875.9
+        },
+        "privacy_worker": {
+          "ms": [
+            632.4,
+            1277.8,
+            2219
+          ],
+          "medianMs": 1277.8
+        },
+        "historical_paths": {
+          "ms": [
+            1232.7,
+            996,
+            1052.3
+          ],
+          "medianMs": 1052.3
+        },
+        "path_trend_raw": {
+          "ms": [
+            165.2,
+            37.7,
+            51.1
+          ],
+          "medianMs": 51.1
+        },
+        "path_trend_daily": {
+          "ms": [
+            51.2,
+            35.4,
+            42.8
+          ],
+          "medianMs": 42.8
+        }
+      }
+    },
+    "final": {
+      "recordedAt": "2027-01-02T02:14:12.187Z",
+      "databaseBytes": 2201063907,
+      "packetTable": "packet_store.packets",
+      "dictionaryBytes": 40976384,
+      "packetBytesIncludingDictionaries": 458874880,
+      "hypertables": {
+        "packet_store.packets": {
+          "chunks": 19,
+          "compressed": 17,
+          "total_bytes": 417898496,
+          "index_bytes": 11657216,
+          "residual_index_bytes": 1949696
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 27787264,
+          "index_bytes": 1277952,
+          "residual_index_bytes": 458752
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 126984192,
+          "index_bytes": 3579904,
+          "residual_index_bytes": 98304
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 1,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            288.8,
+            81.4,
+            84.1
+          ],
+          "medianMs": 84.1
+        },
+        "ml_networks": {
+          "ms": [
+            1955.5,
+            445.7,
+            438.8
+          ],
+          "medianMs": 445.7
+        },
+        "ml_training": {
+          "ms": [
+            823.6,
+            625.9,
+            491
+          ],
+          "medianMs": 625.9
+        },
+        "privacy_endpoint": {
+          "ms": [
+            124.8,
+            130.9,
+            138.4
+          ],
+          "medianMs": 130.9
+        },
+        "privacy_worker": {
+          "ms": [
+            61.7,
+            62,
+            54
+          ],
+          "medianMs": 61.7
+        },
+        "historical_paths": {
+          "ms": [
+            1012.3,
+            869.4,
+            848
+          ],
+          "medianMs": 869.4
+        },
+        "path_trend_raw": {
+          "ms": [
+            212.8,
+            45.2,
+            39.8
+          ],
+          "medianMs": 45.2
+        },
+        "path_trend_daily": {
+          "ms": [
+            28.4,
+            24.2,
+            30.1
+          ],
+          "medianMs": 28.4
+        }
+      }
+    }
+  }
+}

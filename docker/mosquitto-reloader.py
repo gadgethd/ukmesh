@@ -297,22 +297,28 @@ class Handler(BaseHTTPRequestHandler):
         supplied = self.headers.get("Authorization", "")
         expected = f"Bearer {TOKEN}"
         enroll = self.path in ("/enroll", "/username-available") and os.environ.get("MQTT_SELF_ENROLLMENT") == "true"
-        if self.path != "/reload" and not enroll:
+        # Signed owner accounts may check names without ever enabling /enroll.
+        inventory = (self.path == "/username-available"
+                     and os.environ.get("UKMESH_DEVICE_INVENTORY") == "true"
+                     and os.environ.get("UKMESH_DEVICE_ENV") == "dev"
+                     and os.environ.get("UKMESH_DEVICE_ORIGIN") == "https://dev.ukmesh.com")
+        if self.path != "/reload" and not (enroll or inventory):
             self._send(404, b'{"error":"not found"}')
             return
         if not hmac.compare_digest(supplied, expected):
             self._send(403, b'{"error":"forbidden"}')
             return
         length = int(self.headers.get("Content-Length", "0") or "0")
-        if length < 0 or length > (512 if enroll else 16):
+        if length < 0 or length > (512 if enroll or inventory else 16):
             self._send(413, b'{"error":"payload too large"}')
             return
         payload = self.rfile.read(length)
         try:
             with RELOAD_LOCK:
-                if enroll:
+                if enroll or inventory:
                     try:
-                        require_scoped_broker()
+                        if not inventory:
+                            require_scoped_broker()
                         record = json.loads(payload)
                         if self.path == "/username-available":
                             self._send(204 if username_available(record["username"]) else 409)

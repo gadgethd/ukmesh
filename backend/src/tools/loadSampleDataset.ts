@@ -9,6 +9,7 @@
  * is never committed. This tool never logs row payloads.
  */
 import pg from 'pg';
+import { physicalTable } from '../db/compression.js';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
 import { createGunzip } from 'node:zlib';
@@ -50,7 +51,11 @@ async function stageCsv(
 }
 
 async function resetTables(client: pg.Client): Promise<void> {
-  await client.query(`TRUNCATE TABLE mesh.packets, mesh.packet_paths, mesh.multibyte_path_facts,
+  const target = await physicalTable(client, { table: 'packets' });
+  const packets = target === 'packet_store.packets'
+    ? 'packet_store.packets, packet_store.bodies, packet_store.nodes, packet_store.topics, packet_store.hash_aliases, packet_store.copy_windows'
+    : 'mesh.packets';
+  await client.query(`TRUNCATE TABLE ${packets}, mesh.packet_paths, mesh.multibyte_path_facts,
     mesh.ingest_observation_ledger, mesh.ingest_observation_archive, mesh.ingest_observation_tombstones,
     core.node_status_samples, core.node_links, core.nodes CASCADE`);
   await client.query('DELETE FROM mesh.multibyte_path_fact_state');
@@ -259,7 +264,10 @@ export async function loadSampleDataset(args: string[]): Promise<void> {
     // Keep node triggers enabled even in fast mode: they maintain private
     // prefixes and the authoritative visibility generation.
     const nodes = await loadNodes(client, files.nodes, shiftMs);
-    if (fast) {
+    const packetTable = await physicalTable(client,{ table:'packets' });
+    // Replica mode disables the compact view's only writer as well as the
+    // classifier. Preserve the writer and run normal triggers in this layout.
+    if (fast && packetTable === 'mesh.packets') {
       await client.query('SAVEPOINT fast_mode');
       try {
         await client.query('SET LOCAL session_replication_role = replica');
@@ -277,7 +285,7 @@ export async function loadSampleDataset(args: string[]): Promise<void> {
       status: flag(args, 'omit-packets') ? 0 : await loadStatusSamples(client, files.status, shiftMs),
     };
     await invalidatePrivacyState(client);
-    await client.query('ANALYZE core.nodes; ANALYZE mesh.packets; ANALYZE core.node_links; ANALYZE core.node_status_samples');
+    await client.query(`ANALYZE core.nodes; ANALYZE ${packetTable}; ANALYZE core.node_links; ANALYZE core.node_status_samples`);
     await client.query('COMMIT');
 
     const result = await client.query<{ label: string; rows: string }>(

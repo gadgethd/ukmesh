@@ -211,7 +211,7 @@ test('base schema and every migration apply to a brand-new database', {
   // in their domain namespace with the reviewed chunk interval intact.
   assert.deepEqual(hypertables.rows, [
     { hypertable_schema: 'core', hypertable_name: 'node_neighbor_samples', time_interval: '7 days', compression_enabled: true },
-    { hypertable_schema: 'core', hypertable_name: 'node_status_samples', time_interval: '7 days', compression_enabled: true },
+    { hypertable_schema: 'core', hypertable_name: 'node_status_samples', time_interval: '1 day', compression_enabled: true },
     { hypertable_schema: 'mesh', hypertable_name: 'ingest_observation_archive', time_interval: '7 days', compression_enabled: true },
     { hypertable_schema: 'mesh', hypertable_name: 'packet_paths', time_interval: '7 days', compression_enabled: true },
     { hypertable_schema: 'mesh', hypertable_name: 'packets', time_interval: '1 day', compression_enabled: true },
@@ -235,11 +235,11 @@ test('base schema and every migration apply to a brand-new database', {
   assert.deepEqual(jobs.rows, [
     { hypertable_schema: 'core', hypertable_name: 'node_neighbor_samples', proc_name: 'policy_compression', interval_value: '1 day' },
     { hypertable_schema: 'core', hypertable_name: 'node_neighbor_samples', proc_name: 'policy_retention', interval_value: '7 days' },
-    { hypertable_schema: 'core', hypertable_name: 'node_status_samples', proc_name: 'policy_compression', interval_value: '14 days' },
+    { hypertable_schema: 'core', hypertable_name: 'node_status_samples', proc_name: 'policy_compression', interval_value: '3 days' },
     { hypertable_schema: 'core', hypertable_name: 'node_status_samples', proc_name: 'policy_retention', interval_value: '180 days' },
     { hypertable_schema: 'mesh', hypertable_name: 'ingest_observation_archive', proc_name: 'policy_compression', interval_value: '14 days' },
-    { hypertable_schema: 'mesh', hypertable_name: 'packet_paths', proc_name: 'policy_compression', interval_value: '14 days' },
-    { hypertable_schema: 'mesh', hypertable_name: 'packets', proc_name: 'policy_compression', interval_value: '14 days' },
+    { hypertable_schema: 'mesh', hypertable_name: 'packet_paths', proc_name: 'policy_compression', interval_value: '7 days' },
+    { hypertable_schema: 'mesh', hypertable_name: 'packets', proc_name: 'policy_compression', interval_value: '3 days' },
     { hypertable_schema: 'mesh', hypertable_name: 'packets', proc_name: 'policy_retention', interval_value: '30 days' },
   ]);
   assert.equal(jobs.rows.some(

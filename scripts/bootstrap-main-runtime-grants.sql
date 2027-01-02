@@ -20,6 +20,7 @@ $scope$;
 -- ops.channel_blocklist directly. Owner authentication lives in another DB.
 GRANT SELECT ON
   core.nodes, core.node_counted_adverts, core.node_coverage,
+  core.public_path_nodes, core.public_repeater_masks,
   core.node_identity_aliases, core.node_identity_match_evidence, core.node_identity_refresh_state,
   core.node_identity_nodes, core.node_identity_links, core.node_identity_packets,
   core.node_identity_sightings, core.node_identity_status_samples, core.node_identity_link_radio_reports,
@@ -28,11 +29,11 @@ GRANT SELECT ON
   core.observer_region_observer_sightings, core.observer_region_packet_sightings,
   core.observer_registration_requests, core.observers, core.private_node_prefixes,
   core.owner_alert_rules, core.owner_alert_deliveries, core.owner_alert_delivery_attempts,
-  core.owner_packet_share_rules, core.owner_packet_share_deliveries,
+  core.owner_packet_share_rules, core.owner_packet_share_deliveries, core.owner_packet_share_delivery_history,
   core.owner_public_feed_nodes, core.owner_public_feed_settings,
   core.planned_node_publications, core.region_scope_members, core.region_scope_run,
   core.region_scope_stats, core.region_scope_unattributed, core.repeater_scope_status,
-  mesh.packets, mesh.packet_paths, mesh.packet_decryptions,
+  mesh.packets, mesh.packets_search, mesh.packet_alias_keys, mesh.packet_paths, mesh.packet_decryptions,
   mesh.packet_daily_stats, mesh.packet_hourly_stats,
   mesh.multibyte_path_facts, mesh.multibyte_path_fact_state, mesh.message_tags,
   mesh.packet_forwarding_outbox,
@@ -44,6 +45,7 @@ GRANT SELECT ON
   analytics.path_slow_resolutions, analytics.path_transition_priors,
   analytics.spam_suspects, analytics.spam_message_incidents, analytics.spam_message_members,
   analytics.stats_chart_snapshots, analytics.stats_chart_snapshot_versions,
+  analytics.decoded_multibyte_paths, analytics.visible_path_days,
   ops.frontend_error_events, ops.operational_check_results, ops.operator_audit_events,
   ops.packet_visibility_materialization_state, ops.privacy_rematerialization_queue,
   ops.public_visibility_state, ops.worker_health_current, ops.worker_health_snapshots,
@@ -93,7 +95,7 @@ GRANT SELECT ON
   core.node_network_sightings, core.observer_region_observer_sightings,
   core.observer_region_packet_sightings,
   core.owner_packet_share_rules, core.owner_public_feed_nodes, core.owner_public_feed_settings,
-  mesh.packets, mesh.packet_paths, mesh.packet_daily_stats, mesh.packet_hourly_stats,
+  mesh.packets, mesh.packets_search, mesh.packet_alias_keys, mesh.packet_paths, mesh.packet_daily_stats, mesh.packet_hourly_stats,
   mesh.ingest_observation_ledger, mesh.ingest_observation_tombstones,
   mesh.ingest_observation_archive, mesh.ingest_observation_ledger_coverage,
   mesh.multibyte_path_facts, mesh.packet_forwarding_outbox,
@@ -140,6 +142,15 @@ GRANT INSERT, UPDATE ON mesh.multibyte_path_facts, mesh.multibyte_path_fact_stat
   analytics.stats_chart_snapshots, analytics.stats_chart_snapshot_versions TO meshcore_worker;
 GRANT UPDATE ON core.observer_registration_requests TO meshcore_worker;
 GRANT UPDATE ON mesh.packets, mesh.packet_paths TO meshcore_worker;
+-- Keep staged rows inaccessible. Restore the two narrow worker capabilities
+-- only for databases where the verified compact cutover was committed.
+DO $packet_maintenance$
+BEGIN
+  IF EXISTS (SELECT FROM packet_store.cutover) THEN
+    GRANT EXECUTE ON FUNCTION packet_store.find_node(text) TO meshcore_worker;
+    GRANT SELECT, UPDATE (is_private, visibility_ok) ON packet_store.maintenance_packets TO meshcore_worker;
+  END IF;
+END $packet_maintenance$;
 GRANT DELETE ON ops.frontend_error_events, ops.operational_check_results,
   core.observer_region_packet_sightings, core.owner_packet_share_deliveries,
   ops.public_feed_deliveries, analytics.ml_model_variant_packet_results,

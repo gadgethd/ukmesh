@@ -198,6 +198,8 @@ const LEGACY_DUPLICATE_PREFIXES = new Map<string, ReadonlySet<string>>([
   ['136', new Set(['136_node_status_radio.sql', '136_public_snapshot_visibility.sql'])],
   ['137', new Set(['137_node_lookup_index.sql', '137_owner_role_grants.sql'])],
   ['138', new Set(['138_indexed_identity_lookup.sql', MAIN_HOURLY_ROLLUP_MIGRATION])],
+  // DEV already applied the device migration under this ledger name.
+  ['170', new Set(['170_device_observers.sql', '170_private_repeater_display.sql'])],
 ]);
 
 export interface MigrationFile {

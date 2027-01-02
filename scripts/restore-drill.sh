@@ -34,7 +34,19 @@ for command in docker openssl jq tar sha256sum stat head realpath git; do
   }
 done
 application_source_revision="$(git -C "$project_dir" rev-parse HEAD)"
-if [ -n "$(git -C "$project_dir" status --porcelain --untracked-files=normal)" ]; then
+dev_drill=false
+if [[ ${BACKUP_PROFILE:-live} == ukmesh-dev ]]; then
+  # Dev is built locally. Require the separately selected immutable image
+  # and a signed Dev-only dataset marker. Never build from a dirty tree.
+  [[ ${RESTORE_DEV_IMAGE_ID:-} =~ ^sha256:[0-9a-f]{64}$ && -z ${RESTORE_BACKEND_IMAGE:-} ]] || {
+    echo "Set RESTORE_DEV_IMAGE_ID to the exact Dev backend image ID" >&2; exit 78;
+  }
+  dev_drill=true
+  export DOCKER_HOST=unix:///var/run/docker.sock
+  unset DOCKER_CONTEXT
+elif [[ ${BACKUP_PROFILE:-live} != live ]]; then
+  echo "Unknown backup profile" >&2; exit 64
+elif [ -n "$(git -C "$project_dir" status --porcelain --untracked-files=normal)" ]; then
   echo "restore verification requires a clean candidate checkout so its application image identifies one source revision" >&2
   exit 78
 fi
@@ -55,6 +67,8 @@ openssl dgst -sha256 -verify "$backup_verify_key" \
 
 test "$(jq -r '.format' "$backup_receipt")" = "meshcore-backup-receipt-v1"
 test "$(jq -r '.status' "$backup_receipt")" = "complete"
+jq -e --argjson dev "$dev_drill" '((.datasets // []) | any(.=="ukmesh_dev")) == $dev' \
+  "$backup_receipt" >/dev/null || { echo "Signed backup profile mismatch" >&2; exit 65; }
 backup_id="$(jq -r '.backup_id' "$backup_receipt")"
 source_revision="$(jq -r '.source_revision' "$backup_receipt")"
 expected_archive_sha="$(jq -r '.archive_sha256' "$backup_receipt")"
@@ -185,6 +199,8 @@ esac
 manifest_path="$payload_dir/manifest.json"
 jq -e '.format == "meshcore-backup-manifest-v1" and (.files | type == "object")' \
   "$manifest_path" >/dev/null
+jq -e --argjson dev "$dev_drill" '((.datasets // []) | any(.=="ukmesh_dev")) == $dev' \
+  "$manifest_path" >/dev/null || { echo "Archive profile mismatch" >&2; exit 65; }
 while IFS= read -r payload_name; do
   if ! [[ "$payload_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     echo "unsafe payload name in backup manifest: $payload_name" >&2
@@ -232,29 +248,45 @@ for required_payload in \
 done
 bash "$script_dir/lib/restore-healthcheck.sh" "$payload_dir/health-check.json" "$tmp_dir/health-check-data"
 infra_configuration_members="$(tar -tzf "$payload_dir/infra-configuration.tgz")"
-for required_infra_configuration in \
-  .env docker-compose.yml README.md ROLLBACK.md; do
+configuration_members="$(tar -tzf "$payload_dir/configuration.tgz")"
+mosquitto_configuration_members="$(tar -tzf "$payload_dir/mosquitto-config.tgz")"
+mosquitto_files=(mosquitto/mosquitto.conf mosquitto/acl)
+redis_appendonly=yes
+if [[ "$dev_drill" == true ]]; then
+  [[ $source_revision == "$application_source_revision" && $owner_db == meshcore_owner_auth ]]
+  jq -e '.files["dev-image-id.txt"] and .files["dev-image.tar.gz"] and .files["dev-owner-baseline.json"]' \
+    "$manifest_path" >/dev/null
+  [[ $(cat "$payload_dir/dev-image-id.txt") == "$RESTORE_DEV_IMAGE_ID" ]]
+  infra_files=(docker-compose.postgres.yml scripts/local-sample/compose.yml scripts/local-sample/mosquitto-test.conf
+    scripts/local-sample/mosquitto-lifecycle.sh scripts/local-sample/mosquitto-acl dev-infrastructure.json)
+  configuration_files=(docker-compose.yml scripts/full-dev/compose.yml scripts/full-dev/environment.sh
+    Dockerfile.backend backend/src/db/schema/base.sql scripts/storage/dev-backup.sh scripts/restore-drill.sh dev-services.json)
+  # A Dev capture uses a complete RDB checkpoint. Starting with a fresh
+  # append-only log instead would ignore the restored snapshot.
+  redis_appendonly=no
+else
+  infra_files=(.env docker-compose.yml README.md ROLLBACK.md)
+  configuration_files=(.env docker-compose.yml docker-compose.live.yml docker-compose.ci.yml
+    Dockerfile.backend Dockerfile.mosquitto-reloader
+    anubis/botPolicy.yaml logging/prometheus.yml logging/alertmanager.yml
+    backend/src/db/schema/base.sql scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh
+    scripts/replace-container.sh)
+  mosquitto_files+=(mosquitto/passwd)
+fi
+for required_infra_configuration in "${infra_files[@]}"; do
   grep -Fx "$required_infra_configuration" \
     <<<"$infra_configuration_members" >/dev/null || {
       echo "missing protected infra recovery configuration: $required_infra_configuration" >&2
       exit 65
     }
 done
-configuration_members="$(tar -tzf "$payload_dir/configuration.tgz")"
-for required_configuration in \
-  .env docker-compose.yml docker-compose.live.yml docker-compose.ci.yml \
-  Dockerfile.backend Dockerfile.mosquitto-reloader \
-  anubis/botPolicy.yaml logging/prometheus.yml logging/alertmanager.yml \
-  backend/src/db/schema/base.sql scripts/backup.sh scripts/restore-drill.sh scripts/sync-latest.sh \
-  scripts/replace-container.sh; do
+for required_configuration in "${configuration_files[@]}"; do
   grep -Fx "$required_configuration" <<<"$configuration_members" >/dev/null || {
     echo "missing protected recovery configuration: $required_configuration" >&2
     exit 65
   }
 done
-mosquitto_configuration_members="$(tar -tzf "$payload_dir/mosquitto-config.tgz")"
-for required_mosquitto_configuration in \
-  mosquitto/mosquitto.conf mosquitto/acl mosquitto/passwd; do
+for required_mosquitto_configuration in "${mosquitto_files[@]}"; do
   grep -Fx "$required_mosquitto_configuration" \
     <<<"$mosquitto_configuration_members" >/dev/null || {
       echo "missing Mosquitto recovery configuration: $required_mosquitto_configuration" >&2
@@ -268,9 +300,13 @@ docker volume create "$redis_volume" >/dev/null
 docker volume create "$mosquitto_volume" >/dev/null
 docker volume create "$mosquitto_config_volume" >/dev/null
 
+postgres_limits=(--memory=5g --memory-swap=5g --shm-size=1g)
+if [[ "$dev_drill" == true ]]; then
+  postgres_limits=(--memory=1152m --memory-swap=1600m --shm-size=384m)
+fi
 docker run -d \
   --name "$postgres_name" \
-  --cpus=2 --memory=5g --memory-swap=5g --shm-size=1g \
+  --cpus=2 "${postgres_limits[@]}" \
   --network "$network_name" \
   --network-alias timescaledb \
   -e POSTGRES_DB=meshcore \
@@ -380,7 +416,7 @@ docker run -d \
   "$redis_image" \
   redis-server \
   --requirepass "$restore_password" \
-  --appendonly yes \
+  --appendonly "$redis_appendonly" \
   --appendfsync everysec \
   --maxmemory-policy noeviction >/dev/null
 redis_ready="false"
@@ -398,11 +434,21 @@ if [ "$redis_ready" != "true" ]; then
   docker logs "$redis_name" >&2 || true
   exit 75
 fi
+if [[ "$dev_drill" == true ]]; then
+  docker exec "$redis_name" redis-check-rdb /data/dump.rdb >/dev/null
+fi
 echo "Redis durable state restored."
 
 echo "Restoring Mosquitto configuration and durable state..."
 mkdir -p "$tmp_dir/mosquitto"
 tar -C "$tmp_dir" -xzf "$payload_dir/mosquitto-config.tgz"
+if [[ "$dev_drill" == true ]]; then
+  # The isolated sample uses its two anonymous listeners. Only the disposable
+  # copy needs a password file for the generic one-use QoS probe.
+  cmp "$tmp_dir/mosquitto/mosquitto.conf" "$project_dir/scripts/local-sample/mosquitto-test.conf"
+  [[ ! -e "$tmp_dir/mosquitto/passwd" && ! -L "$tmp_dir/mosquitto/passwd" ]]
+  : >"$tmp_dir/mosquitto/passwd"
+fi
 for mosquitto_config_name in mosquitto.conf acl passwd; do
   mosquitto_config_path="$tmp_dir/mosquitto/$mosquitto_config_name"
   test -f "$mosquitto_config_path" && test ! -L "$mosquitto_config_path" || {
@@ -463,7 +509,15 @@ docker run -d \
   -v "$mosquitto_config_volume:/mosquitto/config:ro" \
   -v "$mosquitto_volume:/mosquitto/data" \
   "$mosquitto_image" >/dev/null
-if [[ -n "${RESTORE_BACKEND_IMAGE:-}" ]]; then
+if [[ "$dev_drill" == true ]]; then
+  if ! docker image inspect "$RESTORE_DEV_IMAGE_ID" >/dev/null 2>&1; then
+    docker image load --input "$payload_dir/dev-image.tar.gz" >/dev/null
+  fi
+  [[ $(docker image inspect "$RESTORE_DEV_IMAGE_ID" --format '{{.Id}}') == "$RESTORE_DEV_IMAGE_ID" ]]
+  revision=$(docker image inspect "$RESTORE_DEV_IMAGE_ID" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+  [[ "$revision" == "$application_source_revision" ]]
+  docker tag "$RESTORE_DEV_IMAGE_ID" "$application_image"
+elif [[ -n "${RESTORE_BACKEND_IMAGE:-}" ]]; then
   [[ "$RESTORE_BACKEND_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || { echo 'Expected a pinned restore image' >&2; exit 1; }
   revision="$(docker image inspect "$RESTORE_BACKEND_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
   [[ "$revision" == "$application_source_revision" ]] || { echo 'Restore image revision mismatch' >&2; exit 1; }
@@ -500,8 +554,9 @@ docker run --rm \
   node dist/tools/migrate.js >/dev/null
 
 if [[ "$owner_db" != meshcore ]]; then
-  docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
-    --single-transaction -f - < "$project_dir/backend/src/db/owner-auth.sql" >/dev/null
+  cat "$project_dir/backend/src/db/owner-auth.sql" "$project_dir/backend/src/db/migrations/170_device_observers.sql" | \
+    docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
+      --single-transaction -f - >/dev/null
 fi
 docker exec -i "$postgres_name" psql -Xq -v ON_ERROR_STOP=1 -U meshcore -d "$owner_db" \
   < "$project_dir/scripts/lib/restore-owner-grants.sql" >/dev/null
@@ -562,7 +617,14 @@ case "$owner_lookup_count" in
 esac
 
 source "$project_dir/scripts/lib/analytics-snapshot.sh"
-integrity_json="$(read_analytics_baseline "$postgres_name" meshcore meshcore "$project_dir/scripts/lib/analytics-baseline.sql")"
+baseline_sql="$project_dir/scripts/lib/analytics-baseline.sql"
+if [[ "$dev_drill" == true ]]; then
+  baseline_sql="$project_dir/scripts/storage/dev-analytics.sql"
+  companion_datasets='["ukmesh_dev"]'
+  read_analytics_baseline "$postgres_name" meshcore "$owner_db" "$project_dir/scripts/storage/dev-owner.sql" \
+    | jq -c | cmp "$payload_dir/dev-owner-baseline.json" -
+fi
+integrity_json="$(read_analytics_baseline "$postgres_name" meshcore meshcore "$baseline_sql")"
 if ! jq -e --argjson actual "$integrity_json" '.analytics_baseline == $actual' "$manifest_path" >/dev/null; then
   echo "Restored analytics differ from the logical baseline in the backup manifest" >&2
   exit 65
@@ -591,6 +653,7 @@ jq -n \
   --arg restore_started_at "$restore_started_at" \
   --arg restore_verified_at "$restore_verified_at" \
   --arg archive_sha256 "$actual_archive_sha" \
+  --arg archive_origin "${RESTORE_ARCHIVE_ORIGIN:-local}" \
   --arg source_revision "$source_revision" \
   --arg application_source_revision "$application_source_revision" \
   --arg application_image_id "$application_image_id" \
@@ -612,6 +675,7 @@ jq -n \
     restore_duration_seconds: $restore_duration_seconds,
     recovery_point_age_seconds: $recovery_point_age_seconds,
     archive_sha256: $archive_sha256,
+    archive_origin: $archive_origin,
     source_revision: $source_revision,
     application_source_revision: $application_source_revision,
     application_image_id: $application_image_id,

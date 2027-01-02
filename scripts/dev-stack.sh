@@ -142,8 +142,9 @@ prepare_fresh_fixture() {
   "${compose[@]}" exec -T db psql -U meshcore -d meshcore -v ON_ERROR_STOP=1 \
     -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
   "${compose[@]}" exec -T db createdb -U meshcore meshcore_owner_auth
-  "${compose[@]}" exec -T db psql -U meshcore -d meshcore_owner_auth -v ON_ERROR_STOP=1 \
-    < "$repo/backend/src/db/owner-auth.sql" > "$state/owner-schema.log"
+  cat "$repo/backend/src/db/owner-auth.sql" "$repo/backend/src/db/migrations/170_device_observers.sql" | \
+    "${compose[@]}" exec -T db psql -U meshcore -d meshcore_owner_auth -v ON_ERROR_STOP=1 --single-transaction -f - \
+    > "$state/owner-schema.log"
   : > "$state/mosquitto.log"
   if [[ -z $data_dir ]]; then
     data_dir=$(mktemp -d "$state/synthetic.XXXXXX")

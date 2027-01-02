@@ -120,34 +120,46 @@ export async function getNodeHistory(nodeId: string, hours = 24, network = 'ukme
   // Resolve the alias set once for both the scan and its overlap exclusion.
   // Hydrate canonical source IDs only after that final limit: the alias source
   // key is unique, so this projection cannot filter or duplicate observations.
-  const packetsFor = (column: 'rx_node_id' | 'src_node_id') => `
+  const packetsFor = (column: 'rx_node_id' | 'src_node_id', window: string) => `
     SELECT p.time, p.packet_hash, p.src_node_id,
            topic, packet_type, hop_count, rssi, snr, payload
     FROM mesh.packets p
     WHERE p.${column} = requested.node_id
       ${column === 'src_node_id' ? `AND NOT COALESCE(p.rx_node_id = ANY(a.ids), FALSE)` : ''}
-      AND p.time > NOW() - INTERVAL '1 hour' * $2
-      AND p.time <= NOW()
+      AND ${window}
       ${buildPacketScopeClause(scope, 'p', network)}
       ${buildPublicPacketPrivacyClause('p')}
     ORDER BY time DESC LIMIT 500`;
-  const res = await query(
-    `/* ukmesh:node-history */ WITH requested_aliases AS MATERIALIZED (
-       SELECT ${nodeAliasArraySql('$1')} AS ids
-     )
-     SELECT recent.time, recent.packet_hash,
-       COALESCE(src_alias.canonical_node_id, UPPER(BTRIM(recent.src_node_id))) AS src_node_id,
-       recent.topic, recent.packet_type, recent.hop_count, recent.rssi, recent.snr, recent.payload
-     FROM (
+  const page = (window: string, limit = '500') => `
        SELECT recent.*
        FROM requested_aliases a
        CROSS JOIN LATERAL unnest(a.ids) requested(node_id)
        CROSS JOIN LATERAL (
-         (${packetsFor('rx_node_id')})
+         (${packetsFor('rx_node_id', window)})
          UNION ALL
-         (${packetsFor('src_node_id')})
+         (${packetsFor('src_node_id', window)})
        ) recent
-       ORDER BY time DESC LIMIT 500
+       ORDER BY time DESC LIMIT ${limit}`;
+  // A single ordered LIMIT over a mix of hot and compressed chunks can
+  // hydrate weeks of bodies before sorting. Keep the ranges disjoint,
+  // in one snapshot. LIMIT 0 skips the cold branch for a full recent page.
+  const lowerBound = "p.time > NOW() - INTERVAL '1 hour' * $2";
+  const split = hours > 24;
+  const recent = split ? `, last_day AS MATERIALIZED (
+    ${page("p.time > NOW() - INTERVAL '24 hours' AND p.time <= NOW()")}
+  )` : '';
+  const rows = split ? `SELECT * FROM last_day UNION ALL (
+    ${page(lowerBound + " AND p.time <= NOW() - INTERVAL '24 hours'", '(500 - (SELECT count(*) FROM last_day))')}
+  )` : page(lowerBound + ' AND p.time <= NOW()');
+  const res = await query(
+    `/* ukmesh:node-history */ WITH requested_aliases AS MATERIALIZED (
+       SELECT ${nodeAliasArraySql('$1')} AS ids
+     )${recent}
+     SELECT recent.time, recent.packet_hash,
+       COALESCE(src_alias.canonical_node_id, UPPER(BTRIM(recent.src_node_id))) AS src_node_id,
+       recent.topic, recent.packet_type, recent.hop_count, recent.rssi, recent.snr, recent.payload
+     FROM (
+       ${rows}
      ) recent
      LEFT JOIN core.node_identity_aliases src_alias
        ON src_alias.source_node_id = UPPER(BTRIM(recent.src_node_id))

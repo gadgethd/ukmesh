@@ -1,3 +1,4 @@
+import { dailyPathTrendSql, rawPathTrendSql } from './pathTrend.js';
 import type { QueryResultRow } from 'pg';
 import type { createStatsQueryBudget, QueryFn, StatsRepositoryDeps } from './statsQueryBudget.js';
 import { ensureMultibyteFactsCoverWindow, multibyteFactProjectionSql, multibyteFactsCoverWindow } from './multibytePathFacts.js';
@@ -1053,13 +1054,13 @@ export function createChartQueries(
          SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
          FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
                ORDER BY observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
-         JOIN ${factSource} f USING (observation_id)
+         JOIN ${factSource === 'projected' ? 'projected' : 'analytics.decoded_multibyte_paths'} f USING (observation_id)
        ),
        longest_fully_decoded AS (
          SELECT f.observed_at, f.packet_hash, f.decoded_hops, f.decoded_path, f.decoded_node_ids
          FROM (SELECT observation_id FROM multibyte WHERE fully_decoded IS TRUE
                ORDER BY decoded_hops DESC, observed_at DESC, packet_hash DESC, observation_id DESC LIMIT 1) winner
-         JOIN ${factSource} f USING (observation_id)
+         JOIN ${factSource === 'projected' ? 'projected' : 'analytics.decoded_multibyte_paths'} f USING (observation_id)
        ),
        counts AS (
          SELECT COUNT(*)::text AS total,
@@ -1109,30 +1110,6 @@ export function createChartQueries(
          ) AS longest_fully_decoded_nodes
        FROM counts`;
 
-    const multibyteTrendSql = (factSource: 'mesh.multibyte_path_facts' | 'projected') => `WITH buckets AS (
-         SELECT generate_series(
-           date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '168 hours', 'UTC'),
-           date_trunc('day', ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '1 microsecond', 'UTC'),
-           INTERVAL '24 hours'
-         ) AS day
-       ), counts AS (
-         SELECT time_bucket('1 day', f.observed_at) AS day,
-                COUNT(*)::text AS multibyte_count,
-                COUNT(*) FILTER (WHERE f.fully_decoded IS TRUE)::text AS fully_decoded_count
-         FROM ${factSource} f
-         WHERE f.observed_at >= ${multibyteCutoffPlaceholder}::timestamptz - INTERVAL '168 hours'
-           AND f.observed_at < ${multibyteCutoffPlaceholder}::timestamptz
-           AND f.visibility_generation = ${multibyteGenerationPlaceholder}::bigint
-           ${filters.packetsAlias('f')}
-         GROUP BY 1
-       )
-       SELECT b.day::text,
-              COALESCE(MAX(c.multibyte_count), '0') AS multibyte_count,
-              COALESCE(MAX(c.fully_decoded_count), '0') AS fully_decoded_count
-       FROM buckets b
-       LEFT JOIN counts c ON c.day = b.day
-       GROUP BY b.day
-       ORDER BY b.day`;
 
     const factsWindow = {
       windowStart: new Date(aggregateAsOf.getTime() - (8 * 24 * 60 * 60 * 1_000)),
@@ -1148,7 +1125,7 @@ export function createChartQueries(
       const request = bindChartSnapshot(
         `${multibyteFactProjectionSql(filters.params.length)},
         chart_summary AS (${multibyteSummarySql('projected')}),
-        chart_trend AS (${multibyteTrendSql('projected')})
+        chart_trend AS (${rawPathTrendSql('projected',filters)})
         SELECT (SELECT eligible FROM projection_budget) AS eligible,
                (SELECT to_jsonb(summary) FROM chart_summary summary) AS summary,
                (SELECT jsonb_agg(to_jsonb(trend) ORDER BY trend.day) FROM chart_trend trend) AS trend`,
@@ -1188,7 +1165,13 @@ export function createChartQueries(
       : chartQuery<MultibyteChartSummaryRow>(multibyteSummarySql('mesh.multibyte_path_facts'), multibyteFactParams);
     const fetchMultibyteFactTrend = () => projected
       ? Promise.resolve({ rows: projected.trend })
-      : chartQuery<MultibyteChartTrendRow>(multibyteTrendSql('mesh.multibyte_path_facts'), multibyteFactParams);
+      : chartQuery<MultibyteChartTrendRow>(
+        // These exact counts have an independent, per-day fallback. The
+        // hourly aggregate switch governs a different set of chart parts.
+        network && !observer && filters.dailyPathNetwork === network && filters.params.length === 1
+          ? dailyPathTrendSql(network,filters) : rawPathTrendSql('mesh.multibyte_path_facts',filters),
+        multibyteFactParams,
+      );
     const aggregatePartsPromise = (aggregateReadsEnabled || aggregateShadowEnabled) && !observer
       ? fetchAggregateChartParts(network, aggregateAsOf, chartAbort.signal)
       : null;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
+import { PACKET_SCHEMA_SQL } from '../db/compression.js';
 
 /**
  * P2-5: resumable identity backfill for historical `mesh.packets` rows.
@@ -70,6 +71,7 @@ export type BackfillHooks = {
 };
 
 type Chunk = {
+  compact: boolean;
   schema: string;
   name: string;
   compressed: boolean;
@@ -226,7 +228,7 @@ async function assertRecompressed(
   const catalog = await client.query<{ key: string; compressed: boolean }>(`
     SELECT chunk_schema || '.' || chunk_name AS key, is_compressed AS compressed
       FROM timescaledb_information.chunks
-     WHERE hypertable_schema = 'mesh' AND hypertable_name = 'packets'
+     WHERE hypertable_schema = ${PACKET_SCHEMA_SQL} AND hypertable_name = 'packets'
   `);
   const compressed = new Map(catalog.rows.map((row) => [row.key, row.compressed]));
   const left = expected
@@ -300,21 +302,23 @@ async function migrateLegacyCheckpoint(
  */
 async function packetChunks(client: pg.PoolClient): Promise<Chunk[]> {
   const result = await client.query<{
-    schema: string; name: string; compressed: boolean; range_start: string; range_end: string;
+    schema: string; name: string; compact: boolean; compressed: boolean; range_start: string; range_end: string;
   }>(`
     SELECT chunk_schema AS schema,
+           hypertable_schema = 'packet_store' AS compact,
            chunk_name AS name,
            is_compressed AS compressed,
            range_start::text AS range_start,
            range_end::text AS range_end
       FROM timescaledb_information.chunks
-     WHERE hypertable_schema = 'mesh' AND hypertable_name = 'packets'
+     WHERE hypertable_schema = ${PACKET_SCHEMA_SQL} AND hypertable_name = 'packets'
      ORDER BY range_start, chunk_name
   `);
   return result.rows.map((row) => ({
     schema: row.schema,
     name: row.name,
     compressed: row.compressed,
+    compact: row.compact,
     rangeStart: row.range_start,
     rangeEnd: row.range_end,
   }));
@@ -406,6 +410,14 @@ async function packetBatch(
   let source: string;
   if (withCtid) {
     source = `${quoteIdent(chunk.schema)}.${quoteIdent(chunk.name)}`;
+    if (chunk.compact) {
+      // Keep ctid on the decompressed physical chunk. The public view has
+      // no physical locator and can also span multiple chunks.
+      source = `(SELECT p.time, p.ctid, p.packet_uid, p.observation_id,
+          packet_store.public_hash(p.hash_bytes,p.packet_uid) AS packet_hash,
+          n.node_id AS rx_node_id, packet_store.unpack_hex(p.raw_frame) AS raw_hex
+        FROM ${source} p LEFT JOIN packet_store.nodes n ON n.id=p.rx_id) compact_packets`;
+    }
   } else {
     values.push(chunk.rangeStart, chunk.rangeEnd);
     where.push(`time >= $${values.length - 1}::timestamptz`, `time < $${values.length}::timestamptz`);

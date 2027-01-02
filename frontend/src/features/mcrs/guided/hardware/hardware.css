@@ -1,0 +1,126 @@
+/* The diagram and WebGL projection share one 540 × 352 frame. */
+.guided-hardware {
+  --demo-duration: 7.2s;
+  --guided-warn: var(--warning, var(--color-amber, #ffcf86));
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  min-width: 0;
+  color: var(--text-primary);
+  border-radius: var(--preview-corner,var(--ukmesh-radius));
+  background: color-mix(in srgb,var(--bg-base) 70%,transparent);
+  border: 1px solid var(--border);
+  padding: clamp(12px,1.3vw,22px);
+}
+.guided-hardware[data-scene="keys"] { --demo-duration: 8.4s; }
+.guided-hardware :is(.hardware-tools,.hardware-tabs,.hardware-play,.hardware-view) { display:flex; gap:4px; align-items:center; }
+.guided-hardware .hardware-tools { justify-content:space-between; flex-wrap:wrap; min-height:38px; }
+.guided-hardware .hardware-tools strong { font-size:var(--content-text, .94rem); font-weight:600; }
+.guided-hardware button {
+  display:inline-flex;
+  justify-content:center;
+  align-items:center;
+  background:none;
+  border:1px solid transparent;
+  border-radius:var(--radius,20px);
+  color:var(--text-secondary);
+  font:inherit;
+  font-size:var(--content-text,.91rem);
+  min-height:36px;
+  padding:6px 11px;
+  cursor:pointer;
+}
+.guided-hardware button:hover { color:var(--accent); border-color:var(--border); }
+.guided-hardware button[aria-pressed="true"] {
+  color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 10%,transparent);
+  border-color:color-mix(in srgb,var(--accent) 30%,transparent);
+}
+.guided-hardware button[hidden],.guided-hardware [hidden],.guided-hardware:not(.has-model) .view-controls { display:none; }
+.guided-hardware .hardware-play button { padding:7px; width:36px; border-color:var(--border); }
+.guided-hardware .hardware-play svg { width:16px; height:16px; }
+.guided-hardware .hardware-stage {
+  width:min(100%, 650px);
+  margin:auto;
+  aspect-ratio:540/352;
+  position:relative;
+  background:radial-gradient(ellipse at 50% 58%,color-mix(in srgb,var(--accent) 7%,transparent),transparent 69%);
+}
+.guided-hardware .hardware-stage :is(canvas,.hardware-drawing,.hardware-models) { position:absolute; inset:0; width:100%; height:100%; }
+/* Crop long USB leads to the same frame as the WebGL renderer. */
+.guided-hardware .hardware-drawing { pointer-events:none; overflow:hidden; font-family:var(--font-body,inherit); }
+.guided-hardware canvas { visibility:hidden; }
+.guided-hardware.has-model canvas { visibility:visible; }
+.guided-hardware canvas.rotatable { cursor:grab; touch-action:none; border-radius:var(--ukmesh-radius); }
+.guided-hardware canvas.rotatable:active { cursor:grabbing; }
+.guided-hardware canvas:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.guided-hardware .hardware-models { display:grid; grid-template-rows:repeat(3,1fr); }
+.guided-hardware .hardware-models button { padding:0 3%; justify-content:flex-end; border-radius:12px; text-align:start; }
+.guided-hardware .hardware-models button span { width:39%; color:var(--text-primary); font-weight:610; line-height:1.3; }
+.guided-hardware .hardware-models button[aria-pressed="true"] span { color:var(--accent); }
+.guided-hardware .hardware-models small { display:block; margin-top:4px; color:var(--text-secondary); font:400 .85rem var(--font-mono); }
+.guided-hardware .hardware-caption { min-height:6.3em; }
+.guided-hardware .hardware-caption h3 { font-size:var(--panel-title,1.08rem); line-height:1.28; margin:0 0 5px; letter-spacing:-.025em; }
+.guided-hardware .hardware-caption p { color:var(--text-secondary); margin:0; }
+.guided-hardware .hardware-view { min-height:36px; font-size:.88rem; color:var(--text-secondary); border-top:1px solid var(--border); padding-top:6px; }
+.guided-hardware .reset-view { padding:0; min-height:28px; color:var(--accent); text-decoration:underline; }
+.guided-hardware .hardware-swatches { position:absolute; visibility:hidden; pointer-events:none; }
+.guided-hardware [data-colour="accent"] { color:var(--accent); }
+.guided-hardware [data-colour="base"] { color:var(--bg-base); }
+.guided-hardware [data-colour="text"] { color:var(--text-primary); }
+.guided-hardware:not(.has-model) .three-only, .guided-hardware.has-model .physical,
+.guided-hardware.inspecting .annotation { display:none; }
+.guided-hardware :is(.press,.pulse,.release-label,.cursor,.click) { opacity:0; }
+.guided-hardware .mark-prg { color:var(--accent); }
+.guided-hardware .mark-rst { color:var(--guided-warn); }
+.guided-hardware:not([data-scene="type"]) .turn-arrow { display:none; }
+.guided-hardware [class$="-arrow"] { color:var(--accent); }
+.guided-hardware[data-animated="true"] .illustration { animation:uk-hardware-time var(--demo-duration) linear both; }
+.guided-hardware[data-animated="true"] .illustration * { animation-duration:var(--demo-duration); animation-fill-mode:both; }
+.guided-hardware[data-paused="true"] .illustration,
+.guided-hardware[data-paused="true"] .illustration * { animation-play-state:paused !important; }
+.guided-hardware[data-animated="true"][data-scene="type"] .aerial { animation-name:uk-hardware-screw; }
+.guided-hardware[data-animated="true"] :is(.turn-arrow,.plug-arrow,.clip-arrow) { animation-name:uk-hardware-cue; }
+.guided-hardware[data-animated="true"][data-scene="cable"] .plug { animation-name:uk-hardware-usb; }
+.guided-hardware[data-animated="true"] .clip-lead { animation-name:uk-hardware-clip; }
+.guided-hardware[data-animated="true"] .socket-halo { animation-name:uk-hardware-halo; }
+.guided-hardware[data-animated="true"][data-scene="cable"] :is(.factory,.lamp) { animation-name:uk-hardware-light; }
+.guided-hardware[data-animated="true"] .mark-prg .press { animation-name:uk-hardware-hold; }
+.guided-hardware[data-animated="true"] .mark-prg .press-label { animation-name:uk-hardware-press; animation-timing-function:step-end; }
+.guided-hardware[data-animated="true"] .mark-prg .release-label { animation-name:uk-hardware-release; animation-timing-function:step-end; }
+.guided-hardware[data-animated="true"] .mark-rst .press { animation-name:uk-hardware-tap; }
+.guided-hardware[data-animated="true"] .chosen { animation-name:uk-hardware-choose; animation-timing-function:step-end; }
+.guided-hardware[data-animated="true"] .cursor { animation-name:uk-hardware-select; }
+.guided-hardware[data-animated="true"] .click { animation-name:uk-hardware-click; }
+@keyframes uk-hardware-time { from,to { visibility:visible; } }
+@keyframes uk-hardware-screw { 0%,8% { transform:translateY(-56px); } 31% { transform:translateY(-25px); } 66%,100% { transform:none; } }
+@keyframes uk-hardware-cue { 0%,12%,63%,100% { opacity:0; } 24%,51% { opacity:1; } }
+@keyframes uk-hardware-usb { 0%,26% { transform:translateX(-108px); } 62%,100% { transform:none; } }
+@keyframes uk-hardware-clip { 0%,29% { transform:translate(6px,-112px); } 68%,100% { transform:none; } }
+@keyframes uk-hardware-halo { 0%,60% { opacity:0; transform:scale(.72); } 66% { opacity:1; } 82%,100% { opacity:0; transform:scale(1.48); } }
+@keyframes uk-hardware-light { 0%,64% { opacity:0; } 69%,100% { opacity:1; } }
+@keyframes uk-hardware-hold { 0%,16%,67%,100% { opacity:0; } 20%,63% { opacity:.88; } }
+@keyframes uk-hardware-press { 0% { opacity:1; } 64%,100% { opacity:0; } }
+@keyframes uk-hardware-release { 0% { opacity:0; } 64%,100% { opacity:1; } }
+@keyframes uk-hardware-tap { 0%,42%,52%,100% { opacity:0; } 44%,49% { opacity:1; } }
+@keyframes uk-hardware-choose { 0% { opacity:0; } 34%,100% { opacity:1; } }
+@keyframes uk-hardware-select {
+  0%,9% { transform:translate(306px,156px); opacity:0; }
+  17% { opacity:1; }
+  31%,42% { transform:translate(91px,76px); }
+  58%,70% { transform:translate(276px,133px); opacity:1; }
+  80%,100% { transform:translate(276px,133px); opacity:0; }
+}
+@keyframes uk-hardware-click { 0%,30%,42%,57%,71%,100% { opacity:0; } 34%,61% { opacity:1; } }
+@media (max-width:520px) {
+  .guided-hardware .hardware-tools { gap:4px; }
+  .guided-hardware .hardware-tabs button { font-size:13px; padding:5px 8px; }
+  .guided-hardware .hardware-models button span { font-size:13px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  /* Static by default. Only explicit Play enables this one illustration. */
+  .guided-hardware[data-animated="true"] .illustration,
+  .guided-hardware[data-animated="true"] .illustration * { animation-duration:var(--demo-duration) !important; }
+}

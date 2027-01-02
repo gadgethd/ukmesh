@@ -60,7 +60,9 @@ try {
   } catch(error) { await admin.query('ROLLBACK'); throw error; }
   const chunks = await admin.query(`SELECT format('%I.%I',chunk_schema,chunk_name) AS relation,
       is_compressed FROM timescaledb_information.chunks
-    WHERE hypertable_schema='mesh' AND hypertable_name='packets'
+    WHERE hypertable_schema=CASE WHEN EXISTS (
+      SELECT FROM pg_catalog.pg_class WHERE oid=to_regclass('mesh.packets') AND relkind='v'
+    ) THEN 'packet_store' ELSE 'mesh' END AND hypertable_name='packets'
       AND range_start <= $1 AND range_end > $2`, [old,young]);
   assert.equal(chunks.rows.length,1,'Both sides of the cutoff must share a boundary chunk');
   chunk=chunks.rows[0].relation; originallyCompressed=chunks.rows[0].is_compressed;

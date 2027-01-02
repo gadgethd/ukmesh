@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 
+export function usernameVariants(username: string) {
+  return [username, username.startsWith('obs.') ? username.slice(4) : 'obs.' + username];
+}
+
 export type ConfiguredOwnerGrant = {
   mqttUsername: string;
   nodeId: string;

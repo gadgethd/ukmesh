@@ -80,8 +80,8 @@ export function registerExportRoutes(router: Router, deps: Deps): void {
       const result = await deps.query<{ node_id: string; name: string | null; lat: number; lon: number; ord: number }>(
         `WITH target AS (
            SELECT p.path_hashes
-           FROM mesh.packets p
-           WHERE p.packet_hash = $${filters.params.length + 1}
+           FROM mesh.packets_by_hash(ARRAY[$${filters.params.length + 1}::text]) p
+           WHERE TRUE
              ${filters.packetsAlias('p')}
            ORDER BY p.time DESC
            LIMIT 1

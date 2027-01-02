@@ -109,7 +109,7 @@ try {
       await server.close();
     }
   } else {
-    build(join(frontend, 'glass/dist'));
+    build(join(frontend, env.VITE_GUIDED_MCRS==='true' ? 'glass/guided-dist' : 'glass/dist'));
   }
 } finally {
   rmSync(temporary, { recursive: true, force: true });

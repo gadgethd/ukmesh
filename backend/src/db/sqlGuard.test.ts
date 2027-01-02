@@ -11,6 +11,7 @@ function unqualifiedTargets(sql: string): string[] {
   const body = sql
     .replace(/--[^\n]*/g, '')
     .replace(/'([^']|'')*'/g, "''")
+    .replace(/\bFOR\s+UPDATE\s+SKIP\s+LOCKED\b/gi, '')
     // DISTINCT FROM compares two values, including NULLs.
     .replace(/\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM\b/gi, ' = ')
     // EXTRACT's FROM separates its field and value; it introduces no relation.
@@ -24,11 +25,18 @@ function unqualifiedTargets(sql: string): string[] {
   const found: string[] = [];
   for (const match of body.matchAll(DML_TARGET)) {
     const target = match[1];
+    if (target === 'packet_store' && body[match.index + match[0].length] === '.') continue;
     if (!target || TARGET_QUALIFIER.test(target) || ctes.has(target) || transitionTables.has(target.toLowerCase())) continue;
     found.push(target);
   }
   return found;
 }
+
+test('packet storage requires a schema separator and accepts row locking', () => {
+  assert.deepEqual(unqualifiedTargets('SELECT * FROM packet_store.nodes FOR UPDATE SKIP LOCKED'), []);
+  assert.deepEqual(unqualifiedTargets('SELECT * FROM packet_store JOIN packet_store_old USING (id)'),
+    ['packet_store','packet_store_old']);
+});
 
 test('SQL qualification guard distinguishes extraction values from relation targets', () => {
   assert.deepEqual(unqualifiedTargets('SELECT EXTRACT(year FROM retention), EXTRACT(month FROM retention) FROM ops.policy'), []);

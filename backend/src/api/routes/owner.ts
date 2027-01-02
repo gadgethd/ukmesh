@@ -1,3 +1,5 @@
+import { registerDeviceEnrollment } from './deviceEnrollment.js';
+import { deviceConfig } from '../../device/config.js';
 import { OWNER_REMOVAL_REASON } from '../../owner/ownerGrantReconciliation.js';
 import { registerMqttEnrollment } from './mqttEnrollment.js';
 import type { Request, Response, Router } from 'express';
@@ -47,7 +49,7 @@ type IsSecureRequestFn = (req: Request) => boolean;
 type GetOwnerSessionFn = (req: Request) => OwnerSession | null;
 type RequireOwnerSessionFn = (req: Request, res: Response) => Promise<string[] | null>;
 type GetOwnerCredentialGenerationFn = (mqttUsername: string) => Promise<number>;
-type CreateOwnerSessionFn = (mqttUsername: string, ttlMs: number) => Promise<{ sessionId: string; expiresAt: number }>;
+type CreateOwnerSessionFn = (mqttUsername: string, ttlMs: number, expectedTrial?: string | null) => Promise<{ sessionId: string; expiresAt: number }>;
 type IsOwnerSessionActiveFn = (sessionId: string, mqttUsername: string) => Promise<boolean>;
 type TouchOwnerSessionFn = (sessionId: string) => Promise<void>;
 type RevokeOwnerSessionFn = (sessionId: string) => Promise<void>;
@@ -110,7 +112,18 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     invalidateOwnerNodeIdCache: deps.invalidateOwnerNodeIdCache,
   });
 
+  const stopDevice = registerDeviceEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
   const stopEnrollment = registerMqttEnrollment(router, { ...deps, clearOwnerCache: service.clearOwnerSession });
+  const deviceAccess = async (username: string) => {
+    if (!deviceConfig().dev) return undefined;
+    return (await import('../../device/status.js')).ownerDeviceAccess(username);
+  };
+  const publicOwnerNodes = async (username: string, owned: string[]) => {
+    if (!deviceConfig().dev) return owned;
+    const { getOwnerNodeIdsForUsername } = await import('../../owner/ownerAuth.js');
+    const approved = new Set(await getOwnerNodeIdsForUsername(username, 'public'));
+    return owned.filter(key => approved.has(key));
+  };
   const csrfCookieName = 'meshcore_owner_csrf';
   const csrfProtection = requireDoubleSubmitCsrf(csrfCookieName);
   const setCsrfCookie = (req: Request, res: Response): string => {
@@ -155,9 +168,14 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         return;
       }
 
+      const trial = deviceConfig().temporary ? await (await import('../../owner/ownerAuth.js')).ownerTrialId(mqttUsername) : undefined;
       const { dashboard } = await service.authenticateOwner(mqttUsername, mqttPassword);
+      const access = await deviceAccess(mqttUsername);
+      res.setHeader('Cache-Control', 'private, no-store');
       const gen = await deps.getOwnerCredentialGeneration(mqttUsername);
-      const serverSession = await deps.createOwnerSession(mqttUsername, deps.ownerSessionTtlMs);
+      const ttl = trial ? Math.min(deps.ownerSessionTtlMs,3_600_000) : deps.ownerSessionTtlMs;
+      const serverSession = trial === undefined ? await deps.createOwnerSession(mqttUsername, ttl)
+        : await deps.createOwnerSession(mqttUsername, ttl, trial);
       const token = deps.encryptOwnerSession({
         v: 4,
         mqttUsername,
@@ -170,12 +188,12 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         secure: deps.isSecureRequest(req),
         sameSite: 'strict',
         path: '/',
-        maxAge: deps.ownerSessionTtlMs,
+        maxAge: ttl,
       });
-      res.json({ ok: true, dashboard: { ...dashboard, mqttDiagnostic: mqttOnboardingDiagnostics.get(mqttUsername) } });
+      res.json({ ok: true, dashboard: { ...dashboard, ...access, mqttDiagnostic: mqttOnboardingDiagnostics.get(mqttUsername) } });
     } catch (err) {
       if ((err as Error).message === 'INVALID_MQTT_CREDENTIALS') {
-        res.status(403).json({ error: 'Invalid MQTT credentials' });
+        res.status(403).json({ error: deviceConfig().dev ? 'Invalid username or password' : 'Invalid MQTT credentials' });
         return;
       }
       if ((err as Error).message === 'NO_ACTIVE_OWNER_NODE') {
@@ -223,7 +241,8 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
       void deps.touchOwnerSession(session.sid).catch((error) => {
         console.warn('[owner-session] touch failed', error instanceof Error ? error.message : error);
       });
-      res.json({ ok: true, dashboard: { ...dashboard, mqttDiagnostic: mqttOnboardingDiagnostics.get(session.mqttUsername) }, mqttUsername: session.mqttUsername });
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ ok: true, dashboard: { ...dashboard, ...await deviceAccess(session.mqttUsername), mqttDiagnostic: mqttOnboardingDiagnostics.get(session.mqttUsername) }, mqttUsername: session.mqttUsername });
     } catch (err) {
       if ((err as Error).message === 'NO_ACTIVE_OWNER_NODE') {
         res.clearCookie(deps.ownerCookieName, { path: '/' });
@@ -315,6 +334,11 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         res.status(403).json({ error: 'Node is not owned by this session' });
         return;
       }
+      if (!(await publicOwnerNodes(session.mqttUsername, ownedNodeIds)).includes(nodeId)) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.json({ nodeId, featureEnabled:false, enabled:false, destinations:[], lastForwardedAt:null });
+        return;
+      }
       const [destinations, selectedIds, lastForwardedAt] = await Promise.all([
         packetShareRepository.listDestinations(session.mqttUsername, nodeId),
         packetShareRepository.listOwnerRules(session.mqttUsername, nodeId),
@@ -373,6 +397,10 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         res.status(400).json({ error: 'Invalid packet sharing settings' });
         return;
       }
+      if (!(await publicOwnerNodes(session.mqttUsername, ownedNodeIds)).includes(nodeId)) {
+        res.status(403).json({ error: 'Sharing requires an approved repeater' });
+        return;
+      }
       const destinations = await packetShareRepository.listDestinations(session.mqttUsername, nodeId);
       const byId = new Map(destinations.map((destination) => [destination.destination_id, destination]));
       if (destinationIds.some((destinationId) => {
@@ -401,9 +429,16 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
 
   router.get('/owner/public-feed', async (req, res) => {
     try {
-      const ownedNodeIds = await deps.requireOwnerSession(req, res);
-      if (!ownedNodeIds) return;
+      const owned = await deps.requireOwnerSession(req, res);
+      if (!owned) return;
       const session = deps.getOwnerSession(req)!;
+      if ((await deviceAccess(session.mqttUsername))?.portalOnly) {
+        res.setHeader('Cache-Control','private, no-store');
+        res.json({ featureEnabled:false, configured:false, brokerUrl:null, enabled:false, nodeCount:0,
+          eligible:false, recentPacketCount:0, topicFilters:[], lastForwardedAt:null });
+        return;
+      }
+      const ownedNodeIds = await publicOwnerNodes(session.mqttUsername, owned);
       const status = await publicFeedRepository.accountStatus(
         session.mqttUsername,
         ownedNodeIds,
@@ -430,8 +465,8 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
 
   router.post('/owner/public-feed', csrfProtection, async (req, res) => {
     try {
-      const ownedNodeIds = await deps.requireOwnerSession(req, res);
-      if (!ownedNodeIds) return;
+      const owned = await deps.requireOwnerSession(req, res);
+      if (!owned) return;
       const session = deps.getOwnerSession(req)!;
       const rawBody = req.body as unknown;
       if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
@@ -439,11 +474,16 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         return;
       }
       const enabled = (rawBody as { enabled?: unknown }).enabled;
+      if ((await deviceAccess(session.mqttUsername))?.portalOnly) {
+        res.status(403).json({error:'This account has no password-based broker access'});
+        return;
+      }
       if (typeof enabled !== 'boolean') {
         res.status(400).json({ error: 'Invalid public feed settings' });
         return;
       }
       const config = getPublicFeedConfig();
+      const ownedNodeIds = await publicOwnerNodes(session.mqttUsername, owned);
       const currentStatus = await publicFeedRepository.accountStatus(
         session.mqttUsername,
         ownedNodeIds,
@@ -498,6 +538,8 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     }
   });
 
+  // Alerts and deliveries live in the main store, outside the one-hour USB
+  // grant. Only keys eligible for public telemetry may use those records.
   router.get('/owner/alert-rules', async (req, res) => {
     try {
       const ownedNodeIds = await deps.requireOwnerSession(req, res);
@@ -506,7 +548,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
       const result = await ownerAlertRuleRows(
         deps.query,
         session!.mqttUsername,
-        ownedNodeIds,
+        await publicOwnerNodes(session!.mqttUsername, ownedNodeIds),
       );
       res.setHeader('Cache-Control', 'no-store');
       res.json(result.rows.map(({ channels, ...rule }) => {
@@ -544,6 +586,10 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         res.status(400).json({ error: 'Invalid owner alert rule' });
         return;
       }
+      if (!(await publicOwnerNodes(session!.mqttUsername, ownedNodeIds)).includes(nodeId)) {
+        res.status(403).json({ error: 'Alerts require an approved repeater' });
+        return;
+      }
       if (webhook) {
         try {
           await resolveWebhookTarget(webhook);
@@ -575,7 +621,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
       const result = await ownerAlertDeliveryRows(
         deps.query,
         session!.mqttUsername,
-        ownedNodeIds,
+        await publicOwnerNodes(session!.mqttUsername, ownedNodeIds),
       );
       res.setHeader('Cache-Control', 'no-store');
       res.json({ deliveries: result.rows });
@@ -606,7 +652,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
       const result = await queueOwnerTestDelivery({
         ruleId,
         ownerUsername: session.mqttUsername,
-        ownedNodeIds,
+        ownedNodeIds: await publicOwnerNodes(session.mqttUsername, ownedNodeIds),
         idempotencyKey,
       });
       void deliverDueOwnerAlerts().catch((error: Error) => {
@@ -646,7 +692,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         deps.query,
         ruleId,
         session!.mqttUsername,
-        ownedNodeIds,
+        await publicOwnerNodes(session!.mqttUsername, ownedNodeIds),
       );
       res.status(204).end();
     } catch (error) {
@@ -734,5 +780,5 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     }
     res.json({ ok: true });
   });
-  return { ...service, close() { stopEnrollment(); service.close(); } };
+  return { ...service, close() { stopDevice(); stopEnrollment(); service.close(); } };
 }

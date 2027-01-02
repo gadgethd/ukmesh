@@ -2,6 +2,8 @@ import { SitePageHeader } from './shared/SitePageHeader.js';
 import { hasMcrsFlasher, observerRegistrationLink } from '../config/site.js';
 import './docs-pages.css';
 import './owner-portal.css';
+import { VerificationPanels } from '../features/mcrs/guided/Entry.js';
+import { hasGuidedFlasher } from '../features/mcrs/guidedEnabled.js';
 import React from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { LoadingIndicator } from '../components/LoadingIndicator.js';
@@ -46,6 +48,7 @@ export const OwnerPortalPage: React.FC = () => {
   const selectedPending = dashboard?.nodes.some(node => node.node_id === selectedNodeId && node.pending);
   const now = Date.now();
   const nodes = dashboard?.nodes ?? [];
+  const signed = hasGuidedFlasher() ? dashboard?.signedKeys?.filter(key => nodes.find(node=>node.node_id===selectedNodeId)?.members.includes(key)) ?? [] : [];
   const active = nodes.filter(node => activeRepeater(node, now));
   const inactive = nodes.filter(node => node.role === 2 && !node.pending && !activeRepeater(node, now));
   const other = nodes.filter(node => node.role !== 2 || node.pending);
@@ -112,7 +115,7 @@ export const OwnerPortalPage: React.FC = () => {
           }}>
           {node.name ?? (node.pending ? 'New repeater' : 'Unnamed node')}
         </button>
-        <span>{node.pending ? 'Awaiting first report' : activeRepeater(node, now) ? 'Active' : node.role === 2 ? 'Inactive' : nodeRoleLabel(node.role)}</span>
+        <span>{node.pending ? dashboard?.signedKeys?.includes(node.node_id) ? 'Linked' : 'Awaiting first report' : activeRepeater(node, now) ? 'Active' : node.role === 2 ? 'Inactive' : nodeRoleLabel(node.role)}</span>
       </div>
       <div className="owner-key">
         <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No reports'}</span>
@@ -140,7 +143,7 @@ export const OwnerPortalPage: React.FC = () => {
       >
         {loading ? <LoadingIndicator label="Checking login session..." variant="block" /> : null}
         {!loading && !dashboard ? (
-          <OwnerLoginSection username={mqttUsername} password={mqttPassword} submitting={submitting} error={error} onUsername={setMqttUsername} onPassword={setMqttPassword} onSubmit={handleLogin} />
+          <OwnerLoginSection guided={hasGuidedFlasher()} username={mqttUsername} password={mqttPassword} submitting={submitting} error={error} onUsername={setMqttUsername} onPassword={setMqttPassword} onSubmit={handleLogin} />
         ) : null}
 
         {!loading && dashboard ? (
@@ -188,7 +191,8 @@ export const OwnerPortalPage: React.FC = () => {
                 </details>}
               </div>
               {removeError && <p role="alert">{removeError}</p>}
-              {selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
+              <VerificationPanels identities={signed} generation={ownerSessionGeneration}/>
+              {selectedPending && signed.length ? null : selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
               <OwnerPanelState label="Live summary" {...livePanelState}>
               <div className="site-stats-grid site-stats-grid--6 owner-summary-grid">
                 {[
@@ -360,7 +364,7 @@ export const OwnerPortalPage: React.FC = () => {
                 onDestination={changePacketSharingDestination}
               />
             ) : null}
-            <OwnerPublicFeedSection
+            {!dashboard.portalOnly && <OwnerPublicFeedSection
               settings={publicFeed}
               loading={publicFeedLoading}
               saving={publicFeedSaving}
@@ -368,7 +372,7 @@ export const OwnerPortalPage: React.FC = () => {
               onEnabled={savePublicFeed}
               draftEnabled={publicFeedDraft}
               onRetry={retryPublicFeed}
-            />
+          />}
             </section>
           </>
         ) : null}

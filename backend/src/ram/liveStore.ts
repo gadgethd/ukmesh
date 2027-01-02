@@ -287,7 +287,7 @@ export async function admitPacketToRam(
   try {
     const deliveryKey = delivery?.key ?? randomUUID();
     const entry: RamPendingEntry = {
-      observationId: randomUUID(),
+      observationId: p.receptionId ?? randomUUID(),
       deliveryKey,
       admittedAtMs: Date.now(),
       isPrivate,

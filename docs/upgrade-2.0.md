@@ -6,6 +6,8 @@ the 2.0 upgrade. Follow the operator sequence in the
 isolated setup and rehearsal, use the
 [DEV migration guide](dev-migration-2.0.md).
 
+For a running 2.0 site on main, use the [main to ukmesh-dev sequence](runbook-migrate-ukmesh-1-to-2.md#current-main-to-ukmesh-dev). The package version alone cannot identify the database layout.
+
 ## Release identity
 
 The backend, frontend and contributor scripts identify version `2.0.0`, including

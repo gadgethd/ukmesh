@@ -217,8 +217,8 @@ export function createHopReachWorkspaceReader(query: RfQuery, network: Network) 
     const scope = buildScopePlaceholders(2, network);
     const filter = buildPacketScopeClause(scope, 'p', network) + buildPublicPacketPrivacyClause('p');
     const { rows: targets } = await query<{ target: Date | null }>(`
-      SELECT min(p.time) AS target FROM mesh.packets p
-      WHERE p.packet_hash = $1 AND p.time >= NOW() - INTERVAL '30 days' ${filter}`,
+      SELECT min(p.time) AS target FROM mesh.packets_by_hash(ARRAY[$1::text]) p
+      WHERE p.time >= NOW() - INTERVAL '30 days' ${filter}`,
     [hash, ...scope.params], AbortSignal.timeout(4000));
     const time = targets[0]?.target;
     if (!time) return null;

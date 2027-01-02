@@ -22,6 +22,7 @@ function pathParameters(pathname: string): Array<Record<string, unknown>> {
 }
 
 function successStatus(contract: ApiContract): string {
+  if (contract.path === '/local-api/operator/observer-verification/:key/action') return '200';
   if (contract.method === 'DELETE') return '204';
   if (
     contract.path === '/observers/register'
@@ -86,6 +87,10 @@ function operation(contract: ApiContract): Record<string, unknown> {
       content: { 'application/json': { schema: response.responseSchema } },
     };
   }
+  if (contract.path.startsWith('/device-enrollment/') || contract.path.startsWith('/owner/observers/')) {
+    result['servers'] = [{ url: 'https://dev.ukmesh.com', description: 'UK Mesh DEV only' }];
+    result['x-cache-control'] = 'private, no-store';
+  }
   if (contract.access === 'operator') {
     result['servers'] = [{
       url: 'http://127.0.0.1:3000',
@@ -126,7 +131,7 @@ function buildPaths(): Record<string, Record<string, unknown>> {
   return Object.fromEntries(Object.entries(paths).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-const PRIVATE_PATH_PREFIXES = ['/local-api/', '/api/owner/'];
+const PRIVATE_PATH_PREFIXES = ['/local-api/', '/api/owner/', '/api/device-enrollment/'];
 
 function publicPaths(paths: Record<string, Record<string, unknown>>): Record<string, Record<string, unknown>> {
   return Object.fromEntries(

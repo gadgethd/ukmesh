@@ -1,0 +1,22 @@
+{
+  "revision": "e2776a2d82c20020f88039992e82c32798ff8e51",
+  "sources": {
+    "base": "44052a8b474267ba67b45719142ba161eeb8865c",
+    "usbSigning": "aff292facbeba553fb51559774f02e6d128d9a13",
+    "verifiedTls": "6bbb3dc155583ba834ff72ad46f34be87933dd53"
+  },
+  "images": {
+    "heltec-v4": {
+      "sha256": "916829871ccb20ba3f6c8eac9ce73d4b9c6c56b72701c3a56000e2156c4849f6",
+      "bytes": 2061136
+    },
+    "heltec-v3": {
+      "sha256": "5d8e10360cb64c4025c702c168a909ff781fd9f0e3bfbca98bde06e353693764",
+      "bytes": 2060000
+    },
+    "heltec-wsl3": {
+      "sha256": "92e5953f90a7f190cb6319322a3e65259e6582f1a82739555807f114d6856cf9",
+      "bytes": 2060016
+    }
+  }
+}

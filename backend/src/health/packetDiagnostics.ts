@@ -1,7 +1,14 @@
-export const LATEST_PUBLIC_INGEST_SQL = `SELECT MAX(time)::text AS global_last_packet_at
-  FROM mesh.packets
- WHERE network IS DISTINCT FROM 'test'
-   AND split_part(topic, '/', 1) <> 'meshcore-test'`;
+// MAX across the compact view's dictionary joins scans the entire history.
+// Keep the one-row NULL result on empty data and stop at the newest match.
+export const LATEST_PUBLIC_INGEST_SQL = `SELECT (
+  SELECT time
+    FROM mesh.packets
+   WHERE network IS DISTINCT FROM 'test'
+     AND split_part(topic, '/', 1) <> 'meshcore-test'
+     AND time IS NOT NULL
+   ORDER BY time DESC
+   LIMIT 1
+)::text AS global_last_packet_at`;
 
 /** Keep the existing three-day activity and test-observer exclusion semantics
  * while deriving all per-observer timestamps in one packets scan. */

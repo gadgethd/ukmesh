@@ -98,3 +98,7 @@ verification/
 /tropo-data/
 # Local tropo forecast data staged for the frontend dev server.
 /frontend/public/tropo/data/
+
+# Disposable DEV signed observer credentials and preview builds
+/.device-dev/
+/frontend/glass/guided-dist/

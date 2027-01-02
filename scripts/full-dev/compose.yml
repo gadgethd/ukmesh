@@ -47,6 +47,10 @@ services:
       REDIS_PASSWORD: ""
       ALLOWED_ORIGINS: http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:3003,http://localhost:3003,http://127.0.0.1:3005,http://localhost:3005,http://127.0.0.1:8923,http://localhost:8923,http://127.0.0.1:8924,http://localhost:8924${FULL_DEV_LAN_APP_ORIGINS:-}
       OWNER_ACL_MODE: shadow
+      # Replayed transmissions repeat across the retained sample. One
+      # full-history origin lookup can exceed the five-second live budget.
+      # Keep the existing analysis deadline, lease and cancellation checks.
+      SPAM_MESSAGE_ANALYSIS_BUDGET_MS: ${SPAM_MESSAGE_ANALYSIS_BUDGET_MS:-45000}
       WS_INITIAL_STATE_CONCURRENCY: ${WS_INITIAL_STATE_CONCURRENCY:-2}
       OWNER_ACL_UNMANAGED_USERS: ""
       MOSQUITTO_ACL_PATH: /mosquitto/config/acl

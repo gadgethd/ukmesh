@@ -55,8 +55,9 @@ start_services() {
   exists=$(docker exec "$LOOKUP_DB_CONTAINER" psql -X -U meshcore -d postgres -Atc "SELECT count(*) FROM pg_database WHERE datname='lookup_owner_auth'")
   if [[ $exists == 0 ]]; then
     docker exec "$LOOKUP_DB_CONTAINER" createdb -U meshcore lookup_owner_auth
-    docker exec -i "$LOOKUP_DB_CONTAINER" psql -X -U meshcore -d lookup_owner_auth -v ON_ERROR_STOP=1 \
-      < "$repo/backend/src/db/owner-auth.sql" > "$state/owner-schema.log"
+    cat "$repo/backend/src/db/owner-auth.sql" "$repo/backend/src/db/migrations/170_device_observers.sql" | \
+      docker exec -i "$LOOKUP_DB_CONTAINER" psql -X -U meshcore -d lookup_owner_auth -v ON_ERROR_STOP=1 --single-transaction -f - \
+      > "$state/owner-schema.log"
   fi
 }
 

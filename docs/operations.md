@@ -905,14 +905,18 @@ ceiling first. Do not claim unlimited replay from finite queues.
 ## Observation ledger lifecycle
 
 The hot ledger retains at least 60 days of creation-time history. A bounded
-Timescale job examines at most 5,000 earliest rows every five minutes and moves
+Timescale job examines at most 5,000 earliest rows every minute and moves
 eligible metadata atomically into `ingest_observation_archive`. Archives are
 compressed after 14 days in the archive. `ingest_observation_history` is the
 complete sequence/history interface across hot and archived rows. UUID guards
 remain permanent in `ingest_observation_tombstones`, so old and current SQL
 writers both reject archived replays. Never prune that guard or archive as an
 ordinary retention task. The archive job does not delete packet paths,
-aggregates or observation history.
+aggregates or observation history. Migration 173 preserves the job's enabled
+state. Its ceiling is 7.2 million rows per day if every run succeeds and finds
+a full eligible batch. Track the oldest hot row and job failures against the
+60-day threshold. The [storage guide](storage-migration.md) covers capacity
+evidence, backlog checks and the optional history jobs.
 
 Canonical advert dedupe keys and immutable message classifications remain
 permanent semantic state. They are deliberately not given a blind TTL; a

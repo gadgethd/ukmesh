@@ -133,6 +133,9 @@
     "tools/reresolveSpamOrigins.ts": [],
     "tools/seedStatsChartSnapshot.ts": [],
     "tools/shadowTopologyCombined.ts": [],
+    "tools/storageAudit.ts": [
+      "schema_migrations"
+    ],
     "workers/link-backfill.ts": [],
     "workers/link-recompute.ts": [],
     "workers/privacy-rematerialization.ts": [],

@@ -1,23 +1,24 @@
 import { statfsSync } from 'node:fs';
 import pg from 'pg';
+import { PACKET_SCHEMA_SQL, physicalTable } from '../db/compression.js';
 import { parseFrameProtocol } from '../mqtt/frameProtocol.js';
 
 /**
  * Bounded backfill for frame_* columns on historical `mesh.packets` rows.
  *
- * Defaults to the newest 14 days and refuses to touch any compressed chunk
- * (compression starts around 15 days on the current policy). Each batch is
+ * Defaults to the newest three days and refuses to touch any compressed chunk
+ * (eligibility starts three days after the chunk ends). Each batch is
  * selected by (time, observation_id) keyset order and updated in place.
  * Re-runnable: derived values are deterministic from raw_hex.
  *
- * Usage: node dist/tools/backfillFrameFields.js [--days=14] [--batch=2000]
+ * Usage: node dist/tools/backfillFrameFields.js [--days=3] [--batch=2000]
  *        [--dry-run] [--min-free-gb=5]
  */
 
 type Options = { days: number; batch: number; dryRun: boolean; minFreeGb: number };
 
 function parseArgs(argv: string[]): Options {
-  const options: Options = { days: 14, batch: 2000, dryRun: false, minFreeGb: 5 };
+  const options: Options = { days: 3, batch: 2000, dryRun: false, minFreeGb: 5 };
   for (const arg of argv) {
     if (arg === '--dry-run') options.dryRun = true;
     else if (arg.startsWith('--days=')) options.days = Number(arg.slice(7));
@@ -36,7 +37,7 @@ function freeGiB(path = '/'): number {
   return (Number(stats.bavail) * Number(stats.bsize)) / (1024 ** 3);
 }
 
-type Row = { time: Date; observation_id: string; raw_hex: string };
+type Row = { time_text: string; observation_id: string; raw_hex: string };
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
@@ -52,13 +53,14 @@ async function main(): Promise<void> {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
   const client = await pool.connect();
   try {
+    const target = await physicalTable(client, { table: 'packets' });
     const cutoffResult = await client.query<{ cutoff: Date }>(
       "SELECT now() - ($1::int * interval '1 day') AS cutoff", [options.days],
     );
     const cutoff = cutoffResult.rows[0]!.cutoff;
     const compressed = await client.query<{ chunk_name: string }>(
       `SELECT chunk_name FROM timescaledb_information.chunks
-        WHERE hypertable_schema = 'mesh' AND hypertable_name = 'packets'
+        WHERE hypertable_schema = ${PACKET_SCHEMA_SQL} AND hypertable_name = 'packets'
           AND is_compressed AND range_end > $1
         ORDER BY range_start LIMIT 5`,
       [cutoff],
@@ -70,7 +72,7 @@ async function main(): Promise<void> {
       );
     }
 
-    let cursorTime: Date | null = null;
+    let cursorTime: string | null = null;
     let cursorId: string | null = null;
     let scanned = 0;
     let parseable = 0;
@@ -85,7 +87,7 @@ async function main(): Promise<void> {
         cursorSql = ' AND (time, observation_id) < ($3::timestamptz, $4::uuid)';
       }
       const { rows } = await client.query<Row>(
-        `SELECT time, observation_id::text AS observation_id, raw_hex
+        `SELECT time::text AS time_text, observation_id::text AS observation_id, raw_hex
            FROM mesh.packets
           WHERE time >= $1
             AND time <= now()
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
       );
       if (rows.length === 0) break;
 
-      const timeValues: Date[] = [];
+      const timeValues: string[] = [];
       const idValues: string[] = [];
       const destValues: (string | null)[] = [];
       const sourceValues: (string | null)[] = [];
@@ -115,7 +117,7 @@ async function main(): Promise<void> {
           continue;
         }
         parseable += 1;
-        timeValues.push(row.time);
+        timeValues.push(row.time_text);
         idValues.push(row.observation_id);
         destValues.push(fields.destinationHash);
         sourceValues.push(fields.sourceHash);
@@ -126,10 +128,12 @@ async function main(): Promise<void> {
 
       batches += 1;
       if (!options.dryRun && timeValues.length > 0) {
-        const minTime = new Date(Math.min(...timeValues.map((t) => t.getTime())));
-        const maxTime = new Date(Math.max(...timeValues.map((t) => t.getTime())));
+        // The query is in descending order. Avoid truncating the database's
+        // microseconds by passing the selected timestamps straight back.
+        const minTime = timeValues[timeValues.length - 1];
+        const maxTime = timeValues[0];
         await client.query(
-          `UPDATE mesh.packets AS p
+          `UPDATE ${target} AS p
               SET frame_dest_hash = v.dest,
                   frame_source_hash = v.src,
                   frame_sender_public_key = v.sender,
@@ -147,12 +151,12 @@ async function main(): Promise<void> {
       }
 
       const last = rows[rows.length - 1]!;
-      cursorTime = last.time;
+      cursorTime = last.time_text;
       cursorId = last.observation_id;
       if (batches % 25 === 0 || rows.length < options.batch) {
         console.log(
           `[frame-backfill] scanned=${scanned} parseable=${parseable} malformed=${malformed} `
-          + `batches=${batches} through=${last.time.toISOString()}`,
+          + `batches=${batches} through=${last.time_text}`,
         );
       }
       if (rows.length < options.batch) break;

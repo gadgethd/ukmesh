@@ -179,34 +179,58 @@ export async function insertNodeStatusSample(sample: {
   stats?: Record<string, unknown> | null;
   status?: string | null;
   radio?: string | null;
-}): Promise<void> {
-  await ingestQuery(
-    `WITH sample_insert AS (
+}, hasSourceTime = !!sample.observedAt): Promise<void> {
+  // Both an original and a retry may still be committing during a storage
+  // stall. Keep corrected measurements at the same instant independent.
+  const retryCheck = hasSourceTime && sample.observedAt ? `
+       WHERE NOT EXISTS (
+         SELECT FROM core.node_status_samples s
+          WHERE s.node_id = $1 AND s.network = $2 AND s.time = $11::timestamptz
+            AND (s.battery_mv, s.uptime_secs, s.tx_air_secs, s.rx_air_secs,
+                 s.channel_utilization, s.air_util_tx, s.stats, s.status, s.radio)
+                IS NOT DISTINCT FROM
+                ($3::int, $4::bigint, $5::bigint, $6::bigint,
+                 $7::float8, $8::float8, $9::jsonb, $10::text, $12::text)
+       )` : '';
+  const sql = `WITH sample_insert AS (
        INSERT INTO core.node_status_samples
        (time, node_id, network, battery_mv, uptime_secs, tx_air_secs, rx_air_secs, channel_utilization, air_util_tx, stats, status, radio)
-       VALUES (COALESCE($11::timestamptz, NOW()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12)
+       SELECT COALESCE($11::timestamptz, NOW()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12
+       ${retryCheck}
        RETURNING time
      )
      UPDATE core.nodes
         SET last_status_at = GREATEST(last_status_at, (SELECT time FROM sample_insert)),
             last_seen = GREATEST(last_seen, (SELECT time FROM sample_insert)),
             is_online = is_online OR (SELECT time FROM sample_insert) > NOW() - INTERVAL '15 minutes'
-      WHERE node_id = $1`,
-    [
-      sample.nodeId,
-      sample.network ?? 'ukmesh',
-      sample.batteryMv ?? null,
-      sample.uptimeSecs ?? null,
-      sample.txAirSecs ?? null,
-      sample.rxAirSecs ?? null,
-      sample.channelUtilization ?? null,
-      sample.airUtilTx ?? null,
-      sample.stats ? JSON.stringify(sample.stats) : null,
-      sample.status ?? null,
-      sample.observedAt ?? null,
-      sample.radio ?? null,
-    ],
-  );
+      WHERE node_id = $1 AND EXISTS (SELECT FROM sample_insert)`;
+  const params = [
+    sample.nodeId,
+    sample.network ?? 'ukmesh',
+    sample.batteryMv ?? null,
+    sample.uptimeSecs ?? null,
+    sample.txAirSecs ?? null,
+    sample.rxAirSecs ?? null,
+    sample.channelUtilization ?? null,
+    sample.airUtilTx ?? null,
+    sample.stats ? JSON.stringify(sample.stats) : null,
+    sample.status ?? null,
+    sample.observedAt ?? null,
+    sample.radio ?? null,
+  ];
+  if (!retryCheck) {
+    await ingestQuery(sql, params);
+    return;
+  }
+  await withIngestTransaction(async query => {
+    // Use a separate command so READ COMMITTED gets a fresh snapshot after
+    // any wait. A lock collision only serializes unrelated writes. Equality
+    // is checked against the actual fields, never against the lock key.
+    await query(`SELECT pg_advisory_xact_lock(hashtext('meshcore:status-sample'),
+      hashtext($1::text || ':' || extract(epoch FROM $2::timestamptz)::text))`,
+    [sample.nodeId, sample.observedAt]);
+    await query(sql, params);
+  });
 }
 
 export async function insertNodeNeighborSample(sample: {

@@ -7,6 +7,7 @@ export function observerRegionFromTopic(topic: string): string | null {
 }
 
 export type InsertPacketInput = {
+  receptionId?: string;
   forwarding?: { packet: import('../types/index.js').LivePacket; upstreamEnvelope: Record<string, unknown> };
   packetHash: string;
   packetUid?: string | null;
@@ -62,6 +63,7 @@ export function buildPacketBatchInput(p: InsertPacketInput): PacketBatchInput {
   const topicPrefix = p.topic.split('/', 1)[0]?.trim() || '';
   const iata = observerRegionFromTopic(p.topic);
   return {
+    ...(p.receptionId ? { receptionId: p.receptionId } : {}),
     forwardingJson: p.forwarding ? JSON.stringify(p.forwarding) : null,
     time: new Date(),
     packetHash: p.packetHash,

@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   }
 
   if (action === 'verify') {
-    const activeKeys = await getOwnerNodeIdsForUsername(username);
+    const activeKeys = await getOwnerNodeIdsForUsername(username, 'password');
     if (confirmedKeys.some((key) => !activeKeys.includes(key))) throw new Error('OWNER_GRANT_IS_NOT_ACTIVE');
     const state = await getOwnerAclReadiness();
     const generation = state.appliedGeneration;

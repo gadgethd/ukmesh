@@ -53,6 +53,29 @@ test('multibyte fact cutover removes both raw decode scans and binds the privacy
   assert.equal(calls.some((call) => call.text.includes('row_number() OVER () AS obs_id')), false);
 });
 
+test('only unscoped public network charts may read the exact daily path counts', async () => {
+  const calls: string[] = [];
+  const repository = createPublicStatsRepository({
+    networkFilters,
+    query: async <T extends QueryResultRow>(sql: string) => {
+      calls.push(sql);
+      return { rows: (sql.includes('FROM mesh.multibyte_path_fact_state') ? [{ ready: true }] : []) as T[] };
+    },
+  });
+  for (const [network,observer,eligible] of [
+    ['ukmesh',undefined,true], ['teesside',undefined,true], ['test',undefined,false],
+    [undefined,undefined,false], ['ukmesh','observer',false],
+  ] as const) {
+    calls.length = 0;
+    await repository.fetchChartsData(network,observer,7);
+    assert.equal(calls.some(sql => sql.includes('analytics.visible_path_days')),eligible);
+    assert.equal(calls.some(sql => sql.includes('FROM mesh.packet_hourly_stats')),false);
+  }
+  for (const opts of [{ region: 'northeast' }, { includePrivacy: false }]) {
+    assert.equal(networkFilters('ukmesh',undefined,opts).dailyPathNetwork,undefined);
+  }
+});
+
 test('a projection that exceeds its row or database resource budget uses the paged chart rebuild', async () => {
   for (const reason of ['row limit', 'database limit'] as const) {
     let projections = 0;

@@ -43,6 +43,7 @@ const RETRYABLE_DATABASE_CODES = new Set([
 ]);
 
 export type PacketBatchInput = {
+  receptionId?: string;
   forwardingJson?: string | null;
   packetUid?: string | null;
   identityVersion?: string | null;
@@ -78,6 +79,7 @@ export type PacketBatchInput = {
 export type PacketBatchResult = {
   isPrivate: boolean;
   visibilityOk: boolean;
+  alreadyPersisted?: boolean;
 };
 
 /** One packet for persistEntriesCore: batch input + optional stable observation identity. */
@@ -87,6 +89,7 @@ export type PersistEntry = {
 };
 
 export type PersistRow = {
+  already_persisted?: boolean;
   row_id: number;
   is_private: boolean;
   visibility_ok: boolean;
@@ -249,11 +252,8 @@ export function enqueuePacket(packet: PacketBatchInput): Promise<PacketBatchResu
 }
 
 /**
- * Collapses duplicate packets inside one batch: the same hash, observer and
- * hop count as an earlier entry resolves with that entry's outcome instead of
- * being persisted twice. This mirrors the in-memory duplicate filter of the
- * MQTT ingest path, which is checked before an asynchronous insert and so is
- * race-prone once more than one ingest can be in flight at a time.
+ * Collapse an identical envelope using the same reception identity as the
+ * MQTT claim. Different signals, raw frames and timestamps must survive.
  */
 function collapseDuplicatePackets(batch: PendingPacket[]): PendingPacket[] {
   if (batch.length < 2) return batch;
@@ -270,6 +270,8 @@ function collapseDuplicatePackets(batch: PendingPacket[]): PendingPacket[] {
       }
     }
     const key = observationIdentityKey({
+      receptionId: item.packet.receptionId,
+      radio: { rawHex: item.packet.rawHex, rssi: item.packet.rssi, snr: item.packet.snr },
       packetHash: item.packet.packetHash,
       rxNodeId: item.packet.rxNodeId,
       topic: item.packet.topic,
@@ -394,7 +396,7 @@ export async function persistEntriesCore(
          SELECT c.*,
                 ROW_NUMBER() OVER (
                   PARTITION BY c.observation_id_in, c.time, c.packet_hash, c.rx_node_id, c.topic, c.network,
-                               c.hop_count, c.route_type, c.path_hashes, c.path_hash_size_bytes,
+                               c.hop_count, c.route_type, c.path_hashes, c.path_hash_size_bytes, c.raw_hex, c.rssi, c.snr,
                                (c.payload::jsonb->>'direction')
                   ORDER BY c.row_id
                 ) AS identity_rank
@@ -412,6 +414,9 @@ export async function persistEntriesCore(
                AND existing.rx_node_id IS NOT DISTINCT FROM d.rx_node_id
                AND existing.topic = d.topic
                AND existing.network = d.network
+               AND existing.raw_hex IS NOT DISTINCT FROM d.raw_hex
+               AND existing.rssi IS NOT DISTINCT FROM d.rssi
+               AND existing.snr IS NOT DISTINCT FROM d.snr
                AND existing.hop_count IS NOT DISTINCT FROM d.hop_count
                AND existing.route_type IS NOT DISTINCT FROM d.route_type
                AND existing.path_hashes IS NOT DISTINCT FROM d.path_hashes
@@ -721,6 +726,9 @@ export async function persistEntriesCore(
        )
        SELECT row_id, is_private, path_is_valid AND NOT is_private AS visibility_ok,
               prefix_cache_fresh,
+              observation_id_in IS NOT NULL AND NOT EXISTS (
+                SELECT FROM new_rows n WHERE n.row_id = classified.row_id
+              ) AS already_persisted,
               (SELECT COUNT(*) FROM inserted) AS inserted_count,
               (SELECT COUNT(*) FROM observer_updates) AS observer_update_count,
               (SELECT COUNT(*) FROM network_sightings) AS network_sighting_count,
@@ -751,7 +759,7 @@ async function writeBatch(batch: PendingPacket[], idempotent: boolean): Promise<
   const transaction = transactionRunner;
   if (!transaction) throw new Error('PACKET_BATCH_TRANSACTION_NOT_CONFIGURED');
   const rows = await persistEntriesCore(
-    batch.map(({ packet }) => ({ input: packet, observationId: null })),
+    batch.map(({ packet }) => ({ input: packet, observationId: packet.receptionId ?? null })),
     query,
     idempotent,
     transaction,
@@ -767,6 +775,7 @@ async function writeBatch(batch: PendingPacket[], idempotent: boolean): Promise<
       outcome: row.visibility_ok ? 'public' : (row.is_private ? 'private' : 'invalid'),
     });
     batch[row.row_id]?.resolve({
+      ...(row.already_persisted ? { alreadyPersisted: true } : {}),
       isPrivate: Boolean(row.is_private),
       visibilityOk: Boolean(row.visibility_ok),
     });

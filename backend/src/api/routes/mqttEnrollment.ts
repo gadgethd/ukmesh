@@ -70,7 +70,12 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
         throw error;
       }
     }
-    const challenge = await startEnrollment(origin, key.toUpperCase(), owner?.mqttUsername ?? null, handle);
+    let challenge;
+    try { challenge = await startEnrollment(origin, key.toUpperCase(), owner?.mqttUsername ?? null, handle); }
+    catch (error) {
+      if (error instanceof InvalidEnrollmentUsername) { invalidUsername(res); return; }
+      throw error;
+    }
     if (!challenge) { res.sendStatus(429); return; }
     res.cookie(cookie, challenge.session, { secure: true, httpOnly: true, sameSite: 'strict', path: '/', maxAge: 40*60_000 });
     res.json({ digest: challenge.digest, expires: challenge.expires });
@@ -125,7 +130,7 @@ export function registerMqttEnrollment(router: Router, ports: EnrollmentPorts) {
       res.json({ ...device, state: 'challenge', digest: row.digest }); return;
     }
     if (row.state === 'queued') { res.json({ ...device, state: 'configuring' }); return; }
-    if (!(await getOwnerNodeIdsForUsername(row.mqtt_username)).includes(row.node_id)) { res.sendStatus(409); return; }
+    if (!(await getOwnerNodeIdsForUsername(row.mqtt_username, 'password')).includes(row.node_id)) { res.sendStatus(409); return; }
     if (row.state === 'delivered') {
       const packet = await ports.query('SELECT 1 FROM mesh.packets WHERE rx_node_id=$1 AND time >= $2 LIMIT 1', [row.node_id, row.issued_at]);
       res.json({ ...device, state: packet.rows.length ? 'receiving' : 'waiting', username: row.mqtt_username }); return;

@@ -1,0 +1,675 @@
+{
+  "window": [
+    "2026-11-26T23:13:57.546Z",
+    "2026-11-27T23:13:57.546Z"
+  ],
+  "results": {
+    "api_recent_packets": {
+      "count": 100,
+      "sha256": "07d3250917ffcee58843793ff726f8b664f24d076ac26a0394e806c56a26659f"
+    },
+    "ml_networks": {
+      "count": 2,
+      "sha256": "f6bbeed022e64eac99bb84aa41ad166ec820cd4c8426c03f1b64720474294c5f"
+    },
+    "ml_training": {
+      "count": 1053,
+      "sha256": "7e851389d3925b13ecca6fd977061dc7045895e60ea4d2f2ab2cd761f447349f"
+    },
+    "privacy_endpoint": {
+      "count": 1,
+      "sha256": "1114782a33e8e7103d027253c8f879cf43f9ab7b24665fe80b06f5fee26de2bf"
+    },
+    "historical_paths": {
+      "count": 2,
+      "sha256": "4b308612b9df16a0e4252d994ffe12a6e335fd362ec564ef1850e0414f124cf4"
+    },
+    "path_trend_raw": {
+      "count": 8,
+      "sha256": "f2c1312052c115e7dede41640e0ad003032a512dfa79c81e688c83410e1e07fb"
+    }
+  },
+  "runs": {
+    "broker-check": {
+      "startedAt": "2027-01-02T06:46:58.960000+00:00",
+      "counts": {
+        "physical": 62000,
+        "matched": 62000,
+        "referenced": 62000,
+        "resolved": 62000,
+        "ledger": 62000,
+        "guards": 62000,
+        "packets": 62000,
+        "uids": 5000,
+        "hashes": 5000,
+        "receivers": 58,
+        "bodies": 5000,
+        "packed": 62000,
+        "observations": 62000,
+        "frames": 62000,
+        "paths": 6200,
+        "expectedPaths": 6200,
+        "facts": 6200,
+        "links": 6200,
+        "statuses": 62000,
+        "digest": "8159cb2787a4244c0e2390a9324d01e55316ea957ce5a2ec89d918150ff3e168",
+        "statusDigest": "8a57c76408189f689b713107a00aad3be623f31ff419f8bb6b1d0f40fa1c8d7e"
+      },
+      "reportedDrops": 0,
+      "deliveryProbeHealthy": true,
+      "referencesChecked": 4540999,
+      "rate": 61.81424818420646,
+      "elapsedMs": 1003005,
+      "target": 52.93055555555556,
+      "duplicateRetries": 62,
+      "statusRetries": 62,
+      "packetBytesBefore": 505544704,
+      "packetBytesAfter": 548397056,
+      "packetGrowthBytes": 42852352,
+      "matches": true,
+      "referenceChecked": true,
+      "concurrentReadMs": 14759,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            269.9,
+            173.7,
+            115.2
+          ],
+          "medianMs": 173.7
+        },
+        "ml_networks": {
+          "ms": [
+            2023.7,
+            408.4,
+            391.2
+          ],
+          "medianMs": 408.4
+        },
+        "ml_training": {
+          "ms": [
+            1283.4,
+            802,
+            915.8
+          ],
+          "medianMs": 915.8
+        },
+        "privacy_endpoint": {
+          "ms": [
+            211.7,
+            199.1,
+            254.7
+          ],
+          "medianMs": 211.7
+        },
+        "privacy_worker": {
+          "ms": [
+            83.6,
+            111.3,
+            120.8
+          ],
+          "medianMs": 111.3
+        },
+        "historical_paths": {
+          "ms": [
+            1371.9,
+            1299.6,
+            1426.9
+          ],
+          "medianMs": 1371.9
+        },
+        "path_trend_raw": {
+          "ms": [
+            1621.2,
+            117.3,
+            119.3
+          ],
+          "medianMs": 119.3
+        },
+        "path_trend_daily": {
+          "ms": [
+            108.6,
+            62.9,
+            51.8
+          ],
+          "medianMs": 62.9
+        }
+      },
+      "requestedRate": 62,
+      "parallelWorkersPerGather": 1
+    },
+    "broker-control": {
+      "startedAt": "2027-01-02T08:01:18.330000+00:00",
+      "counts": {
+        "physical": 22320,
+        "matched": 22320,
+        "referenced": 22320,
+        "resolved": 22320,
+        "ledger": 22320,
+        "guards": 22320,
+        "packets": 22320,
+        "uids": 1800,
+        "hashes": 1800,
+        "receivers": 58,
+        "bodies": 1800,
+        "packed": 22320,
+        "observations": 22320,
+        "frames": 22320,
+        "paths": 2232,
+        "expectedPaths": 2232,
+        "facts": 2232,
+        "links": 2232,
+        "statuses": 22320,
+        "digest": "02da2321e2b8c744853d106216c5360d75bac7aa04e5b256aba3b5884950ed3d",
+        "statusDigest": "711505ab8f5dbd4dcac87f11e2aa28823af7ba69cef6d804c496eecfe1792745"
+      },
+      "reportedDrops": 0,
+      "deliveryProbeHealthy": true,
+      "referencesChecked": 4501319,
+      "rate": 61.661205929642136,
+      "elapsedMs": 361978,
+      "target": 52.93055555555556,
+      "duplicateRetries": 23,
+      "statusRetries": 23,
+      "packetBytesBefore": 505544704,
+      "packetBytesAfter": 520675328,
+      "packetGrowthBytes": 15130624,
+      "matches": true,
+      "referenceChecked": true,
+      "concurrentReadMs": 17356,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            404.1,
+            105.4,
+            102
+          ],
+          "medianMs": 105.4
+        },
+        "ml_networks": {
+          "ms": [
+            2222,
+            448.5,
+            649.4
+          ],
+          "medianMs": 649.4
+        },
+        "ml_training": {
+          "ms": [
+            1784.7,
+            926.7,
+            786.9
+          ],
+          "medianMs": 926.7
+        },
+        "privacy_endpoint": {
+          "ms": [
+            399.9,
+            373.5,
+            292.5
+          ],
+          "medianMs": 373.5
+        },
+        "privacy_worker": {
+          "ms": [
+            124.1,
+            101.7,
+            83.3
+          ],
+          "medianMs": 101.7
+        },
+        "historical_paths": {
+          "ms": [
+            2175.1,
+            1560.7,
+            1334.4
+          ],
+          "medianMs": 1560.7
+        },
+        "path_trend_raw": {
+          "ms": [
+            1711.5,
+            46.7,
+            59.2
+          ],
+          "medianMs": 59.2
+        },
+        "path_trend_daily": {
+          "ms": [
+            57,
+            66.7,
+            63.9
+          ],
+          "medianMs": 63.9
+        }
+      },
+      "requestedRate": 62,
+      "parallelWorkersPerGather": 0
+    },
+    "broker-archive": {
+      "startedAt": "2027-01-02T08:10:47.211000+00:00",
+      "counts": {
+        "physical": 62000,
+        "matched": 62000,
+        "referenced": 62000,
+        "resolved": 62000,
+        "ledger": 62000,
+        "guards": 62000,
+        "packets": 62000,
+        "uids": 500,
+        "hashes": 500,
+        "receivers": 580,
+        "bodies": 500,
+        "packed": 62000,
+        "observations": 62000,
+        "frames": 62000,
+        "paths": 6200,
+        "expectedPaths": 6200,
+        "facts": 6200,
+        "links": 6200,
+        "statuses": 62000,
+        "digest": "994d1f3e799ae394745bbcf27c5e469308ae9e16e316e2862f5ae2fad865c212",
+        "statusDigest": "d3363321b4abe5d50817979b3cd740d3fff2782e797d528a0497dabfd47e2ad2"
+      },
+      "archive": {
+        "aged": 90000,
+        "archived": 80000,
+        "seconds": 1005.308914,
+        "rowsPerMinute": 4774.65,
+        "successes": 16,
+        "failures": 0,
+        "historyMatches": true,
+        "guardsMatch": true,
+        "socketFloorValid": true
+      },
+      "reportedDrops": 0,
+      "deliveryProbeHealthy": true,
+      "referencesChecked": 4540999,
+      "rate": 61.81073552781383,
+      "elapsedMs": 1003062,
+      "target": 52.93055555555556,
+      "duplicateRetries": 62,
+      "statusRetries": 62,
+      "packetBytesBefore": 505544704,
+      "packetBytesAfter": 545095680,
+      "packetGrowthBytes": 39550976,
+      "matches": true,
+      "referenceChecked": true,
+      "concurrentReadMs": 11063,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            213.9,
+            76.7,
+            101.6
+          ],
+          "medianMs": 101.6
+        },
+        "ml_networks": {
+          "ms": [
+            1843.9,
+            264.3,
+            295.6
+          ],
+          "medianMs": 295.6
+        },
+        "ml_training": {
+          "ms": [
+            893.6,
+            554.1,
+            569.8
+          ],
+          "medianMs": 569.8
+        },
+        "privacy_endpoint": {
+          "ms": [
+            175.4,
+            207.5,
+            214.8
+          ],
+          "medianMs": 207.5
+        },
+        "privacy_worker": {
+          "ms": [
+            60.6,
+            54.3,
+            64.8
+          ],
+          "medianMs": 60.6
+        },
+        "historical_paths": {
+          "ms": [
+            1237.8,
+            925,
+            864.2
+          ],
+          "medianMs": 925
+        },
+        "path_trend_raw": {
+          "ms": [
+            1348.3,
+            57.7,
+            48.9
+          ],
+          "medianMs": 57.7
+        },
+        "path_trend_daily": {
+          "ms": [
+            34.6,
+            29,
+            30.7
+          ],
+          "medianMs": 30.7
+        }
+      },
+      "requestedRate": 62,
+      "parallelWorkersPerGather": 0
+    },
+    "broker-hour": {
+      "startedAt": "2027-01-02T08:30:59.328000+00:00",
+      "counts": {
+        "physical": 223200,
+        "matched": 223200,
+        "referenced": 223200,
+        "resolved": 223200,
+        "ledger": 223200,
+        "guards": 223200,
+        "packets": 223200,
+        "uids": 1800,
+        "hashes": 1800,
+        "receivers": 580,
+        "bodies": 1800,
+        "packed": 223200,
+        "observations": 223200,
+        "frames": 223200,
+        "paths": 22320,
+        "expectedPaths": 22320,
+        "facts": 22320,
+        "links": 22320,
+        "statuses": 223200,
+        "digest": "643c5945d06890327bd9d37c7806eacb3ff545d96abb51bf6b332a99cb05dbc7",
+        "statusDigest": "f283fbce4afc914ad751d18002584fdfa0f46830fb5278be6b6dad6414f6bd87"
+      },
+      "reportedDrops": 0,
+      "deliveryProbeHealthy": true,
+      "referencesChecked": 4702199,
+      "rate": 61.915708642206816,
+      "elapsedMs": 3604901,
+      "target": 52.93055555555556,
+      "duplicateRetries": 224,
+      "statusRetries": 224,
+      "packetBytesBefore": 505544704,
+      "packetBytesAfter": 648839168,
+      "packetGrowthBytes": 143294464,
+      "matches": true,
+      "referenceChecked": true,
+      "concurrentReadMs": 21427,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            427.5,
+            149.9,
+            156.3
+          ],
+          "medianMs": 156.3
+        },
+        "ml_networks": {
+          "ms": [
+            2224.8,
+            656.2,
+            940.6
+          ],
+          "medianMs": 940.6
+        },
+        "ml_training": {
+          "ms": [
+            1308.7,
+            1364.8,
+            2053.7
+          ],
+          "medianMs": 1364.8
+        },
+        "privacy_endpoint": {
+          "ms": [
+            291,
+            365,
+            310.1
+          ],
+          "medianMs": 310.1
+        },
+        "privacy_worker": {
+          "ms": [
+            112.2,
+            117.9,
+            107.4
+          ],
+          "medianMs": 112.2
+        },
+        "historical_paths": {
+          "ms": [
+            2846.7,
+            2423,
+            1466
+          ],
+          "medianMs": 2423
+        },
+        "path_trend_raw": {
+          "ms": [
+            1635.3,
+            60.1,
+            69.1
+          ],
+          "medianMs": 69.1
+        },
+        "path_trend_daily": {
+          "ms": [
+            73.3,
+            101.7,
+            59
+          ],
+          "medianMs": 73.3
+        }
+      },
+      "requestedRate": 62,
+      "parallelWorkersPerGather": 0
+    }
+  },
+  "imageId": "sha256:4e4385dbe10111b2f1bf6cc716d45d75f520db2db82d3d91aaa36d25914178f5",
+  "restoredReceptions": 4478999,
+  "liveArchiveComparisons": [
+    {
+      "cycle": 226,
+      "mode": "exact",
+      "after": 0,
+      "through": 36236,
+      "from": "2027-01-02T04:43:29.900Z",
+      "until": "2027-01-02T05:38:22.368Z",
+      "packets": {
+        "expected": 20042,
+        "distinct": 20041,
+        "stored": 20042,
+        "matched": 20042,
+        "missing": 0,
+        "additional": 0
+      },
+      "statuses": {
+        "expected": 16194,
+        "distinct": 14540,
+        "stored": 16194,
+        "matched": 16194,
+        "missing": 0,
+        "additional": 0
+      }
+    },
+    {
+      "cycle": 227,
+      "mode": "exact",
+      "after": 0,
+      "through": 36236,
+      "from": "2027-01-02T05:38:22.368Z",
+      "until": "2027-01-02T06:24:16.326Z",
+      "packets": {
+        "expected": 20042,
+        "distinct": 20041,
+        "stored": 20042,
+        "matched": 20042,
+        "missing": 0,
+        "additional": 0
+      },
+      "statuses": {
+        "expected": 16194,
+        "distinct": 14540,
+        "stored": 16194,
+        "matched": 16194,
+        "missing": 0,
+        "additional": 0
+      }
+    },
+    {
+      "cycle": 228,
+      "mode": "exact",
+      "after": 0,
+      "through": 36236,
+      "from": "2027-01-02T06:24:16.326Z",
+      "until": "2027-01-02T07:10:33.347Z",
+      "packets": {
+        "expected": 20042,
+        "distinct": 20041,
+        "stored": 20042,
+        "matched": 20042,
+        "missing": 0,
+        "additional": 0
+      },
+      "statuses": {
+        "expected": 16194,
+        "distinct": 14540,
+        "stored": 16194,
+        "matched": 16194,
+        "missing": 0,
+        "additional": 0
+      }
+    },
+    {
+      "cycle": 229,
+      "mode": "exact",
+      "after": 0,
+      "through": 36236,
+      "from": "2027-01-02T07:10:33.347Z",
+      "until": "2027-01-02T07:56:24.787Z",
+      "packets": {
+        "expected": 20042,
+        "distinct": 20041,
+        "stored": 20042,
+        "matched": 20042,
+        "missing": 0,
+        "additional": 0
+      },
+      "statuses": {
+        "expected": 16194,
+        "distinct": 14540,
+        "stored": 16194,
+        "matched": 16194,
+        "missing": 0,
+        "additional": 0
+      }
+    },
+    {
+      "cycle": 230,
+      "mode": "exact",
+      "after": 0,
+      "through": 36236,
+      "from": "2027-01-02T07:56:24.787Z",
+      "until": "2027-01-02T08:42:57.372Z",
+      "packets": {
+        "expected": 20042,
+        "distinct": 20041,
+        "stored": 20042,
+        "matched": 20042,
+        "missing": 0,
+        "additional": 0
+      },
+      "statuses": {
+        "expected": 16194,
+        "distinct": 14540,
+        "stored": 16194,
+        "matched": 16194,
+        "missing": 0,
+        "additional": 0
+      }
+    },
+    {
+      "cycle": 231,
+      "mode": "exact",
+      "after": 0,
+      "through": 36236,
+      "from": "2027-01-02T08:42:57.372Z",
+      "until": "2027-01-02T09:30:00.278Z",
+      "packets": {
+        "expected": 20042,
+        "distinct": 20041,
+        "stored": 20042,
+        "matched": 20042,
+        "missing": 0,
+        "additional": 0
+      },
+      "statuses": {
+        "expected": 16194,
+        "distinct": 14540,
+        "stored": 16194,
+        "matched": 16194,
+        "missing": 0,
+        "additional": 0
+      }
+    }
+  ],
+  "allocationDuringHour": [
+    {
+      "at": "2027-01-02T08:49:02.288313+00:00",
+      "facts": 167804928,
+      "paths": 35446784,
+      "bodies": 541,
+      "guards": 342687744,
+      "ledger": 1033863168,
+      "status": 178790400,
+      "database": 2393911779,
+      "receivers": 580,
+      "receptions": 67001,
+      "linkCommits": 18653184,
+      "statusCount": 67007,
+      "dictionaries": 43343872,
+      "packetChunks": 504561664
+    },
+    {
+      "at": "2027-01-02T09:01:39.240328+00:00",
+      "facts": 169959424,
+      "paths": 38780928,
+      "bodies": 916,
+      "guards": 344752128,
+      "ledger": 1045233664,
+      "status": 202366976,
+      "database": 2471285219,
+      "receivers": 580,
+      "receptions": 113506,
+      "linkCommits": 20004864,
+      "statusCount": 113513,
+      "dictionaries": 44204032,
+      "packetChunks": 534937600
+    },
+    {
+      "at": "2027-01-02T09:25:09.698294+00:00",
+      "facts": 174063616,
+      "paths": 45146112,
+      "bodies": 1625,
+      "guards": 348659712,
+      "ledger": 1066754048,
+      "status": 244850688,
+      "database": 2612670947,
+      "receivers": 580,
+      "receptions": 201379,
+      "linkCommits": 22618112,
+      "statusCount": 201382,
+      "dictionaries": 45899776,
+      "packetChunks": 590651392
+    }
+  ]
+}

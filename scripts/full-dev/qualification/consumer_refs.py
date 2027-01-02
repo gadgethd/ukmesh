@@ -4,12 +4,15 @@ from urllib.parse import parse_qs,unquote,urlsplit
 
 CORE={'ukmesh-companions-corescope-1','ukmesh-companions-corescope-ingestor-1'}
 BACKEND_SERVICES={'ukmesh-full-backend-1','ukmesh-full-mqtt-ingest-1'}
+SQLITE_CHANNEL_WORKER='ukmesh-full-spam-public-channel-worker-1'
 BACKEND_ROLES={'MESHCORE_INGEST_DATABASE_URL':'meshcore_ingest','MESHCORE_WORKER_DATABASE_URL':'meshcore_worker'}
 REQUIRED={
     **{name:{'DATABASE_URL','MESHCORE_HTTP_DATABASE_URL','MESHCORE_INGEST_DATABASE_URL','MESHCORE_WORKER_DATABASE_URL','OWNER_DATABASE_URL'}
        for name in BACKEND_SERVICES},
     'ukmesh-full-db-migrate-1':{'DATABASE_URL','MESHCORE_MIGRATE_DATABASE_URL'},
     'ukmesh-full-postgres-exporter-1':{'DATA_SOURCE_NAME'},
+    # This worker shares the local channel SQLite volume with the API.
+    SQLITE_CHANNEL_WORKER:set(),
     'ukmesh-companions-beacon-1':{'POSTGRES_DSN','BEACON_MAINTENANCE_DSN'},
     'ukmesh-companions-beacon-migrate-1':{'POSTGRES_DSN'},
 }
@@ -31,6 +34,7 @@ def describe_consumer(name,item,*,identity=False,finite=False):
     refs,checks={},[]
     for key,value in environment.items():
         if not value or not database_setting(key):continue
+        if name==SQLITE_CHANNEL_WORKER:raise ValueError('channel worker must not consume a PostgreSQL store')
         parsed=urlsplit(value)
         family='beacon' if name.startswith('ukmesh-companions-beacon') else ('owner' if key=='OWNER_DATABASE_URL' else 'ukmesh')
         hosts={'beacon-db','ukmesh-companions-beacon-db-1'} if family=='beacon' else {'ukmesh-sample-db'}

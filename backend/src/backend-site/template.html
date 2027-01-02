@@ -104,6 +104,10 @@
     .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
     .empty { color: var(--muted); padding: 18px 0; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .observer-key { overflow-wrap: anywhere; }
+    .verification-hours { display: flex; flex-wrap: wrap; gap: 4px; }
+    .verification-hours span { padding: 4px; width: 34px; text-align: center; font: 12px monospace; border: 1px solid var(--line); }
+    .verification-hours span.matched { background: #193829; color: #7be0aa; text-decoration: underline; }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .actions button, .actions input, .actions select {
       border: 1px solid var(--line);
@@ -137,6 +141,7 @@
       <nav class="nav">
         <button data-page="operations">Job Operations</button>
         <button data-page="observers">Observer Registrations</button>
+        {{VERIFICATION_LINK}}
         <button id="logout" type="button">Log out</button>
       </nav>
     </aside>
@@ -167,7 +172,7 @@
     let refreshTimer = null;
     let currentPage = location.pathname.endsWith('/observer-registrations')
       ? 'observers'
-      : 'operations';
+      : location.pathname.endsWith('/observer-verification') ? 'verification' : 'operations';
 
     function num(value) {
       const n = Number(value);
@@ -287,6 +292,110 @@
       select.value = state.status || 'pending';
       select.addEventListener('change', () => loadState(select.value));
     }
+    const verificationApi = '/local-api/operator/observer-verification';
+    const filters = new URLSearchParams();
+    let detailKey = '';
+    let latestLoad = 0;
+    const when = value => value ? esc(new Date(value).toLocaleString('en-GB')) : '—';
+    function verificationTable(headers, rows) {
+      return '<div class="scroll"><table><thead><tr>' + headers.map(x=>'<th>'+esc(x)+'</th>').join('') +
+        '</tr></thead><tbody>' + (rows.join('') || '<tr><td colspan="'+headers.length+'">None yet</td></tr>') + '</tbody></table></div>';
+    }
+    function renderVerification() {
+      title.textContent = 'Observer verification';
+      subtitle.textContent = 'Private DEV evidence and publishing decisions';
+      if (!state.key) {
+        const options = ['registered','probation','review','trusted','quarantined','revoked'];
+        app.innerHTML = '<div class="grid"><div class="panel full"><form id="filters" class="actions">' +
+          '<label>State <select name="state"><option value="">All</option>' +
+          options.map(value=>'<option>'+value+'</option>').join('')+'</select></label>' +
+          '<label>Region <input name="iata" placeholder="All IATA codes" maxlength="3" pattern="[A-Za-z]{3}"></label>' +
+          '<label>Minimum hours <input name="age" type="number" min="0" max="9999"></label>' +
+          '<label>Flags <select name="flags"><option value="">All</option><option value="open">Outstanding</option></select></label>' +
+          '<button>Apply filters</button></form></div><div class="panel full">' +
+          verificationTable(['Observer','Owner','Region','State','Age','Open flags','Last assessment','Next check'],
+            state.items.map(item=>'<tr><td><div class="actions"><button data-key="'+esc(item.key)+'">'+esc(item.key.slice(0,12))+'…</button></div></td>' +
+              '<td>'+esc(item.owner)+'</td><td>'+esc(item.iata)+'</td><td>'+esc(item.state)+' '+esc(item.migration||'')+'</td>' +
+              '<td>'+esc(item.age_hours)+' h</td><td>'+esc(item.flags)+'</td><td>' +
+              (item.totals ? esc(item.totals.distinct)+' RX · '+esc(item.totals.matched)+' matched · '+esc(item.totals.owners)+' owners' : '—') +
+              '</td><td>'+when(item.next_check)+'</td></tr>')) +
+          '<div class="actions">'+(state.offset ? '<button data-offset="'+(state.offset-50)+'">Previous</button>' : '')+
+          (state.more ? '<button data-offset="'+(state.offset+50)+'">Next</button>' : '')+'</div></div></div>';
+        const form = document.getElementById('filters');
+        for (const [k,v] of filters) if (form.elements[k]) form.elements[k].value=v;
+        form.onsubmit = event => {
+          event.preventDefault();
+          filters.delete('offset');
+          for (const [k,v] of new FormData(form)) filters.set(k,k==='iata'?v.toUpperCase():v);
+          loadState();
+        };
+        return;
+      }
+      const d=state;
+      const button = (name,label,danger=false,id='') => '<button type="button" class="'+(danger?'danger':'')+
+        '" data-decision="'+name+'" data-incident="'+esc(id)+'">'+esc(label)+'</button>';
+      let controls='';
+      const blocked = ['quarantined','revoked'].includes(d.state);
+      if (['probation','review'].includes(d.state)) {
+        if (d.canPromote && !d.totals.serious) controls+=button('approve','Approve');
+        controls+=button('extend','Extend by one window')+button('reassess','Assess due window');
+      }
+      if (d.canMigrate && !blocked) {
+        if (d.migration==='testing') controls+=button('begin-cutover','Pause publishing for cutover',true);
+        if (d.migration==='barrier' && d.canPromote) controls+=button('finish-cutover','Confirm old path drained and enable signed publishing',true);
+        if (!d.totals.serious && (['testing','barrier'].includes(d.migration) || (d.migration==='signed' && d.state==='trusted'))) controls+=button('rollback','Return to legacy grant',true);
+      }
+      if (d.migration!=='rollback') {
+        if (blocked && !d.totals.serious && (d.migration!=='barrier'||d.canMigrate)) controls+=button('restore','Restore to fresh probation');
+        if (!blocked) controls+=button('allow-extra','Allow one extra device for 24 hours')+button('quarantine','Quarantine',true);
+        if (d.state!=='revoked') controls+=button('revoke','Revoke',true);
+      }
+      const lastHour=d.first_rx_at ? Math.floor((Date.now()-Date.parse(d.first_rx_at))/3600000) : -1;
+      const hours=Array.from({length:Math.max(0, Math.min(168,lastHour+1))},(_,i)=>Math.max(0,lastHour-167)+i);
+      app.innerHTML='<div class="grid"><div class="panel full"><div class="actions"><button data-key="">Back to queue</button>' +
+        '<button data-key="'+esc(d.key)+'">Refresh evidence</button></div><h2>'+esc(d.owner)+' · '+esc(d.iata)+' · '+esc(d.state)+'</h2>' +
+        '<code class="observer-key">'+esc(d.key)+'</code><p>Publishing via '+esc(d.publishing_method)+' '+esc(d.migration||'')+
+        ' · '+(d.connected?'Connected':'Offline')+' · Registered '+when(d.registered_at)+'</p><p>First RX '+when(d.first_rx_at)+
+        ' · Last RX '+when(d.last_rx_at)+' · Next check '+when(d.next_check)+'</p></div>'+
+        '<div class="panel full"><h2>Current evidence</h2><p>'+esc(d.totals.distinct)+' distinct reception'+(d.totals.distinct===1?'':'s')+' · '+esc(d.totals.matched)+
+        ' matched · '+esc(d.totals.owners)+' independent owners · '+esc(d.totals.hours)+' corroborated hours</p>' +
+        '<p>Witness owners '+esc(d.witnesses.join(', ')||'—')+'</p><div class="verification-hours" aria-label="Elapsed hours since first reception">'+
+        hours.map(h=>'<span class="'+(d.timeline.includes(h)?'matched':'')+'" title="Hour '+h+(d.timeline.includes(h)?' with matches':' without matches')+'">'+h+'</span>').join('')+
+        '</div><p class="metric-note">Highlighted hours have corroborated traffic. Hour 0 starts at the first accepted reception.</p></div>'+
+        '<div class="panel full"><h2>Operator decision</h2><div class="actions"><label for="decision-reason">Reason, without personal details or secrets</label>' +
+        '<input id="decision-reason" minlength="4" maxlength="500" required></div><p class="actions">'+controls+'</p>' +
+        '<div role="status" id="decision-outcome"></div>' +
+        verificationTable(['Flag','Severity','Detected','Resolution'],d.incidents.map(f=>'<tr><td>'+esc(f.category)+'</td><td>'+(f.serious?'Serious':'Review')+
+          '</td><td>'+when(f.detected_at)+'</td><td><div class="actions">'+(f.resolved_at?when(f.resolved_at):button('resolve','Resolve flag',false,f.id))+'</div></td></tr>'))+'</div>'+
+        '<div class="panel full"><h2>Previous checks</h2>' + verificationTable(['Window end','RX','Matches','Owners','Hours','Decision','Reasons'],
+        d.windows.map(w=>'<tr><td>'+when(w.end_at)+'</td><td>'+esc(w.totals.distinct)+'</td><td>'+esc(w.totals.matched)+'</td><td>'+esc(w.totals.owners)+
+          '</td><td>'+esc(w.totals.hours)+'</td><td>'+esc(w.outcome)+'</td><td>'+esc(w.reasons.join(', '))+'</td></tr>'))+'</div>'+
+        '<div class="panel full"><h2>Decision history</h2>'+verificationTable(['Time','Actor','Action','State','Reason'],d.history.map(a=>'<tr><td>'+when(a.occurred_at)+
+          '</td><td>'+esc(a.actor)+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.previous_state)+' → '+esc(a.new_state)+'</td><td>'+esc(a.reason)+'</td></tr>'))+'</div></div>';
+    }
+    async function decide(event) {
+      const target=event.target.closest('button');
+      if (!target) return;
+      if (target.hasAttribute('data-key')) { detailKey=target.dataset.key; await loadState(); return; }
+      if (target.hasAttribute('data-offset')) { filters.set('offset',target.dataset.offset); await loadState(); return; }
+      const action=target.dataset.decision;
+      if (!action) return;
+      const reason=document.getElementById('decision-reason');
+      if (!reason.reportValidity()) return;
+      const note=document.getElementById('decision-outcome');
+      const barrierDrained=action==='finish-cutover'||(action==='restore'&&state.migration==='barrier');
+      const warning=barrierDrained?'\nConfirm that the conventional publisher has stopped, the broker has reloaded and queued messages have drained.':'';
+      if (!confirm(target.textContent+' for '+state.owner+' ('+state.key.slice(0,12)+'…)?'+warning+'\n'+reason.value)) return;
+      target.disabled=true;
+      try {
+        await mutate(verificationApi+'/'+state.key+'/action',{revision:state.revision,action,confirmed:true,
+          reason:reason.value,incident:target.dataset.incident||undefined,barrierDrained});
+      } catch (error) {
+        note.textContent=({not_due:'Wait for the next boundary and the ingestion watermark.',awaiting_acl:'Waiting for a verified legacy ACL reload.',
+          refresh_required:'Evidence has changed. Refresh this page before making a decision.',ineligible:'The observer is not eligible for this action.'})[error.message]||'Action failed. Refresh and check decision history.';
+        target.disabled=false;
+      }
+    }
     function render() {
       if (!state) {
         app.innerHTML = '<div class="panel full"><div class="empty">Loading backend state</div></div>';
@@ -294,16 +403,22 @@
       }
       runState.textContent = '';
       if (currentPage === 'operations') renderOperations();
+      else if (currentPage === 'verification') renderVerification();
       else renderObservers();
     }
     async function loadState(observerStatus) {
       try {
-        const endpoint = currentPage === 'operations'
+        const load = ++latestLoad;
+        const endpoint = currentPage==='verification'
+          ? verificationApi+(detailKey?'/'+detailKey:'?'+filters.toString())
+          : currentPage === 'operations'
           ? '/local-api/operations'
           : '/local-api/observer-registrations?status=' + encodeURIComponent(observerStatus || state?.status || 'pending');
         const response = await fetch(endpoint, { cache: 'no-store' });
         if (!response.ok) throw new Error('HTTP ' + response.status);
-        state = await response.json();
+        const incoming = await response.json();
+        if (load!==latestLoad) return;
+        state = incoming;
         refreshState.textContent = 'Updated ' + new Date().toLocaleTimeString();
         render();
       } catch (err) {
@@ -346,14 +461,15 @@
       if (response.ok) location.reload();
     }
     async function refreshVisible() {
-      if (document.visibilityState === 'visible') await loadState();
+      if (document.visibilityState === 'visible' && (currentPage!=='verification' || !state)) await loadState();
       refreshTimer = setTimeout(refreshVisible, 15000);
     }
     navButtons.forEach((button) => {
       button.addEventListener('click', () => {
         currentPage = button.dataset.page;
         navButtons.forEach((b) => b.classList.toggle('active', b === button));
-        const path = currentPage === 'operations' ? '/operations' : '/observer-registrations';
+        const path = currentPage === 'verification' ? '/observer-verification'
+          : currentPage === 'operations' ? '/operations' : '/observer-registrations';
         history.replaceState(null, '', path);
         state = null;
         render();
@@ -361,6 +477,7 @@
       });
     });
     app.addEventListener('click', async (event) => {
+      if (currentPage==='verification') return decide(event);
       const queueButton = event.target.closest('[data-queue-action]');
       const observerButton = event.target.closest('[data-observer-action]');
       const publicationButton = event.target.closest('[data-publication-action]');

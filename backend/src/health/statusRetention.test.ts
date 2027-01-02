@@ -61,9 +61,12 @@ test('bounded retention deletes are deterministic and compressed-table safe', as
   assert.ok(target);
   const sql = retentionDeleteSql(target);
   assert.match(sql, /ORDER BY created_at ASC/);
-  assert.doesNotMatch(sql, /ctid/);
+  assert.match(sql, /target.tableoid = expired.relation AND target.ctid = expired.location/);
   assert.match(sql, /LIMIT \$2/);
-  assert.match(sql, /MAX\(created_at\) AS boundary/);
+  assert.doesNotMatch(sql, /MAX\(created_at\)/);
+  const packetSql = retentionDeleteSql(RETENTION_TARGETS.find(({ table }) => table === 'packets')!);
+  assert.doesNotMatch(packetSql, /ctid/);
+  assert.match(packetSql, /MAX\(time\) AS boundary/);
 
   const calls: Array<{ text: string; params?: unknown[] }> = [];
   await deleteExpiredRows(target, async (text, params) => {

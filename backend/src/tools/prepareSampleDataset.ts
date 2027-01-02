@@ -1,5 +1,6 @@
 /** Explicit local fixture maintenance; never invoked by application startup. */
 import pg from 'pg';
+import { physicalTable } from '../db/compression.js';
 import { pathToFileURL } from 'node:url';
 import { assertLocalDatabaseUrl } from './sampleData.js';
 import { convergePacketVisibility } from '../privacy/convergence.js';
@@ -68,7 +69,8 @@ export async function prepareSampleDataset(databaseUrl: string): Promise<void> {
       }
       // Convergence and both backfills change the packet/fact distributions after
       // the earlier join statistics. Refresh them before releasing chart admission.
-      await pool.query(`ANALYZE mesh.packets; ANALYZE mesh.packet_paths;
+      const packetTable = await physicalTable(pool,{ table:'packets' });
+      await pool.query(`ANALYZE ${packetTable}; ANALYZE mesh.packet_paths;
         ANALYZE mesh.multibyte_path_facts`);
       // Migration153 organizes populated upgrades. Explicit bulk imports can
       // populate an initially empty migrated table, so finish their layout here.

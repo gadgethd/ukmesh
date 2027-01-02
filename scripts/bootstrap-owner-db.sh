@@ -3,7 +3,7 @@
 #
 # The backend derives OWNER_DATABASE_URL from DATABASE_URL by swapping the
 # database name (default `meshcore_owner_auth`), and `backend/src/db/owner-auth.sql`
-# is the only thing that defines its tables. A fresh CI volume seeds the main
+# plus migration 170 define its tables. A fresh CI volume seeds the main
 # database from base.sql but never creates this second database, so the backend
 # dies at startup with `database "meshcore_owner_auth" does not exist`.
 #
@@ -22,4 +22,4 @@ if [ "$exists" != "1" ]; then
 fi
 
 psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$owner_db" \
-  -f /opt/bootstrap/owner-auth.sql
+  --single-transaction -f /opt/bootstrap/owner-auth.sql -f /opt/bootstrap/170_device_observers.sql

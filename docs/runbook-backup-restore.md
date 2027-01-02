@@ -53,8 +53,9 @@ For a single-host installation, set an absolute `BACKUP_OUTPUT_DIR`, the
 encryption and signing variables below, and `BACKUP_RECEIPT_VERIFY_KEY`.
 Use a private disk-backed `TMPDIR` with space for the uncompressed staging
 files. Schedule `scripts/local-backup.sh backup` nightly. It locks the
-directory, checks the signed receipts and latest archive hash, and keeps
-three complete sets. Host loss can destroy all three copies.
+directory, checks the signed receipts and latest archive hash, and normally
+keeps three complete sets. Host loss can destroy all three copies. The
+verified off-host rotation below can reduce that to one.
 
 Run `scripts/local-backup.sh restore` weekly with the restore variables
 below. The default preflight requires 10 GiB free on the staging filesystem
@@ -64,6 +65,58 @@ must be a locally available digest reference with the checkout revision
 label. Without it the drill builds from the checkout.
 
 Run `scripts/test-local-backup.sh` for a rotation test with signed fixtures.
+
+### Main Dev application drill
+
+Use the explicit `ukmesh-dev` profile for the local managed pair. The
+default profile is `live`. Give Dev its own keys, private staging and
+receipt directories, backup directory and, when available, its own
+remote prefix. A signed `ukmesh_dev` marker in the archive and receipts
+keeps rotation and recovery evidence separate. Keep the controlled
+release checkout and production keys separate from this workflow.
+
+The Dev capture requires the local Docker socket, the original
+`ukmesh-sample` database, Redis and MQTT services and the running
+`ukmesh-full` backend, ingest and Health Check services. It checks the
+application database targets and the backend image revision. It includes
+the installed backend and broker images, runtime configuration, schema and
+tools, Redis RDB, broker state and configuration, Health Check snapshot,
+and both PostgreSQL dumps with baselines. The encrypted archive contains
+sensitive runtime settings. Use a mode-0700 staging area. Each dump shares
+its own exported snapshot with its baseline. Pause writers for a coordinated
+recovery point across stores. See the [migration guide](storage-migration.md)
+for database-only checkpoints and the write fence.
+
+Provision the backup and restore keys and the independent restore key
+fingerprint as described in this runbook. Record the installed image ID
+separately at deployment. Use the locally built image with its original
+checkout revision, including when it contains uncommitted Dev changes.
+An image ID uniquely identifies that build. A Git revision by itself
+would be ambiguous. From the repository root, run the following in a
+private operator shell.
+
+```bash
+umask 077
+export BACKUP_PROFILE=ukmesh-dev BACKUP_REQUIRE_COMPANIONS=false
+export BACKUP_OUTPUT_DIR="$HOME/ukmesh-dev-recovery/application"
+export RESTORE_RECEIPT_DIR="$HOME/ukmesh-dev-recovery/receipts"
+export TMPDIR="$HOME/ukmesh-dev-recovery/staging"
+unset BACKUP_S3_BUCKET BACKUP_OFFSITE_DIR RESTORE_BACKEND_IMAGE
+export RESTORE_DEV_IMAGE_ID="$(docker inspect -f '{{.Image}}' ukmesh-full-backend-1)"
+scripts/local-backup.sh backup
+scripts/local-backup.sh restore
+```
+
+For recovery on another machine set `RESTORE_DEV_IMAGE_ID` from the
+independent deployment record. The drill can load that image from the
+signed set. It runs on a disposable internal network with a 1,152 MiB
+PostgreSQL memory limit. It validates the RDB, restores the sample broker
+with its Dev listeners in isolation, exercises a QoS 1 delivery, checks
+migrations and owner session revocation, starts the backend and compares
+both baselines before signing the receipt. Check the receipt signature
+and the recorded image and backup IDs. This profile excludes companion
+stores and the separate replay source. A local drill leaves off-site
+verification pending and cannot reduce rotation to a single local set.
 
 ### Off-host target
 
@@ -77,6 +130,78 @@ chmod 0600 /mnt/offsite/meshcore/.meshcore-offsite-target
 
 The script rejects a target on the application filesystem unless
 `BACKUP_ALLOW_LOCAL_STAGING=true` is explicitly set for a drill.
+
+### Daily publication with weekly and monthly retention
+
+For a NAS or a second host, mount a private directory and create the marker
+above **on the remote filesystem**. Check the mount source with `findmnt -T`
+first. Give the backup process a dedicated destination with write and sync
+support. The mounted option uses the Python standard library, OpenSSL and
+`findmnt`. It needs no object-storage account.
+
+```bash
+export BACKUP_OUTPUT_DIR=/var/backups/ukmesh
+export BACKUP_OFFSITE_DIR=/mnt/offsite/meshcore
+export BACKUP_RECEIPT_VERIFY_KEY=/secure/meshcore-backup-keys/receipt-verify.pem
+unset BACKUP_S3_BUCKET
+```
+
+The mount must be on a different filesystem from both the checkout and
+`BACKUP_OUTPUT_DIR`. The process opens that directory once, refuses symlinks
+and uses exclusive creation. A missing marker or mount fails the operation.
+The marker is an operator assertion. A second local disk cannot protect
+against host loss. Keep private keys and the pinned trust key elsewhere.
+
+Alternatively install `boto3`, configure a restricted SDK credential provider
+and export `BACKUP_S3_BUCKET` plus a dedicated `BACKUP_S3_PREFIX` such as
+`ukmesh/dev`. Unset `BACKUP_OFFSITE_DIR`. An optional
+`BACKUP_S3_ENDPOINT` must use HTTPS. Use separate namespaces for each
+environment. Allow list, read and write for the prefix, including multipart
+uploads. Reserve delete access for a pruning process. Configure incomplete
+multipart cleanup and, if applicable, non-current version retention at the
+provider. A delete request may create a version marker without freeing space.
+
+Use the full backup and restore variables in this runbook, a private staging
+directory, a clean candidate checkout and sufficient Docker volume space.
+The following are the entrypoints for an existing scheduler.
+
+| Cadence | Command | Success condition |
+| --- | --- | --- |
+| Nightly | `scripts/local-backup.sh backup` | Signed encrypted archive, complete remote read-back and signed receipt published last |
+| Weekly after a fresh backup | `scripts/local-backup.sh offsite-drill` | Download, verify, decrypt and restore on the private drill network, then verify the fresh signed receipt |
+| After a successful drill | `python3 scripts/offsite_backup.py prune` | Review the exact expiry list with no writes |
+| After reviewing the policy | `python3 scripts/offsite_backup.py prune --apply` | Recheck the evidence, all signed manifests and newest ciphertext before deleting expired sets |
+
+The remote set is the union of the newest complete backup in each of the
+last seven represented UTC dates, four ISO weeks and twelve calendar months,
+plus the most recently verified recovery point. Overlap costs one copy.
+The publisher reads the entire remote ciphertext before it posts the receipt.
+An upload, verification or transfer failure exits before local deletion.
+An interrupted set without a receipt is invisible to rotation. Investigate
+partial objects and remove only confirmed incomplete sets.
+
+Local retention can fall to one only after three distinct remote backup
+dates, a fresh latest upload and a signed recovery from the exact destination.
+The drill must start within 36 hours of its backup and finish within the
+past eight days. A local drill, different destination or stale proof keeps
+the three-copy target and prevents remote pruning. Tampering fails closed.
+An expired proof cannot recreate previously removed copies. Alert on a
+missed night or failed drill. Use a separate `RESTORE_RECEIPT_DIR` for
+unrelated local drills so they cannot displace the remote receipt.
+
+For targeted retrieval, run `python3 scripts/offsite_backup.py list` then
+`python3 scripts/offsite_backup.py recover "$BACKUP_ID" /secure/new-directory`.
+The output directory must be new. Verify its archive with the independent
+trust key and use the restore procedure below. The Dev database-only sets
+in the [storage guide](storage-migration.md) cannot unlock this rotation.
+
+Run `bash scripts/test-local-backup.sh` and
+`python3 -B scripts/test_offsite_backup.py -v` for local tests. The latter
+uses real CMS and a disposable second filesystem. Its three additional
+loopback TLS tests use the S3 SDK and skip when `boto3` is absent.
+The suite substitutes a small decrypt-and-compare fixture for
+the full application drill. Only the actual off-host drill qualifies a
+destination for the one-copy policy.
 
 ## Create and verify a backup
 
@@ -107,8 +232,8 @@ test "$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" = \
   "$(jq -r .archive_sha256 "$RECEIPT")"
 ```
 
-Copy the receipt, signature, and public verification key alongside the
-encrypted archive. Alert if any required dataset lacks a verified receipt or
+Copy the receipt and signature alongside the encrypted archive. Provision
+the trusted verification key separately. Alert if any required dataset lacks a verified receipt or
 the newest receipt is older than 24 hours.
 
 If backup creation stages under the operator’s home directory, publish the newest

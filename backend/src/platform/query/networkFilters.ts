@@ -9,6 +9,8 @@ export type NetworkFilterScope = { network?: string; observer?: string };
 
 export type NetworkFilters = {
   params: unknown[];
+  /** Exact public scope represented in the generation-fenced path summaries. */
+  dailyPathNetwork?: string;
   nodeSource?: string;
   nodeCandidates?: NodeCandidatePlan;
   packets: string;
@@ -248,6 +250,8 @@ export function networkFilters(
 
   return {
     params,
+    ...(network && network !== 'test' && !observer && !regionParam && opts?.includePrivacy !== false
+      ? { dailyPathNetwork: network } : {}),
     ...(nodeCandidates ? { nodeCandidates } : {}),
     ...(regionParam ? { nodeSource: regionNodeSourceSql(regionParam) } : {}),
     packets: packetConditions.length > 0 ? `AND ${packetConditions.join(' AND ')}` : '',

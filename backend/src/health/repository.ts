@@ -1,5 +1,6 @@
 import type { DatabaseQueryFn } from '../db/contracts.js';
 import type { WorkerSnapshot, OperationalCheckRow } from './types.js';
+import { PACKET_SCHEMA_SQL } from '../db/compression.js';
 import { lifecyclePolicy, compressionPolicy } from '../db/dataLifecycle.js';
 import { INGEST_HEALTH_SQL, LATEST_PUBLIC_INGEST_SQL, PATH_HASH_HEALTH_SQL } from './packetDiagnostics.js';
 import { DATABASE_MAINTENANCE_SQL } from './vacuumBacklog.js';
@@ -28,7 +29,7 @@ export function createHealthRepository(query: DatabaseQueryFn) {
         (SELECT COUNT(*)::text FROM ${packetPaths.qualifiedTable ?? packetPaths.table}
           WHERE time >= NOW() - INTERVAL '30 days') AS rows_30d,
         approximate_row_count($1::regclass)::text AS approximate_rows,
-        pg_total_relation_size($1::regclass)::text AS total_bytes,
+        hypertable_size($1::regclass)::text AS total_bytes,
         (SELECT COUNT(*)::text
            FROM timescaledb_information.chunks
           WHERE hypertable_schema = $2
@@ -46,17 +47,19 @@ export function createHealthRepository(query: DatabaseQueryFn) {
       overdue_uncompressed_chunks: string;
     }>(`
       WITH lifecycle_targets AS (
-        SELECT schema_name, table_name, retention::interval AS retention, compress_after::interval AS compress_after
+        SELECT CASE WHEN table_name = 'packets' THEN ${PACKET_SCHEMA_SQL} ELSE schema_name END AS schema_name,
+               table_name, retention::interval AS retention, compress_after::interval AS compress_after
         FROM jsonb_to_recordset($1::jsonb) AS value(schema_name text, table_name text, retention text, compress_after text)
       )
       SELECT target.table_name,
              COUNT(chunk.chunk_name)::text AS chunk_count,
-             COALESCE(SUM(CASE
-               WHEN chunk.chunk_name IS NULL THEN 0
-               ELSE pg_total_relation_size(
-                 format('%I.%I', chunk.chunk_schema, chunk.chunk_name)::regclass
-               )
-             END), 0)::text AS total_bytes,
+             (hypertable_size(format('%I.%I', target.schema_name, target.table_name)::regclass)
+               + CASE WHEN target.schema_name='packet_store' THEN
+                 pg_total_relation_size(to_regclass('packet_store.bodies'))
+                 + pg_total_relation_size(to_regclass('packet_store.nodes'))
+                 + pg_total_relation_size(to_regclass('packet_store.topics'))
+                 + COALESCE(pg_total_relation_size(to_regclass('packet_store.hash_aliases')),0)
+               ELSE 0 END)::text AS total_bytes,
              COUNT(chunk.chunk_name) FILTER (
                WHERE chunk.range_end < NOW() - target.retention
              )::text AS expired_chunks,
@@ -68,7 +71,7 @@ export function createHealthRepository(query: DatabaseQueryFn) {
         LEFT JOIN timescaledb_information.chunks chunk
           ON chunk.hypertable_schema = target.schema_name
          AND chunk.hypertable_name = target.table_name
-       GROUP BY target.table_name
+       GROUP BY target.schema_name, target.table_name
     `, [JSON.stringify(CORE_CAPACITY_TARGETS)]);
     },
     loadLinkActivity() {

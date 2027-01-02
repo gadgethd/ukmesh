@@ -3,7 +3,7 @@ import { query as dbQuery } from '../db/runtime.js';
 import { loadSpamMessageConfig, type SpamMessageConfig } from './config.js';
 import { clusterMessages, incidentStatus, SpamAnalysisBudgetExceededError } from './cluster.js';
 import { estimateOrigin } from './origin.js';
-import { resolveSpamOrigin } from './spamResolver.js';
+import { loadSpamReceptions, resolveSpamOrigin } from './spamResolver.js';
 import { sanitizeIncident } from './sanitize.js';
 import {
   loadRecentMessages,
@@ -95,13 +95,14 @@ async function originForIncident(
   incident: Incident,
   query: SpamQueryFn,
   cfg: SpamMessageConfig,
+  receptionsFor: (network: string) => ReturnType<typeof loadSpamReceptions>,
 ): Promise<OriginEstimate> {
   const observers = incident.members.flatMap((m) => m.observers);
   const fallback = estimateOrigin(observers, cfg);
   if (!cfg.originUsePaths || incident.score < cfg.publicMinScore) return fallback;
   try {
     const packetHashes = incident.members.map((m) => m.id);
-    const pathOrigin = await resolveSpamOrigin(packetHashes, incident.network, query, cfg);
+    const pathOrigin = await resolveSpamOrigin(packetHashes, incident.network, query, cfg, await receptionsFor(incident.network));
     if (pathOrigin) return pathOrigin;
   } catch (err: unknown) {
     console.error('[spam-msg] path origin failed:', err instanceof Error ? err.message : err);
@@ -124,10 +125,21 @@ export async function buildIncidentsWithPaths(
 ): Promise<PersistableIncident[]> {
   const incidents = clusterMessages(records, cfg);
   const out: PersistableIncident[] = [];
+  const lookups = new Map<string, ReturnType<typeof loadSpamReceptions>>();
+  function receptionsFor(network: string) {
+    let pending = lookups.get(network);
+    if (!pending) {
+      const hashes = incidents.filter(i => i.network === network && i.score >= cfg.publicMinScore)
+        .flatMap(i => i.members.map(m => m.id));
+      pending = loadSpamReceptions(hashes, network, query);
+      lookups.set(network, pending);
+    }
+    return pending;
+  }
   for (const incident of incidents) {
     signal?.throwIfAborted();
     if (Date.now() > deadlineAt) throw new SpamAnalysisBudgetExceededError();
-    const origin = await originForIncident(incident, query, cfg);
+    const origin = await originForIncident(incident, query, cfg, receptionsFor);
     signal?.throwIfAborted();
     if (Date.now() > deadlineAt) throw new SpamAnalysisBudgetExceededError();
     const status = incidentStatus(incident.lastSeen, now, cfg);

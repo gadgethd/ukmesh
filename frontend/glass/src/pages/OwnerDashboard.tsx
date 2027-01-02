@@ -1,3 +1,5 @@
+import { VerificationPanels } from '../features/mcrs/guided/Entry.js';
+import { hasGuidedFlasher } from '../features/mcrs/guidedEnabled.js';
 import React from 'react';
 import { Link } from 'react-router';
 import { OwnerPacketSharingSection, OwnerPublicFeedSection } from '../components/owner/OwnerPortalSections.js';
@@ -40,6 +42,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
   const now = Date.now();
   const nodes = dashboard?.nodes ?? [];
   const selected = nodes.find(node => node.node_id === selectedNodeId);
+  const signed = hasGuidedFlasher() ? dashboard?.signedKeys?.filter(key => selected?.members.includes(key)) ?? [] : [];
   const late = nodes.filter(node => node.node_id !== selectedNodeId && !node.pending
     && reportStatus(node.last_seen, now) !== 'recent');
   const choose = (id: string) => {
@@ -113,7 +116,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
           : reportStatus(node.last_seen, now) === 'unknown' ? 'No report' : nodeRoleLabel(node.role)}</span>
       </div>
       <div className="owner-key">
-        <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No reports'}</span>
+        <span>{node.last_seen ? 'Last seen ' + fmtTs(node.last_seen) : 'No public reports'}</span>
         <button type="button" disabled={removing} onClick={() => void remove(node)}>Remove</button>
       </div>
       <details>
@@ -134,7 +137,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
   const adverts24h = live?.advertTrend24h?.reduce((sum, point) => sum + point.adverts, 0);
   return <>
     <section className="prose-section owner-field__overview" id="owner-overview">
-      {selected ? <OwnerPriority
+      {selected?.pending && signed.length ? <h2 className="radio-owner-title">{selected.name ?? 'My repeater'}</h2> : selected ? <OwnerPriority
         name={selected.name ?? (selected.pending ? 'New repeater' : 'Unnamed node')}
         report={live ? live.ownerNode.last_seen : selected.last_seen} pending={selected.pending}
         alerts={live?.alerts} error={livePanelState.error} onRetry={livePanelState.onRetry}
@@ -163,6 +166,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
         {canLinkRepeater && <Link className="site-btn site-btn--primary" to="?view=link-repeater">Link a repeater</Link>}
         <button type="button" className="site-btn site-btn--ghost" onClick={handleLogout}>Logout</button>
       </div>
+      <VerificationPanels identities={signed} generation={ownerSessionGeneration}/>
       {nodes.length > 0 && <details className="owner-disclosure owner-manage">
         <summary>My repeaters ({nodes.length}){canCompare && <span>Select a radio or use + to compare signals</span>}</summary>
         <div role="group" aria-label="Owned repeater identities">
@@ -180,7 +184,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
         {removeError && <p role="alert">{removeError}</p>}
       </details>}
       <details className="owner-disclosure owner-share">
-        <summary>Access and sharing{selected && <span>{selected.name ?? 'Selected repeater'} · Account feed</span>}</summary>
+        <summary>Access and sharing{selected && <span>{selected.name ?? 'Selected repeater'}{!dashboard.portalOnly && ' · Account feed'}</span>}</summary>
         <section id="owner-access">
           {isPacketSharingOwner(ownerSessionKey) ? (
             <OwnerPacketSharingSection
@@ -194,7 +198,7 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
               onDestination={changePacketSharingDestination}
             />
           ) : null}
-          <OwnerPublicFeedSection
+          {!dashboard.portalOnly && <OwnerPublicFeedSection
             settings={publicFeed}
             loading={publicFeedLoading}
             saving={publicFeedSaving}
@@ -202,10 +206,10 @@ export default function OwnerDashboard({session, canLinkRepeater}: {
             onEnabled={savePublicFeed}
             draftEnabled={publicFeedDraft}
             onRetry={retryPublicFeed}
-          />
+          />}
         </section>
       </details>
-      {!selectedNodeId ? null : selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
+      {!selectedNodeId || (selectedPending && signed.length) ? null : selectedPending ? <p className="prose-note">This repeater is linked to your account. Telemetry will appear when it sends its first report.</p> :
       <details className="owner-disclosure">
         <summary>Network summary{live && <span>{live.incomingPeers.length} direct senders · {viableLinkCount} viable links
           {adverts24h != null && <> · {adverts24h.toLocaleString('en-GB')} adverts in 24h</>}</span>}</summary>

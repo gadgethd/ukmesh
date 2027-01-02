@@ -29,7 +29,10 @@ TABLES = ('packets', 'raw_packets', 'nodes', 'node_status_samples')
 def compose(*args):
     invocation = ['docker', '--host', 'unix:///var/run/docker.sock', 'compose', '--env-file', '/dev/null',
                   '-f', str(HERE / 'compose.yml'), *args]
-    result = command(docker_group_command(invocation), timeout=60, check=False,
+    # 'up' can spend time recreating containers before its health wait
+    # begins, particularly after a large Timescale migration on this host.
+    timeout = 300 if args and args[0] == 'up' else 60
+    result = command(docker_group_command(invocation), timeout=timeout, check=False,
                      environment_overrides={'REPLAY_UID': str(os.getuid()), 'REPLAY_GID': str(os.getgid()),
                                             'REPLAY_DISK_RESERVE_BYTES': str(MIN_FREE_BYTES)})
     sys.stdout.buffer.write(result.stdout)
@@ -84,7 +87,7 @@ def main():
         stage()
         seeded = seed_archive_observers(ARCHIVE, AIRPORTS, sql)
         print(f'DEV archive observer area estimates added: {seeded}')
-        status = compose('up', '-d', '--wait', '--wait-timeout', '45')
+        status = compose('up', '-d', '--wait', '--wait-timeout', '180')
         if status == 0 and action == 'start':
             write_json(ENABLED, {'enabled': True})
         return status

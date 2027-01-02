@@ -1,0 +1,40 @@
+@import './contrast.css';
+.owner-field .radio-owner-title + .owner-commands { margin-block-start:var(--page-gap,1rem); }
+.observer-check {
+  container-type:inline-size;
+  display: grid;
+  gap: 16px;
+  padding: clamp(16px,2vw,28px);
+  border: 1px solid var(--border);
+  border-radius: var(--flow-edge,var(--ukmesh-radius));
+  background: color-mix(in srgb,var(--bg-base) 50%,transparent);
+  color: var(--text-primary);
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.observer-check header, .observer-check .observer-time > div {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+}
+.observer-check header span, .observer-check .observer-time span, .observer-check dt {
+  color:var(--text-secondary); font-size:var(--content-note,.875rem);
+}
+.observer-check header strong {
+  display:inline-flex; align-items:center; gap:8px; font-size:var(--content-note,.875rem);
+  border:1px solid var(--border); border-radius:99px; padding:.35em 1em;
+}
+.observer-check header strong::before { content:""; background:var(--text-secondary); height:8px; width:8px; border-radius:50%; }
+.observer-check header strong[data-online=true]::before { background:var(--success,var(--accent)); }
+.observer-check header h3 { font-size:var(--content-value,1.45rem); margin:.15em 0 0; letter-spacing:-.025em; }
+.observer-check p { margin:0; max-width:80ch; line-height:1.5; }
+.observer-check .observer-time { border-block:1px solid var(--border); padding-block:16px; }
+.observer-check progress { display:block; width:100%; height:.65rem; accent-color:var(--accent); margin:8px 0; }
+.observer-check dl { margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr)); gap:12px 18px; }
+@container (min-width:735px) {
+  .observer-check dl { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@container (min-width:1600px) {
+  .observer-check dl { grid-template-columns:repeat(6,minmax(0,1fr)); }
+}
+.observer-check :is(dd,dt) { margin:0; }
+.observer-check dd { font-weight:550; font-variant-numeric:tabular-nums; }
+.observer-check a { justify-self:start; }

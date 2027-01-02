@@ -1,0 +1,5 @@
+user gateway
+topic write ukmesh-device/v1/accepted
+
+user connector
+topic read ukmesh-device/v1/accepted

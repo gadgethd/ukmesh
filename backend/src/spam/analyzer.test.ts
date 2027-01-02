@@ -89,3 +89,22 @@ test('one campaign exposes newest activity and all burst evidence in both analyz
   assert.deepEqual(pathItems, items);
   assert.equal(buildIncidents(records, now + CFG.ongoingWindowMs + 1, CFG)[0]!.status, 'closed');
 });
+
+test('path analysis reads each network once and does not share votes between incidents', async () => {
+  const now = Date.now();
+  const offers = ['Win a mystery box today at deals.example.com',
+    'Visit the football fan community at stadium.example.org'];
+  const records = offers.flatMap((text, i) => Array.from({ length: 12 }, (_, j) =>
+    rec(text, 'fixture' + i, now - j * MIN, [])));
+  const expected = buildIncidents(records, now, CFG);
+  assert.equal(expected.length, 2);
+  const hashes: string[][] = [];
+  const items = await buildIncidentsWithPaths(records, now, async (sql, params) => {
+    assert.match(sql, /mesh\.packets_by_hash/);
+    hashes.push(params![0] as string[]);
+    return { rows: [] };
+  }, CFG);
+  assert.equal(hashes.length, 1);
+  assert.deepEqual(new Set(hashes[0]), new Set(records.map(r => r.id)));
+  assert.deepEqual(items, expected);
+});

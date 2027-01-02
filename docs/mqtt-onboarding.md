@@ -1,5 +1,12 @@
 # MQTT observer setup and invisible-device troubleshooting
 
+For a new DEV observer, use [the guided flasher](https://dev.ukmesh.com/flash).
+[DEV registration](device-observers/README.md) lasts one hour from USB proof.
+The portal password is issued once for sign-in and cannot be reset. The device
+signs its own login. The conventional broker instructions below apply to
+existing password-based devices. Keep conventional self-enrolment disabled
+on the one-hour DEV service.
+
 An MQTT connection can succeed while the broker rejects every publish. If your
 firmware still uses the default Topic root `meshcore`, your observer will not
 feed the dashboard: that literal topic contains neither your IATA code nor your

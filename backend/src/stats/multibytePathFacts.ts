@@ -81,7 +81,7 @@ export async function listMultibyteFactChunks(
   }>(
     `SELECT chunk_schema, chunk_name, range_start, range_end, is_compressed
        FROM timescaledb_information.chunks
-      WHERE hypertable_schema = 'public'
+      WHERE hypertable_schema = 'mesh'
         AND hypertable_name = 'packet_paths'
         AND range_end >= $1::timestamptz
         AND range_start <= $2::timestamptz

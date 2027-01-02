@@ -1,10 +1,17 @@
+import { hasGuidedFlasher } from './guidedEnabled.js';
+import { GuidedEntry } from './guided/Entry.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DeviceEnrollmentForm, type ConnectedObserver } from '../../components/DeviceEnrollmentForm.js';
 import { useEnrollmentOptions } from '../../components/ObserverRegistrationForm.js';
 import { checkDevice, readPublicKey, signChallenge, withMcrsConsole } from './serial.js';
 
-export function LinkExistingRepeater({ onReturnToOwner }: { onReturnToOwner: () => void }) {
+export function LinkExistingRepeater(props: { onReturnToOwner:()=>void }) {
+  if (hasGuidedFlasher()) return <GuidedEntry initial="link" onReturnToOwner={props.onReturnToOwner}/>;
+  return <ConventionalLink {...props}/>;
+}
+
+function ConventionalLink({ onReturnToOwner }: { onReturnToOwner: () => void }) {
   const options = useEnrollmentOptions();
   const heading = useRef<HTMLHeadingElement>(null);
   const port = useRef<SerialPort | null>(null);

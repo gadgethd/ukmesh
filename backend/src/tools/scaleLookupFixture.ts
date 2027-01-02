@@ -2,6 +2,7 @@
  * Extra identities and text are invented. The source archive is never edited.
  */
 import pg from 'pg';
+import { physicalTable } from '../db/compression.js';
 import { prepareSampleDataset } from './prepareSampleDataset.js';
 import { assertLocalDatabaseUrl } from './sampleData.js';
 
@@ -16,6 +17,7 @@ try {
     (SELECT count(*)::integer FROM mesh.packets) observations`)).rows[0];
   if (before.nodes !== 6176 || before.observations !== 157751) throw new Error('requires an unmodified clone of the retained fixture');
   await client.query('BEGIN');
+  const packetTable = await physicalTable(client,{ table:'packets' });
   // As in sample:load --fast, the bulk fixture is uncertified until the normal
   // preparation/convergence completes. Node privacy triggers stay enabled.
   await client.query('UPDATE ops.packet_visibility_materialization_state SET visibility_generation=0 WHERE singleton');
@@ -51,7 +53,7 @@ try {
       CROSS JOIN LATERAL jsonb_populate_record(NULL::core.node_status_samples,
       to_jsonb(s) || jsonb_build_object('node_id',pg_temp.lookup_id($1,s.node_id),
         'time',s.time - ($2::integer * interval '1 day'), 'stats','{}'::jsonb)) copied`, [shard, days]);
-    await client.query('SET LOCAL session_replication_role = replica');
+    if (packetTable === 'mesh.packets') await client.query('SET LOCAL session_replication_role = replica');
     await client.query(`INSERT INTO mesh.packets SELECT copied.* FROM lookup_base_packets p
       CROSS JOIN LATERAL jsonb_populate_record(NULL::mesh.packets,
       to_jsonb(p) || jsonb_build_object(
@@ -67,11 +69,11 @@ try {
           FROM unnest(p.path_hashes) WITH ORDINALITY hop(hash,ord)
           LEFT JOIN lookup_prefixes prefix ON prefix.hash=hop.hash ORDER BY hop.ord
         ) END)) copied`, [shard, days]);
-    await client.query('SET LOCAL session_replication_role = origin');
+    if (packetTable === 'mesh.packets') await client.query('SET LOCAL session_replication_role = origin');
     console.log(JSON.stringify({ shard, historicalDays: days, nodes: before.nodes, observations: before.observations }));
   }
   await client.query('COMMIT');
-  await client.query('ANALYZE core.nodes; ANALYZE mesh.packets; ANALYZE core.node_links; ANALYZE core.node_status_samples');
+  await client.query(`ANALYZE core.nodes; ANALYZE ${packetTable}; ANALYZE core.node_links; ANALYZE core.node_status_samples`);
 } catch (error) { await client.query('ROLLBACK'); throw error; }
 finally { client.release(); await pool.end(); }
 await prepareSampleDataset(endpoint);

@@ -1,3 +1,4 @@
+import type { Sighting } from '../device/evidence.js';
 import type { OrderedPacketWrite } from '../mqtt/durableIntake.js';
 import type { IngestEvents } from './events.js';
 import type { CommittedFollowUps } from './committedFollowUps.js';
@@ -24,13 +25,13 @@ import { admitPacketToRam } from '../ram/liveStore.js';
 import { getRamIngestMode } from '../ram/protocol.js';
 import { persistStatusTelemetrySample, persistStatusWrites, statusObservationTime } from '../mqtt/statusTelemetry.js';
 import { buildPersistedPacketPayload, ingestFailureAction, packetEnvelopeViolations, statusEnvelopeViolations, stripDerivedPacketFields, type IntegerDomainViolation } from '../mqtt/envelopeSafety.js';
-import { fallbackPacketIdentity, ramMqttDeliveryKey, observationIdentityKey, packetAlreadyPersisted, type ObservationIdentity } from '../db/observationIdentity.js';
+import { fallbackPacketIdentity, ramMqttDeliveryKey, observationIdentityKey, packetAlreadyPersisted, timedReceptionId, type ObservationIdentity } from '../db/observationIdentity.js';
 import { createPublicBatch } from '../privacy/publicBatch.js';
 import { boundedNetworkMetricLabel } from '../metrics/labels.js';
 import { mqttIngestAckDuration, mqttIngestActive, mqttIngestOutcomesTotal, mqttMessagesTotal, mqttDedupEntries } from '../metrics/ingest.js';
 import { publicLiveOutcomesTotal } from '../metrics/websocket.js';
 
-export function createPacketProcessor(deps: { clientId: string; events: IngestEvents; markMqttPersistenceHealthy: () => void; committedFollowUps: CommittedFollowUps }) {
+export function createPacketProcessor(deps: { observeLegacy?: (item: Sighting) => void; clientId: string; events: IngestEvents; markMqttPersistenceHealthy: () => void; committedFollowUps: CommittedFollowUps }) {
   const { emitCommittedPacket: emit, emitNode, emitNodeUpsert } = deps.events;
   const schedulePostPersistFollowUps = deps.committedFollowUps.schedule;
   const markMqttPersistenceHealthy = deps.markMqttPersistenceHealthy;
@@ -240,7 +241,8 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     console.error('[mqtt] quarantined deterministic persistence error', code);
   }
 
-  function handleIncomingMqttPacket(packet: { topic: string; payload: Buffer | string; dup?: boolean; messageId?: number; qos?: number; retain?: boolean }, order?: OrderedPacketWrite): Promise<void> {
+  const pendingLegacy = new Set<{ at: number }>();
+  function handleIncomingMqttPacket(packet: { topic: string; payload: Buffer | string; dup?: boolean; messageId?: number; qos?: number; retain?: boolean }, order?: OrderedPacketWrite, signed = false): Promise<void> {
     if (closed) return Promise.reject(new Error('MQTT_PACKET_PROCESSOR_CLOSED'));
     const startedAt = process.hrtime.bigint();
     const rawPayload = Buffer.isBuffer(packet.payload)
@@ -258,9 +260,11 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       return Promise.resolve();
     }
 
+    const pending = !signed && deps.observeLegacy ? { at: Date.now() } : null;
+    if (pending) pendingLegacy.add(pending);
     activeMqttIngests += 1;
     mqttIngestActive.set(activeMqttIngests);
-    return handleMessage(packet.topic, rawPayload, packet.dup === true, packet.messageId, packet.qos ?? 1, packet.retain === true, order)
+    return handleMessage(packet.topic, rawPayload, packet.dup === true, packet.messageId, packet.qos ?? 1, packet.retain === true, order, signed)
       .catch(async (error: unknown) => {
         if (!isPermanentPersistenceError(error)) throw error;
         if (order?.previous) await order.previous;
@@ -269,6 +273,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       .then(() => mqttIngestOutcomesTotal.inc({ outcome: 'processed' }))
       .finally(() => {
         mqttIngestAckDuration.observe(Number(process.hrtime.bigint() - startedAt) / 1e9);
+        if (pending) pendingLegacy.delete(pending);
         activeMqttIngests -= 1;
         mqttIngestActive.set(activeMqttIngests);
       });
@@ -282,7 +287,9 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     qos = 1,
     retained = false,
     order?: OrderedPacketWrite,
+    signed = false,
   ): Promise<void> {
+    const receivedAt = Date.now();
     const topicParts = parseMqttTopic(topic, TOPIC_PREFIXES, BLOCKED_PUBLIC_IATAS);
     if (!topicParts) {
       mqttIngestOutcomesTotal.inc({ outcome: 'invalid_topic' });
@@ -316,7 +323,10 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         return;
       }
       const nodeId = observerKey;
-      const observedAt = statusObservationTime(json, { retained });
+      // A bridged retry may reach us without DUP. Only a publisher timestamp
+      // permits durable equality checks. Local fallback clocks can coincide.
+      const sourceTime = statusObservationTime(json, { retained: true });
+      const observedAt = sourceTime ?? (retained ? null : statusObservationTime(json));
       if (!observedAt) return;
       const recentStatus = Date.now() - Date.parse(observedAt) <= 15 * 60_000;
       const nodeIata = topicIataForNode(nodeId, observerKey, iata);
@@ -341,7 +351,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
             tx_air_secs: sample.txAirSecs, rx_air_secs: sample.rxAirSecs,
           } });
           if (violations.length) { quarantineEnvelope('status', violations); return; }
-          await insertNodeStatusSample(sample);
+          await insertNodeStatusSample(sample, sourceTime !== null);
         },
       ));
       try {
@@ -397,6 +407,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
 
     let innerPayload: Record<string, unknown> | undefined;
     let canonicalPacketId: string | undefined;
+    let validWire = false;
     let batchableAck = false;
     let decodedHops: number | undefined;
     let decodedPathHashSizeBytes: number | undefined;
@@ -429,6 +440,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
           resolvedPacketType = decoded.payloadType ?? resolvedPacketType;
           frameProtocol = decodedFrameProtocol;
           canonicalPacketId = compat.canonicalPacketId;
+          validWire = decoded.isValid === true && decoded.payloadType !== 4;
           batchableAck = decoded.payloadType === PayloadType.Ack && !!canonicalPacketId && !redelivered
             && !retained && qos === 1 && MQTT_INGEST_MODE !== 'ram';
           decodedHops = pathHashCount;
@@ -481,6 +493,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
             const nodeIata  = topicIataForNode(nodeId, observerKey, iata);
             const advertSignatureValid = await verifyAdvertSignature(decoded);
 
+            validWire = advertSignatureValid;
             if (!advertSignatureValid) {
               mqttIngestOutcomesTotal.inc({ outcome: 'invalid_advert_signature' });
               console.warn('[mqtt] ignoring advert identity with invalid signature');
@@ -632,6 +645,8 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     const finalHash = canonicalPacketId ?? upstreamPacketHash(json['hash']) ?? fallbackPacketIdentity(rawPayload);
 
     const observationIdentity: ObservationIdentity = {
+      receptionId: timedReceptionId(topic, network, json['timestamp'], rawPayload),
+      radio: { rawHex, rssi: rssi ?? null, snr: snr ?? null },
       packetHash: finalHash,
       rxNodeId: observerKey,
       topic,
@@ -713,8 +728,9 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       ts:         Date.now(),
     };
 
-    const persistOnce = async (): Promise<void> => {
+    const persistOnce = async (): Promise<boolean> => {
       const persistInput = {
+        receptionId: observationIdentity.receptionId,
         forwarding: { packet: livePacket, upstreamEnvelope },
         packetHash: finalHash,
         packetUid: canonicalPacketId ?? null,
@@ -752,6 +768,19 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         if (order?.previous) await order.previous;
       });
       rememberPacket(dedupeKey);
+      if ('alreadyPersisted' in visibility && visibility.alreadyPersisted) {
+        markMqttPersistenceHealthy();
+        mqttIngestOutcomesTotal.inc({ outcome: 'duplicate_packet' });
+        return false;
+      }
+      // The source is a private call-site argument, never a field in MQTT JSON.
+      // Signed receipts and witness eligibility are resolved before this boundary.
+      if (!signed && !redelivered && !retained && network === 'test' && direction === 'rx'
+        && validWire && canonicalPacketId && (packetType === undefined || packetType === resolvedPacketType)
+        && typeof json['origin_id'] === 'string' && json['origin_id'].toUpperCase() === observerKey
+        && statusEnvelopeTargetsObserver(observerKey, json)) {
+        deps.observeLegacy?.({ key: observerKey, packetId: canonicalPacketId, at: receivedAt });
+      }
       if (MQTT_INGEST_MODE !== 'ram') markMqttPersistenceHealthy();
       livePacket.isPrivate = visibility.isPrivate;
       livePacket.visibilityOk = visibility.visibilityOk;
@@ -770,13 +799,14 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
       mqttIngestOutcomesTotal.inc({
         outcome: MQTT_INGEST_MODE === 'ram' ? 'packet_admitted' : 'packet_persisted',
       });
+      return true;
     };
 
     const ingest = (async () => {
       // Claimed above. After a restart there is no in-memory dedup state to
       // match against: a QoS 1 redelivery whose original commit survived the
       // crash must not be persisted or counted a second time. Confirm against
-      // the retained window before writing (inside the claim so the registered
+      // the receipt guard or retained window (inside the claim so the registered
       // claim promise covers this path too).
       if (redelivered && await packetAlreadyPersisted(
         (sql, params) => ingestQuery<{ present: boolean }>(sql, params),
@@ -787,7 +817,7 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
         return;
       }
       try {
-        await persistOnce();
+        if (!await persistOnce()) return;
       } catch (err) {
         // A deterministic data error (SQLSTATE class 22 data_exception / class 23
         // integrity_constraint_violation) fails identically on every redelivery.
@@ -846,6 +876,8 @@ export function createPacketProcessor(deps: { clientId: string; events: IngestEv
     process: handleIncomingMqttPacket,
     start: startDedupMaintenance,
     activeCount: () => activeMqttIngests,
+    // Preserve progress under steady traffic while waiting for older writes.
+    legacyThrough: () => (pendingLegacy.values().next().value?.at ?? Date.now()) - 1,
     topicPrefixes: TOPIC_PREFIXES as ReadonlySet<string>,
     channelNames: channelEntries.map(entry => entry.name),
     maxPayloadBytes: MQTT_MAX_PAYLOAD_BYTES,

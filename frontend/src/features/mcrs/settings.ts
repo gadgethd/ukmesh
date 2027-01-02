@@ -17,20 +17,20 @@ export const requiredIata = /^[A-Z]{3}$/;
 const coordinate = (value: string, limit: number) =>
   /^-?\d{1,3}(?:\.\d{1,6})?$/.test(value) && Math.abs(Number(value)) <= limit;
 
-export function repeaterSettingsError(settings: RepeaterSettings): string | undefined {
+export function repeaterSettingsError(settings: RepeaterSettings, wifi = true, requireArea = true): string | undefined {
   const { ssid, wifiPassword, name, adminPassword, confirmPassword, region, ownerInfo, latitude, longitude, iata } = settings;
-  if (!serialText(ssid, 1, 32)) return 'Enter a Wi-Fi name up to 32 bytes without leading or trailing spaces.';
-  if (!serialText(wifiPassword, 8, 63)) return 'Enter a Wi-Fi password between 8 and 63 bytes without leading or trailing spaces.';
+  if (wifi && !serialText(ssid, 1, 32)) return 'Enter a Wi-Fi name up to 32 bytes without leading or trailing spaces.';
+  if (wifi && !serialText(wifiPassword, 8, 63)) return 'Enter a Wi-Fi password between 8 and 63 bytes without leading or trailing spaces.';
   if (!serialText(name, 1, 31) || /[\[\]\\:,?*]/.test(name)) return 'Enter a repeater name up to 31 bytes. Leave out brackets, backslashes, colons, commas, question marks and asterisks.';
   if (!serialText(adminPassword, 8, 64) || adminPassword === 'meshcore') return 'Choose a new admin password between 8 and 64 bytes without leading or trailing spaces.';
-  if (adminPassword === wifiPassword) return 'Choose an admin password different from your Wi-Fi password.';
+  if (wifi && adminPassword === wifiPassword) return 'Choose an admin password different from your Wi-Fi password.';
   if (adminPassword !== confirmPassword) return 'The admin passwords do not match.';
   if (region && !/^[a-z0-9][a-z0-9-]{0,29}$/.test(region)) return 'Use lowercase letters, digits and hyphens in the MeshCore region.';
   if (!serialText(ownerInfo, 0, 119) || ownerInfo.includes('|')) return 'Use a single line of up to 119 bytes for the public owner note.';
   if ((latitude || longitude) && (!coordinate(latitude, 90) || !coordinate(longitude, 180))) {
     return 'Enter both public coordinates in decimal degrees, with up to six decimal places.';
   }
-  if (!requiredIata.test(iata)) return 'Enter a three-letter IATA area code, such as NCL.';
+  if (requireArea && !requiredIata.test(iata)) return 'Enter a three-letter IATA area code, such as NCL.';
 }
 
 export async function writeRepeaterSettings(command: McrsConsole, expectedKey: string, settings: RepeaterSettings) {

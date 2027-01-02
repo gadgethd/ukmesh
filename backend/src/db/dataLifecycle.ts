@@ -23,9 +23,9 @@ export type DataCompressionPolicy = Readonly<{
 // Compression-only targets are intentionally separate from deletable targets:
 // packet_paths is present here and can never enter a retention allowlist.
 export const DATA_COMPRESSION_POLICIES: readonly DataCompressionPolicy[] = Object.freeze([
-  { table: 'packets', qualifiedTable: 'mesh.packets', compressAfter: '14 days', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
-  { table: 'packet_paths', qualifiedTable: 'mesh.packet_paths', compressAfter: '14 days', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
-  { table: 'node_status_samples', qualifiedTable: 'core.node_status_samples', compressAfter: '14 days', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
+  { table: 'packets', qualifiedTable: 'mesh.packets', compressAfter: '3 days', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
+  { table: 'packet_paths', qualifiedTable: 'mesh.packet_paths', compressAfter: '7 days', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
+  { table: 'node_status_samples', qualifiedTable: 'core.node_status_samples', compressAfter: '3 days', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
   { table: 'node_neighbor_samples', qualifiedTable: 'core.node_neighbor_samples', compressAfter: '1 day', compressionSegmentBy: 'network', compressionOrderBy: 'time DESC' },
 ]);
 
@@ -244,6 +244,7 @@ export function configuredCompressionTargets(raw: string | undefined): Set<strin
 
 export function assertDataLifecycleGate(options: {
   action: 'compression' | 'retention';
+  operation?: 'apply' | 'resume' | 'pause';
   target: string;
   approval: string | undefined;
   env?: NodeJS.ProcessEnv;
@@ -276,7 +277,11 @@ export function assertDataLifecycleGate(options: {
   if (!targets.has(policy.table)) {
     throw new Error(`${targetVariable} must include ${policy.table}`);
   }
-  const expectedApproval = `apply-data-lifecycle-${options.action}-${policy.table}`;
+  const operation = options.operation ?? 'apply';
+  if (operation !== 'apply' && (options.action !== 'compression' || !['pause','resume'].includes(operation))) {
+    throw new Error('schedule changes are limited to compression jobs');
+  }
+  const expectedApproval = `${operation}-data-lifecycle-${options.action}-${policy.table}`;
   if (options.approval !== expectedApproval) {
     throw new Error(`--approve=${expectedApproval} is required`);
   }

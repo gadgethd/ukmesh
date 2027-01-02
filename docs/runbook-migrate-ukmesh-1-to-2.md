@@ -1,9 +1,160 @@
-# Migrate production from UKMesh 1.x to 2.0
+# Upgrade a running UKMesh site from main to ukmesh-dev
 
 Follow this walkthrough on the production host during an approved release
 window. Use the isolated DEV stack for rehearsal and the operator workstation
 for recovery evidence. Keep the exact production credentials, observer records,
 private endpoints and receipts in protected operator storage.
+
+## Current main to ukmesh-dev
+
+Use this route for an existing site on GitHub `main`. Both branches already
+identify as 2.0.0. On 2 January 2027 the source was
+`f208a87105efea84962260c3544456b8a9e04445`. Its 172 SQL migration files
+through `171_packet_frame_fields.sql` are unchanged in this candidate.
+The [Dev evidence](performance/storage-20270102.md) includes a restored
+older Dev database. It does not establish the state of your live database.
+
+### Confirm the starting point
+
+In a maintenance checkout, fetch both branches without switching the running
+checkout. Run each block in Bash and stop on error. Compare the running
+backend's image revision with the source below. If it differs, compare the
+actual deployed revision too. If either branch has advanced, review the
+additional changes before using this sequence.
+
+```bash
+set -euo pipefail
+git fetch --no-tags origin \
+  refs/heads/main:refs/remotes/origin/main \
+  refs/heads/ukmesh-dev:refs/remotes/origin/ukmesh-dev
+base=$(git rev-parse origin/main)
+candidate=$(git rev-parse origin/ukmesh-dev)
+printf 'Source %s\nCandidate %s\n' "$base" "$candidate"
+git merge-base --is-ancestor "$base" "$candidate"
+git diff --name-status "$base" "$candidate" -- 'backend/src/db/migrations/*.sql'
+git diff "$base" "$candidate" -- .env.example docker-compose.yml docker-compose.live.yml
+```
+
+Expect **12 additions**. The runner uses full filenames. It must apply
+`170_device_observers.sql` even when `170_private_repeater_display.sql`
+and 171 are recorded. Then 172–177 install compression, ledger and packet
+storage support, 178–180 add compact facts, deliveries and daily analytics,
+and 181–182 add packet lookups. Never renumber a file or seed a ledger row.
+
+Record the following on the source and restored analytics database using a
+protected libpq service entry. Compare the complete ordered output. Stop on
+unexplained differences or checksum errors. Before the switch, expect
+`mesh.packets` to have kind `r`. If it is already a view, inspect the
+[recovery state](storage-migration.md#recovery-by-stage) before continuing.
+
+```bash
+PGSERVICE="${ANALYTICS_SERVICE:?Select the analytics database}" psql -X -v ON_ERROR_STOP=1 <<'SQL'
+SELECT current_database(), current_user, extversion FROM pg_extension WHERE extname='timescaledb';
+SELECT name, checksum_sha256 FROM public.schema_migrations ORDER BY name;
+SELECT relkind FROM pg_class WHERE oid='mesh.packets'::regclass;
+SELECT job_id, proc_name, scheduled, config FROM timescaledb_information.jobs ORDER BY job_id;
+SQL
+```
+
+### Rehearse first, then repeat on the live deployment
+
+1. Follow sections 1–3 below. Pin the candidate revision, rebuild its images
+   and restore the site's signed backup to isolated stores. Use a separate
+   broker and block outbound delivery during rehearsal. Budget space for both
+   packet stores, WAL, index builds and recovery. Measure the pause on that
+   restore. Dev needed about 30 minutes for the main switch. If the broker
+   cannot buffer the measured outage, pause publishers upstream first.
+2. Before section 4, drain the current MQTT session and pause all writers,
+   including privacy workers and scheduled mutations. Preserve the client ID
+   and session. Take a verified recovery point. Run from the approved candidate
+   checkout with the **live project's** Compose overlays for that environment.
+   Keep device enrollment disabled during the upgrade. Check the actual proxy
+   addresses against `TRUSTED_PROXY_PEERS` before exposing the candidate.
+3. Apply the analytics schema twice. The second run must report
+   `no pending migrations`. The explicit job leaves the original packet
+   table authoritative. Section 4 may safely repeat the migration check.
+
+   ```bash
+   : "${CANDIDATE_BACKEND_IMAGE:?Set the verified backend digest}"
+   for pass in 1 2; do
+     BACKEND_IMAGE="$CANDIDATE_BACKEND_IMAGE" docker compose run --rm --no-deps -T db-migrate
+   done
+   ```
+
+4. **Separate owner database only** — use its schema owner and confirm the
+   selected database before applying both files in a single transaction.
+   Consolidated owners use the analytics migration instead.
+
+   ```bash
+   export PGSERVICE="${OWNER_SERVICE:?Select the separate owner database}"
+   psql -X -v ON_ERROR_STOP=1 -c 'SELECT current_database(), current_user'
+   psql -X -v ON_ERROR_STOP=1 --single-transaction \
+     -f backend/src/db/owner-auth.sql -f backend/src/db/migrations/170_device_observers.sql
+   unset PGSERVICE
+   ```
+
+   Reconcile [analytics grants](upgrade-2.0.md#owner-authorization-and-configuration)
+   and the owner runtime role's read/write privileges on the new device tables
+   against the [owner policy](../scripts/lib/restore-owner-grants.sql).
+   That file targets disposable restores. Adapt grants to the actual roles
+   and session schema. Verify existing owner access and revocation.
+5. Follow the applicable section 4 handoff and section 5 checks on the original
+   packet table. Use the split route if `mqtt-ingest` already owns MQTT.
+   Confirm every writer uses the candidate before resuming traffic. Never
+   use the DEV launcher, fixture grants or replay commands on the live site.
+6. Complete the storage switch below in a second maintenance window. The
+   bulk copy can run while the upgraded site serves traffic.
+
+### Switch packet storage
+
+Use the pinned backend build in a protected maintenance shell with Node 26.
+From the candidate root run `cd backend && npm ci && npm run build`. Supply
+`MESHCORE_MIGRATE_DATABASE_URL` through the protected environment with the
+database owner and an explicit analytics database on loopback. Use a private
+tunnel if necessary. Confirm its destination before writing. A Compose
+hostname will fail the tool's loopback check.
+
+```bash
+: "${MESHCORE_MIGRATE_DATABASE_URL:?Set the protected owner connection}"
+node dist/tools/packetStore.js plan
+node dist/tools/packetStore.js backfill --approve=packet-store-backfill --max-windows=24
+node dist/tools/packetStore.js plan
+```
+
+Repeat the bounded backfill until caught up. On the quiet **restore only**,
+run `node dist/tools/packetStore.js rehearse --approve=packet-store-rehearse`
+to test rollback, then test the committed switch below on that restore.
+Use the [window repair procedure](storage-migration.md#upgrade-and-rehearsal)
+if any comparison fails.
+
+On each target, drain MQTT again, stop writers and mutation jobs, restrict
+readers, repeat backfill until current and capture a fresh verified recovery
+point covering the final writes. Set `backup_id` to that set's identifier.
+The CLI records this label without verifying the backup itself.
+
+```bash
+node dist/tools/packetStore.js verify
+node dist/tools/packetStore.js cutover --approve=packet-store-cutover --backup-id="${backup_id:?Verified recovery set required}"
+node dist/tools/packetStore.js verify
+```
+
+Expect one row in `packet_store.cutover` and kind `v` for `mesh.packets`.
+Restart only the candidate services, resume one ingest consumer and repeat
+section 5. Compare queue depth, dropped messages, receipt counts, paths and
+privacy against the recorded checkpoints. Verify a fresh restore of the
+switched pair before changing maintenance schedules. Follow the
+[path index steps](storage-migration.md#upgrade-and-rehearsal),
+[operational history steps](storage-migration.md#operational-history) and
+[lifecycle controls](db-lifecycle.md) separately. Check actual compression
+ages of 3/7/3/1 days for packets, paths, status and neighbours respectively.
+Keep 30 days of packet content and indefinite paths. Keep local backups
+until a separate destination passes a restore.
+
+**Rollback boundary** — before commit the old packet table remains authoritative.
+After commit its heap is gone. Keep writers stopped on a failed check, inspect
+the relation kind and cutover record, then repair forward or restore the verified
+pre-switch stores and reconcile subsequent arrivals. Restarting the old image
+alone cannot undo the switch. See section 6.
 
 ## 1. Record the running deployment
 

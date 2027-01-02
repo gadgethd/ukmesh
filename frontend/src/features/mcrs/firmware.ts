@@ -1,8 +1,6 @@
-export const boards = [
-  { id: 'heltec-v4', name: 'Heltec WiFi LoRa 32 V4', flashSize: '16MB' },
-  { id: 'heltec-v3', name: 'Heltec WiFi LoRa 32 V3', flashSize: '8MB' },
-  { id: 'heltec-wsl3', name: 'Heltec Wireless Stick Lite V3', flashSize: '8MB' },
-] as const;
+import { boundedResponseText } from '../../utils/api.js';
+import { boards } from './release.mjs';
+export { boards };
 export type Board = typeof boards[number];
 export type Firmware = { revision: string; sha256: string; bytes: number };
 
@@ -27,19 +25,56 @@ export function readFirmwareCatalog(value: unknown): Partial<Record<Board['id'],
   return result;
 }
 
-export async function loadFirmwareCatalog(signal: AbortSignal) {
-  const response = await fetch(path + 'catalog.json', { cache: 'no-store', signal, redirect: 'error' });
-  if (!response.ok) throw new Error('Firmware catalog unavailable.');
-  return readFirmwareCatalog(await response.json());
+export function transferSignal(timeout: number, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(timeout);
+  return signal ? AbortSignal.any([deadline, signal]) : deadline;
 }
 
-export async function loadFirmware(board: Board, image: Firmware): Promise<Uint8Array<ArrayBuffer>> {
+// The received body can be compressed or chunked. Bound the actual decoded
+// bytes, and reject partial downloads before opening a bootloader.
+export async function firmwareBytes(response: Response, expected: number) {
+  const invalid = new Error('The firmware file failed its size check. Reload the page and try again.');
+  if (!response.ok || !response.body || !Number.isSafeInteger(expected) || expected <= 0 || expected > maxImageBytes
+      || Number(response.headers.get('content-length')) > maxImageBytes) {
+    void response.body?.cancel().catch(() => {});
+    throw invalid;
+  }
+  const reader = response.body.getReader();
+  const image = new Uint8Array(expected);
+  let offset = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (chunk.value.length > expected - offset) {
+        void reader.cancel().catch(() => {});
+        throw invalid;
+      }
+      image.set(chunk.value, offset);
+      offset += chunk.value.length;
+    }
+  } finally { reader.releaseLock(); }
+  if (offset !== expected) throw invalid;
+  return image;
+}
+
+export async function loadFirmwareCatalog(signal: AbortSignal) {
+  const response = await fetch(path + 'catalog.json', { cache: 'no-store', signal: transferSignal(15_000, signal),
+    mode: 'same-origin', redirect: 'error' });
+  if (!response.ok) throw new Error('Firmware catalog unavailable.');
+  return readFirmwareCatalog(JSON.parse(await boundedResponseText(response, 32_768)));
+}
+
+export async function loadFirmware(board: Board, image: Firmware, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
   const response = await fetch(`${path}${image.revision}/${board.id}.bin`, {
-    signal: AbortSignal.timeout(30_000), redirect: 'error',
+    signal: transferSignal(30_000, signal), mode: 'same-origin', redirect: 'error',
   });
   if (!response.ok) throw new Error('Firmware download failed. Try again.');
-  const data = new Uint8Array(await response.arrayBuffer());
   const integrityError = 'The firmware file failed its integrity check. Reload the page and try again.';
+  const data = await firmwareBytes(response, image.bytes).catch(() => {
+    signal?.throwIfAborted();
+    throw new Error(integrityError);
+  });
   if (data.byteLength !== image.bytes || data[0] !== 0xe9 || data[0x20000] !== 0xe9) throw new Error(integrityError);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');

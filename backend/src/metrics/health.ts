@@ -29,13 +29,13 @@ export const packetPathsBytesPerRow = new Gauge({
 
 export const packetPathsOverdueUncompressedChunks = new Gauge({
   name: 'meshcore_packet_paths_overdue_uncompressed_chunks',
-  help: 'Packet path chunks older than the 14-day policy plus one-day scheduling allowance that remain uncompressed.',
+  help: 'Packet path chunks older than the seven-day policy plus one-day scheduling allowance that remain uncompressed.',
   registers: [metricsRegistry],
 });
 
 export const coreTelemetryHypertableBytes = new Gauge({
   name: 'meshcore_core_telemetry_hypertable_bytes',
-  help: 'Total chunk bytes for core high-volume telemetry hypertables.',
+  help: 'Total hypertable bytes including shared content and dictionaries for compact packets.',
   labelNames: ['table'] as const,
   registers: [metricsRegistry],
 });

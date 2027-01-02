@@ -1,3 +1,5 @@
+import { hasGuidedFlasher } from './guidedEnabled.js';
+import { GuidedEntry } from './guided/Entry.js';
 import { SitePageHeader } from '../../pages/shared/SitePageHeader.js';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
@@ -17,6 +19,10 @@ export function McrsFlashPage() {
   const { search } = useLocation();
   const mode = new URLSearchParams(search).get('mode');
   if (mode === 'link') return <Navigate to="/login?view=link-repeater" replace />;
+  if (mode!=='manual' && hasGuidedFlasher()) {
+    const initial=mode==='update'||mode==='register'||mode==='remote'||mode==='migrate'?mode:'home';
+    return <GuidedEntry key={initial} initial={initial}/>;
+  }
   return <Flasher key={search} manual={mode === 'manual'} />;
 }
 

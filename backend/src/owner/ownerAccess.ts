@@ -1,9 +1,10 @@
+import { verifyOwnerLogin } from '../device/password.js';
 import { OWNER_CACHE_POLICIES } from './cachePolicies.js';
 import mqtt from 'mqtt';
 import { randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { BoundedTtlMap } from '../cache/boundedTtlMap.js';
-import { getOwnerNodeIdsForUsername, revokeOwnerSessionsForUsername } from './ownerAuth.js';
+import { withEnrollmentTransaction, getOwnerNodeIdsForUsername, revokeOwnerSessionsForUsername } from './ownerAuth.js';
 import { query } from '../db/runtime.js';
 import { getRedisConnectionOptions, getRedisUrl } from '../platform/config/redis.js';
 import { reconcileOwnerAuthorization } from './ownerAclReconciler.js';
@@ -18,6 +19,8 @@ function normalizeNodeIds(nodeIds: string[]): string[] {
   )).sort();
 }
 
+// Time-limited DEV ownership must not outlive a database deadline in cache.
+const temporaryDev = process.env['UKMESH_DEVICE_ENV']==='dev' && process.env['UKMESH_DEVICE_TEMPORARY']==='true';
 const OWNER_ACCESS_CACHE_TTL_MS = Number(process.env['OWNER_ACCESS_CACHE_TTL_MS'] ?? 30_000);
 const ownerNodeIdCache = new BoundedTtlMap<string, { ts: number; nodeIds: string[] }>(OWNER_CACHE_POLICIES.ownerNodeIdCache, { ttlMs: OWNER_ACCESS_CACHE_TTL_MS });
 const ownerNodeIdInflight = new Map<string, Promise<string[]>>();
@@ -44,7 +47,7 @@ export function invalidateOwnerNodeIdCache(mqttUsername: string): void {
 export async function resolveOwnerNodeIds(mqttUsername: string): Promise<string[]> {
   const cacheKey = mqttUsername.trim();
   const cached = ownerNodeIdCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < OWNER_ACCESS_CACHE_TTL_MS) {
+  if (!temporaryDev && cached && Date.now() - cached.ts < OWNER_ACCESS_CACHE_TTL_MS) {
     return [...cached.nodeIds];
   }
   const existing = ownerNodeIdInflight.get(cacheKey);
@@ -71,7 +74,7 @@ export async function resolveOwnerNodeIds(mqttUsername: string): Promise<string[
   };
   const tracked = load()
     .then((nodeIds) => {
-      if (ownerNodeIdInflight.get(cacheKey) === tracked) ownerNodeIdCache.set(cacheKey, { ts: Date.now(), nodeIds });
+      if (!temporaryDev && ownerNodeIdInflight.get(cacheKey) === tracked) ownerNodeIdCache.set(cacheKey, { ts: Date.now(), nodeIds });
       return nodeIds;
     })
     .finally(() => {
@@ -82,12 +85,15 @@ export async function resolveOwnerNodeIds(mqttUsername: string): Promise<string[
 }
 
 export async function autoLinkOwnerNodeIds(mqttUsername: string): Promise<string[]> {
-  await reconcileOwnerAuthorization();
+  const portal = await withEnrollmentTransaction(async client => (await client.query(
+    "SELECT 1 FROM core.owner_accounts WHERE mqtt_username=$1 AND login_method='argon2id'", [mqttUsername])).rowCount);
+  if (!portal) await reconcileOwnerAuthorization();
   invalidateOwnerNodeIdCache(mqttUsername);
   return resolveOwnerNodeIds(mqttUsername);
 }
 
-export const verifyMqttCredentials = createMqttCredentialVerifier(verifyMqttCredentialsViaBroker);
+const verifyBroker = createMqttCredentialVerifier(verifyMqttCredentialsViaBroker);
+export const verifyMqttCredentials = (username: string, password: string) => verifyOwnerLogin(username, password, verifyBroker);
 
 // ---- Credential generation (BUG-010) ----
 // An owner session is an encrypted cookie carrying a server-side session id

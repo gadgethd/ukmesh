@@ -75,6 +75,16 @@ class TransitionProtocol(unittest.TestCase):
 
 
 class ConsumerRefs(unittest.TestCase):
+    def test_public_channel_worker_has_only_its_sqlite_database(self):
+        name='ukmesh-full-spam-public-channel-worker-1'
+        item={'Config':{'Env':['SPAM_PUBLIC_CHANNEL_DB=/data/channels.sqlite']}}
+        self.assertEqual(describe_consumer(name,item)['refs'],{})
+        with self.assertRaisesRegex(ValueError,'required database session'):
+            describe_consumer('ukmesh-full-privacy-remat-worker-1',item)
+        item['Config']['Env'].append('DATABASE_URL=postgresql://meshcore_worker@ukmesh-sample-db:5432/main')
+        with self.assertRaisesRegex(ValueError,'PostgreSQL store'):
+            describe_consumer(name,item)
+
     def test_roles_and_hosts_are_validated_without_emitting_credentials(self):
         env={'DATABASE_URL':'postgresql://meshcore_api:withheld@ukmesh-sample-db:5432/main',
              'MESHCORE_HTTP_DATABASE_URL':'postgresql://meshcore_api:withheld@ukmesh-sample-db:5432/main',

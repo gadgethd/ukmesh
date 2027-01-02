@@ -392,9 +392,8 @@ export async function resolveBetaPathForPacketHash(
   throwIfResolutionAborted(options);
   const packetResult = await query<PathPacket>(
     `SELECT packet_hash, rx_node_id, src_node_id, packet_type, route_type, payload->>'direction' AS direction, hop_count, path_hashes, path_hash_size_bytes
-     FROM mesh.packets
-     WHERE packet_hash = $1
-       AND ($2::text[] IS NULL OR network = ANY($2))
+     FROM mesh.packets_by_hash(ARRAY[$1::text]) AS packets
+     WHERE ($2::text[] IS NULL OR network = ANY($2))
        ${observer ? 'AND rx_node_id = $3' : ''}
        AND ${packetExcludesPrivateNodesSql('packets')}
      ORDER BY COALESCE(cardinality(path_hashes), 0) DESC,
@@ -641,9 +640,8 @@ async function loadMultiObserverInputs(
   throwIfResolutionAborted(options);
   const allResult = await query<PathPacket>(
     `SELECT packet_hash, rx_node_id, src_node_id, packet_type, route_type, payload->>'direction' AS direction, hop_count, path_hashes, path_hash_size_bytes
-     FROM mesh.packets
-     WHERE packet_hash = $1
-       AND ($2::text[] IS NULL OR network = ANY($2))
+     FROM mesh.packets_by_hash(ARRAY[$1::text]) AS packets
+     WHERE ($2::text[] IS NULL OR network = ANY($2))
        AND time >= NOW() - ($3::int * INTERVAL '1 hour')
        AND rx_node_id IS NOT NULL
        AND ${packetExcludesPrivateNodesSql('packets')}

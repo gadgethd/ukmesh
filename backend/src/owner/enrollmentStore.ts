@@ -2,14 +2,11 @@ import { pbkdf2Sync, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { recordDeviceGrant, withEnrollmentTransaction } from './ownerAuth.js';
 import { enrollmentPassword, enrollmentSessionHash, newEnrollment, verifyEnrollmentSignature } from './enrollmentProof.js';
-import { allowedEmptyAclUsers, configuredPublicFeedReaders, parseOwnerGrantConfig, unmanagedAclUsers } from './ownerGrantConfig.js';
+import { allowedEmptyAclUsers, configuredPublicFeedReaders, parseOwnerGrantConfig, unmanagedAclUsers, usernameVariants } from './ownerGrantConfig.js';
+import { deviceConfig } from '../device/config.js';
 import { parseAcl, readAclFile, userExistsInAclContent } from '../mqtt/aclManager.js';
 
 export class InvalidEnrollmentUsername extends Error {}
-
-function usernameVariants(username: string) {
-  return [username, username.startsWith('obs.') ? username.slice(4) : 'obs.' + username];
-}
 
 function reservedUsername(username: string) {
   const candidates = usernameVariants(username);
@@ -55,6 +52,15 @@ export function startEnrollment(origin: string, key: string, owner: string | nul
   return withEnrollmentTransaction(async client => {
     await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-cap'))");
     await expireBrowserClaims(client);
+    if (deviceConfig().dev) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-proofs'))");
+      if (!owner && (await client.query(`SELECT 1 FROM core.device_claims
+        WHERE mqtt_username=ANY($1::text[]) AND expires_at>now()`,[usernameVariants(request.username)])).rowCount) {
+        throw new InvalidEnrollmentUsername();
+      }
+      // An owner-only password never has a matching password broker identity.
+      if (owner && (await client.query("SELECT 1 FROM core.owner_accounts WHERE mqtt_username=$1 AND login_method<>'mqtt'",[owner])).rowCount) return null;
+    }
     const row = await client.query(`INSERT INTO core.mqtt_enrollments
       (id,session_hash,digest,node_id,mqtt_username,additional,expires_at)
       SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (SELECT count(*) FROM core.mqtt_enrollments) < 2048`,
@@ -99,6 +105,10 @@ export async function confirmEnrollment(session: string, signature: string, owne
        AND event_type='grant' AND occurred_at > now() - interval '1 day') AS total`);
     if (Number(volume.rows[0].total) >= 256) throw new EnrollmentCapacityError();
 
+    if (deviceConfig().dev && !row.additional && (await client.query(`SELECT 1 FROM core.device_claims
+        WHERE mqtt_username=ANY($1::text[]) AND expires_at>now()`,[usernameVariants(row.mqtt_username)])).rowCount) {
+      throw new InvalidEnrollmentUsername();
+    }
     if (!row.additional && (await client.query(occupiedUsername, [usernameVariants(row.mqtt_username)])).rowCount) {
       throw new InvalidEnrollmentUsername();
     }

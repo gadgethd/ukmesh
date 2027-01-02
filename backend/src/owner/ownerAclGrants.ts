@@ -3,6 +3,7 @@ import type { OwnerAclGrant } from '../mqtt/aclManager.js';
 export type OwnerAuthorizationSnapshotAccount = {
   mqttUsername: string;
   isActive: boolean;
+  portalOnly?: boolean;
   nodeIds: string[];
 };
 
@@ -27,6 +28,7 @@ export function buildOwnerAclGrants(
   const snapshotUsernames = new Set<string>();
   for (const account of snapshot) {
     snapshotUsernames.add(account.mqttUsername);
+    if (account.portalOnly) continue;
     const nodeIds = account.isActive ? account.nodeIds : [];
     const publicFeedRead = explicit.has(account.mqttUsername)
       || (account.isActive && publicFeedReaders.has(account.mqttUsername));

@@ -1,3 +1,5 @@
+import { hasGuidedFlasher } from './guidedEnabled.js';
+import { GuidedEntry } from './guided/Entry.js';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { DeviceEnrollmentForm, type ConnectedObserver } from '../../components/DeviceEnrollmentForm.js';
@@ -6,7 +8,12 @@ import { checkDevice, readPublicKey, signChallenge, withMcrsConsole } from './se
 
 const Flasher = lazy(() => import('./McrsFlashPage.js').then(module => ({ default: module.Flasher })));
 
-export function LinkExistingRepeater({ account, onReturnToOwner }: {
+export function LinkExistingRepeater(props: { account:string|null; onReturnToOwner:()=>void }) {
+  if (hasGuidedFlasher()) return <GuidedEntry initial="link" owner={props.account} onReturnToOwner={props.onReturnToOwner}/>;
+  return <ConventionalLink {...props}/>;
+}
+
+function ConventionalLink({ account, onReturnToOwner }: {
   account: string | null;
   onReturnToOwner: () => void;
 }) {

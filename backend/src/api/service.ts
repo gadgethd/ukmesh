@@ -157,7 +157,7 @@ export async function startApiService(options: {
   // so the panel (and its 7d/30d toggle) never pays for a cold scan on open.
   const ownerService = apiRuntime.ownerService;
   ownerLastHopPrewarmStop = createOwnerLastHopPrewarm({
-    listOwnerNodes: () => ownerAuthorizationAvailable() ? getOwnerAuthorizationSnapshot() : Promise.resolve([]),
+    listOwnerNodes: () => ownerAuthorizationAvailable() ? getOwnerAuthorizationSnapshot('public') : Promise.resolve([]),
     refreshLastHop: (ownedNodeIds, nodeId, windowDays, minAgeMs) => (
       ownerService.refreshOwnerLastHopStrength(ownedNodeIds, nodeId, windowDays, minAgeMs)
     ),

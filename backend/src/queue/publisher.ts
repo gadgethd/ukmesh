@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { observedPath } from './observedPath.js';
 import { Redis } from 'ioredis';
 import { getRedisPublisherOptions, getRedisUrl } from '../platform/config/redis.js';
@@ -49,6 +50,17 @@ function getPublisher(): Redis {
   pub = new Redis(getRedisUrl(), getRedisPublisherOptions());
   pub.on('error', (e: Error) => console.error('[redis/queue-pub] error', e.message));
   return pub;
+}
+
+/** The publication gate rejects disconnected work. Start the connection once
+ * before intake so the first qualifying route does not open it and get lost.
+ * A Redis outage must not indefinitely block durable packet storage. */
+export async function prepareQueuePublisher(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || admissionClosed) return;
+  const publisher = getPublisher();
+  if (publisher.status === 'ready') return;
+  const deadline = AbortSignal.timeout(getRedisPublisherOptions().connectTimeout);
+  await once(publisher, 'ready', { signal: AbortSignal.any([signal, deadline]) });
 }
 
 export function stopQueueAdmission(): void {

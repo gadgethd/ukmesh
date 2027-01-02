@@ -32,13 +32,35 @@ export type ObservationIdentity = {
   pathHashes: string[] | null;
   pathHashSizeBytes: number | null;
   direction: 'rx' | 'tx' | null;
+  receptionId?: string;
+  radio?: { rawHex: string; rssi: number | null; snr: number | null };
 };
+
+/** A timestamped MQTT envelope names one reception across reconnects. The
+ * broker retransmits the original bytes, including timestamp, path, receiver
+ * and signal. This UUIDv8 is separate from the route-invariant wire UID.
+ * The publisher clock is never used for partitioning or retention. */
+export function timedReceptionId(topic: string, network: string, timestamp: unknown, rawPayload: Buffer): string | undefined {
+  if (typeof timestamp !== 'string' && typeof timestamp !== 'number') return;
+  if (typeof timestamp === 'string' && timestamp.length > 64) return;
+  const value = typeof timestamp === 'number' || /^\d+(\.\d+)?$/.test(timestamp)
+    ? Number(timestamp) : Date.parse(timestamp);
+  if (!Number.isFinite(value) || value <= 0) return;
+  const bytes = createHash('sha256').update('ukmesh:timed-reception:v1\0')
+    .update(JSON.stringify([network, topic])).update('\0').update(rawPayload).digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x80;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const h = bytes.toString('hex', 0, 16);
+  return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
 
 function normalizedPath(pathHashes: string[] | null): string[] | null {
   return pathHashes?.map((hash) => hash.trim().toUpperCase()) ?? null;
 }
 
 export function observationIdentityKey(observation: ObservationIdentity): string {
+  if (observation.receptionId) return observation.receptionId;
+  const { radio } = observation;
   return JSON.stringify([
     observation.packetHash,
     observation.rxNodeId,
@@ -49,6 +71,9 @@ export function observationIdentityKey(observation: ObservationIdentity): string
     normalizedPath(observation.pathHashes),
     observation.pathHashSizeBytes,
     observation.direction,
+    radio && createHash('sha256').update(radio.rawHex).digest('hex'),
+    radio?.rssi,
+    radio?.snr,
   ]);
 }
 
@@ -57,11 +82,17 @@ export async function packetAlreadyPersisted(
   query: (sql: string, params: unknown[]) => Promise<{ rows: Array<{ present: boolean }> }>,
   observation: ObservationIdentity,
 ): Promise<boolean> {
+  if (observation.receptionId) {
+    const result = await query(
+      'SELECT EXISTS (SELECT FROM mesh.ingest_observation_tombstones WHERE observation_id=$1::uuid) AS present',
+      [observation.receptionId],
+    );
+    return Boolean(result.rows[0]?.present);
+  }
   const result = await query(
     `SELECT EXISTS (
-       SELECT 1 FROM mesh.packets
-        WHERE packet_hash = $1
-          AND rx_node_id IS NOT DISTINCT FROM $2::text
+       SELECT 1 FROM mesh.packets_by_hash(ARRAY[$1::text]) AS packets
+        WHERE rx_node_id IS NOT DISTINCT FROM $2::text
           AND topic = $3
           AND network = $4
           AND hop_count IS NOT DISTINCT FROM $5::int
@@ -69,6 +100,8 @@ export async function packetAlreadyPersisted(
           AND path_hashes IS NOT DISTINCT FROM $7::text[]
           AND path_hash_size_bytes IS NOT DISTINCT FROM $8::int
           AND (payload->>'direction') IS NOT DISTINCT FROM $9::text
+          AND ($10::text IS NULL OR (raw_hex = $10 AND rssi IS NOT DISTINCT FROM $11::float8
+            AND snr IS NOT DISTINCT FROM $12::float8))
           AND time > NOW() - INTERVAL '30 days'
      ) AS present`,
     [
@@ -81,6 +114,9 @@ export async function packetAlreadyPersisted(
       normalizedPath(observation.pathHashes),
       observation.pathHashSizeBytes,
       observation.direction,
+      observation.radio?.rawHex ?? null,
+      observation.radio?.rssi ?? null,
+      observation.radio?.snr ?? null,
     ],
   );
   return Boolean(result.rows[0]?.present);

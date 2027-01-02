@@ -29,6 +29,13 @@ COPY --from=backend-builder /build/backend/src/db/owner-auth.sql ./dist/db/owner
 COPY --from=backend-builder /build/backend/src/backend-site/*.html ./dist/backend-site/
 COPY docs/openapi.yaml ./openapi.yaml
 COPY docs/openapi.public.yaml ./openapi.public.yaml
+# A protected checkout can supply mode-0600 manifests, SQL or templates.
+# Keep the image's files root-owned and readable by the runtime user.
+RUN chmod a+r package.json package-lock.json openapi.yaml openapi.public.yaml \
+  && chmod -R a+rX dist
 USER 1000:1000
+RUN node -e "require('./package.json')" \
+  && test -r dist/db/schema/packet-store-cutover.sql \
+  && test -r dist/db/owner-auth.sql
 EXPOSE 3000 9091
 CMD ["node", "dist/index.js"]

@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { observeWorkerOutcome } from '../metrics/workers.js';
+import { PACKET_SCHEMA_SQL } from '../db/compression.js';
 import { startWorkerMetrics } from './workerMetrics.js';
 
 const { Pool } = pg;
@@ -31,7 +32,7 @@ type QueueRow = {
   started_at: Date;
   claim_token: string;
 };
-type Chunk = { range_start: Date; range_end: Date };
+type Chunk = { range_start: Date; range_end: Date; compact: boolean };
 
 // Recheck only endpoints. A relay prefix never changes packet visibility.
 const endpointPrivate = (alias: string) => `meshcore_path_matches_private(
@@ -41,13 +42,20 @@ const packetPrivate = `(${endpointPrivate('p')} OR
   (p.packet_type IS NOT DISTINCT FROM 4 AND
    COALESCE(p.payload->'appData'->>'name', p.payload->>'name', '') LIKE '%🚫%'))`;
 
-const PACKET_UPDATE_SQL = `UPDATE mesh.packets p
+function packetUpdateSql(compact: boolean) {
+  const target = compact ? 'packet_store.maintenance_packets' : 'mesh.packets';
+  const endpoint = compact
+    ? '(p.rx_id = (SELECT packet_store.find_node($3)) OR p.src_id = (SELECT packet_store.find_node($3)))'
+    : '(p.rx_node_id = $3 OR p.src_node_id = $3)';
+  return `UPDATE ${target} p
    SET is_private = ${packetPrivate},
        visibility_ok = meshcore_path_is_valid(p.path_hashes,p.path_hash_size_bytes) IS TRUE AND NOT ${packetPrivate}
  WHERE p.time >= $1 AND p.time < $2
-   AND (p.rx_node_id = $3 OR p.src_node_id = $3)
+   AND ${endpoint}
    AND (p.network = $4 OR (p.network IN ('ukmesh','northeast','teesside')
         AND $4 IN ('ukmesh','northeast','teesside')))`;
+
+}
 
 const PATH_UPDATE_SQL = `UPDATE mesh.packet_paths path
    SET is_private = ${endpointPrivate('path')},
@@ -133,7 +141,7 @@ async function processChunk(pool: pg.Pool, row: QueueRow, chunk: Chunk, timeoutM
       await client.query("SET LOCAL lock_timeout = '5s'");
       await client.query(`SET LOCAL statement_timeout = '${timeoutMs}ms'`);
       await client.query('SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0');
-      await client.query(row.target === 'packets' ? PACKET_UPDATE_SQL : PATH_UPDATE_SQL, [
+      await client.query(row.target === 'packets' ? packetUpdateSql(chunk.compact) : PATH_UPDATE_SQL, [
         chunk.range_start, chunk.range_end, row.node_id, row.network,
       ]);
       await client.query('COMMIT');
@@ -209,14 +217,13 @@ export async function processNextPrivacyRematerialization(
   if (!row) return false;
   console.log(`[privacy-remat] pass start id=${row.id} target=${row.target} attempt=${row.attempts}`);
   try {
-    // The queue targets are relation names, and the P1 band moves `packets`
-    // and `packet_paths` from public to mesh. Pinning hypertable_schema =
-    // 'public' matched no chunk at all after the move, so the pass completed,
-    // bumped the generation, and left every row unrematerialized.
+    // Only the authoritative store is writable. During a storage backfill
+    // both packet hypertables can contain a chunk with the same dates.
     const chunks = await pool.query<Chunk>(`
-      SELECT range_start, range_end
+      SELECT range_start, range_end, hypertable_schema = 'packet_store' AS compact
         FROM timescaledb_information.chunks
        WHERE hypertable_name = $1
+         AND hypertable_schema = CASE WHEN $1 = 'packets' THEN ${PACKET_SCHEMA_SQL} ELSE 'mesh' END
        ORDER BY range_start
     `, [row.target]);
     for (const [index, chunk] of chunks.rows.entries()) {

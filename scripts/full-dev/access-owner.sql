@@ -11,6 +11,8 @@ GRANT USAGE ON SCHEMA core, public TO meshcore_owner;
 GRANT USAGE, CREATE ON SCHEMA core, public TO meshcore_migrate;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.owner_accounts, core.owner_account_nodes,
   core.mqtt_enrollments, core.mqtt_node_logins, core.owner_grant_audit, core.owner_acl_state,
+  core.device_claims, core.device_observers, core.device_tokens, core.device_receipts, core.device_witnesses,
+  core.device_windows, core.device_incidents, core.device_audit, core.device_watermark, core.device_registration_limits,
   core.owner_acl_artifacts, public.owner_sessions TO meshcore_owner;
 ALTER ROLE meshcore_owner IN DATABASE :"owner_database" SET search_path = pg_catalog, core, public;
 COMMIT;

@@ -15,6 +15,7 @@ function SaveStatus({ saving, error, draft, retry }: { saving: boolean; error: s
 }
 
 export function OwnerLoginSection(props: {
+  guided?: boolean;
   username: string;
   password: string;
   submitting: boolean;
@@ -26,14 +27,16 @@ export function OwnerLoginSection(props: {
   return (
     <section className="prose-section owner-login">
       <h2 className="mesh-title">Observer sign-in</h2>
-      <p>Sign in with the MQTT username and password for your observer.</p>
+      {props.guided
+        ? <p>Use the username and password you saved during registration, or your existing MQTT login. UK Mesh issues each new portal password once. Nobody can reset or replace it.</p>
+        : <p>Sign in with the MQTT username and password for your observer.</p>}
       <form className="owner-login__form" onSubmit={props.onSubmit}>
         <div className="owner-login__field">
-          <label className="owner-login__label" htmlFor="owner-username">MQTT username</label>
+          <label className="owner-login__label" htmlFor="owner-username">{props.guided?'Username':'MQTT username'}</label>
           <input id="owner-username" className="owner-login__input" autoComplete="username" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.username} onChange={(event) => props.onUsername(event.target.value)} maxLength={128} />
         </div>
         <div className="owner-login__field">
-          <label className="owner-login__label" htmlFor="owner-key">MQTT password</label>
+          <label className="owner-login__label" htmlFor="owner-key">{props.guided?'Password':'MQTT password'}</label>
           <input id="owner-key" className="owner-login__input" type="password" autoComplete="current-password" aria-describedby={props.error ? 'owner-login-error' : undefined} value={props.password} onChange={(event) => props.onPassword(event.target.value)} maxLength={256} />
         </div>
         <button className="site-btn site-btn--primary owner-login__button" type="submit" disabled={props.submitting}>

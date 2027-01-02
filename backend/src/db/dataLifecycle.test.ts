@@ -61,8 +61,10 @@ test('data lifecycle targets are closed and destructive gates fail closed', () =
   assert.equal(lifecyclePolicy('packets').retention, '30 days');
   assert.equal(lifecyclePolicy('owner_packet_share_deliveries').retention, '30 days');
   assert.equal(lifecyclePolicy('node_neighbor_samples').retention, '7 days');
-  assert.equal(compressionPolicy('packets').compressAfter, '14 days');
-  assert.equal(compressionPolicy('packet_paths').compressAfter, '14 days');
+  assert.equal(compressionPolicy('packets').compressAfter, '3 days');
+  assert.equal(compressionPolicy('packet_paths').compressAfter, '7 days');
+  assert.equal(compressionPolicy('node_status_samples').compressAfter, '3 days');
+  assert.equal(compressionPolicy('node_neighbor_samples').compressAfter, '1 day');
   assert.throws(() => lifecyclePolicy('packet_paths'), /unsupported data lifecycle target/);
   assert.throws(() => lifecyclePolicy('made_up'), /unsupported/);
   assert.throws(() => configuredLifecycleTargets('packets,made_up'), /unsupported/);
@@ -125,6 +127,17 @@ test('data lifecycle targets are closed and destructive gates fail closed', () =
     env: validEnv,
     now,
   }).table, 'packet_paths');
+  for (const operation of ['resume','pause'] as const) {
+    const parameters = {action:'compression', target:'packet_paths', operation, env:validEnv, now} as const;
+    const approval = `${operation}-data-lifecycle-compression-packet_paths`;
+    assert.equal(assertDataLifecycleGate({...parameters, approval}).table, 'packet_paths');
+    assert.throws(() => assertDataLifecycleGate({...parameters,
+      approval:'apply-data-lifecycle-compression-packet_paths'}), /approval|approve/);
+    assert.throws(() => assertDataLifecycleGate({...parameters, approval, env:{...validEnv,
+      DATA_LIFECYCLE_RESTORE_RECEIPT_PATH:undefined}}), /RECEIPT_PATH/);
+    assert.throws(() => assertDataLifecycleGate({...parameters, action:'retention', target:'packets',
+      approval:`${operation}-data-lifecycle-retention-packets`}), /limited to compression/);
+  }
 });
 
 test('enabled high-volume lifecycle work requires every reviewed core target', () => {

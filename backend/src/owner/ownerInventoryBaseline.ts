@@ -90,6 +90,7 @@ export function buildOwnerInventoryBaseline(input: {
   const activeGrants = input.accounts
     .filter((row): row is OwnerInventoryAccountRow & { nodeId: string } =>
       row.isActive
+      && row.verificationMethod !== 'usb-proof'
       && row.nodeId !== null
       && /^[0-9A-F]{64}$/.test(row.nodeId)
       && row.revokedAt === null)

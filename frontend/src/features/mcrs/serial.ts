@@ -3,7 +3,7 @@ const encoder = new TextEncoder();
 
 export function serialText(value: string, min: number, max: number): boolean {
   const bytes = encoder.encode(value).length;
-  return value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)
+  return value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Surrogate}]/u.test(value)
     && bytes >= min && bytes <= max;
 }
 
@@ -88,7 +88,8 @@ export async function readWifiStatus(command: McrsConsole, expectedSsid?: string
     }
     return line === 'Not connected' || line.startsWith('IP: ');
   }, 'checking Wi-Fi');
-  return connected && /^IP: (?!0\.0\.0\.0,)(?:\d{1,3}\.){3}\d{1,3},/.test(reply);
+  const ip=/^IP: ((?:\d{1,3}\.){3}\d{1,3}),/.exec(reply)?.[1];
+  return !!(connected && ip && ip!=='0.0.0.0' && ip.split('.').every(n=>Number(n)<=255));
 }
 
 export async function checkDevFirmware(command: McrsConsole, revision: string) {

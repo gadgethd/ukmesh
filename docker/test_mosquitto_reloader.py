@@ -353,10 +353,10 @@ class ReloadHttpContractTests(unittest.TestCase):
         self.server.server_close()
         self.server_thread.join()
 
-    def request(self, token: str) -> int:
+    def request(self, token: str, endpoint: str = "/reload", data: bytes = b"{}") -> int:
         request = urllib.request.Request(
-            self.url,
-            data=b"{}",
+            self.url.removesuffix("/reload") + endpoint,
+            data=data,
             method="POST",
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         )
@@ -368,6 +368,26 @@ class ReloadHttpContractTests(unittest.TestCase):
                 return error.code
             finally:
                 error.close()
+
+    @mock.patch.dict(os.environ, {"MQTT_SELF_ENROLLMENT": "false", "UKMESH_DEVICE_INVENTORY": "true",
+                                  "UKMESH_DEVICE_ENV": "dev", "UKMESH_DEVICE_ORIGIN": "https://dev.ukmesh.com"})
+    @mock.patch.object(reloader, "install_credential")
+    def test_dev_inventory_is_authenticated_read_only(self, install: mock.Mock) -> None:
+        path = "/username-available"
+        body = b'{"username":"fixture"}'
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = Path(directory) / "passwd"
+            inventory.write_text("obs.other:fixture\n")
+            with mock.patch.object(reloader, "PASSWD_PATH", str(inventory)):
+                self.assertEqual(self.request(self.TOKEN, path, body), 204)
+                self.assertEqual(self.request(self.TOKEN, path, b'{"username":"other"}'), 409)
+                self.assertEqual(self.request(self.TOKEN, path, b'{"username":"bad/name"}'), 409)
+                self.assertEqual(self.request("z" * 32, path, body), 403)
+                self.assertEqual(self.request(self.TOKEN, "/enroll", body), 404)
+                with mock.patch.dict(os.environ, {"UKMESH_DEVICE_ORIGIN": "https://other.example"}):
+                    self.assertEqual(self.request(self.TOKEN, path, body), 404)
+            self.assertEqual(inventory.read_text(), "obs.other:fixture\n")
+        install.assert_not_called()
 
     @mock.patch.object(reloader, "ensure_log_permissions")
     @mock.patch.object(reloader, "signal_and_wait_for_reload", return_value=True)

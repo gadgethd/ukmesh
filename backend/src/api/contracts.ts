@@ -1,3 +1,4 @@
+import { deviceContracts, verificationContracts } from './deviceContracts.js';
 import type { Router } from 'express';
 import { listRegisteredRoutes } from './routeRegistry.js';
 import { WEB_VITAL_SCHEMA } from '../telemetry/webVitals.js';
@@ -400,6 +401,7 @@ const OWNER_GET = [
 ] as const;
 
 export const API_CONTRACTS: readonly ApiContract[] = [
+  ...deviceContracts,
   ...contracts('GET', ['/mqtt-enrollment/options'], 'public'),
   ...contracts('POST', ['/mqtt-enrollment/start', '/mqtt-enrollment/prove', '/mqtt-enrollment/status'], 'public'),
   ...contracts('GET', PUBLIC_GET, 'public'),
@@ -742,6 +744,7 @@ export const API_CONTRACTS: readonly ApiContract[] = [
 });
 
 export const OPERATOR_CONTRACTS: readonly ApiContract[] = [
+  ...verificationContracts,
   ...contracts('POST', ['/local-api/operator/login'], 'operator'),
   ...contracts('GET', [
     '/local-api/operator/session',

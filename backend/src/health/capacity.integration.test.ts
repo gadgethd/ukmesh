@@ -23,6 +23,12 @@ test('capacity SQL observes the policy compression age plus exactly one day and 
   await client.query(`BEGIN;
     CREATE SCHEMA timescaledb_information;
     CREATE SCHEMA owned_chunks;
+    CREATE SCHEMA core;
+    CREATE SCHEMA mesh;
+    CREATE TABLE mesh.packets (value integer);
+    CREATE TABLE core.node_status_samples (value integer);
+    CREATE TABLE core.node_neighbor_samples (value integer);
+    CREATE FUNCTION public.hypertable_size(regclass) RETURNS bigint LANGUAGE sql AS 'SELECT 12345::bigint';
     CREATE TABLE owned_chunks.data (value integer);
     CREATE TABLE timescaledb_information.chunks (
       hypertable_schema text, hypertable_name text, chunk_schema text, chunk_name text,
@@ -44,6 +50,7 @@ test('capacity SQL observes the policy compression age plus exactly one day and 
   const result = await createHealthRepository((sql, params) => client.query(sql, params)).loadCoreCapacity();
   assert.deepEqual(result.rows.map(row => row.table_name).sort(), CORE_CAPACITY_TARGETS.map(target => target.table_name).sort());
   for (const row of result.rows) {
+    assert.equal(row.total_bytes, '12345', row.table_name);
     assert.equal(row.chunk_count, '6', row.table_name);
     assert.equal(row.expired_chunks, '1', row.table_name);
     assert.equal(row.overdue_uncompressed_chunks, '2', row.table_name);

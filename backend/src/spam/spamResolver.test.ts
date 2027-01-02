@@ -96,6 +96,13 @@ const southLinks = ['BB05', 'CC06'].map(node_b_id => ({ node_a_id: 'AA04', node_
 const far = Array.from({ length: 10 }, (_, i) => rx(i, ['AA', i % 3 ? 'BB' : 'CC', 'F1', 'F2', 'F3', 'F4', 'F5'], 7));
 const hashes = far.map(r => r.packet_hash);
 
+test('grouped origin lookups restrict even a popular route to its own incident', async () => {
+  const fetched = new Map(far.map(r => [r.packet_hash, r]));
+  const query = fakeQuery([], farNodes, northLinks);
+  assert.equal((await resolveSpamOrigin(hashes, 'ukmesh', query, CFG, fetched))?.region, 'Greater Manchester');
+  assert.equal(await resolveSpamOrigin(['other', 'p1'], 'ukmesh', query, CFG, fetched), null);
+});
+
 test('distant observers do not pull the estimate away from independently observed first pairs', async () => {
   const links = [...northLinks, ...southLinks.map(l => ({ ...l, corroborated: false }))];
   const result = await resolveSpamOrigin(hashes, 'ukmesh', fakeQuery(far, farNodes, links), CFG);

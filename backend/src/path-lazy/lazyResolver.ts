@@ -240,9 +240,8 @@ export async function lazyResolvePath(
   }>(
     `SELECT DISTINCT ON (rx_node_id)
             rx_node_id, src_node_id, path_hashes, path_hash_size_bytes
-       FROM mesh.packets
-      WHERE packet_hash = $1
-        AND ($2::text[] IS NULL OR network = ANY($2))
+       FROM mesh.packets_by_hash(ARRAY[$1::text]) AS packets
+      WHERE ($2::text[] IS NULL OR network = ANY($2))
         AND ${packetTimePredicate}
         AND rx_node_id IS NOT NULL
         AND ${packetExcludesPrivateNodesSql('packets')}
@@ -266,9 +265,8 @@ export async function lazyResolvePath(
     hop_count: number | null;
   }>(
     `SELECT DISTINCT rx_node_id, hop_count
-       FROM mesh.packets
-      WHERE packet_hash = $1
-        AND ($2::text[] IS NULL OR network = ANY($2))
+       FROM mesh.packets_by_hash(ARRAY[$1::text]) AS packets
+      WHERE ($2::text[] IS NULL OR network = ANY($2))
         AND ${packetTimePredicate}
         AND rx_node_id IS NOT NULL
         AND hop_count IS NOT NULL

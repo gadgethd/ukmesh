@@ -1,0 +1,895 @@
+{
+  "window": [
+    "2026-11-26T23:13:57.546Z",
+    "2026-11-27T23:13:57.546Z"
+  ],
+  "results": {
+    "api_recent_packets": {
+      "count": 100,
+      "sha256": "07d3250917ffcee58843793ff726f8b664f24d076ac26a0394e806c56a26659f"
+    },
+    "ml_networks": {
+      "count": 2,
+      "sha256": "f6bbeed022e64eac99bb84aa41ad166ec820cd4c8426c03f1b64720474294c5f"
+    },
+    "ml_training": {
+      "count": 1053,
+      "sha256": "7e851389d3925b13ecca6fd977061dc7045895e60ea4d2f2ab2cd761f447349f"
+    },
+    "privacy_endpoint": {
+      "count": 1,
+      "sha256": "1114782a33e8e7103d027253c8f879cf43f9ab7b24665fe80b06f5fee26de2bf"
+    },
+    "historical_paths": {
+      "count": 2,
+      "sha256": "4b308612b9df16a0e4252d994ffe12a6e335fd362ec564ef1850e0414f124cf4"
+    },
+    "path_trend_raw": {
+      "count": 8,
+      "sha256": "f2c1312052c115e7dede41640e0ad003032a512dfa79c81e688c83410e1e07fb"
+    }
+  },
+  "engine": {
+    "postgres": "16.11",
+    "timescale": "2.25.1"
+  },
+  "stages": {
+    "legacy": {
+      "recordedAt": "2027-01-02T07:16:24.946Z",
+      "databaseBytes": 14120882659,
+      "packetTable": "mesh.packets",
+      "dictionaryBytes": 0,
+      "packetBytesIncludingDictionaries": 10619469824,
+      "hypertables": {
+        "mesh.packets": {
+          "chunks": 19,
+          "compressed": 0,
+          "total_bytes": 10619469824,
+          "index_bytes": 4573110272,
+          "residual_index_bytes": 0
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 0,
+          "total_bytes": 391356416,
+          "index_bytes": 239894528,
+          "residual_index_bytes": 0
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 0,
+          "total_bytes": 1518510080,
+          "index_bytes": 579878912,
+          "residual_index_bytes": 0
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 0,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            146.4,
+            37.6,
+            33.5
+          ],
+          "medianMs": 37.6
+        },
+        "ml_networks": {
+          "ms": [
+            3137.9,
+            2058.2,
+            1966.6
+          ],
+          "medianMs": 2058.2
+        },
+        "ml_training": {
+          "ms": [
+            2129.6,
+            2116,
+            1824.2
+          ],
+          "medianMs": 2116
+        },
+        "privacy_endpoint": {
+          "ms": [
+            1267.8,
+            1591,
+            1640.8
+          ],
+          "medianMs": 1591
+        },
+        "historical_paths": {
+          "ms": [
+            1342,
+            825.8,
+            813.6
+          ],
+          "medianMs": 825.8
+        },
+        "path_trend_raw": {
+          "ms": [
+            367.6,
+            34.8,
+            36.3
+          ],
+          "medianMs": 36.3
+        },
+        "path_trend_daily": {
+          "ms": [
+            46.3,
+            34.3,
+            35.8
+          ],
+          "medianMs": 35.8
+        }
+      }
+    },
+    "compressed": {
+      "recordedAt": "2027-01-02T07:24:16.554Z",
+      "databaseBytes": 2735927779,
+      "packetTable": "mesh.packets",
+      "dictionaryBytes": 0,
+      "packetBytesIncludingDictionaries": 967065600,
+      "hypertables": {
+        "mesh.packets": {
+          "chunks": 19,
+          "compressed": 17,
+          "total_bytes": 967065600,
+          "index_bytes": 67158016,
+          "residual_index_bytes": 3063808
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 31498240,
+          "index_bytes": 3915776,
+          "residual_index_bytes": 294912
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 140017664,
+          "index_bytes": 8339456,
+          "residual_index_bytes": 98304
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 1,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            93.1,
+            38.6,
+            39.4
+          ],
+          "medianMs": 39.4
+        },
+        "ml_networks": {
+          "ms": [
+            782.5,
+            182.7,
+            170.3
+          ],
+          "medianMs": 182.7
+        },
+        "ml_training": {
+          "ms": [
+            707.1,
+            394.9,
+            460.7
+          ],
+          "medianMs": 460.7
+        },
+        "privacy_endpoint": {
+          "ms": [
+            38,
+            34.2,
+            35.4
+          ],
+          "medianMs": 35.4
+        },
+        "historical_paths": {
+          "ms": [
+            855.1,
+            845.9,
+            718.2
+          ],
+          "medianMs": 845.9
+        },
+        "path_trend_raw": {
+          "ms": [
+            566.3,
+            39.6,
+            35.1
+          ],
+          "medianMs": 39.6
+        },
+        "path_trend_daily": {
+          "ms": [
+            27.5,
+            21.2,
+            21
+          ],
+          "medianMs": 21.2
+        }
+      }
+    },
+    "split": {
+      "recordedAt": "2027-01-02T07:49:04.142Z",
+      "databaseBytes": 5268115939,
+      "packetTable": "packet_store.packets",
+      "dictionaryBytes": 41238528,
+      "packetBytesIncludingDictionaries": 3499032576,
+      "hypertables": {
+        "packet_store.packets": {
+          "chunks": 19,
+          "compressed": 0,
+          "total_bytes": 3457794048,
+          "index_bytes": 1541545984,
+          "residual_index_bytes": 0
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 29474816,
+          "index_bytes": 1892352,
+          "residual_index_bytes": 458752
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 140017664,
+          "index_bytes": 8339456,
+          "residual_index_bytes": 98304
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 1,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            212.9,
+            63.5,
+            66.7
+          ],
+          "medianMs": 66.7
+        },
+        "ml_networks": {
+          "ms": [
+            2108.6,
+            613.6,
+            98.4
+          ],
+          "medianMs": 613.6
+        },
+        "ml_training": {
+          "ms": [
+            602.7,
+            313.2,
+            328.5
+          ],
+          "medianMs": 328.5
+        },
+        "privacy_endpoint": {
+          "ms": [
+            583,
+            858,
+            554.1
+          ],
+          "medianMs": 583
+        },
+        "privacy_worker": {
+          "ms": [
+            654.5,
+            340.1,
+            269.5
+          ],
+          "medianMs": 340.1
+        },
+        "historical_paths": {
+          "ms": [
+            811.3,
+            625.5,
+            748
+          ],
+          "medianMs": 748
+        },
+        "path_trend_raw": {
+          "ms": [
+            628.2,
+            35.4,
+            39.4
+          ],
+          "medianMs": 39.4
+        },
+        "path_trend_daily": {
+          "ms": [
+            36.2,
+            30.9,
+            26.5
+          ],
+          "medianMs": 30.9
+        }
+      }
+    },
+    "final": {
+      "recordedAt": "2027-01-02T07:50:26.432Z",
+      "databaseBytes": 2260652515,
+      "packetTable": "packet_store.packets",
+      "dictionaryBytes": 41238528,
+      "packetBytesIncludingDictionaries": 491429888,
+      "hypertables": {
+        "packet_store.packets": {
+          "chunks": 19,
+          "compressed": 17,
+          "total_bytes": 450191360,
+          "index_bytes": 23994368,
+          "residual_index_bytes": 1949696
+        },
+        "mesh.packet_paths": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 29474816,
+          "index_bytes": 1892352,
+          "residual_index_bytes": 458752
+        },
+        "core.node_status_samples": {
+          "chunks": 5,
+          "compressed": 4,
+          "total_bytes": 140017664,
+          "index_bytes": 8339456,
+          "residual_index_bytes": 98304
+        },
+        "core.node_neighbor_samples": {
+          "chunks": 0,
+          "compressed": 0,
+          "total_bytes": 32768,
+          "index_bytes": 24576,
+          "residual_index_bytes": 0
+        }
+      },
+      "coveredDays": 1,
+      "timings": {
+        "api_recent_packets": {
+          "ms": [
+            152.3,
+            57.1,
+            52.4
+          ],
+          "medianMs": 57.1
+        },
+        "ml_networks": {
+          "ms": [
+            618.7,
+            232.9,
+            263.8
+          ],
+          "medianMs": 263.8
+        },
+        "ml_training": {
+          "ms": [
+            715,
+            494.4,
+            513.7
+          ],
+          "medianMs": 513.7
+        },
+        "privacy_endpoint": {
+          "ms": [
+            287.7,
+            224.5,
+            231.5
+          ],
+          "medianMs": 231.5
+        },
+        "privacy_worker": {
+          "ms": [
+            51.1,
+            82.3,
+            65.9
+          ],
+          "medianMs": 65.9
+        },
+        "historical_paths": {
+          "ms": [
+            879.6,
+            818.9,
+            703.6
+          ],
+          "medianMs": 818.9
+        },
+        "path_trend_raw": {
+          "ms": [
+            466.8,
+            32.6,
+            44.7
+          ],
+          "medianMs": 44.7
+        },
+        "path_trend_daily": {
+          "ms": [
+            28.6,
+            28.5,
+            27.6
+          ],
+          "medianMs": 28.5
+        }
+      }
+    }
+  },
+  "rehearsal": {
+    "image": "sha256:4e4385dbe10111b2f1bf6cc716d45d75f520db2db82d3d91aaa36d25914178f5",
+    "sourceMigration": "156_index_message_window.sql",
+    "destination": {
+      "latestMigration": "182_sparse_hash_lookups.sql",
+      "migrationCount": 184,
+      "invalidIndexes": 0,
+      "bodies": 67312,
+      "nodes": 812,
+      "topics": 25,
+      "hashAliases": 0,
+      "charts": 19,
+      "chunks": [
+        {
+          "chunks": 5,
+          "overdue": 0,
+          "compressed": 4,
+          "hypertable_name": "node_status_samples",
+          "hypertable_schema": "core"
+        },
+        {
+          "chunks": 5,
+          "overdue": 0,
+          "compressed": 4,
+          "hypertable_name": "packet_paths",
+          "hypertable_schema": "mesh"
+        },
+        {
+          "chunks": 19,
+          "overdue": 0,
+          "compressed": 17,
+          "hypertable_name": "packets",
+          "hypertable_schema": "packet_store"
+        }
+      ]
+    },
+    "timeline": [
+      {
+        "at": "2027-01-02T07:04:36Z",
+        "elapsedSeconds": 0,
+        "action": "Restoring the database pair"
+      },
+      {
+        "at": "2027-01-02T07:15:48Z",
+        "elapsedSeconds": 672,
+        "action": "Migrating analytics and owner schemas"
+      },
+      {
+        "at": "2027-01-02T07:16:24Z",
+        "elapsedSeconds": 708,
+        "action": "Profiling legacy"
+      },
+      {
+        "at": "2027-01-02T07:16:48Z",
+        "elapsedSeconds": 732,
+        "action": "Checking all original packet, path, telemetry and fact rows"
+      },
+      {
+        "at": "2027-01-02T07:21:27Z",
+        "elapsedSeconds": 1011,
+        "action": "Compressing packet_paths"
+      },
+      {
+        "at": "2027-01-02T07:21:41Z",
+        "elapsedSeconds": 1025,
+        "action": "Compressing node_status_samples"
+      },
+      {
+        "at": "2027-01-02T07:22:15Z",
+        "elapsedSeconds": 1059,
+        "action": "Compressing node_neighbor_samples"
+      },
+      {
+        "at": "2027-01-02T07:22:26Z",
+        "elapsedSeconds": 1070,
+        "action": "Compressing packets"
+      },
+      {
+        "at": "2027-01-02T07:24:15Z",
+        "elapsedSeconds": 1179,
+        "action": "Profiling compressed"
+      },
+      {
+        "at": "2027-01-02T07:24:24Z",
+        "elapsedSeconds": 1188,
+        "action": "Copying and checking hourly windows"
+      },
+      {
+        "at": "2027-01-02T07:39:06Z",
+        "elapsedSeconds": 2070,
+        "action": "Rehearsing the switch with rollback"
+      },
+      {
+        "at": "2027-01-02T07:43:59Z",
+        "elapsedSeconds": 2363,
+        "action": "Committing the switch on the same restore"
+      },
+      {
+        "at": "2027-01-02T07:49:03Z",
+        "elapsedSeconds": 2667,
+        "action": "Profiling split"
+      },
+      {
+        "at": "2027-01-02T07:49:17Z",
+        "elapsedSeconds": 2681,
+        "action": "Compressing packets"
+      },
+      {
+        "at": "2027-01-02T07:50:25Z",
+        "elapsedSeconds": 2749,
+        "action": "Profiling final"
+      },
+      {
+        "at": "2027-01-02T07:50:35Z",
+        "elapsedSeconds": 2759,
+        "action": "Verifying the compressed copy"
+      },
+      {
+        "at": "2027-01-02T07:54:28Z",
+        "elapsedSeconds": 2992,
+        "action": "Checking archival, compression and replay rejection on 5,001 receipts"
+      },
+      {
+        "at": "2027-01-02T07:54:36Z",
+        "elapsedSeconds": 3000,
+        "action": "Exercising 30-day expiry and rolling it back"
+      },
+      {
+        "at": "2027-01-02T07:58:15Z",
+        "elapsedSeconds": 3219,
+        "action": "Verified both databases, rollback, committed switch, workloads and complete history"
+      }
+    ],
+    "originalAndFinal": {
+      "core.node_neighbor_samples": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "core.node_status_samples": {
+        "rows": 3636234,
+        "sha256": "b0ee3f9044da8b669e5dd774cd2e283127f8d184ecb9ed61830de90c8c7fda08"
+      },
+      "mesh.packet_paths": {
+        "rows": 303244,
+        "sha256": "09e79ed30ddceb69b778295fa26db0dc8b99f158ec9e1e4a48572b8e46121bc7"
+      },
+      "mesh.packets": {
+        "rows": 4451051,
+        "sha256": "4a1768ebfe0f266942717d79a33d7077f1bf4fada4924fd9961d2bed25e6a0ea"
+      },
+      "mesh.multibyte_path_facts": {
+        "rows": 303244,
+        "decoded": 12393,
+        "sha256": "b6bfa42b534ba54f29d2e2f9ffa7a30955ace88e037221eb1d52e32efeecec01"
+      }
+    },
+    "windows": 276,
+    "backfilled": 4451051,
+    "rollbackVerified": 4451051,
+    "cutoverVerified": 4451051,
+    "referencesVerified": 4451051,
+    "hashLookup": {
+      "keys": 30,
+      "matches": 49542,
+      "digest": "ceb02e3b9cbfe505c889749ed9f5fd910d2abb1b22fd938dfa32ab4f3764ca71"
+    },
+    "archiveRolledBack": {
+      "archived": 5001,
+      "historyMatches": true,
+      "replaysAccepted": 0,
+      "digest": "ba7378af90a626251a7ae1755533b6ca7706544f53e2c823c53ba5e627f64293",
+      "batchMsByRowCount": {
+        "5000": 1158.847,
+        "1": 17.312
+      }
+    },
+    "retentionRolledBack": {
+      "cutoff": "2026-12-03T07:54:36.199021+00:00",
+      "expired": 1995708,
+      "boundaryRows": 45815,
+      "releasedBodies": 28787,
+      "guards": 4451051,
+      "preserved": {
+        "facts": 303244,
+        "paths": 303244,
+        "packets": 2455343
+      }
+    }
+  },
+  "runningDev": {
+    "before": {
+      "sampleAt": "2027-01-02T02:20:09Z",
+      "databaseBytes": 17392456163,
+      "packetBytes": 13254565888,
+      "pathBytes": 447651840,
+      "statusBytes": 1981308928
+    },
+    "after": {
+      "sampleAt": "2027-01-02T09:32:14.574Z",
+      "databaseBytes": 2659693027,
+      "packetBytes": 626040832,
+      "pathBytes": 39002112,
+      "statusBytes": 212705280
+    },
+    "switch": {
+      "switched_at": "2027-01-02T03:11:02.628591+00:00",
+      "verified_rows": 4465252
+    },
+    "activeReferencesChecked": 4603998,
+    "matchedBeforeUtc": "2027-01-02T00:00:00Z",
+    "originalAndFinal": {
+      "core.node_neighbor_samples": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "core.node_status_samples": {
+        "rows": 3589400,
+        "sha256": "461ae7560b037d97410e6b3e38531536d4965f305d93c374ef261c4f53ede858"
+      },
+      "mesh.packet_paths": {
+        "rows": 299353,
+        "sha256": "641d417ed121a4d5eea966b6c5e41623c2d2f947ef52e8ff69af9cc090540c96"
+      },
+      "mesh.packets": {
+        "rows": 4393625,
+        "sha256": "8e663ff0a127fc51ff5bdd8fcee1c501e335821abe966a147981123eac3e963a"
+      },
+      "mesh.multibyte_path_facts": {
+        "rows": 299353,
+        "decoded": 12238,
+        "sha256": "eb1141024ebb6b96c41ac1f173611e9590d866630de368af74eb6214320c23ea"
+      }
+    },
+    "settled": {
+      "guards": 125646,
+      "ledger": 125646,
+      "packets": 125646,
+      "afterSeq": 4478400,
+      "throughSeq": 4604046,
+      "socketIds": 125646,
+      "observations": 125646,
+      "linkKeys": 626,
+      "eligibleLinks": 8466,
+      "matchedLinks": 8466,
+      "previousLinks": 8466,
+      "privacyQueue": 0
+    },
+    "status": {
+      "at": "2027-01-02T09:32:27.132132+00:00",
+      "migrationCount": 184,
+      "latestMigration": "182_sparse_hash_lookups.sql",
+      "invalidIndexes": 0,
+      "bodies": 69516,
+      "nodes": 812,
+      "topics": 25,
+      "hashAliases": 0,
+      "charts": 19,
+      "chunks": [
+        {
+          "chunks": 5,
+          "overdue": 0,
+          "compressed": 4,
+          "hypertable_name": "node_status_samples",
+          "hypertable_schema": "core"
+        },
+        {
+          "chunks": 5,
+          "overdue": 0,
+          "compressed": 4,
+          "hypertable_name": "packet_paths",
+          "hypertable_schema": "mesh"
+        },
+        {
+          "chunks": 19,
+          "overdue": 0,
+          "compressed": 17,
+          "hypertable_name": "packets",
+          "hypertable_schema": "packet_store"
+        }
+      ]
+    },
+    "jobs": [
+      {
+        "job_id": 1001,
+        "proc_name": "policy_retention",
+        "hypertable_name": "node_status_samples",
+        "scheduled": false,
+        "schedule_interval": "1 day",
+        "total_failures": 0,
+        "total_successes": 1
+      },
+      {
+        "job_id": 1002,
+        "proc_name": "policy_retention",
+        "hypertable_name": "node_neighbor_samples",
+        "scheduled": false,
+        "schedule_interval": "1 day",
+        "total_failures": 0,
+        "total_successes": 1
+      },
+      {
+        "job_id": 1004,
+        "proc_name": "policy_compression",
+        "hypertable_name": "packet_paths",
+        "scheduled": true,
+        "schedule_interval": "12:00:00",
+        "total_failures": 0,
+        "total_successes": 2
+      },
+      {
+        "job_id": 1005,
+        "proc_name": "policy_compression",
+        "hypertable_name": "node_status_samples",
+        "scheduled": true,
+        "schedule_interval": "12:00:00",
+        "total_failures": 0,
+        "total_successes": 2
+      },
+      {
+        "job_id": 1006,
+        "proc_name": "policy_compression",
+        "hypertable_name": "node_neighbor_samples",
+        "scheduled": true,
+        "schedule_interval": "12:00:00",
+        "total_failures": 0,
+        "total_successes": 2
+      },
+      {
+        "job_id": 1007,
+        "proc_name": "policy_compression",
+        "hypertable_name": "ingest_observation_archive",
+        "scheduled": true,
+        "schedule_interval": "12:00:00",
+        "total_failures": 0,
+        "total_successes": 2
+      },
+      {
+        "job_id": 1008,
+        "proc_name": "compact_ingest_observation_ledger",
+        "hypertable_name": null,
+        "scheduled": true,
+        "schedule_interval": "00:01:00",
+        "total_failures": 0,
+        "total_successes": 274
+      },
+      {
+        "job_id": 1009,
+        "proc_name": "policy_retention",
+        "hypertable_name": "packets",
+        "scheduled": false,
+        "schedule_interval": "1 day",
+        "total_failures": null,
+        "total_successes": null
+      },
+      {
+        "job_id": 1010,
+        "proc_name": "policy_compression",
+        "hypertable_name": "packets",
+        "scheduled": true,
+        "schedule_interval": "12:00:00",
+        "total_failures": 0,
+        "total_successes": 1
+      },
+      {
+        "job_id": 1011,
+        "proc_name": "expire_bodies",
+        "hypertable_name": null,
+        "scheduled": false,
+        "schedule_interval": "00:05:00",
+        "total_failures": 0,
+        "total_successes": 0
+      },
+      {
+        "job_id": 1012,
+        "proc_name": "compact_history",
+        "hypertable_name": null,
+        "scheduled": true,
+        "schedule_interval": "00:01:00",
+        "total_failures": 0,
+        "total_successes": 314
+      },
+      {
+        "job_id": 1013,
+        "proc_name": "compact_history",
+        "hypertable_name": null,
+        "scheduled": true,
+        "schedule_interval": "00:01:00",
+        "total_failures": 0,
+        "total_successes": 313
+      },
+      {
+        "job_id": 1014,
+        "proc_name": "refresh_path_history",
+        "hypertable_name": null,
+        "scheduled": true,
+        "schedule_interval": "00:01:00",
+        "total_failures": 0,
+        "total_successes": 313
+      }
+    ],
+    "duringScan": {
+      "packetDetail": [
+        {
+          "ms": 4801.5,
+          "observations": 1630
+        }
+      ],
+      "socketReplay": [
+        {
+          "format": "legacy",
+          "received": 12,
+          "duplicates": 0,
+          "missing": 0,
+          "out_of_order": 0
+        },
+        {
+          "format": "columns-v1",
+          "received": 12,
+          "duplicates": 0,
+          "missing": 0,
+          "out_of_order": 0
+        }
+      ]
+    },
+    "afterScan": {
+      "packetDetail": [
+        {
+          "ms": 1445.5,
+          "observations": 697
+        },
+        {
+          "ms": 293.9,
+          "observations": 939
+        },
+        {
+          "ms": 308.3,
+          "observations": 939
+        }
+      ],
+      "socketReplay": [
+        {
+          "format": "legacy",
+          "received": 12,
+          "duplicates": 0,
+          "missing": 0,
+          "out_of_order": 0
+        },
+        {
+          "format": "columns-v1",
+          "received": 12,
+          "duplicates": 0,
+          "missing": 0,
+          "out_of_order": 0
+        }
+      ]
+    }
+  }
+}

@@ -377,14 +377,13 @@ export async function getChannelMessageHistory(
              ${detail.summary} AS summary,
              p.advert_count, p.path_hashes, p.path_hash_size_bytes,
              p.network, p.visibility_ok, p.is_private
-      FROM mesh.packets p
+      FROM mesh.packets_by_hash($1::text[]) p
       ${detail.joins}
       LEFT JOIN core.node_identity_aliases rx_alias
         ON rx_alias.source_node_id = UPPER(BTRIM(p.rx_node_id))
       LEFT JOIN core.node_identity_aliases src_alias
         ON src_alias.source_node_id = UPPER(BTRIM(p.src_node_id))
-      WHERE p.packet_hash = ANY($1::text[])
-        AND p.packet_type = 5
+      WHERE p.packet_type = 5
         AND p.time > ${historyWindow}
         ${buildPacketScopeClause(detailScope, 'p', network)}
         AND p.visibility_ok IS TRUE
@@ -457,8 +456,8 @@ export async function getPacketDetail(hash: string, network = 'ukmesh') {
        SELECT p.time, p.packet_hash, p.rx_node_id, p.src_node_id, p.topic, p.iata,
               p.packet_type, p.route_type, p.hop_count, p.rssi, p.snr,
               p.payload, p.path_hashes, p.path_hash_size_bytes, p.raw_hex
-       FROM mesh.packets p
-       WHERE p.packet_hash = $1
+       FROM mesh.packets_by_hash(ARRAY[$1::text]) p
+       WHERE TRUE
          ${buildPacketScopeClause(scope, 'p', network)}
          ${buildPublicPacketPrivacyClause('p')}
      ), primary_packet AS (

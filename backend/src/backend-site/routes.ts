@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { deviceConfig, DeviceError } from '../device/config.js';
 import { rateLimit } from 'express-rate-limit';
 import { isIP } from 'node:net';
 import fs from 'node:fs';
@@ -183,7 +184,8 @@ function sendBackendSiteHtml(template: string, res: Response): void {
     'Content-Security-Policy',
     `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
   );
-  res.type('html').send(template.replaceAll('{{CSP_NONCE}}', nonce));
+  const link = deviceConfig().operator ? '<button data-page="verification">Observer verification</button>' : '';
+  res.type('html').send(template.replace('{{VERIFICATION_LINK}}',link).replaceAll('{{CSP_NONCE}}', nonce));
 }
 
 export function createBackendSiteRoutes(deps: BackendSiteDeps): Router {
@@ -205,6 +207,10 @@ export function createBackendSiteRoutes(deps: BackendSiteDeps): Router {
   router.get('/', sendOperatorPage);
   router.get('/operations', sendOperatorPage);
   router.get('/observer-registrations', sendOperatorPage);
+  router.get('/observer-verification', (req,res) => {
+    if (!deviceConfig().operator) { res.sendStatus(404); return; }
+    return sendOperatorPage(req,res);
+  });
   router.get('/backend', localOnly((_req, res) => res.redirect(302, '/'), { auth: false }));
 
   router.post('/local-api/operator/login', loginLimiter, localOnly((req, res) => {
@@ -298,6 +304,31 @@ export function createBackendSiteRoutes(deps: BackendSiteDeps): Router {
     console.log('[operator-auth] browser session logged out');
     res.json({ ok: true });
   }));
+
+  const verificationApi = '/local-api/operator/observer-verification';
+  const decisionLimit = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders:true, legacyHeaders:false,
+    handler(_req,res) { res.setHeader('Cache-Control','no-store'); res.status(429).json({error:'rate'}); },
+  });
+  const verification = localOnly(async (req,res) => {
+    res.setHeader('Cache-Control','no-store');
+    const config = deviceConfig();
+    if (!config.operator) { res.sendStatus(404); return; }
+    try {
+      const device = await import('../device/operator.js');
+      const key = String(req.params['key'] ?? '');
+      if (req.method==='POST') {
+        const mutation = requireOperatorMutation(req,res);
+        if (mutation) res.json(await device.verificationAction(key,req.body ?? {},mutation,config));
+      } else if (key) res.json(await device.verificationDetail(key,config));
+      else res.json(await device.verificationQueue(req.query));
+    } catch (error) {
+      if (error instanceof DeviceError) res.status(error.status).json({ error:error.category });
+      else res.status(503).json({ error:'verification_unavailable' });
+    }
+  });
+  router.get(verificationApi,verification);
+  router.get(verificationApi+'/:key',verification);
+  router.post(verificationApi+'/:key/action',decisionLimit,verification);
 
   router.get('/local-api/observer-registrations', localOnly(async (req, res) => {
     const status = typeof req.query['status'] === 'string' ? req.query['status'] : 'pending';

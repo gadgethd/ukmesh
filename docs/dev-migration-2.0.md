@@ -1,7 +1,7 @@
 # Move from main to UKMesh 2.0 in DEV
 
-For the live upgrade, use the
-[production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md).
+For a site running main through migration 171, start with the
+[production migration walkthrough](runbook-migrate-ukmesh-1-to-2.md#current-main-to-ukmesh-dev).
 
 Use this guide to start the 2.0 DEV stack or rehearse an upgrade on isolated
 stores restored from the deployed system. Both current branches use Node 26
@@ -109,7 +109,7 @@ covers themed assets and rollback.
    ```sql
    SELECT name, checksum_sha256
    FROM public.schema_migrations
-   WHERE left(name, 4) IN ('136_', '157_', '158_', '168_')
+   WHERE left(name, 4) IN ('136_', '157_', '158_', '168_', '169_', '170_', '171_', '182_')
    ORDER BY name;
    ```
 
@@ -129,6 +129,7 @@ covers themed assets and rollback.
    fresh database for Beacon 2 if the previous deployment used Beacon 1.
    Follow the [2.0 rehearsal procedure](upgrade-2.0.md#rehearsal-order) and
    [owner authorization instructions](upgrade-2.0.md#owner-authorization-and-configuration).
+   Rehearse the [separate packet switch](runbook-migrate-ukmesh-1-to-2.md#switch-packet-storage) on the restore after validating the original table with the new backend.
 5. Validate the restored candidate using the checks below. Rehearse starting
    the exact prior images against the migrated copy, with candidate writers
    stopped. Separately restore the verified backup into new isolated stores

@@ -55,32 +55,11 @@ test('timed-out Redis commands release their retained buffers through reconnect 
   const server = net.createServer((socket) => {
     sockets.add(socket);
     const connection = ++connections;
-    let buffered = Buffer.alloc(0);
-    socket.on('data', (data) => {
-      buffered = Buffer.concat([buffered, data]);
-      // This fixture accepts only RESP arrays of bulk strings, as emitted by
-      // the real ioredis handshake and PUBLISH path.
-      while (buffered.length) {
-        const end = buffered.indexOf('\r\n');
-        if (end < 0) return;
-        const count = Number(buffered.subarray(1, end).toString());
-        let cursor = end + 2;
-        const args: string[] = [];
-        for (let index = 0; index < count; index++) {
-          const headerEnd = buffered.indexOf('\r\n', cursor);
-          if (headerEnd < 0) return;
-          const length = Number(buffered.subarray(cursor + 1, headerEnd).toString());
-          cursor = headerEnd + 2;
-          if (buffered.length < cursor + length + 2) return;
-          args.push(buffered.subarray(cursor, cursor + length).toString());
-          cursor += length + 2;
-        }
-        buffered = buffered.subarray(cursor);
-        if (args[0]?.toLowerCase() === 'publish') {
-          messages.push({ connection, payload: args[2]! });
-          if (connection > 1) socket.write(':1\r\n');
-        } else socket.write('+OK\r\n');
-      }
+    serveCommands(socket, (args) => {
+      if (args[0]?.toLowerCase() === 'publish') {
+        messages.push({ connection, payload: args[2]! });
+        if (connection > 1) socket.write(':1\r\n');
+      } else socket.write('+OK\r\n');
     });
   });
   server.listen(0, '127.0.0.1');
@@ -110,4 +89,79 @@ test('timed-out Redis commands release their retained buffers through reconnect 
   assert.equal(client.offlineQueue.length, 0);
   assert.equal(client.commandQueue.length, 0);
   assert.deepEqual(messages.filter((message) => message.connection > 1).map((message) => message.payload), ['recovered']);
+});
+
+function serveCommands(socket: net.Socket, respond: (args: string[]) => void) {
+  let buffered = Buffer.alloc(0);
+  socket.on('data', (data) => {
+    buffered = Buffer.concat([buffered, data]);
+    // This fixture accepts only RESP arrays of bulk strings, as emitted by
+    // the real ioredis handshake and publisher commands.
+    while (buffered.length) {
+      const end = buffered.indexOf('\r\n');
+      if (end < 0) return;
+      const count = Number(buffered.subarray(1, end).toString());
+      let cursor = end + 2;
+      const args: string[] = [];
+      for (let index = 0; index < count; index++) {
+        const headerEnd = buffered.indexOf('\r\n', cursor);
+        if (headerEnd < 0) return;
+        const length = Number(buffered.subarray(cursor + 1, headerEnd).toString());
+        cursor = headerEnd + 2;
+        if (buffered.length < cursor + length + 2) return;
+        args.push(buffered.subarray(cursor, cursor + length).toString());
+        cursor += length + 2;
+      }
+      buffered = buffered.subarray(cursor);
+      respond(args);
+    }
+  });
+}
+
+test('startup connects before the first eligible link and can stop while Redis is starting', {timeout: 5_000}, async (t) => {
+  const sockets = new Set<net.Socket>();
+  const published: string[] = [];
+  let receivedInfo!: (socket: net.Socket) => void;
+  const info = new Promise<net.Socket>(resolve => { receivedInfo = resolve; });
+  const server = net.createServer(socket => {
+    sockets.add(socket);
+    serveCommands(socket, args => {
+      switch (args[0]?.toLowerCase()) {
+        case 'info': receivedInfo(socket); break;
+        case 'exists': published.push('heartbeat'); socket.write(':1\r\n'); break;
+        case 'eval': published.push('admit'); socket.write('*2\r\n+accepted\r\n+job\r\n'); break;
+        default: socket.write('+OK\r\n');
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const settings = ['REDIS_URL', 'REDIS_PASSWORD', 'LINK_QUEUE_V3_PRODUCER_ENABLED'];
+  const saved = settings.map(key => [key, process.env[key]] as const);
+  delete process.env['REDIS_PASSWORD'];
+  process.env['REDIS_URL'] = `redis://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  process.env['LINK_QUEUE_V3_PRODUCER_ENABLED'] = '1';
+  const { closeQueuePublisher, prepareQueuePublisher, queueLinkJob } = await import('./publisher.js');
+  t.after(async () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await closeQueuePublisher();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const stop = new AbortController();
+  const starting = prepareQueuePublisher(stop.signal);
+  const client = await info;
+  stop.abort();
+  await assert.rejects(starting, {name:'AbortError'});
+  assert.deepEqual(published, []);
+  const ready = prepareQueuePublisher(new AbortController().signal);
+  client.write('+loading:0\r\n');
+  await ready;
+  await prepareQueuePublisher(new AbortController().signal);
+  const admission = await queueLinkJob('aa', 'bb', undefined, ['aabb'], 1, 2, 1);
+  assert.deepEqual(admission, {status:'accepted',jobId:'job'});
+  assert.deepEqual(published, ['heartbeat','admit']);
 });

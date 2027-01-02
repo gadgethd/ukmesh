@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": ".", "noEmit": true },
+  "include": ["src/device/**/*.ts", "test/deviceFixture.ts", "src/**/*.d.ts"],
+  "exclude": []
+}

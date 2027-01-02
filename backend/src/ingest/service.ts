@@ -12,7 +12,7 @@ import { createPacketShareForwarder } from '../owner/packetShareForwarder.js';
 import { createPacketShareRepository } from '../owner/packetShareRepository.js';
 import { createPublicFeedForwarder } from '../owner/publicFeedForwarder.js';
 import { createPublicFeedRepository } from '../owner/publicFeedRepository.js';
-import { closeQueuePublisher, queueLinkJob, reportLiveLinkAdmission, stopQueueAdmission } from '../queue/publisher.js';
+import { closeQueuePublisher, prepareQueuePublisher, queueLinkJob, reportLiveLinkAdmission, stopQueueAdmission } from '../queue/publisher.js';
 import { getRamIngestMode } from '../ram/protocol.js';
 import { createLivePublisher } from '../ws/liveBus.js';
 import type { PathObservation } from '../path-beta/observation.js';
@@ -35,14 +35,16 @@ export function startIngestService(options: {
   const { onPacket, onNodeSeen, onNodeUpsert } = runtime.events;
 
   const isOwnerNodeGrantActive = async (username: string, nodeId: string) =>
-    (await getOwnerNodeIdsForUsername(username)).includes(nodeId.trim().toUpperCase());
+    (await getOwnerNodeIdsForUsername(username, 'public')).includes(nodeId.trim().toUpperCase());
   const writeForwarding: DatabaseQueryFn = (sql, params) => query(sql, params, AbortSignal.timeout(5_000));
   const packetShare = createPacketShareForwarder({
     repository: createPacketShareRepository(writeForwarding, undefined, { isOwnerNodeGrantActive }),
     isOwnerNodeGrantActive,
   });
   const publicFeed = createPublicFeedForwarder({
-    repository: createPublicFeedRepository(writeForwarding), getOwnerAuthorizationSnapshot,
+    repository: createPublicFeedRepository(writeForwarding),
+    getOwnerAuthorizationSnapshot: async () =>
+      (await getOwnerAuthorizationSnapshot('public')).filter(account => !account.portalOnly),
     // The public namespace is on the ingest broker and is writable only by this principal.
     publisherFactory: () => ({ publish: publishMqtt, close: async () => undefined }),
   });
@@ -75,6 +77,13 @@ export function startIngestService(options: {
   }
 
   async function startTransport() {
+    if (enabled || ramMode) {
+      try { await prepareQueuePublisher(starting.signal); }
+      catch {
+        if (starting.signal.aborted) return;
+        console.warn('[ingest] link publisher unavailable at startup, continuing with bounded admission');
+      }
+    }
     if (ramMode) {
       let wait = 1_000;
       while (!starting.signal.aborted) {

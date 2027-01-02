@@ -21,6 +21,13 @@ test('health packet diagnostics preserve mixed paths, test isolation, ties, and 
     const ingest = () => fixtureRow(INGEST_HEALTH_SQL);
     const latest = async () => (await fixtureRow(LATEST_PUBLIC_INGEST_SQL)).global_last_packet_at;
     assert.equal(await latest(), null);
+    await client.query(`INSERT INTO packets VALUES
+      (NULL, 'unknown-time', 'ukmesh', 'meshcore/x', NULL),
+      (NOW(), 'excluded-network', 'test', 'meshcore/x', NULL),
+      (NOW(), 'excluded-prefix', 'ukmesh', 'meshcore-test/x', NULL),
+      (NOW(), 'missing-topic', 'ukmesh', NULL, NULL)`);
+    assert.equal(await latest(), null);
+    await client.query('TRUNCATE pg_temp.packets');
     assert.deepEqual(await paths(), {
       one_byte: '0', two_byte: '0', three_byte: '0',
       latest_multibyte_at: null, multibyte_packets_24h: '0',

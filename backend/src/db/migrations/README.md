@@ -58,6 +58,16 @@ replacement), next to the `superseded-post-move` ledger row written in the same
 transaction. `src/db/migrationSupersession.integration.test.ts` proves both
 paths against a real database.
 
+## Storage migration
+
+Migrations 172–182 install the earlier compression defaults, ledger cadence,
+compact packet store, lookup indexes and optional analytics and delivery maintenance. Running
+the migrations alone leaves `mesh.packets` as the source of truth. Follow the
+[storage guide](../../../../docs/storage-migration.md) for the explicit copy,
+comparison, cutover, grants and rollback. After cutover `mesh.packets` is a
+writable view. New migrations that change packet columns must handle both
+layouts and update the projection, write adapter and copy checks together.
+
 ## Main and DEV migration history
 
 Both branches shipped filenames starting with 136, 137 and 138. The runner

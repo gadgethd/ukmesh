@@ -1,0 +1,119 @@
+# Optional override for an isolated copy of the enrolment DEV stack only.
+# No public ports. This stack runs UKMESH_RUNTIME_ROLE=combined in backend.
+x-device: &device
+  UKMESH_DEVICE_ENV: dev
+  UKMESH_DEVICE_ORIGIN: https://dev.ukmesh.com
+  # DEV registrations expire after one hour. Only isolated qualification
+  # fixtures should opt out to exercise a longer probation period.
+  UKMESH_DEVICE_TEMPORARY: ${UKMESH_DEVICE_TEMPORARY:-true}
+  UKMESH_DEVICE_MQTT: ${UKMESH_DEVICE_MQTT:-false}
+  UKMESH_DEVICE_MIGRATION: ${UKMESH_DEVICE_MIGRATION:-false}
+  UKMESH_DEVICE_RELAY: mqtt://device-broker:1883
+  UKMESH_DEVICE_SEAL_FILE: /run/device/seal
+
+x-constrained: &constrained
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: on-failure:3
+  pids_limit: 64
+  logging:
+    driver: local
+    options: {max-size: 2m, max-file: "2"}
+
+services:
+  db:
+    networks: {default: {}, device-store: {}}
+  migrate:
+    image: ${DEVICE_BACKEND_IMAGE:?candidate DEV backend required}
+  reloader:
+    image: ${DEVICE_RELOADER_IMAGE:?candidate DEV inventory worker required}
+    environment:
+      UKMESH_DEVICE_ENV: dev
+      UKMESH_DEVICE_ORIGIN: https://dev.ukmesh.com
+      UKMESH_DEVICE_INVENTORY: ${UKMESH_DEVICE_REGISTRATION:-false}
+      MQTT_SELF_ENROLLMENT: "false"
+  backend:
+    image: ${DEVICE_BACKEND_IMAGE:?candidate DEV backend required}
+    networks: {default: {}, device-relay: {}}
+    environment:
+      <<: *device
+      UKMESH_RUNTIME_ROLE: combined
+      UKMESH_DEVICE_REGISTRATION: ${UKMESH_DEVICE_REGISTRATION:-false}
+      UKMESH_DEVICE_OPERATOR: ${UKMESH_DEVICE_OPERATOR:-false}
+      UKMESH_DEVICE_PROMOTION: ${UKMESH_DEVICE_PROMOTION:-false}
+      UKMESH_DEVICE_CONNECTOR_FILE: /run/device/connector
+      MQTT_SELF_ENROLLMENT: "false"
+    volumes:
+      - ${DEVICE_STATE:?absolute DEV state path required}/relay/connector:/run/device/connector:ro
+      - ${DEVICE_STATE}/relay/seal:/run/device/seal:ro
+  site:
+    networks:
+      device-edge:
+        ipv4_address: ${DEVICE_SITE_IP:-172.31.246.2}
+    volumes:
+      - ${DEVICE_STATE}/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${DEVICE_SOURCE:?absolute reviewed checkout required}/scripts/device-dev/locations.conf:/etc/nginx/device-locations.conf:ro
+      - ${DEVICE_SITE:?absolute staged DEV site path required}:/usr/share/nginx/html:ro
+
+  device-broker:
+    <<: *constrained
+    image: eclipse-mosquitto:2@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98
+    networks: [device-relay]
+    profiles: [signed]
+    user: "1883:1883"
+    mem_limit: 64m
+    cpus: 0.5
+    volumes:
+      - ${DEVICE_SOURCE}/mosquitto/device:/mosquitto/config:ro
+      - ${DEVICE_STATE}/relay/passwd:/run/device/passwd:ro
+    command: [mosquitto, -c, /mosquitto/config/mosquitto.conf]
+
+  device-gateway:
+    <<: *constrained
+    image: ${DEVICE_BACKEND_IMAGE}
+    networks: [device-edge, device-relay, device-store]
+    profiles: [signed]
+    depends_on: [device-broker, db]
+    user: "1000:1000"
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      <<: *device
+      UKMESH_DEVICE_GATEWAY_FILE: /run/device/gateway
+      UKMESH_DEVICE_HOST: 0.0.0.0
+      UKMESH_DEVICE_PROXY: ${DEVICE_SITE_IP:-172.31.246.2}
+      DATABASE_ROLE_ENFORCEMENT: "true"
+      OWNER_DATABASE_APPLICATION_NAME: dev-device-gateway
+      OWNER_DATABASE_POOL_MAX: "4"
+    volumes:
+      - ${DEVICE_STATE}/relay/gateway:/run/device/gateway:ro
+      - ${DEVICE_STATE}/relay/seal:/run/device/seal:ro
+      - ${DEVICE_STATE}/owner.env:/run/device/owner.env:ro
+    command: [node, --env-file=/run/device/owner.env, dist/device/main.js]
+
+  device-updates:
+    <<: *constrained
+    image: node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+    networks: [device-edge, updates-egress]
+    profiles: [updates]
+    user: "1000:1000"
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      UKMESH_DEVICE_ENV: dev
+      UKMESH_DEVICE_ORIGIN: https://dev.ukmesh.com
+    volumes:
+      - ${DEVICE_SOURCE}/scripts/device-dev/updates:/app/scripts/device-dev/updates:ro
+      - ${DEVICE_SOURCE}/frontend/src/features/mcrs/release.mjs:/app/frontend/src/features/mcrs/release.mjs:ro
+      - ${DEVICE_STATE}/updates:/data
+    command: [node, /app/scripts/device-dev/updates/server.mjs]
+
+networks:
+  device-store: {internal: true}
+  device-relay: {internal: true}
+  device-edge:
+    internal: true
+    ipam:
+      config: [{subnet: "${DEVICE_EDGE_SUBNET:-172.31.246.0/29}"}]
+  updates-egress: {}

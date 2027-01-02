@@ -65,6 +65,13 @@ const FIXTURE_SCHEMA = `
     is_private      boolean NOT NULL DEFAULT false
   );
 
+  -- Exact text lookup for this minimal pre-switch fixture. The full
+  -- packet-store suite compares the migrated function on both layouts.
+  CREATE FUNCTION mesh.packets_by_hash(hashes text[]) RETURNS SETOF mesh.packets
+  LANGUAGE sql STABLE AS $$
+    SELECT * FROM mesh.packets WHERE packet_hash = ANY(hashes)
+  $$;
+
   CREATE TABLE mesh.packet_decryptions (
     packet_hash text PRIMARY KEY,
     decrypted   jsonb NOT NULL,

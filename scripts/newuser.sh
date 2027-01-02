@@ -622,6 +622,9 @@ else
     die 'could not create the broker credential'
   fi
   docker exec "$MOSQUITTO_CONTAINER" chmod 640 /mosquitto/config/passwd
+  # A browser may have reserved the name since the initial inspection. Verify
+  # again with the inventory entry visible and rollback still armed.
+  run_owner_grants inspect >/dev/null
   # Mosquitto reads password_file during SIGHUP. Reload before probe/discovery.
   docker exec "$MOSQUITTO_CONTAINER" sh -c 'kill -HUP 1' >/dev/null 2>&1 \
     || die 'could not reload the broker credential file'

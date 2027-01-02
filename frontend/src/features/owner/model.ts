@@ -52,6 +52,8 @@ export function ownerLoginCredentials(mqttUsername: string, mqttPassword: string
 
 export type OwnerDashboard = {
   nodes: OwnerNode[];
+  signedKeys?: string[];
+  portalOnly?: boolean;
   mqttDiagnostic?: {
     code: 'MQTT_DEFAULT_TOPIC_ROOT';
     message: string;
@@ -301,7 +303,10 @@ export function isOwnerSessionResponse(value: unknown): value is OwnerSessionRes
   if (!isRecord(value) || value['ok'] !== true || !isRecord(value['dashboard'])) return false;
   const dashboard = value['dashboard'];
   const diagnostic = dashboard['mqttDiagnostic'];
-  return Array.isArray(dashboard['nodes'])
+  return (dashboard['signedKeys'] == null || (Array.isArray(dashboard['signedKeys']) &&
+      dashboard['signedKeys'].every(key => typeof key === 'string' && /^[A-F0-9]{64}$/.test(key))))
+    && (dashboard['portalOnly'] == null || typeof dashboard['portalOnly'] === 'boolean')
+    && Array.isArray(dashboard['nodes'])
     && dashboard['nodes'].every((node) => isRecord(node)
       && typeof node['node_id'] === 'string'
       && typeof node['canonicalId'] === 'string'

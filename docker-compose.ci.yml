@@ -99,6 +99,7 @@ services:
       # never creates it. owner-auth.sql is mounted outside initdb so it is not
       # applied to the main database.
       - ./backend/src/db/owner-auth.sql:/opt/bootstrap/owner-auth.sql:ro
+      - ./backend/src/db/migrations/170_device_observers.sql:/opt/bootstrap/170_device_observers.sql:ro
       - ./scripts/bootstrap-owner-db.sh:/docker-entrypoint-initdb.d/004_owner_db.sh:ro
     healthcheck:
       # The entrypoint's temporary init server accepts Unix-socket connections

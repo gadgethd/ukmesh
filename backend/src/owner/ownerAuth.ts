@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { boundedIntegerSetting } from '../platform/config/boundedNumber.js';
 import { databaseUrlForRole } from '../platform/config/database.js';
 import { OWNER_REMOVAL_REASON, planOperatorConfiguredOwnerGrantSync } from './ownerGrantReconciliation.js';
+import { usernameVariants } from './ownerGrantConfig.js';
 import { createOwnerAclArtifactStore } from './ownerAclArtifacts.js';
 
 const { Pool } = pg;
@@ -52,11 +53,9 @@ function withDatabaseName(connectionString: string, databaseName: string): strin
 }
 
 function getOwnerDatabaseUrl(): string {
-  return databaseUrlForRole(
-    'owner',
-    process.env,
-    withDatabaseName(getPrimaryDatabaseUrl(), OWNER_DB_NAME),
-  ) ?? withDatabaseName(getPrimaryDatabaseUrl(), OWNER_DB_NAME);
+  // The signed gateway has only an owner-store connection. Resolve an
+  // explicit role URL before looking for a legacy primary database.
+  return databaseUrlForRole('owner', process.env, '') ?? withDatabaseName(getPrimaryDatabaseUrl(), OWNER_DB_NAME);
 }
 
 // Consolidated migrations use core.owner_sessions. The standalone DEV store
@@ -92,9 +91,17 @@ export async function initOwnerAuthDb(): Promise<void> {
   console.warn('[owner-auth] startup schema initialisation is disabled; run the owner-auth migrate job');
 }
 
+// Bind authentication to the same account even if the last temporary
+// device disappears and its handle is registered again during Argon2 work.
+export async function ownerTrialId(username: string): Promise<string | null> {
+  const account = await ownerPool.query('SELECT temporary_id FROM core.owner_accounts WHERE mqtt_username=$1',[username]);
+  return account.rows[0]?.temporary_id ?? null;
+}
+
 export async function createOwnerSession(
   mqttUsername: string,
   ttlMs: number,
+  expectedTrial?: string | null,
 ): Promise<{ sessionId: string; expiresAt: number }> {
   const normalized = mqttUsername.trim();
   if (!normalized) throw new Error('OWNER_SESSION_USERNAME_REQUIRED');
@@ -106,6 +113,13 @@ export async function createOwnerSession(
     client = await ownerPool.connect();
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`owner-session:${normalized}`]);
+    if (expectedTrial !== undefined) {
+      const result = await client.query(`SELECT a.temporary_id FROM core.owner_accounts a
+        WHERE a.mqtt_username=$1 AND a.is_active AND (a.temporary_id IS NULL OR EXISTS (
+          SELECT FROM core.device_observers d WHERE d.mqtt_username=a.mqtt_username
+            AND d.expires_at>clock_timestamp())) FOR SHARE`,[normalized]);
+      if (!result.rowCount || (result.rows[0]?.temporary_id ?? null) !== expectedTrial) throw new Error('OWNER_LOGIN_CHANGED');
+    }
     await client.query(
       `INSERT INTO owner_sessions (session_id, mqtt_username, created_at, last_seen_at, expires_at)
        VALUES ($1, $2, clock_timestamp(), clock_timestamp(), to_timestamp($3 / 1000.0))`,
@@ -210,11 +224,31 @@ export async function revokeAllOwnerSessions(): Promise<void> {
 }
 
 const effectiveOwnerGrant = `oan.verified_at IS NOT NULL
-  AND oan.verification_method IN ('operator-config', 'operator-database', 'device-signature')
+  AND ((oan.verification_method IN ('operator-config', 'operator-database', 'device-signature') AND oan.publishing_method='password')
+    OR (oan.verification_method='usb-proof' AND oan.publishing_method IN ('none','device')))
   AND oan.revoked_at IS NULL
   AND oan.node_id ~ '^[0-9A-F]{64}$'`;
 
-export async function getOwnerNodeIdsForUsername(mqttUsername: string): Promise<string[]> {
+type GrantUse = 'portal' | 'password' | 'public';
+
+// Portal ownership includes pending devices. Only the legacy method belongs
+// in password ACLs. Public fan-out may additionally use approved signed keys.
+function eligibleGrant(use: GrantUse) {
+  if (use === 'portal') return process.env['UKMESH_DEVICE_ENV']==='dev' && process.env['UKMESH_DEVICE_TEMPORARY']==='true'
+    ? `${effectiveOwnerGrant} AND (oan.publishing_method='password' OR EXISTS (
+      SELECT FROM core.device_observers d WHERE d.node_id=oan.node_id AND d.mqtt_username=oan.mqtt_username
+        AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())))`
+    : effectiveOwnerGrant;
+  const legacy = "(oa.login_method='mqtt' AND oan.publishing_method='password')";
+  if (use === 'password') return `${effectiveOwnerGrant} AND ${legacy}`;
+  if (use !== 'public') throw new Error('UNKNOWN_OWNER_GRANT_USE');
+  return `${effectiveOwnerGrant} AND (${legacy} OR (oan.publishing_method='device'
+    AND EXISTS (SELECT FROM core.device_observers d WHERE d.node_id=oan.node_id
+      AND d.mqtt_username=oan.mqtt_username AND d.expires_at IS NULL AND d.state='trusted' AND d.trusted_at IS NOT NULL
+      AND d.activated_at IS NOT NULL AND (d.migration IS NULL OR d.migration='signed'))))`;
+}
+
+export async function getOwnerNodeIdsForUsername(mqttUsername: string, use: GrantUse = 'portal'): Promise<string[]> {
   const normalized = mqttUsername.trim();
   if (!normalized) return [];
   const res = await ownerPool.query<{ node_id: string }>(
@@ -223,7 +257,7 @@ export async function getOwnerNodeIdsForUsername(mqttUsername: string): Promise<
      JOIN core.owner_accounts oa ON oa.mqtt_username = oan.mqtt_username
      WHERE oa.is_active = true
        AND oan.mqtt_username = $1
-       AND ${effectiveOwnerGrant}
+       AND ${eligibleGrant(use)}
      ORDER BY oan.node_id ASC`,
     [normalized],
   );
@@ -232,30 +266,33 @@ export async function getOwnerNodeIdsForUsername(mqttUsername: string): Promise<
 
 export type OwnerAuthorizationSnapshot = {
   mqttUsername: string;
+  portalOnly?: boolean;
   isActive: boolean;
   nodeIds: string[];
 };
 
-export async function getOwnerAuthorizationSnapshot(): Promise<OwnerAuthorizationSnapshot[]> {
+export async function getOwnerAuthorizationSnapshot(use: GrantUse = 'portal'): Promise<OwnerAuthorizationSnapshot[]> {
   const result = await ownerPool.query<{
     mqtt_username: string;
     is_active: boolean;
+    login_method: string;
     node_ids: string[];
   }>(
     `SELECT oa.mqtt_username,
-            oa.is_active,
+            oa.is_active, oa.login_method,
             COALESCE(
-              ARRAY_AGG(oan.node_id ORDER BY oan.node_id) FILTER (WHERE ${effectiveOwnerGrant}),
+              ARRAY_AGG(oan.node_id ORDER BY oan.node_id) FILTER (WHERE ${eligibleGrant(use)}),
               ARRAY[]::text[]
             ) AS node_ids
        FROM core.owner_accounts oa
        LEFT JOIN core.owner_account_nodes oan ON oan.mqtt_username = oa.mqtt_username
-      GROUP BY oa.mqtt_username, oa.is_active
+      GROUP BY oa.mqtt_username, oa.is_active, oa.login_method
       ORDER BY oa.mqtt_username ASC`,
   );
   return result.rows.map((row) => ({
     mqttUsername: row.mqtt_username,
     isActive: row.is_active,
+    ...(row.login_method !== 'mqtt' ? { portalOnly: true } : {}),
     nodeIds: row.is_active ? row.node_ids : [],
   }));
 }
@@ -459,6 +496,13 @@ async function ownerProvisioningState(
   username: string,
   mode: OwnerProvisioningMode,
 ): Promise<{ exists: boolean; activeKeys: string[]; unavailableKeys: Set<string> }> {
+  // Serialize CLI provisioning with the browser reservation and proof transactions.
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-proofs'))");
+  const reserved = await client.query(`SELECT 1 FROM core.device_claims
+      WHERE mqtt_username=ANY($1::text[]) AND NOT additional AND expires_at>now()
+    UNION ALL SELECT 1 FROM core.owner_accounts WHERE mqtt_username=ANY($1::text[]) AND login_method<>'mqtt'`,
+    [usernameVariants(username)]);
+  if (reserved.rowCount) throw new Error('OWNER_ACCOUNT_RESERVED');
   const account = await client.query<{ is_active: boolean }>(
     'SELECT is_active FROM core.owner_accounts WHERE mqtt_username = $1 FOR UPDATE',
     [username],
@@ -468,7 +512,7 @@ async function ownerProvisioningState(
   if (mode === 'link' && !entry) throw new Error('OWNER_ACCOUNT_NOT_FOUND');
   if (entry && !entry.is_active) throw new Error('OWNER_ACCOUNT_INACTIVE');
   const grants = entry ? await client.query<{ node_id: string; verified: boolean }>(
-    `SELECT oan.node_id, COALESCE(${effectiveOwnerGrant}, false) AS verified
+    `SELECT oan.node_id, COALESCE(${effectiveOwnerGrant} AND oan.publishing_method='password', false) AS verified
      FROM core.owner_account_nodes oan WHERE oan.mqtt_username = $1 ORDER BY oan.node_id FOR UPDATE`,
     [username],
   ) : { rows: [] };
@@ -775,4 +819,19 @@ export async function recordDeviceGrant(client: pg.PoolClient, username: string,
     verificationMethod: 'device-signature', actor: 'mqtt-enrollment', reason: 'verified local device challenge',
   }, false);
   return true;
+}
+
+/** A dedicated connection keeps LISTEN outside the bounded transaction pool. */
+export async function listenForDeviceDisconnects(disconnect: (lease: string) => void, lost: () => void) {
+  const client = new pg.Client({ connectionString: ownerDatabaseUrl.toString(), connectionTimeoutMillis: 5000 });
+  client.on('notification', event => { if (event.payload) disconnect(event.payload); });
+  client.on('error', lost);
+  try {
+    await client.connect();
+    await client.query('LISTEN device_disconnect');
+    return () => client.end();
+  } catch (error) {
+    await client.end().catch(() => undefined);
+    throw error;
+  }
 }

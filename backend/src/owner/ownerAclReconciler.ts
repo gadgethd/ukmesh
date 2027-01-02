@@ -71,7 +71,7 @@ function reconcileOwnerAuthorizationPass(): Promise<void> {
     const configGeneration = ownerGrantConfigGeneration(configured);
     await syncOperatorConfiguredOwnerGrants(configured, configGeneration);
 
-    const snapshot = await getOwnerAuthorizationSnapshot();
+    const snapshot = await getOwnerAuthorizationSnapshot('password');
     const publicFeedConfig = getPublicFeedConfig();
     const publicFeedReaders = publicFeedConfig.configured
       ? await getActivePublicFeedReaderUsernames(query)

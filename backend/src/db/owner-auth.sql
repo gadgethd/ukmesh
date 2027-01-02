@@ -121,3 +121,13 @@ CREATE TABLE IF NOT EXISTS core.mqtt_enrollments (
 CREATE INDEX IF NOT EXISTS mqtt_enrollments_expiry ON core.mqtt_enrollments(expires_at);
 CREATE UNIQUE INDEX IF NOT EXISTS mqtt_enrollments_claim ON core.mqtt_enrollments(node_id)
   WHERE state <> 'challenge';
+
+-- Shared account columns from migration 170. Apply the migration to this
+-- database too before enabling any signed-device service.
+ALTER TABLE core.owner_accounts
+  ADD COLUMN IF NOT EXISTS login_method text NOT NULL DEFAULT 'mqtt' CHECK (login_method IN ('mqtt','argon2id')),
+  ADD COLUMN IF NOT EXISTS portal_verifier text,
+  ADD COLUMN IF NOT EXISTS temporary_id uuid;
+ALTER TABLE core.owner_account_nodes
+  ADD COLUMN IF NOT EXISTS publishing_method text NOT NULL DEFAULT 'password'
+    CHECK (publishing_method IN ('password','device','none'));

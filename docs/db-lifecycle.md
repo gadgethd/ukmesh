@@ -66,17 +66,18 @@ resume without skipping or double-counting a slice.
 
 The configured packet-content retention target is 30 days. With the reviewed
 policies enabled, Timescale drops complete
-chunks, while the health worker deletes exact expired rows from the partial
-boundary chunk in deterministic 25,000-row batches; new packet chunks are one
-day. Content-free path reconstruction reads `packet_paths`, so it continues
+chunks. The health worker calls the restricted owner function to decompress,
+prune and recompress the partial boundary chunk. New packet chunks span one day. Content-free path reconstruction reads `packet_paths`, so it continues
 after the source packet expires. Status samples retain 30 days and neighbor
 samples seven days. Privacy-filtered aggregates, model parameters, current
 node/link/coverage state, and privacy state remain longer lived.
 
-Run the exact, read-only inventory before considering compression or deletion:
+Run these commands from a built backend checkout in the maintenance environment
+with `MESHCORE_MIGRATE_DATABASE_URL` set to the database owner DSN. Keep those
+credentials out of API and worker containers. Start with the read-only inventory.
 
 ```bash
-docker compose exec backend node dist/tools/dataLifecycle.js
+node dist/tools/dataLifecycle.js
 ```
 
 It reports exact expired rows, expired/compressed Timescale chunks, relation
@@ -114,18 +115,19 @@ Each gated per-table apply command requires:
 - the action flag set to `true`; and
 - an exact per-table approval argument.
 
-The receipt path, detached signature, and verification key are mounted into
-the backend as `DATA_LIFECYCLE_RESTORE_RECEIPT_PATH`,
+Provision the receipt, detached signature and verification key in the
+maintenance environment with `DATA_LIFECYCLE_RESTORE_RECEIPT_PATH`,
 `DATA_LIFECYCLE_RESTORE_RECEIPT_SIGNATURE_PATH`, and
 `DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_PATH`. Confirm those files are from the
 completed isolated restore drill before proceeding. The signed receipt contains
-the backup identifier and restore checks.
+the backup identifier and restore checks. Pin the separately provisioned key
+with `DATA_LIFECYCLE_RECEIPT_VERIFY_KEY_SHA256`.
 
 First inspect the read-only inventory and record the named backup and restore
 receipt for the change:
 
 ```bash
-docker compose exec backend node dist/tools/dataLifecycle.js
+node dist/tools/dataLifecycle.js
 ```
 
 After approval, enable the reviewed core retention windows with one explicit
@@ -134,35 +136,61 @@ in the current repository policy; neighbour telemetry is seven days.
 `packet_paths` is never a retention target:
 
 ```bash
-docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_RETENTION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-retention --target=packets \
   --approve=apply-data-lifecycle-retention-packets
-docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_RETENTION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-retention --target=node_status_samples \
   --approve=apply-data-lifecycle-retention-node_status_samples
-docker compose exec -e DATA_LIFECYCLE_RETENTION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_RETENTION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-retention --target=node_neighbor_samples \
   --approve=apply-data-lifecycle-retention-node_neighbor_samples
 ```
 
 Apply compression per table after checking the inventory and database/WAL
-headroom. The reviewed policy compresses packets, path rows, and status after
-14 days, and neighbour samples after one day:
+headroom. Migration 172 changes the default 14-day jobs on empty tables and
+paused jobs. It leaves scheduled jobs on populated tables and custom ages
+unchanged. For a populated table the signed command below changes the age in
+place. It preserves the job ID, cadence and paused state. It creates a missing
+policy and refuses a creation-time policy. Recheck the actual scheduled state
+after applying. Paused jobs require a separate decision to resume.
 
 ```bash
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_COMPRESSION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-compression --target=packets \
   --approve=apply-data-lifecycle-compression-packets
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_COMPRESSION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-compression --target=packet_paths \
   --approve=apply-data-lifecycle-compression-packet_paths
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_COMPRESSION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-compression --target=node_status_samples \
   --approve=apply-data-lifecycle-compression-node_status_samples
-docker compose exec -e DATA_LIFECYCLE_COMPRESSION_ENABLED=true backend node dist/tools/dataLifecycle.js \
+DATA_LIFECYCLE_COMPRESSION_ENABLED=true node dist/tools/dataLifecycle.js \
   --apply-compression --target=node_neighbor_samples \
   --approve=apply-data-lifecycle-compression-node_neighbor_samples
 ```
+
+To change an existing schedule, use the same signed restore evidence,
+target list and opt-in flag as for applying the policy. Select one operation
+and one table. For example, resume the packet job after a successful drill
+or pause it during a maintenance window.
+
+```bash
+DATA_LIFECYCLE_COMPRESSION_ENABLED=true node dist/tools/dataLifecycle.js \
+  --resume-compression --target=packets \
+  --approve=resume-data-lifecycle-compression-packets
+# To pause that same policy, run the following separately.
+DATA_LIFECYCLE_COMPRESSION_ENABLED=true node dist/tools/dataLifecycle.js \
+  --pause-compression --target=packets \
+  --approve=pause-data-lifecycle-compression-packets
+```
+
+Both requests are idempotent and require a single existing policy with
+the reviewed age for the physical hypertable. Neither changes retention.
+Verify `scheduled` and `config` in `timescaledb_information.jobs` and
+check the subsequent run in `timescaledb_information.job_stats`. The
+Timescale scheduler runs independently of the backend environment once
+enabled. See [compact storage](storage-migration.md) for the Dev procedure.
 
 Measure query CPU, ingest WAL, and storage after cold-chunk compression. Check
 the read-only inventory and Prometheus chunk/byte gauges after each change.
@@ -192,19 +220,27 @@ Hypertable retention uses a Timescale policy. Row-table deletion is bounded and
 performed by the health worker only for targets explicitly listed in
 `DATA_LIFECYCLE_RETENTION_TARGETS`. Failed/pending owner alert deliveries are
 not discarded while they remain retryable. Owner packet-sharing deliveries
-follow the same rule and retain their bounded relay payload for 30 days after
-they reach a terminal status.
-Public-feed delivery rows follow the same rule and retain their bounded public
-packet envelope for 30 days after reaching a terminal status.
+and public-feed deliveries are eligible only when terminal and at least 30 days
+past creation. Each row cleanup selects at most its configured batch, including
+when a whole fan-out shares a timestamp. Read terminal owner payloads through
+`core.owner_packet_share_delivery_history` after enabling delivery compaction.
 
-Compression state is migration-defined: `packets`, `packet_paths`, and
-`node_status_samples` compress after 14 days (matching the reviewed live
-setting), while seven-day `node_neighbor_samples` compress after one day.
-`packet_paths` is compression-only and is rejected by the retention registry.
-At the audited 10,000–23,000 path rows/day and roughly 1 kB/uncompressed row,
-uncompressed growth would be about 3.6–8.4 GB/year; alert if the 30-day row-rate
-or bytes/row exceeds that reviewed band, or if any path chunk older than 15 days
-is uncompressed.
+| Data | Compress after chunk end | Retain |
+| --- | --- | --- |
+| Packet content | 3 days | 30 days |
+| Content-free paths | 7 days | Indefinite |
+| Status samples | 3 days | 30 days |
+| Neighbour samples | 1 day | 7 days |
+
+The compression clock uses the chunk end. The oldest row in a seven-day
+path chunk can be almost 14 days old at eligibility. The overdue gauge adds
+one day for scheduling. A path chunk more than eight days past its end
+should be compressed. Review the 30-day arrival rate and measured bytes per
+row to budget indefinite path growth. Paths remain outside the deletion
+allowlist. Compact installations report physical packet storage including
+the shared content and node and topic dictionaries. See the
+[storage migration and verification guide](storage-migration.md) for the
+shadow copy, rollback, path indexes and the separate history jobs.
 
 Owner/private packet content uses the same 30-day hard boundary. An owner export
 must be completed before enabling deletion if older raw evidence is required.

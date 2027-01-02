@@ -26,7 +26,7 @@ and starts UKMesh, CoreScope and Beacon. Open `http://127.0.0.1:5173`. See the
 ## UKMesh 2.0
 
 - For an existing production deployment, follow the
-  [production migration walkthrough](docs/runbook-migrate-ukmesh-1-to-2.md).
+  [current main to ukmesh-dev migration walkthrough](docs/runbook-migrate-ukmesh-1-to-2.md).
 - For isolated setup and retained-data rehearsal, follow the
   [DEV migration guide](docs/dev-migration-2.0.md).
 - For schema, owner sessions and browser compatibility, see the
@@ -569,6 +569,8 @@ MeshCore Devices
 - Operational row-table cleanup is bounded and runs only when both
   `DATA_LIFECYCLE_RETENTION_ENABLED=true` and the exact table appears in
   `DATA_LIFECYCLE_RETENTION_TARGETS`.
+- See the [storage guide](docs/storage-migration.md) for the Dev measurements,
+  packet migration, rollback and recovery tests.
 - See `docs/db-lifecycle.md` for the exact dry-run inventory, compression,
   retention, owner export, and restore requirements.
 

@@ -33,6 +33,42 @@ function edge(a: string, b: string) {
   return a < b ? a + ':' + b : b + ':' + a;
 }
 
+// The winning row depends only on the hash and network. Read the union of
+// candidates once per network per analysis, then isolate each incident's
+// votes in memory. Nothing survives a visibility generation or run change.
+export async function loadSpamReceptions(
+  packetHashes: string[],
+  network: string | null,
+  query: QueryFn,
+): Promise<ReadonlyMap<string, Reception>> {
+  const ids = [...new Set(packetHashes)].filter(Boolean);
+  if (!ids.length) return new Map();
+  const scope = network == null ? null : expandResolverScope(network);
+  const receptions = await query<Reception>(
+    `SELECT DISTINCT ON (p.packet_hash) p.packet_hash, p.rx_node_id,
+            p.hop_count, p.path_hashes, n.lat AS olat, n.lon AS olon
+       FROM (
+         -- Filter the binary keys before testing the length of every
+         -- compressed route, even on heavily repeated transmissions.
+         SELECT p.packet_hash, p.rx_node_id, p.time, p.hop_count, p.path_hashes
+         FROM mesh.packets_by_hash($1::text[]) p
+         WHERE p.packet_type = 5
+           AND ($2::text[] IS NULL OR p.network = ANY($2))
+           AND p.hop_count > 0
+           AND ${publicPacketPrivacySql('p')}
+         OFFSET 0
+       ) p
+       JOIN core.nodes n ON n.node_id = p.rx_node_id
+      WHERE cardinality(p.path_hashes) > 0
+        AND n.lat BETWEEN -90 AND 90 AND n.lon BETWEEN -180 AND 180
+        AND NOT (n.lat = 0 AND n.lon = 0)
+        AND (n.name IS NULL OR n.name NOT LIKE '%🚫%')
+      ORDER BY p.packet_hash, p.hop_count, p.time, p.rx_node_id, p.path_hashes`,
+    [ids, scope],
+  );
+  return new Map(receptions.rows.map(r => [r.packet_hash, r]));
+}
+
 /** One vote per transmission. For long routes use the source end of the
  * path, independently corroborated by longer radio IDs. Walking backwards
  * from a distant receiver through ambiguous short IDs biases the result
@@ -42,29 +78,18 @@ export async function resolveSpamOrigin(
   network: string | null,
   query: QueryFn,
   cfg: SpamMessageConfig,
+  prefetched?: ReadonlyMap<string, Reception>,
 ): Promise<OriginEstimate | null> {
   const ids = [...new Set(packetHashes)].filter(Boolean);
   if (!ids.length) return null;
   const scope = network == null ? null : expandResolverScope(network);
-  const receptions = await query<Reception>(
-    `SELECT DISTINCT ON (p.packet_hash) p.packet_hash, p.rx_node_id,
-            p.hop_count, p.path_hashes, n.lat AS olat, n.lon AS olon
-       FROM mesh.packets p
-       JOIN core.nodes n ON n.node_id = p.rx_node_id
-      WHERE p.packet_hash = ANY($1) AND p.packet_type = 5
-        AND ($2::text[] IS NULL OR p.network = ANY($2))
-        AND p.hop_count > 0 AND cardinality(p.path_hashes) > 0
-        AND n.lat BETWEEN -90 AND 90 AND n.lon BETWEEN -180 AND 180
-        AND NOT (n.lat = 0 AND n.lon = 0)
-        AND (n.name IS NULL OR n.name NOT LIKE '%🚫%')
-        AND ${publicPacketPrivacySql('p')}
-      ORDER BY p.packet_hash, p.hop_count, p.time, p.rx_node_id, p.path_hashes`,
-    [ids, scope],
-  );
+  const receptions = prefetched ?? await loadSpamReceptions(ids, network, query);
+  const unique = prefetched
+    ? ids.flatMap(id => { const match = receptions.get(id); return match ? [match] : []; })
+    : [...receptions.values()];
   // The SQL has already selected the shortest route per packet. Sort by
   // hash for a reproducible sample independent of storage or arrival order.
-  const unique = new Map(receptions.rows.map(r => [r.packet_hash, r]));
-  const rows = [...unique.values()].sort((a,b) => a.packet_hash.localeCompare(b.packet_hash));
+  const rows = unique.sort((a,b) => a.packet_hash.localeCompare(b.packet_hash));
   if (rows.length < cfg.originPathMinVotes) return null;
   const minHop = Math.min(...rows.map(r => Number(r.hop_count)));
   const distant = minHop > cfg.originNearHopMax;

@@ -5,6 +5,7 @@ import {
   fallbackPacketIdentity,
   ramMqttDeliveryKey,
   packetAlreadyPersisted,
+  timedReceptionId,
   type ObservationIdentity,
 } from './observationIdentity.js';
 
@@ -38,6 +39,44 @@ const base: ObservationIdentity = {
   pathHashSizeBytes: 2,
   direction: 'rx',
 };
+
+test('timed receipts distinguish same-route RF repeats and use the permanent retry guard', async () => {
+  const initial = { timestamp: '2027-01-01T10:10:01Z', raw: 'ab', RSSI: -61, SNR: 5, direction: 'rx' };
+  const receipt = (overrides = {}, topic = base.topic, network = base.network) => {
+    const body = { ...initial, ...overrides };
+    return timedReceptionId(topic, network, body.timestamp, Buffer.from(JSON.stringify(body)));
+  };
+  const id = receipt();
+  assert.ok(id);
+  assert.match(id, /^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.equal(id, receipt());
+  for (const delta of [{ timestamp: '2027-01-01T10:10:02Z' }, { raw: 'ac' }, { RSSI: -62 }, { SNR: 4 }, { direction: 'tx' }]) {
+    assert.notEqual(receipt(delta), id);
+  }
+  assert.notEqual(receipt({}, 'other'), id);
+  assert.notEqual(receipt({}, base.topic, 'other'), id);
+  for (const timestamp of [undefined, null, 0, '0', 'invalid', [], Number.NaN]) {
+    assert.equal(receipt({ timestamp }), undefined);
+  }
+  assert.equal(await packetAlreadyPersisted(async (sql, params) => {
+    assert.match(sql, /ingest_observation_tombstones/);
+    assert.deepEqual(params, [id]);
+    return { rows: [{ present: true }] };
+  }, { ...base, receptionId: id }), true);
+});
+
+test('unclocked sightings keep differences in frame and signal on both retry paths', async () => {
+  const radio = { rawHex: 'AB', rssi: -50, snr: 4 };
+  const key = observationIdentityKey({ ...base, radio });
+  for (const delta of [{ rawHex: 'AC' }, { rssi: -51 }, { snr: null }]) {
+    assert.notEqual(observationIdentityKey({ ...base, radio: { ...radio, ...delta } }), key);
+  }
+  assert.equal(await packetAlreadyPersisted(async (sql, params) => {
+    assert.match(sql, /raw_hex = \$10/);
+    assert.deepEqual(params.slice(9), ['AB', -50, 4]);
+    return { rows: [{ present: false }] };
+  }, { ...base, radio }), false);
+});
 
 test('F03 canonical observation key distinguishes hop, path, direction, observer and scope', () => {
   const key = observationIdentityKey(base);

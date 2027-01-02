@@ -137,6 +137,7 @@ test('prepared history retains real rows, aliases, privacy and boundaries after 
       capLabels.push(label);
       await add(label, -600_000 - index * 1_000, capNode!, source!);
     }
+    await add('old-cap', -72 * 3_600_000, capNode!, source!);
     const expected = (labels: string[], overrides: Record<string, string> = {}) => labels.map(label => {
       const row = rows.get(label)!;
       return { time: new Date(referenceMs + row.offsetMs), packet_hash: row.hash,
@@ -186,6 +187,10 @@ test('prepared history retains real rows, aliases, privacy and boundaries after 
       assert.deepEqual(await getNodeHistory(subject!, 24, 'differentnet'), expected(['other-network']));
       assert.deepEqual(await getNodeHistory(id('0'), 24, 'ukmesh'), []);
       assert.deepEqual(await getNodeHistory(capNode!, 24, 'ukmesh'), expected(capLabels.slice(0, 500)));
+      assert.deepEqual(await getNodeHistory(capNode!, 672, 'ukmesh'), expected(capLabels.slice(0, 500)));
+      assert.deepEqual(await getNodeHistory(subjectAlias!, 672, 'ukmesh'),
+        expected([...public24, 'lower-bound', 'old']));
+      assert.deepEqual(await getNodeHistory(id('0'), 672, 'ukmesh'), []);
     });
     // Route and repository share the same frozen SQL clock and read-only API connection.
     const unused = () => { throw new Error('Unexpected background work'); };

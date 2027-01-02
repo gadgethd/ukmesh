@@ -1,0 +1,24 @@
+/* Glass redefines the site colours at the page boundary. Reapply the
+   shared high-contrast palette locally to the guide and verification panel. */
+:root[data-contrast="high"] :is(.guided-mcrs,.observer-check) {
+  --observer-contrast:1;
+  --bg-base:var(--color-bg);
+  --bg-panel:var(--color-surface);
+  --text-primary:var(--color-text);
+  --text-secondary:var(--color-text-dim);
+  --border:color-mix(in srgb,var(--text-primary) 58%,transparent);
+  --accent:var(--color-primary);
+  --online:var(--color-green);
+  --danger:var(--color-red);
+}
+@media (prefers-contrast:more) {
+  :root:not([data-contrast="standard"]) :is(.guided-mcrs,.observer-check) {
+    --observer-contrast:1;
+    --bg-base:var(--color-bg);
+    --bg-panel:var(--color-surface);
+    --text-primary:var(--color-text);
+    --text-secondary:var(--color-text-dim);
+    --border:color-mix(in srgb,var(--text-primary) 58%,transparent);
+    --accent:var(--color-primary);
+  }
+}

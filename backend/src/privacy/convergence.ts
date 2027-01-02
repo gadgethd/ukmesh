@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { physicalTable } from '../db/compression.js';
 
 export class PrivacyConvergenceError extends Error {}
 
@@ -138,11 +139,13 @@ export async function convergePacketVisibility(pool: Pick<pg.Pool, 'connect'>, o
     }
     await client.query('SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0');
     const updated = { packets: 0, packet_paths: 0, queue: 0 };
+    const compact = await physicalTable(client, { table: 'packets' }) === 'packet_store.packets';
     for (const target of ['packets', 'packet_paths'] as const) {
+      const relation = compact && target === 'packets' ? 'packet_store.maintenance_packets' : target;
       // Compare to the very same expressions used for inspection. No blanket
       // flag resets, time cutoffs, node filters, or skipped compressed chunks.
       const { privateMatch, validAndPublic } = visibilityExpressions(target);
-      const result = await client.query(`UPDATE ${target} row_to_classify
+      const result = await client.query(`UPDATE ${relation} row_to_classify
         SET is_private = ${privateMatch}, visibility_ok = ${validAndPublic}
         WHERE is_private IS DISTINCT FROM ${privateMatch}
            OR visibility_ok IS DISTINCT FROM (${validAndPublic})`);

@@ -1,3 +1,5 @@
+import { deviceConfig } from '../device/config.js';
+import type { startConnector } from '../device/connector.js';
 import { createPacketProcessor } from '../ingest/packetProcessor.js';
 import type { IngestEvents } from '../ingest/events.js';
 import type { CommittedFollowUps } from '../ingest/committedFollowUps.js';
@@ -27,7 +29,8 @@ export function createMqttRuntime(deps: { events: IngestEvents; committedFollowU
     process.env['MQTT_CLIENT_ID'] ?? 'meshcore-analytics-ingest',
   ).trim() || 'meshcore-analytics-ingest';
   const events = deps.events;
-  const processor = createPacketProcessor({ clientId: MQTT_CLIENT_ID, events, committedFollowUps: deps.committedFollowUps, markMqttPersistenceHealthy });
+  let connector: ReturnType<typeof startConnector> | undefined;
+  const processor = createPacketProcessor({ observeLegacy: item => connector?.observe(item), clientId: MQTT_CLIENT_ID, events, committedFollowUps: deps.committedFollowUps, markMqttPersistenceHealthy });
   const TOPIC_PREFIXES = processor.topicPrefixes;
   const probeTopics = deliveryProbeTopics(TOPIC_PREFIXES, MQTT_CLIENT_ID, process.env['MQTT_DELIVERY_PROBE_TOPIC_PREFIX']);
   const MQTT_MAX_PAYLOAD_BYTES = processor.maxPayloadBytes;
@@ -102,6 +105,18 @@ export function createMqttRuntime(deps: { events: IngestEvents; committedFollowU
     // Must complete before connecting to MQTT — the broker replays buffered
     // messages immediately on connect, and knownNodeIds must be populated first.
     await initSpamDetector();
+    if (mqttStopping) return;
+    const config = deviceConfig();
+    if (config.transport) {
+      try {
+        const { startConnector } = await import('../device/connector.js');
+        if (!mqttStopping) connector = startConnector(config, packet =>
+          processor.process({ topic: packet.topic, payload: packet.payload, qos: 0 }, undefined, true),
+        () => getMqttRuntimeStatus().state === 'connected', processor.legacyThrough);
+      } catch {
+        console.warn('[device] isolated connector unavailable, continuing legacy intake');
+      }
+    }
     if (mqttStopping) return;
 
     const brokerUrl = process.env['MQTT_BROKER_URL'] ?? 'ws://mosquitto:9001';
@@ -306,6 +321,7 @@ export function createMqttRuntime(deps: { events: IngestEvents; committedFollowU
 
   async function stopMqttClient(timeoutMs = 20_000): Promise<void> {
     mqttStopping = true;
+    await connector?.close();
     passwordReload.abort();
     // A blocked read from the optional secret mount cannot delay the ACK drain.
     void stopPasswordPoll?.();
