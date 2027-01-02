@@ -58,6 +58,26 @@ test('the decoder, path inspector and observation batch POSTs are the only POST 
   }
 });
 
+test('the website edge forwards only the read-only compute POSTs to the companion origin', () => {
+  const config = fs.readFileSync(path.join(__dirname, '../../nginx.website.conf'), 'utf8');
+  const postMarker = 'location ~ ^/tools/corescope/api/(?:decode|paths/inspect|packets/observations)$';
+  const generalMarker = 'location ~ ^/(?:tools/corescope/|tools/beacon/|beacon/|beacon-feed/)';
+  const postIndex = config.indexOf(postMarker);
+  const generalIndex = config.indexOf(generalMarker);
+  assert.ok(postIndex !== -1, 'website POST compute location missing');
+  assert.ok(generalIndex !== -1, 'website companion proxy location missing');
+  assert.ok(postIndex < generalIndex, 'the POST location must be matched before the GET/HEAD-only companion proxy');
+  const postBlock = config.slice(postIndex, generalIndex);
+  assert.ok(postBlock.includes('if ($request_method != POST) { return 405; }'));
+  assert.ok(postBlock.includes('proxy_pass http://companion-origins:8083$request_uri;'));
+  assert.ok(!postBlock.includes('companion-origins:8082'));
+  const generalBlock = config.slice(generalIndex);
+  const guard = generalBlock.indexOf('if ($request_method !~ ^(GET|HEAD)$) { return 405; }');
+  const pass = generalBlock.indexOf('proxy_pass $projection$request_uri;');
+  assert.ok(guard !== -1 && pass !== -1 && guard < pass,
+    'every other companion route must stay GET/HEAD');
+});
+
 test('the release pin versions mounted assets and the older image fallback stays uncached', () => {
   const dockerfile = fs.readFileSync(path.join(__dirname, '../../Dockerfile.corescope'), 'utf8');
   assert.ok(dockerfile.includes('s/__BUST__/$COMPANION_REVISION/g'));
