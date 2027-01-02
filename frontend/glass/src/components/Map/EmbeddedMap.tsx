@@ -145,6 +145,8 @@ export function EmbeddedMap({ initialView, scopeKey, featureLayers, emptyMessage
   useEffect(() => {
     const map = mapRef.current;
     if (!map || emptyMessage) return;
+    // Pickers use a DOM marker and have no data layer to wait for.
+    if (!featureLayers.length) { setOverlay('ready'); return; }
     // MapLibre's idle/load wait for every source, including remote tiles. Only
     // inspect the local visible layers until their first queryable frame.
     setOverlay('loading');

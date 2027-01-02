@@ -92,3 +92,8 @@ html[data-glass] .site-main .owner-field:has(#owner-overview) {
   .owner-field .owner-disclosure>summary span{display:block;margin:4px 0 0}
   .owner-field .owner-visuals{grid-template-columns:minmax(0,1fr)}
 }
+
+.owner-field .owner-linked:has(> :only-child) { grid-template-columns:minmax(0,1fr); }
+.owner-field .owner-linked > :only-child { background:none; padding:0; border:0; box-shadow:none; }
+.owner-field .radio-owner-title, .owner-field .owner-manage > summary { overflow-wrap:anywhere; }
+.owner-field .owner-manage[open] > summary .owner-selected-name { display:none; }

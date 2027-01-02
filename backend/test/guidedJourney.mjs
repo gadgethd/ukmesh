@@ -181,8 +181,7 @@ test('browser, one-time account, live signed session, isolated probation, operat
     secret=await page.evaluate(()=>navigator.clipboard.readText());
     await page.evaluate(()=>navigator.clipboard.writeText(''));
     assert.equal(secret.length,24);
-    await tick(/I have saved/);await click('Continue');await step('report');
-    await tick(/Configure signed reporting/);await click('Configure reporting');await step('waiting');
+    await tick(/I have saved/);await click('Connect to UK Mesh');await step('waiting');
     await expect(page.locator('.guided-status')).toContainText('Connected, waiting for the first received packet');
     assert.equal((await app.fixture()).commands.some(cmd=>cmd.includes(secret)),false);
     await app.check();
@@ -200,6 +199,7 @@ test('browser, one-time account, live signed session, isolated probation, operat
     assert.equal((await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,document.cookie]))).includes(secret),false);
     await page.reload();
     await expect(page.locator('.observer-check')).toContainText('Verification in progress');
+    await expect(page.locator('.owner-manage > summary')).toContainText('Field test');
     const sharing=await page.evaluate(async key=>{
       const get=path=>fetch('/api/owner/'+path).then(response=>response.json());
       const feed=await get('public-feed');

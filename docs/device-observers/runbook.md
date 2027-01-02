@@ -175,6 +175,14 @@ place. There is no unrestricted broker bridge.
    Leave migration off except for the controlled test below. Confirm parent
    limits and private metrics before any extended test.
 
+### Before enabling the guided flasher outside DEV
+
+Check the flasher, owner portal, software notices and downloaded sign-in
+details for DEV labels. Use the target site's name and endpoints. Test a
+non-temporary registration from USB proof through the first reception and
+confirm that the flasher and portal show no one-hour test or deletion
+messages. Keep expiry warnings wherever the server issues a temporary grant.
+
 ## One-hour DEV policy
 
 Use the [live DEV record](live-dev.md) for the deployed revision, smoke checks
@@ -183,6 +191,12 @@ role can delete expired registrations, USB grant audit rows and sessions.
 The standard append-only grants alone are insufficient for this temporary
 environment. Keep broader production roles unchanged. The disposable
 restore test checks cleanup under the DEV owner role in both layouts.
+
+The repeater's public key identifies its registration. Reflashing with the
+same key, changing the name or proving ownership again preserves the original
+deadline. For a fresh-account test, sign out and use an unlinked key or wait
+for the original registration to expire. Check the public key after booting
+MCRS. Switching firmware alone does not guarantee a new identity.
 
 When registration is paused, keep the backend running in DEV mode to
 finish deletion. The expiry worker runs on startup and every second. It
@@ -223,7 +237,14 @@ existing identifiable MCRS images and the running model after boot.
   full key or model stops the operation. A lost acknowledgement or uncertain
   activation calls for a read-only check. Do not retry a destructive operation
   blindly. With a failed Wi-Fi check, try the connection again or explicitly
-  correct just the network. An unsynchronised clock blocks signed login.
+  correct just the network. Once Wi-Fi has an address, the flasher allows
+  90 seconds for clock sync, including the firmware's 60-second NTP retry.
+  An unsynchronised clock blocks signed login.
+- At **Report to UK Mesh**, a proposed username is checked before applying
+  settings. That check does not reserve the name or reload Mosquitto. The
+  server checks again when issuing the challenge and accepting USB proof.
+  Signed-in owners reuse their account. Leaving the field blank requests a
+  generated username.
 - Existing registration checks the reviewed build and identity without a new
   flash. If incompatible, choose manual setup or deliberately start a supported
   install after backup. The owner link path performs USB proof only. Never put
@@ -238,8 +259,11 @@ existing identifiable MCRS images and the running model after boot.
   login method. The download is plain text. Secure or remove the local copy
   after saving. If the password was issued and lost there is no remedy through
   the UI, API, operator panel or a new USB proof. Keep the claim assigned until any temporary deadline.
-- A saved login can resume with **Register existing repeater**. The slot
-  approval activates the grant and clears host, username, password and
+- Choosing UK Mesh reporting includes signed reporting in slot 1. For
+  existing owners it starts automatically after USB proof. New owners save
+  the one-time password first and select **Connect to UK Mesh**. A saved
+  login can resume with **Register existing repeater**. Setup activates
+  the grant and clears host, username, password and
   audience, writes device authentication, IATA and topic root, then sets the
   endpoint last and restarts reporting. Slots 2 and 3 are untouched. If the
   restart response is lost, verify slot 1 before considering a new setup.

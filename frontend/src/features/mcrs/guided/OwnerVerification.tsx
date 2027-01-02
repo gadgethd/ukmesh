@@ -16,7 +16,7 @@ function when(value:string|null, missing='Waiting') {
 function describe(v:Verification) {
   if (v.state==='revoked') return ['Access revoked','Signed reporting is disabled. Contact a UK Mesh operator before reconnecting.'];
   if (v.state==='quarantined') return ['Reporting paused','Reports are isolated while a UK Mesh operator investigates.'];
-  if (v.expiresAt) return ['One-hour DEV test','Your reports stay private. DEV deletes this observer and its reports at the end of the hour, even if it stays connected.'];
+  if (v.expiresAt) return ['One-hour DEV test','Reports stay private. This test ends without automatic verification. DEV then deletes the observer and its reports.'];
   if (v.migration==='testing') return ['Private connection test','An operator will confirm the switch from password-based publishing. Test packets stay private.'];
   if (v.migration==='barrier') return ['Switch in progress','Publishing is paused until the operator confirms the previous connection has closed.'];
   if (v.state==='trusted') return ['Verified','New reports can contribute to public maps and statistics. Earlier private reports stay private.'];
@@ -64,14 +64,19 @@ export default function OwnerVerification({identity,multiple}:{identity:string;m
       <span>This measures time only. Verification may take several checks.</span>
     </div>}
     <dl>
-      <div><dt>Authentication</dt><dd>{!data.activatedAt?'USB proof only':'Device signature'}</dd></div>
-      <div><dt>Last sign-in</dt><dd>{when(data.authenticatedAt)}</dd></div>
-      <div><dt>Last status</dt><dd>{when(data.lastStatusAt)}</dd></div>
       <div><dt>Last accepted packet</dt><dd>{when(data.lastRxAt)}</dd></div>
       <div><dt>{data.trustedAt?'Verified on':'First reception'}</dt><dd>{when(data.trustedAt||data.firstRxAt)}</dd></div>
       {checking?<div><dt>{data.expiresAt?'Distinct receptions this hour':'Distinct receptions · 7 days'}</dt><dd>{data.distinctReceptions.toLocaleString('en-GB')}</dd></div>:
         <div><dt>Registered</dt><dd>{when(data.registeredAt)}</dd></div>}
     </dl>
+    <details className="observer-connection">
+      <summary>Connection details</summary>
+      <dl>
+        <div><dt>Authentication</dt><dd>{!data.activatedAt?'USB proof only':'Device signature'}</dd></div>
+        <div><dt>Last sign-in</dt><dd>{when(data.authenticatedAt)}</dd></div>
+        <div><dt>Last status</dt><dd>{when(data.lastStatusAt)}</dd></div>
+      </dl>
+    </details>
     {!data.expiresAt&&!connected&&!blocked&&data.authenticatedAt&&<p>Check the power and Wi-Fi connection. A period offline won’t cancel your registration.</p>}
     {data.state==='registered'&&!data.migration&&!connected&&
       <Link className="site-btn site-btn--ghost" to="/flash?mode=register">Resume reporting setup</Link>}

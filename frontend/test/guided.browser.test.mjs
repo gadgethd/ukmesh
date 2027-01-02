@@ -31,7 +31,7 @@ async function details(app,index=0,remote=false) {
   assert.equal(await tick(page,/Power saving/).isChecked(),remote);
   await click('Continue');await step('flash');
   await expect(app.button('Flash MCRS')).toBeDisabled();
-  await tick(page,/printed model/).check();
+  await tick(page,/I checked the board model, attached the antenna and backed up anything I need/).check();
 }
 async function flash(app,remote=false) {
   await app.click('Flash MCRS');await app.step('boot');
@@ -56,6 +56,11 @@ test('Home with a fresh chooser, real pinned image, account, one-time password a
   await expect(tick(page,/Report to UK Mesh/)).toBeChecked();
   await field(page,'Owner username (optional)').fill('occupied');
   await page.getByRole('combobox',{name:/Reporting area/}).selectOption('LHR');
+  await expect(page.locator('.guided-task')).toContainText('username is unavailable');
+  await expect(button('Continue')).toBeDisabled();
+  assert.deepEqual(writes((await fixture()).commands),[]);
+  await field(page,'Owner username (optional)').fill('just-taken');
+  await expect(page.locator('.guided-task')).toContainText('Username available');
   await capture('account');
   await click('Continue');await step('review');
   await expect(field(page,'Wi-Fi password')).toHaveAttribute('type','password');
@@ -75,7 +80,7 @@ test('Home with a fresh chooser, real pinned image, account, one-time password a
   await click('Continue');await step('proof');
   await click('Prove ownership');await step('password');
   await click('Get my password');await expect(button('Copy password')).toBeVisible();
-  await expect(button('Continue')).toBeDisabled();
+  await expect(button('Connect to UK Mesh')).toBeDisabled();
   await expect(field(page,'Owner password')).toHaveAttribute('type','password');
   await capture('one-time');
   const leave=page.waitForEvent('dialog').then(async dialog=>{assert.match(dialog.message(),/Nobody can issue another/);await dialog.dismiss()});
@@ -92,11 +97,9 @@ test('Home with a fresh chooser, real pinned image, account, one-time password a
   const download=await downloadPromise;
   assert.ok((await readFile(await download.path(),'utf8')).includes(password));
   await download.delete();
-  await tick(page,/I have saved/).check();await click('Continue');await step('report');
   assert.equal(state.activations,0);assert.equal(state.deliveries,1);
-  await expect(button('Configure reporting')).toBeDisabled();
-  await tick(page,/Configure signed reporting/).check();
-  await click('Configure reporting');await step('waiting');
+  await tick(page,/I have saved/).check();
+  await click('Connect to UK Mesh');await step('waiting');
   await expect(page.locator('.guided-status')).toContainText('Connected, waiting for the first received packet');
   await capture('waiting');
   state.fresh=true;
@@ -113,7 +116,7 @@ test('Home with a fresh chooser, real pinned image, account, one-time password a
   assert.equal(usb.commands.filter(v=>v==='reboot').length,1);
   assert.ok(usb.chooser>=8);assert.equal(usb.flashes.length,1);
   assert.equal(usb.geo,0);assert.equal(usb.settings.lat,'52.400000');
-  assert.equal(state.activations,1);assert.deepEqual(state.actions,['start','start','prove','credentials','activate']);
+  assert.equal(state.activations,1);assert.deepEqual(state.actions,['availability','availability','start','availability','start','prove','credentials','activate']);
   await app.check();
 });
 
@@ -191,9 +194,13 @@ test('Interrupted Wi-Fi can be corrected without repeating the profile or starti
   await expect(field(page,'Wi-Fi password')).toHaveAttribute('type','password');
   await expect(button('Save Wi-Fi and restart')).toBeDisabled();
   await tick(page,/Replace the saved network/).check();
-  await configure({wifi:true});
+  await configure({wifi:true,clock:false});
   await click('Save Wi-Fi and restart');await step('verify');
-  await click('Check again');await step('proof');
+  await click('Check again');
+  await expect(page.locator('.guided-feedback')).toContainText('Wi-Fi connected. Waiting for the repeater clock');
+  await expect(button('Correct Wi-Fi')).toHaveCount(0);
+  await configure({clock:true});
+  await step('proof');
   const usb=await fixture();
   assert.deepEqual(writes(usb.commands.slice(before)).map(c=>c.split(' ').slice(0,2).join(' ')),
     ['unset wifi.ssid','set wifi.pass','set wifi.ssid','reboot']);
@@ -219,12 +226,12 @@ async function register(app) {
 test('Register existing as a signed-in owner, no second password or profile write',async t=>{
   const app=await setup(t,{owner:'test-owner',webgl:false});
   await register(app);
-  await app.step('report');
+  await app.step('waiting');
   assert.equal(app.state.start.expectedOwner,'test-owner');
   assert.equal(app.state.start.handle,undefined);
-  assert.deepEqual(writes((await app.fixture()).commands),[]);
-  await tick(app.page,/Configure signed/).check();
-  await app.click('Configure reporting');await app.step('waiting');
+  const usb=await app.fixture();
+  assert.equal(usb.settings['mqtt.1.auth'],'device');
+  assert.ok(writes(usb.commands).every(cmd=>cmd.startsWith('set mqtt.1.')||cmd==='mqtt restart'));
   assert.deepEqual(app.state.actions,['start','prove','activate']);
   assert.equal((await app.fixture()).flashes.length,0);
   await app.check();
@@ -245,10 +252,9 @@ test('One-hour DEV registration explains deletion before proof, shows the same d
   await page.getByRole('combobox',{name:/Reporting area/}).selectOption('LHR');
   await click('Continue');await step('proof');
   await expect(page.locator('.guided-task')).toContainText('one hour from USB proof');
-  await click('Prove ownership');await step('report');
-  await tick(page,/Configure signed/).check();
+  await expect(page.locator('.guided-task')).toContainText('same public key won’t restart the timer');
   state.reception=true;state.fresh=true;
-  await click('Configure reporting');await step('waiting');
+  await click('Prove ownership');await step('waiting');
   await expect(page.locator('.guided-status')).toContainText('Your DEV reports stay private.');
   await expect(page.locator('.guided-task time')).toHaveAttribute('datetime',expiresAt);
   const shown=await page.locator('.guided-task time').innerText();
@@ -258,29 +264,42 @@ test('One-hour DEV registration explains deletion before proof, shows the same d
   await page.clock.fastForward(43*60_000);
   await expect(page.getByText(/one-hour DEV registration has expired/)).toBeVisible();
   await expect(page.locator('.guided-milestones')).toHaveCount(0);
-  await page.clock.setSystemTime(new Date());
-  await app.go('/login');
-  const panel=page.locator('.observer-check');
-  await expect(panel.getByRole('heading')).toHaveText('One-hour DEV test');
+  // A second browser can log in before expiry without rewinding the flasher's clock.
+  await app.check();
+  await app.context.close();
+  const portal=await setup(t,{owner:state.owner,webgl:false});
+  portal.state.verification=state.verification;
+  portal.state.temporary=state.temporary;
+  portal.state.setupName=state.setupName;
+  await portal.page.clock.install();
+  await portal.go('/login');
+  const panel=portal.page.locator('.observer-check');
+  await expect(panel.getByRole('heading')).toHaveText('One-hour DEV test',{timeout:45000});
   await expect(panel.locator('p strong time')).toHaveAttribute('datetime',expiresAt);
   await expect(panel.locator('p strong time')).toHaveText(shown);
   await expect(panel).not.toContainText('24 hours');
   await expect(panel.locator('progress')).toHaveCount(0);
   await expect(panel).toContainText('Distinct receptions this hour');
-  await capture('temporary-owner');
-  await page.clock.fastForward(43*60_000);
-  await expect(page.getByText(/one-hour DEV registration has expired/)).toBeVisible();
+  assert.equal(state.setupName,'Field test');
+  await expect(portal.page.locator('.owner-manage > summary')).toContainText('Field test');
+  await expect(portal.page.locator('.owner-share')).toHaveCount(0);
+  await portal.page.locator('.owner-manage > summary').click();
+  await expect(portal.page.locator('.owner-manage')).not.toContainText('Active · last 14 days (0)');
+  await expect(portal.page.getByRole('button',{name:'View Field test'})).toBeVisible();
+  await portal.capture('temporary-owner');
+  await portal.page.clock.fastForward(43*60_000);
+  await expect(portal.page.getByText(/one-hour DEV registration has expired/)).toBeVisible();
   await expect(panel).toHaveCount(0);
-  await expect(page.getByRole('link',{name:'Register the repeater again'})).toHaveAttribute('href','/flash?mode=register');
-  state.owner=null;
-  state.staleSession=true;
-  const previousActions=state.actions.slice();
-  await page.getByRole('link',{name:'Register the repeater again'}).click();
-  await expect(page.locator('.guided-task')).toContainText('One-hour DEV test.');
-  assert.equal(state.staleSession,false);
-  assert.deepEqual(state.actions,previousActions);
-  assert.equal(state.deliveries,0);
-  await app.check();
+  await expect(portal.page.getByRole('link',{name:'Register the repeater again'})).toHaveAttribute('href','/flash?mode=register');
+  portal.state.owner=null;
+  portal.state.staleSession=true;
+  const previousActions=portal.state.actions.slice();
+  await portal.page.getByRole('link',{name:'Register the repeater again'}).click();
+  await expect(portal.page.locator('.guided-task')).toContainText('One-hour DEV test.');
+  assert.equal(portal.state.staleSession,false);
+  assert.deepEqual(portal.state.actions,previousActions);
+  assert.equal(portal.state.deliveries,0);
+  await portal.check();
 });
 
 test('Explicit migration test stays private until an operator checks the cutover',async t=>{
@@ -290,13 +309,11 @@ test('Explicit migration test stays private until an operator checks the cutover
   await expect(app.page.locator('.guided-task')).toContainText('DEV migration rehearsal');
   await app.page.getByRole('combobox',{name:/Reporting area/}).selectOption('LHR');
   await app.click('Continue');await app.step('proof');
-  await app.click('Prove ownership');await app.step('report');
+  assert.deepEqual(writes((await app.fixture()).commands),[]);
+  app.state.reception=true;
+  await app.click('Prove ownership');await app.step('waiting');
   assert.equal(app.state.start.operation,'migrate');
   assert.equal(app.state.start.expectedOwner,'existing-owner');
-  assert.deepEqual(writes((await app.fixture()).commands),[]);
-  await tick(app.page,/Configure signed/).check();
-  app.state.reception=true;
-  await app.click('Configure reporting');await app.step('waiting');
   await expect(app.page.locator('.guided-status')).toContainText('operator must complete the cutover');
   assert.equal(app.state.deliveries,0);
   assert.deepEqual(app.state.actions,['start','prove','activate']);
@@ -304,11 +321,12 @@ test('Explicit migration test stays private until an operator checks the cutover
 });
 test('A lost MQTT restart reply only offers a read-only slot and identity check',async t=>{
   const app=await setup(t,{owner:'test-owner',webgl:false});
-  await register(app);
-  await app.step('report');
-  await tick(app.page,/Configure signed/).check();
+  await connect(app,'/flash?mode=register');
+  await app.step('network');
+  await app.page.getByRole('combobox',{name:/Reporting area/}).selectOption('LHR');
+  await app.click('Continue');await app.step('proof');
   await app.configure({disconnect:'mqtt restart'});
-  await app.click('Configure reporting');await app.step('reportCheck');
+  await app.click('Prove ownership');await app.step('reportCheck');
   const before=writes((await app.fixture()).commands);
   await app.configure({disconnect:null,key:'C3'.repeat(32)});
   await app.click('Check slot 1');

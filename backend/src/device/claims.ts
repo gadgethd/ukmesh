@@ -20,6 +20,15 @@ type Claim = {
 const conflict = () => new DeviceError('ownership_conflict');
 const registrationLock = "SELECT pg_advisory_xact_lock(hashtext('mqtt-enrollment-proofs'))";
 
+const validHandle = (name:unknown):name is string => typeof name==='string' && /^[a-z][a-z0-9-]{0,23}$/.test(name);
+
+// Advisory only. Start and proof still check the name under the registration lock.
+export async function checkHandle(handle: unknown) {
+  if (!validHandle(handle)) throw new DeviceError('handle_unavailable',422);
+  await available(handle);
+  await transaction(client=>assertNameFree(client,handle));
+}
+
 async function available(name: string) {
   try { await checkUsername(name); }
   catch (error) {
@@ -52,7 +61,7 @@ export async function startClaim(input: Start, owner: OwnerSession | null, confi
   if (typeof publicKey !== 'string' || !/^[0-9a-f]{64}$/i.test(publicKey) || (operation!=='link' && !iatas.some(code => code === iata))
     || !['register','link','migrate'].includes(operation) || (operation !== 'register' && !owner)
     || (operation === 'migrate' && !config.migration)) throw new DeviceError('invalid_request', 400);
-  if (handle !== undefined && (owner || typeof handle !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(handle))) {
+  if (handle !== undefined && (owner || !validHandle(handle))) {
     throw new DeviceError('handle_unavailable', 422);
   }
   const username = owner?.mqttUsername ?? handle ?? 'obs-' + randomBytes(10).toString('hex');
@@ -143,7 +152,11 @@ async function createGrant(client: PoolClient, claim: Claim, config: DeviceConfi
   if (quotaKey) await client.query('INSERT INTO core.device_registration_limits(account_hash) VALUES ($1)',[quotaKey]);
 }
 
-export async function proveClaim(binding: Binding, signature: string, config: DeviceConfig) {
+export async function proveClaim(binding: Binding, signature: string, config: DeviceConfig, setupName?: string) {
+  if (setupName !== undefined && (typeof setupName !== 'string' || !setupName || setupName.trim() !== setupName
+      || Buffer.byteLength(setupName) > 31 || /[\p{Cc}\p{Cs}\u2028\u2029]/u.test(setupName))) {
+    throw new DeviceError('invalid_request',400);
+  }
   if (!config.registration) throw new DeviceError('unavailable', 404);
   const claim = await transaction(client => readClaim(client, binding, false));
   if (claim.proved_at || typeof signature !== 'string' || !await verifyEnrollmentSignature(claim.node_id, claim.digest, signature)) {
@@ -184,6 +197,9 @@ export async function proveClaim(binding: Binding, signature: string, config: De
       } else if (operation !== 'link' && (grant.migration === 'barrier' || grant.publishing_method === 'password' || !grant.state
           || (grant.publishing_method === 'device' && grant.iata !== row.iata))) throw conflict();
     }
+    // Owner-only display hint. Never use this to group keys or update public nodes.
+    if (setupName) await client.query(`UPDATE core.owner_account_nodes SET setup_name=$3
+      WHERE mqtt_username=$1 AND node_id=$2`, [username,key,setupName]);
     await client.query(`UPDATE core.device_claims SET proved_at=clock_timestamp(),expires_at=now()+interval '40 minutes'
       WHERE id=$1`, [row.id]);
     return { username, credentials: !row.additional, linked: operation === 'link' };

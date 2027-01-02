@@ -146,7 +146,7 @@ export async function openPage(browser,opts={}) {
       if (api && await api(route,path))return;
       const body=req.postDataJSON?.();
       if (path==='/api/owner/session')return state.owner?reply({ok:true,mqttUsername:state.owner,dashboard:{
-        nodes:[node(identity)],signedKeys:[identity],portalOnly:true}}):reply({},401);
+        nodes:[{...node(identity),name:state.setupName??null}],signedKeys:[identity],portalOnly:true}}):reply({},401);
       if (path==='/api/owner/csrf')return reply({csrfToken:'fixture-csrf'});
       if (path==='/api/owner/packet-sharing')return reply({featureEnabled:false,enabled:false,nodeId:identity,destinations:[]});
       if (path==='/api/owner/public-feed')return reply({featureEnabled:false,configured:false,brokerUrl:null,enabled:false,nodeCount:0,eligible:false,recentPacketCount:0,topicFilters:[],lastForwardedAt:null});
@@ -163,15 +163,22 @@ export async function openPage(browser,opts={}) {
           return reply({error:'Session has been revoked'},401);
         }
         if (action==='options')return reply({enabled:state.enabled,owner:state.owner,regions:['ABZ','BFS','CWL','EDI','LHR','MME','NCL'],transport:true,temporary:state.temporary,migration:!!state.owner&&!state.temporary,pending:state.pending});
+        if (action==='availability'){
+          assert.deepEqual(Object.keys(body),['handle']);
+          return body.handle==='occupied'?reply({error:'handle_unavailable'},422):reply({available:true});
+        }
         if (action==='start'){
-          if(body.handle==='occupied')return reply({error:'handle_unavailable'},422);
+          if(body.handle==='occupied'||body.handle==='just-taken')return reply({error:'handle_unavailable'},422);
           state.link=body.operation==='link';
           state.start=body;
           if(!state.owner&&!body.handle)state.generated=true;
           state.username=state.owner||body.handle||'demo-observer';
           return reply({username:state.username,id:'fixture-id',digest:'1'.repeat(64),expires:Date.now()+600000});
         }
-        if(action==='prove')return reply({username:state.username,credentials:!state.owner,linked:state.link});
+        if(action==='prove'){
+          state.setupName=body.setupName;
+          return reply({username:state.username,credentials:!state.owner,linked:state.link});
+        }
         if(action==='credentials'){
           if(state.deliveries++)return reply({},410);
           if(state.lost)return route.abort();

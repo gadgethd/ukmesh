@@ -118,6 +118,15 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
     if (!deviceConfig().dev) return undefined;
     return (await import('../../device/status.js')).ownerDeviceAccess(username);
   };
+  // Apply private labels after dashboard caching and public identity grouping.
+  const ownerView = (dashboard: OwnerDashboard, access: Awaited<ReturnType<typeof deviceAccess>>) => {
+    if (!access) return dashboard;
+    const { setupNames, ...permissions } = access;
+    return { ...dashboard, ...permissions, nodes: dashboard.nodes.map(value => {
+      const node = value as { node_id:string; name:string|null };
+      return !node.name && setupNames[node.node_id] ? { ...node, name:setupNames[node.node_id] } : value;
+    }) };
+  };
   const publicOwnerNodes = async (username: string, owned: string[]) => {
     if (!deviceConfig().dev) return owned;
     const { getOwnerNodeIdsForUsername } = await import('../../owner/ownerAuth.js');
@@ -190,7 +199,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         path: '/',
         maxAge: ttl,
       });
-      res.json({ ok: true, dashboard: { ...dashboard, ...access, mqttDiagnostic: mqttOnboardingDiagnostics.get(mqttUsername) } });
+      res.json({ ok: true, dashboard: { ...ownerView(dashboard, access), mqttDiagnostic: mqttOnboardingDiagnostics.get(mqttUsername) } });
     } catch (err) {
       if ((err as Error).message === 'INVALID_MQTT_CREDENTIALS') {
         res.status(403).json({ error: deviceConfig().dev ? 'Invalid username or password' : 'Invalid MQTT credentials' });
@@ -242,7 +251,7 @@ export function registerOwnerRoutes(router: Router, deps: OwnerRouteDeps): Owner
         console.warn('[owner-session] touch failed', error instanceof Error ? error.message : error);
       });
       res.setHeader('Cache-Control', 'private, no-store');
-      res.json({ ok: true, dashboard: { ...dashboard, ...await deviceAccess(session.mqttUsername), mqttDiagnostic: mqttOnboardingDiagnostics.get(session.mqttUsername) }, mqttUsername: session.mqttUsername });
+      res.json({ ok: true, dashboard: { ...ownerView(dashboard, await deviceAccess(session.mqttUsername)), mqttDiagnostic: mqttOnboardingDiagnostics.get(session.mqttUsername) }, mqttUsername: session.mqttUsername });
     } catch (err) {
       if ((err as Error).message === 'NO_ACTIVE_OWNER_NODE') {
         res.clearCookie(deps.ownerCookieName, { path: '/' });

@@ -141,7 +141,8 @@ test('Profile validation, six decimal location, existing position preservation a
 test('Wi-Fi readiness checks SSID, usable IP and clock before grant activation. A correction does not repeat profile writes',async()=>{
   for(const extra of [{ip:'IP: 0.0.0.0, Signal: 2'},{ip:'IP: 999.2.3.4, Signal: 4'},{time:0},{'wifi.ssid':'Other'}]){
     const d=consoleDevice({'wifi.ssid':profile.ssid,...extra});
-    await assert.rejects(networkReady(d.command,profile.ssid,1),err=>err.recovery==='network');
+    await assert.rejects(networkReady(d.command,profile.ssid,1,undefined,undefined,0),
+      err=>extra.time===0 ? !err.recovery && /Wi-Fi is connected/.test(err.message) : err.recovery==='network');
     assert.equal(d.commands.some(c=>c.startsWith('set ')),false);
   }
   for(const slot of [2,3]){
@@ -168,4 +169,39 @@ test('Signed slot 1 clears previous credentials and audience, confirms settings,
   const denied=consoleDevice({'wifi.ssid':'Example network'});
   await assert.rejects(configureReporting(denied.command,radio,'GLA',async()=>{throw Error('denied')}),/denied/);
   assert.ok(!denied.commands.some(cmd=>/^(set |unset |mqtt )/.test(cmd)));
+});
+
+test('Boot-time getter rejection and missing clock echo retry only the read',async()=>{
+  const port=mock((cmd,history)=>{
+    const first=history.filter(c=>c===cmd).length===1;
+    if(cmd==='get name')return echo(cmd,first?'Error: busy\r\n> stale':'> Hill');
+    if(cmd==='clock')return first?'Clock: 1\r\n':echo(cmd,'Clock: 2');
+    return '';
+  });
+  await withConsole(port,async send=>{
+    assert.equal(await send('get name',s=>s.startsWith('> '),'name'),'> Hill');
+    assert.equal(await send('clock',s=>s.startsWith('Clock: '),'clock'),'Clock: 2');
+  },3000);
+  assert.deepEqual(port.commands,['get name','get name','clock','clock']);
+  const rejected=mock(cmd=>echo(cmd,'Error: private data'));
+  await assert.rejects(withConsole(rejected,send=>send('get name',()=>false,'name')),
+    err=>/Could not read name/.test(err.message)&&!err.message.includes('private data'));
+  assert.equal(rejected.commands.length,2);
+});
+test('A delayed clock can sync on the next firmware retry without changing Wi-Fi',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let elapsed=0;
+  t.mock.method(performance,'now',()=>elapsed);
+  const d=consoleDevice({'wifi.ssid':profile.ssid,time:0});
+  const progress=[];
+  const pending=networkReady(d.command,profile.ssid,8,undefined,message=>progress.push(message));
+  for(let i=0;i<24;i++){
+    await new Promise(resolve=>setImmediate(resolve));
+    if(i===23)d.values.time=Math.floor(Date.now()/1000);
+    elapsed+=3000;
+    t.mock.timers.tick(3000);
+  }
+  await pending;
+  assert.match(progress[0],/Wi-Fi connected/);
+  assert.ok(d.commands.every(cmd=>cmd==='wifi status'||cmd==='clock'));
 });

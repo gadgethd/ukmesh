@@ -40,6 +40,7 @@ export function Password({w}:{w:Wizard}) {
       <button className="site-btn site-btn--ghost" type="button" onClick={download}>Download sign-in details</button>
     </div>
     <p role="status" className="guided-help">{message||'Show reveals the password for 15 seconds. Download saves an unencrypted text file.'}</p>
+    <p>After saving your password, select the repeater over USB to finish signed reporting in MQTT slot 1 for {w.profile.iata}.</p>
     <Tick checked={w.saved} set={w.save}>I have saved my username and password somewhere safe.</Tick>
   </>;
 }
@@ -54,7 +55,8 @@ export function Proof({w}:{w:Wizard}) {
       <div><dt>Account</dt><dd>{w.challenge?.username||w.options?.owner||w.handle||'Generate an owner username'}</dd></div>
       {!w.proofOnly&&<div><dt>Area</dt><dd>{w.profile.iata}</dd></div>}
     </dl>
-    {w.options?.temporary&&<p className="guided-warning">New DEV registrations last one hour from USB proof. Reconnecting won’t extend the test.</p>}
+    {w.options?.temporary&&<p className="guided-warning">New DEV registrations last one hour from USB proof. Reflashing or renaming a repeater with the same public key won’t restart the timer.</p>}
+    {!w.proofOnly&&!w.guest&&<p>Once ownership is confirmed, setup will connect this repeater to UK Mesh using signed reporting in MQTT slot 1.</p>}
     {w.guest&&<p>Next you’ll receive a one-time portal password. It cannot be recovered or replaced.</p>}
     {!w.canEnroll&&w.options&&<p role="alert">Check your owner session and registration availability before continuing.</p>}
   </>;
@@ -65,7 +67,6 @@ export function Report({w}:{w:Wizard}) {
     <p>Registered to <strong>{w.challenge?.username}</strong>. UK Mesh will check the device signature each time it connects.</p>
     <p>If you need to stop, sign in to the owner portal and register this existing repeater again to finish setup. No reflash is needed.</p>
     <p className="guided-warning">This replaces the current broker, username and password in MQTT slot 1. It leaves the other slots untouched. The repeater must have Wi-Fi and a synchronised clock.</p>
-    <Tick checked={w.approved} set={w.approve}>Configure signed reporting for {w.profile.iata} in slot 1 on this repeater.</Tick>
   </>;
 }
 

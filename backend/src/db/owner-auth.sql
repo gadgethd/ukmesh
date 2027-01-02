@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS core.owner_account_nodes (
   PRIMARY KEY (mqtt_username, node_id)
 );
 
+ALTER TABLE IF EXISTS core.owner_account_nodes ADD COLUMN IF NOT EXISTS setup_name TEXT;
 ALTER TABLE core.owner_account_nodes ADD COLUMN IF NOT EXISTS verification_method TEXT;
 ALTER TABLE core.owner_account_nodes ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE core.owner_account_nodes ADD COLUMN IF NOT EXISTS grant_id TEXT;

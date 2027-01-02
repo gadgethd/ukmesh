@@ -10,7 +10,7 @@ import { origin } from './config.js';
 import { newPortalPassword, verifyOwnerLogin } from './password.js';
 
 test('signed enrolment, private owner sessions and legacy publishing', { skip }, async t => {
-  const { sql, auth, claims, config } = await fixture(t);
+  const { sql, auth, claims, config, brokerRequests } = await fixture(t);
   const app = express();
   app.use(express.json());
   const router = express.Router();
@@ -44,8 +44,21 @@ test('signed enrolment, private owner sessions and legacy publishing', { skip },
     assert.equal((await post('start', { ...input, expectedOwner: 'another' })).code, 401);
     for (const handle of ['backend','occupied','bad/name','A']) assert.equal((await post('start', { ...input, handle })).code, 422);
   });
+  await t.test('availability is read-only and checks reserved and broker names', async () => {
+    const check = {handle:input.handle};
+    assert.equal((await post('availability',check,'',origin,'wrong')).code,403);
+    for (const handle of ['occupied','backend','Bad name','']) {
+      assert.equal((await post('availability',{handle})).code,422);
+    }
+    const free = await post('availability',check);
+    assert.equal(free.code,200);
+    assert.deepEqual(free.data,{available:true});
+    assert.equal(free.cookie,'');
+    assert.equal((await sql.query('SELECT 1 FROM core.device_claims')).rowCount,0);
+  });
   const start = await post('start', input);
   assert.equal(start.code, 200);
+  assert.equal((await post('availability',{handle:input.handle})).code,422);
   assert.match(start.cookie, /HttpOnly; Secure; SameSite=Strict/);
   const cookie = start.cookie.split(';')[0]!;
   const { id, digest } = start.data;
@@ -114,6 +127,10 @@ test('signed enrolment, private owner sessions and legacy publishing', { skip },
     assert.equal(status.received, false);
     assert.equal(status.password, undefined);
     assert.equal(status.connected, false);
+  });
+  await t.test('signed signup and activation only query broker username availability', () => {
+    assert.ok(brokerRequests.length > 0);
+    assert.deepEqual([...new Set(brokerRequests)], ['/username-available']);
   });
   await t.test('mixed fleet, pending account access, proof-only and different-owner conflicts', async () => {
     const other = identity();

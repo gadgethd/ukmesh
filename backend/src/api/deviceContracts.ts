@@ -28,7 +28,7 @@ const errors=Object.fromEntries(Object.entries({
 
 const devicePost=(name:string,summary:string,requestSchema:Schema,responseSchema:Schema):ApiContract=>({
   method:'POST',access:'public',path:'/device-enrollment/'+name,summary,requestSchema,responseSchema,
-  queryParameters:[header('Origin',{const:'https://dev.ukmesh.com'}),csrf,...(name==='start'?[]:[registration])],
+  queryParameters:[header('Origin',{const:'https://dev.ukmesh.com'}),csrf,...(name==='start'||name==='availability'?[]:[registration])],
   additionalResponses:errors,
 });
 
@@ -39,12 +39,14 @@ export const deviceContracts: ApiContract[]=[
       temporary:{type:'boolean',description:'New DEV observers expire one hour after USB proof. Reporting stays private.'},
       migration:flag,regions:list({type:'string',pattern:'^[A-Z]{3}$'}),
       pending:object({id,username,device,iata,expires:count})},['enabled','transport','owner','migration','regions'])]}},
+  devicePost('availability','Check a proposed username without reserving it or starting a USB challenge',
+    object({handle:{type:'string',pattern:'^[a-z][a-z0-9-]{0,23}$'}}),object({available:{const:true}})),
   devicePost('start','Reserve a handle and bind a one-use USB challenge to the browser and exact account',
     object({publicKey,operation:{enum:['register','link','migrate']},iata:{type:'string',pattern:'^(?:[A-Z]{3})?$'},
       expectedOwner:{type:['string','null']},handle:{type:'string',pattern:'^[a-z][a-z0-9-]{0,23}$'}},
     ['publicKey','operation','expectedOwner']),object({id,digest:device,expires:{...count,description:'Expiry in Unix milliseconds'},username})),
   devicePost('prove','Consume a USB signature and grant owner access. A link does not enable reporting.',
-    object({id,signature:{type:'string',pattern:'^[a-fA-F0-9]{128}$'}}),object({username,credentials:flag,linked:flag})),
+    object({id,signature:{type:'string',pattern:'^[a-fA-F0-9]{128}$'},setupName:{type:'string',minLength:1,maxLength:31}},['id','signature']),object({username,credentials:flag,linked:flag})),
   devicePost('credentials','Issue the fixed portal password once. No replacement or recovery is available.',
     object({id}),object({username,password:{type:'string',pattern:'^[A-Za-z0-9_-]{24}$',readOnly:true}})),
   devicePost('activate','Approve slot 1 configuration after ownership and any credential acknowledgement',

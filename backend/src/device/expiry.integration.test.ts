@@ -42,7 +42,9 @@ test('one-hour DEV registrations expire without a visitor or a connected broker'
   const owner={v:4 as const,mqttUsername:'trial',sid:session.sessionId,exp:session.expiresAt,gen:0};
   const linked=identity();
   const second=await claims.startClaim({operation:'link',publicKey:linked.key,iata:''},owner,config);
-  await claims.proveClaim({...second,owner},linked.prove(second.digest),config);
+  await assert.rejects(claims.proveClaim({...second,owner},linked.prove(second.digest),config,'a'.repeat(32)), /invalid_request/);
+  await claims.proveClaim({...second,owner},linked.prove(second.digest),config,'Field test');
+  assert.deepEqual((await ownerDeviceAccess('trial')).setupNames,{[linked.key]:'Field test'});
   assert.equal((await ownerDeviceAccess('trial')).signedKeys.length,2);
   // Advance only our isolated database row to the boundary, leaving cleanup paused.
   const expire=(key:string)=>sql.query(`UPDATE core.device_observers SET

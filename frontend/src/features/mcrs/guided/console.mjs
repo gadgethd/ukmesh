@@ -90,6 +90,8 @@ export async function withConsole(port, run, timeoutMs = 8000, signal) {
         throw new SetupError('Invalid USB command. Check your settings.');
       }
       const probe = message === 'version';
+      const retryRead = !preview && (message.startsWith('get ') || message === 'clock');
+      let retried = false;
       const request = encoder.encode(message + '\r');
       let received = false;
       let downloadMode = false;
@@ -120,12 +122,13 @@ export async function withConsole(port, run, timeoutMs = 8000, signal) {
           retry = setInterval(() => {
             if (!failed && writer.desiredSize > 0) writer.write(request).catch(stop);
           }, 1200);
-        } else if (!preview && (readback || message.startsWith('get ') || message === 'board')) {
+        } else if (!preview && (readback || retryRead || message === 'board')) {
           // One read-only recovery for a lost echo. A write is never replayed.
           // If its ACK went missing we require a *new*, fully echoed getter
           // and the exact intended value, even if the original OK arrives late.
           retry = setTimeout(() => {
-            if (failed || writer.desiredSize <= 0) return;
+            if (failed || retried || writer.desiredSize <= 0) return;
+            retried = true;
             if (readback) {
               checking = true;
               expectedEcho = 'get ' + readback.key;
@@ -159,6 +162,19 @@ export async function withConsole(port, run, timeoutMs = 8000, signal) {
             if (checking && line === '> ' + readback.value) return line;
             if (!checking && !probe && matches(line)) return line;
             if (/^(?:Err(?:or)?\b|CLI:|Unknown config:|Not supported|No profile)/i.test(line)) {
+              // A transient CLI rejection during boot can be retried once.
+              // Discard the rest of this chunk and require the new command echo.
+              if (retryRead && !retried) {
+                retried = true;
+                clearTimeout(retry);
+                echoed = false;
+                buffer = '';
+                await wait(350);
+                signal?.throwIfAborted();
+                if (!failed) await writer.write(request);
+                break;
+              }
+              if (retryRead) throw new SetupError('Could not read ' + label + '. Leave the repeater powered on and retry the check.');
               throw new SetupError('The repeater rejected ' + label + '. Check the settings and retry.');
             }
           }
@@ -176,6 +192,7 @@ export async function withConsole(port, run, timeoutMs = 8000, signal) {
         throw new SetupError((received ? 'USB data arrived but no MCRS version was readable.' : 'The USB console opened but sent no data.') +
           ' Close other serial tools, unplug and reconnect USB, then select the repeater again.');
       }
+      if (retryRead) throw new SetupError('No USB reply for ' + label + '. Leave the repeater powered on and retry the check.');
       throw new SetupError('No reply for ' + label + '. Tap RST once, wait five seconds and reconnect.', 'reset');
     }
 

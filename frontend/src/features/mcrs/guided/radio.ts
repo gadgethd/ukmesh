@@ -60,7 +60,7 @@ export function requireSetupBuild(radio:Radio,board?:Board) {
 }
 
 async function get(command:Command,key:string) {
-  return (await command('get '+key,line=>line.startsWith('> '),'saved settings')).slice(2);
+  return (await command('get '+key,line=>line.startsWith('> '),'setting '+key)).slice(2);
 }
 const save=(command:Command,message:string,label:string)=>command(message,expectOk,label);
 
@@ -136,23 +136,37 @@ export async function correctWifi(command:Command,expected:Radio,ssid:string,pas
   await save(command,'reboot','restarting the repeater');
 }
 
-export async function networkReady(command:Command,ssid?:string,attempts=8,signal?:AbortSignal) {
-  let connected=false;
-  for (let i=0;i<attempts;i++) {
+type ReportProgress = (message:string)=>void;
+
+// The Heltec firmware waits 60s after a failed NTP request (10s timeout).
+// Start a separate budget once the expected network has a usable address.
+export async function networkReady(command:Command,ssid?:string,attempts=8,signal?:AbortSignal,
+  progress?:ReportProgress,clockWaitMs=90_000) {
+  let clockDeadline:number|undefined;
+  let misses=0;
+  while (true) {
     signal?.throwIfAborted();
-    connected=await readWifiStatus(command,ssid);
-    if (connected) {
-      const time=await command('clock',line=>/^Clock: [0-9]+$/.test(line),'checking the clock');
-      const seconds=Number(time.slice(7));
-      if (seconds>=1704067200 && Math.abs(Date.now()/1000-seconds)<60) return;
+    if (!await readWifiStatus(command,ssid)) {
+      if (++misses>=attempts) throw new SetupError(
+        'The repeater has no working Wi-Fi address yet. Check the network, then retry the connection check.','network');
+      progress?.('Waiting for a Wi-Fi address');
+      await wait(1500);
+      continue;
     }
-    if (i+1<attempts) await wait(1500);
+    misses=0;
+    clockDeadline??=performance.now()+clockWaitMs;
+    const time=await command('clock',line=>/^Clock: [0-9]+$/.test(line),'the repeater clock');
+    const seconds=Number(time.slice(7));
+    if (seconds>=1704067200 && Math.abs(Date.now()/1000-seconds)<60) return;
+    const remaining=clockDeadline-performance.now();
+    if (remaining<=0) throw new SetupError(
+      'Wi-Fi is connected, but the clocks still disagree. Check your computer’s time and the network’s internet access, then try again. Leave the repeater powered on.');
+    progress?.('Wi-Fi connected. Waiting for the repeater clock to sync. Checking automatically for up to '+Math.ceil(remaining/1000)+' more seconds.');
+    await wait(Math.min(3000,remaining));
   }
-  throw new SetupError(connected?'Wi-Fi is connected. The clock is still out of sync. Wait for the repeater to set its time, then check again.':
-    'The repeater has no working Wi-Fi address yet. Check the network, then retry the connection check.','network');
 }
 
-export async function verifyProfile(command:Command,expected:Radio,p:ProfileCheck,signal?:AbortSignal) {
+export async function verifyProfile(command:Command,expected:Radio,p:ProfileCheck,signal?:AbortSignal,progress?:ReportProgress) {
   const radio=await identify(command,expected);
   const checks:Record<string,string>={
     name:p.name,radio:'869.618,62.500,8,8',tx:'14',dutycycle:'10',repeat:'on','radio.rxgain':String(!p.powerSaving),
@@ -171,19 +185,23 @@ export async function verifyProfile(command:Command,expected:Radio,p:ProfileChec
       throw new SetupError('The routing region doesn’t match your review. Check the saved regions.','profile');
     }
   }
-  if (p.wifi) await networkReady(command,p.ssid,8,signal);
+  if (p.wifi) await networkReady(command,p.ssid,8,signal,progress);
   return radio;
 }
 
-export async function verifySetup(port:SerialPort,expected:Radio,p:ProfileCheck,signal?:AbortSignal) {
-  return withConsole(port,async(command,peek)=>screen(await verifyProfile(command,expected,p,signal),peek),8000,signal);
+export async function verifySetup(port:SerialPort,expected:Radio,p:ProfileCheck,signal?:AbortSignal,progress?:ReportProgress) {
+  return withConsole(port,async(command,peek)=>screen(await verifyProfile(command,expected,p,signal,progress),peek),8000,signal);
 }
 
-export async function proveWithRadio(port:SerialPort,expected:Radio,digest:string,signal?:AbortSignal) {
-  return withConsole(port,async command=>{
+export async function proveWithRadio(port:SerialPort,expected:Radio,digest:string,signal?:AbortSignal,verifiedName?:string) {
+  return withConsole(port,async (command,peek)=>{
     requireSetupBuild(await identify(command,expected));
-    try { return await signChallenge(command,expected.key,digest); }
+    let signature:string;
+    try { signature=await signChallenge(command,expected.key,digest); }
     catch { throw new SetupError('USB ownership signing failed. Reconnect the original board running the supported DEV firmware.'); }
+    // A missing display label shouldn't prevent an otherwise valid proof.
+    const name=verifiedName ?? (await peek('get name',line=>line.startsWith('> ')))?.slice(2) ?? '';
+    return {signature,setupName:serialText(name,1,31)?name:undefined};
   },8000,signal);
 }
 
@@ -194,19 +212,19 @@ async function slotMatches(command:Command,iata:string,host:string) {
   return true;
 }
 
-export async function verifyReporting(command:Command,expected:Radio,iata:string,signal?:AbortSignal) {
+export async function verifyReporting(command:Command,expected:Radio,iata:string,signal?:AbortSignal,progress?:ReportProgress) {
   requireSetupBuild(await identify(command,expected));
   if (!await slotMatches(command,iata,signedUrl)) {
     throw new SetupError('Slot 1 doesn’t match the registration. No commands were repeated. Review the change to finish setup.','profile');
   }
-  await networkReady(command,undefined,4,signal);
+  await networkReady(command,undefined,4,signal,progress);
 }
 
 export async function configureReporting(command:Command,expected:Radio,iata:string,activate:()=>Promise<void>,signal?:AbortSignal,
-  writing:()=>void=()=>{}) {
+  writing:()=>void=()=>{},progress?:ReportProgress) {
   if (!requiredIata.test(iata)) throw new SetupError('Choose a reporting area.');
   requireSetupBuild(await identify(command,expected));
-  await networkReady(command,undefined,4,signal);
+  await networkReady(command,undefined,4,signal,progress);
   await activate();
   await checkDevice(command,expected.key).catch(()=>{throw new SetupError('Reconnect the original repeater. No reporting settings were written.');});
   const set=(key:string,value:string)=>save(command,'set mqtt.1.'+key+' '+value,'configuring reporting in slot 1');

@@ -110,12 +110,20 @@ export function AccountChoice({w}:{w:Wizard}) {
       <><p role="status">Signed registration is unavailable for this session. You can use <Link to="/flash?mode=manual">manual setup</Link>{w.newProfile?' or continue without reporting':''}.</p>
       <button type="button" className="site-btn site-btn--ghost" onClick={w.recheck}>Check again</button></>:
       <>
+        <p>UK Mesh requires signed reporting. Setup replaces the broker and credentials in MQTT slot 1 after ownership is confirmed. Other MQTT slots stay unchanged.</p>
         {w.options.temporary&&<p className="guided-warning">Reporting stays private. DEV removes each new observer after one hour, even if it stays online.</p>}
         {w.options.owner?<p>Link this device to <strong>{w.options.owner}</strong>. Your sign-in stays the same.</p>:<>
           <p>Already have an account? <Link to="/login">Sign in to your owner portal</Link> before registering an existing repeater.</p>
           <label>Owner username (optional)
             <input value={w.handle} onChange={e=>w.name(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={24} placeholder="Generate a username for me"/>
           </label>
+          <div role="status" className="guided-help">
+            {w.availability==='checking'&&'Checking username…'}
+            {w.availability==='available'&&'Username available. It will be reserved when you prove ownership.'}
+            {w.availability==='taken'&&'That username is unavailable. Choose another or sign in to your existing account.'}
+            {w.availability==='invalid'&&'Start with a lowercase letter and use only lowercase letters, numbers or hyphens.'}
+            {w.availability==='failed'&&<>Couldn’t check this username. <button type="button" className="site-btn site-btn--ghost" onClick={w.retryHandle}>Try again</button></>}
+          </div>
           <p className="guided-help">Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens. Your password is issued once and cannot be replaced.</p>
         </>}
         <label>Reporting area (IATA)

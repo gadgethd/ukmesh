@@ -70,9 +70,13 @@ export async function matchesPending(publicKey:string,device:string) {
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(publicKey.toUpperCase()));
   return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')===device;
 }
+export async function checkHandle(handle:string,signal:AbortSignal) {
+  const result=await request<{available:boolean}>('device-enrollment/availability',signal,{handle});
+  if (result?.available!==true) throw new EnrollmentError(503);
+}
 export const start=(publicKey:string,operation:Operation,iata:string,expectedOwner:string|null,handle:string,signal:AbortSignal)=>
   request<Challenge>('device-enrollment/start',signal,{publicKey,operation,iata,expectedOwner,handle:expectedOwner?undefined:handle||undefined});
-export const prove=(id:string,signature:string,signal:AbortSignal)=>request<Claim>('device-enrollment/prove',signal,{id,signature});
+export const prove=(id:string,signature:string,signal:AbortSignal,setupName?:string)=>request<Claim>('device-enrollment/prove',signal,{id,signature,setupName});
 export async function credentials(id:string,signal:AbortSignal) {
   const value=await request<Credentials>('device-enrollment/credentials',signal,{id});
   if (typeof value?.password!=='string'||!/^[\w-]{24}$/.test(value.password) ||

@@ -18,14 +18,14 @@ const titles:Record<Step,string>={
   antenna:'Attach the antenna first',board:'Choose your board',details:'Name your repeater',
   flash:'Flash the firmware',boot:'Check the installed firmware',wifi:'Connect to Wi-Fi',location:'Choose a public location',
   correct:'Correct your Wi-Fi',network:'Report to UK Mesh',review:'Review your setup',verify:'Check your saved settings',proof:'Prove ownership',
-  password:'Save your owner password',report:'Enable signed reporting',reportCheck:'Check the reporting settings',waiting:'Check reporting',done:'Setup complete',
+  password:'Save your owner password',report:'Connect to UK Mesh',reportCheck:'Check the reporting settings',waiting:'Check reporting',done:'Setup complete',
   connect:'Connect your repeater',version:'Check your version',update:'Update the application',
   restart:'Verify the restart',linked:'Repeater linked',
 };
 const actions:Partial<Record<Step,string>>={
   antenna:'Antenna attached',board:'Continue',details:'Continue',flash:'Flash MCRS',boot:'Connect and check',wifi:'Continue',
   location:'Continue',network:'Continue',review:'Apply settings',verify:'Check again',correct:'Save Wi-Fi and restart',proof:'Prove ownership',
-  password:'Get my password',report:'Configure reporting',reportCheck:'Check slot 1',connect:'Connect by USB',version:'Review update',update:'Install update',restart:'Verify update',
+  password:'Get my password',report:'Retry connection',reportCheck:'Check slot 1',connect:'Connect by USB',version:'Review update',update:'Install update',restart:'Verify update',
 };
 
 function ProgressRail({w}:{w:Wizard}) {
@@ -91,7 +91,7 @@ function Task({w}:{w:Wizard}) {
       </dl>
       <p>Connect USB, hold {w.board?.id==='heltec-wsl3'?'USER':'PRG'}, tap RST and release both. Choose the matching port when prompted.</p>
       <p className="guided-warning">This overwrites the current firmware. Old Wi-Fi or broker settings may still be active after restart until you apply the new profile.</p>
-      <Tick checked={w.confirmed} set={w.confirm}>I checked the printed model, attached the antenna and backed up anything I need.</Tick>
+      <Tick checked={w.confirmed} set={w.confirm}>I checked the board model, attached the antenna and backed up anything I need.</Tick>
       <p className="guided-help"><a href={notices} target="_blank" rel="noreferrer">Software notices</a> · <a href={'/mcrs-firmware/'+pinned.revision+'/LICENSE.txt'} target="_blank" rel="noreferrer">Firmware licence</a></p>
     </>;
     case 'boot': return <p>Leave USB connected. Select the same repeater again to read its model, firmware and identity. If the board stays in download mode, tap RST once and wait five seconds.</p>;
@@ -145,9 +145,9 @@ export default function GuidedFlasher(props:WizardProps) {
   const noUpgrade=w.step==='version'&&updateDecision(w.radio!,w.updates!)!=='offer';
   const disabled=w.busy || (usb&&!w.supported) || (w.step==='board'&&!w.board) ||
     (['flash','update','correct'].includes(w.step)&&!w.confirmed) || (w.step==='password'&&(w.lost||!!w.password&&!w.saved)) ||
-    (w.step==='connect'&&w.journey==='register'&&!w.options) || (w.step==='proof'&&!w.canEnroll) || (w.step==='network'&&w.reporting&&!w.canEnroll) || (w.step==='report'&&!w.approved);
+    (w.step==='connect'&&w.journey==='register'&&!w.options) || (w.step==='proof'&&!w.canEnroll) || (w.step==='network'&&w.reporting&&(!w.canEnroll||!w.handleReady));
   const heading=w.step==='done'&&w.updating?'Update verified':titles[w.step];
-  const label=w.step==='password'&&w.password?'Continue':w.step==='proof'&&w.proofOnly?'Verify and link':actions[w.step];
+  const label=w.step==='password'&&w.password?'Connect to UK Mesh':w.step==='proof'&&w.proofOnly?'Verify and link':actions[w.step];
   const canStartOver=!w.busy&&!w.password&&w.step!=='password';
   return <div className={'mcrs-page guided-mcrs '+(inline?'mcrs-owner':'site-content')} data-step={w.step}>
     {!inline&&<SitePageHeader title="Become an observer" subtitle="Radio setup"/>}

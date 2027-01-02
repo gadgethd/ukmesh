@@ -3,7 +3,7 @@
 .observer-check {
   container-type:inline-size;
   display: grid;
-  gap: 16px;
+  gap: 12px;
   padding: clamp(16px,2vw,28px);
   border: 1px solid var(--border);
   border-radius: var(--flow-edge,var(--ukmesh-radius));
@@ -38,3 +38,8 @@
 .observer-check :is(dd,dt) { margin:0; }
 .observer-check dd { font-weight:550; font-variant-numeric:tabular-nums; }
 .observer-check a { justify-self:start; }
+
+.observer-check .observer-connection { border-top:1px solid var(--border); padding-top:12px; }
+.observer-check .observer-connection summary { cursor:pointer; font-weight:550; }
+.observer-check .observer-connection summary::marker { color:var(--accent); }
+.observer-check .observer-connection dl { margin-top:12px; }

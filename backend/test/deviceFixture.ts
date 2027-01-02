@@ -30,7 +30,9 @@ export async function fixture(t: TestContext) {
   }
   const dir = mkdtempSync(join(tmpdir(), 'signed-device-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const brokerRequests: string[] = [];
   const inventory = createServer((req, res) => {
+    brokerRequests.push(req.url ?? '');
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
@@ -67,7 +69,7 @@ export async function fixture(t: TestContext) {
     await claims.activateClaim(binding, device.key, config);
     return { ...device, ...credentials, binding };
   }
-  return { sql, auth, claims, config, register, addCleanup: db.addCleanup };
+  return { sql, auth, claims, config, register, brokerRequests, addCleanup: db.addCleanup };
 }
 
 export function login(device: ReturnType<typeof identity>, seconds = Math.floor(Date.now()/1000), overrides = {}) {

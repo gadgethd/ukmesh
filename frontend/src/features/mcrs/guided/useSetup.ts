@@ -34,7 +34,6 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
   const [password,setPassword]=useState<account.Credentials>();
   const [lost,setLost]=useState(false);
   const [saved,save]=useState(false);
-  const [approved,approve]=useState(false);
   const [confirmed,confirm]=useState(false);
   const [updates,setUpdates]=useState<Updates>();
   const [busy,working]=useState(false);
@@ -55,6 +54,28 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
   const guest=options?.enabled && !options.owner;
   const canEnroll=!!(options?.enabled && (proofOnly || options.transport) &&
     (!owner||owner===options.owner) && (!proofOnly||options.owner) && (journey!=='migrate'||options.migration));
+
+  const candidate=step==='network' && canEnroll && guest && reporting ? handle : '';
+  const [checked,setChecked]=useState<{name:string;status:'available'|'taken'|'failed'}>();
+  const [retryCount,retry]=useState(0);
+  const valid=/^[a-z][a-z0-9-]{0,23}$/.test(candidate);
+  const availability=!candidate?'skip':!valid?'invalid':checked?.name===candidate?checked.status:'checking';
+  const handleReady=availability==='skip'||availability==='available';
+  useEffect(()=>{
+    setChecked(undefined);
+    if (!valid) return;
+    const controller=new AbortController();
+    const timer=setTimeout(async()=>{
+      try {
+        await account.checkHandle(candidate,controller.signal);
+        if (!controller.signal.aborted) setChecked({name:candidate,status:'available'});
+      } catch (error) {
+        if (!controller.signal.aborted) setChecked({name:candidate,status:
+          error instanceof account.EnrollmentError && error.code===422?'taken':'failed'});
+      }
+    },500);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[candidate,valid,retryCount]);
 
   useEffect(()=>{
     if (updating) return;
@@ -108,7 +129,7 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
     if (task.current || password || step==='password') return;
     markApplied(false);draft({ssid:'',password:''});
     setJourney(kind);
-    choose(undefined);setRadio(undefined);confirm(false);approve(false);save(false);
+    choose(undefined);setRadio(undefined);confirm(false);save(false);
     share(kind!=='remote');name('');setChallenge(undefined);setPassword(undefined);setLost(false);setUpdates(undefined);
     edit({...emptyProfile,powerSaving:kind==='remote',wifi:kind!=='remote'});
     go('antenna');
@@ -157,6 +178,23 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
     if (!proofOnly && !options!.regions.includes(profile.iata)) throw new SetupError('Choose the nearest reporting area.');
     if (guest && handle && !/^[a-z][a-z0-9-]{0,23}$/.test(handle)) throw new SetupError('Use up to 24 lowercase letters, numbers or hyphens. Start with a letter.');
   };
+  async function finishReporting(port:SerialPort,signal:AbortSignal,device:Radio,id:string) {
+    go('report');
+    report('Checking Wi-Fi, time and repeater identity');
+    let writing=false;
+    try {
+      await withConsole(port,cmd=>configureReporting(cmd,device,profile.iata,async()=>{
+        report('Enabling signed reporting in slot 1');
+        const activation=await account.activate(id,device.key,signal);
+        if (!activation.active) throw new SetupError('The registration is saved. Reconnect to finish reporting.');
+      },signal,()=>{writing=true;},report),8000,signal);
+    } catch (error) {
+      if (writing) go('reportCheck');
+      throw error;
+    }
+    go('waiting');
+  }
+
   function next() {
     fail('');
     try {
@@ -214,6 +252,7 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
           go(profile.wifi?'network':'review');break;
         }
         case 'network':
+          if (!handleReady) return;
           if (reporting) checkNetwork();
           go(newProfile&&!applied?'review':reporting?'proof':'done');break;
         case 'correct': {
@@ -258,7 +297,7 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
             }
             report('Checking saved settings'+(profile.wifi?', Wi-Fi and clock':''));
             signal.throwIfAborted();
-            const actual=await verifySetup(port,radio,profile,signal);
+            const actual=await verifySetup(port,radio,profile,signal,report);
             setRadio(actual);markApplied(true);
             go(reporting?'proof':'done');
           });break;
@@ -274,23 +313,30 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
               setChallenge(transaction);
             }
             report('Verifying ownership over USB');
-            const signature=await proveWithRadio(port,radio,transaction.digest,signal);
+            const {signature,setupName}=await proveWithRadio(port,radio,transaction.digest,signal,applied?profile.name:undefined);
             const {id}=transaction;
             try {
-              const result=await account.prove(id,signature,signal);
-              go(result.linked?'linked':result.credentials?'password':'report');
+              const result=await account.prove(id,signature,signal,setupName);
+              if (result.linked || proofOnly) return go('linked');
+              if (result.credentials) return go('password');
             } catch(error) {
               // The server might have committed before the response was lost.
               const state=await account.reporting(id,signal).catch(()=>undefined);
               if (!state?.proved) throw error;
-              if (guest && !state.credentials) { setLost(true);go('password'); }
-              else go(proofOnly?'linked':state.credentials?'password':'report');
+              if (proofOnly) return go('linked');
+              if (guest && !state.credentials) setLost(true);
+              if (guest || state.credentials) return go('password');
             }
+            if (guest) {setLost(true);return go('password');}
+            await finishReporting(port,signal,radio,id);
           });break;
         case 'password':
           if (lost || !challenge) return;
           if (password) {
-            if (saved) { setPassword(undefined);go('report'); }
+            if (saved && radio) connectTask(async(port,signal)=>{
+              setPassword(undefined);
+              await finishReporting(port,signal,radio,challenge.id);
+            });
             return;
           }
           void run(async signal=>{
@@ -303,27 +349,13 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
             }
           });break;
         case 'report':
-          if (!radio || !challenge || !approved || (guest && !saved)) return;
-          connectTask(async(port,signal)=>{
-            report('Checking Wi-Fi, time and repeater identity');
-            let writing=false;
-            try {
-              await withConsole(port,cmd=>configureReporting(cmd,radio,profile.iata,async()=>{
-                report('Enabling signed reporting in slot 1');
-                const activation=await account.activate(challenge.id,radio.key,signal);
-                if (!activation.active) throw new SetupError('The registration is saved. Reconnect to finish reporting.');
-              },signal,()=>{writing=true;}),8000,signal);
-            } catch (error) {
-              if (writing) {approve(false);go('reportCheck');}
-              throw error;
-            }
-            go('waiting');
-          });break;
+          if (!radio || !challenge || proofOnly || (guest && !saved)) return;
+          connectTask((port,signal)=>finishReporting(port,signal,radio,challenge.id));break;
         case 'reportCheck':
           if (!radio || !challenge) return;
           connectTask(async(port,signal)=>{
             report('Checking the saved reporting settings');
-            await withConsole(port,cmd=>verifyReporting(cmd,radio,profile.iata,signal),8000,signal);
+            await withConsole(port,cmd=>verifyReporting(cmd,radio,profile.iata,signal,report),8000,signal);
             go('waiting');
           });break;
         case 'version':
@@ -363,7 +395,7 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
     waiting:'network',done:'complete',connect:'connect',version:'checked',update:'connect',restart:'retry',linked:'checked',
   } as const)[step]);
   return {journey,select,step,board,choose,radio,profile,change,reporting,share,handle,name,options,canEnroll,
-    recheck:()=>reload(n=>n+1),reviewSlot:()=>go('report'),challenge,password,saved,save,lost,confirmed,confirm,approved,approve,updates,
+    recheck:()=>reload(n=>n+1),reviewSlot:()=>go('report'),challenge,password,saved,save,lost,confirmed,confirm,availability,handleReady,retryHandle:()=>retry(n=>n+1),updates,
     wifiDraft,draft,fixNetwork,applied,error,progress,percent,busy,guide,currentStep,next,back:back(),newProfile,proofOnly,guest,updating,supported,recovery};
 }
 export type Wizard=ReturnType<typeof useSetup>;

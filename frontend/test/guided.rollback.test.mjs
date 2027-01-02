@@ -55,7 +55,7 @@ test('Independent catalogue restore, baseline Glass rollback and guided re-enabl
     await field('Admin password').fill(admin);
     await field('Confirm admin password').fill(admin);
     await click('Continue');await step('flash');
-    await page.getByRole('checkbox',{name:/printed model/}).check();
+    await page.getByRole('checkbox',{name:/I checked the board model, attached the antenna and backed up anything I need/}).check();
     await click('Flash MCRS');
     await expect(page.locator('.guided-feedback')).toContainText('Nothing was written');
     assert.equal((await fixture()).flashes.length,0);

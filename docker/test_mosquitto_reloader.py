@@ -372,7 +372,8 @@ class ReloadHttpContractTests(unittest.TestCase):
     @mock.patch.dict(os.environ, {"MQTT_SELF_ENROLLMENT": "false", "UKMESH_DEVICE_INVENTORY": "true",
                                   "UKMESH_DEVICE_ENV": "dev", "UKMESH_DEVICE_ORIGIN": "https://dev.ukmesh.com"})
     @mock.patch.object(reloader, "install_credential")
-    def test_dev_inventory_is_authenticated_read_only(self, install: mock.Mock) -> None:
+    @mock.patch.object(reloader, "signal_and_wait_for_reload")
+    def test_dev_inventory_is_authenticated_read_only(self, signal_reload: mock.Mock, install: mock.Mock) -> None:
         path = "/username-available"
         body = b'{"username":"fixture"}'
         with tempfile.TemporaryDirectory() as directory:
@@ -388,6 +389,7 @@ class ReloadHttpContractTests(unittest.TestCase):
                     self.assertEqual(self.request(self.TOKEN, path, body), 404)
             self.assertEqual(inventory.read_text(), "obs.other:fixture\n")
         install.assert_not_called()
+        signal_reload.assert_not_called()
 
     @mock.patch.object(reloader, "ensure_log_permissions")
     @mock.patch.object(reloader, "signal_and_wait_for_reload", return_value=True)

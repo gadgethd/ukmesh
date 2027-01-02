@@ -52,13 +52,15 @@ export async function ownerVerification(key: string, username: string) {
 // individually addressable. Never infer permission from a matching display name.
 export async function ownerDeviceAccess(username: string) {
   return transaction(async client => {
-    const result = await client.query<{login_method:string; keys:string[]}>(`SELECT a.login_method,
+    const result = await client.query<{login_method:string; keys:string[]; names:Record<string,string>|null}>(`SELECT a.login_method,
+        jsonb_object_agg(d.node_id,n.setup_name) FILTER (WHERE d.node_id IS NOT NULL AND n.setup_name IS NOT NULL
+          AND d.migration IS DISTINCT FROM 'rollback') AS names,
         coalesce(array_agg(d.node_id ORDER BY d.node_id) FILTER (WHERE d.node_id IS NOT NULL AND d.migration IS DISTINCT FROM 'rollback'), ARRAY[]::text[]) AS keys
       FROM core.owner_accounts a
       LEFT JOIN core.owner_account_nodes n ON n.mqtt_username=a.mqtt_username AND n.verified_at IS NOT NULL AND n.revoked_at IS NULL
       LEFT JOIN core.device_observers d ON d.node_id=n.node_id AND d.mqtt_username=a.mqtt_username
         AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())
       WHERE a.mqtt_username=$1 AND a.is_active GROUP BY a.login_method`,[username]);
-    return { portalOnly: result.rows[0]?.login_method !== 'mqtt', signedKeys: result.rows[0]?.keys ?? [] };
+    return { setupNames: result.rows[0]?.names ?? {}, portalOnly: result.rows[0]?.login_method !== 'mqtt', signedKeys: result.rows[0]?.keys ?? [] };
   });
 }

@@ -16,7 +16,7 @@ const cookie = '__Host-ukmesh-device';
 const throttle = (limit: number, windowMs = 60_000) =>
   rateLimit({ limit, windowMs, legacyHeaders: false, standardHeaders: 'draft-7', message: { error: 'rate' } });
 const fields = {
-  start: ['operation','publicKey','expectedOwner','iata','handle'], prove: ['id','signature'],
+  availability: ['handle'], start: ['operation','publicKey','expectedOwner','iata','handle'], prove: ['id','signature','setupName'],
   credentials: ['id'], activate: ['id','publicKey','confirm','saved'], status: [],
 };
 function forbiddenOrigin(req: Request) {
@@ -60,11 +60,11 @@ export function registerDeviceEnrollment(router: Router, ports: Ports) {
         || !verifyDoubleSubmitCsrf(req, 'meshcore_owner_csrf')))) { res.status(403).json({error:'origin_or_csrf'}); return; }
     next();
   });
-  const handle = (action: 'start'|'prove'|'credentials'|'activate'|'status'): RequestHandler => async (req, res) => {
+  const handle = (action: keyof typeof fields): RequestHandler => async (req, res) => {
     try {
       const owner = ports.getOwnerSession(req);
       if (owner && !await ports.requireOwnerSession(req, res)) return;
-      const { startClaim, proveClaim, activateClaim, deliverCredentials, pendingDelivery } = await import('../../device/claims.js');
+      const { checkHandle, startClaim, proveClaim, activateClaim, deliverCredentials, pendingDelivery } = await import('../../device/claims.js');
       const body = req.body ?? {};
       const allowed: readonly string[] = fields[action];
       if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(name=>!allowed.includes(name))) {
@@ -73,6 +73,11 @@ export function registerDeviceEnrollment(router: Router, ports: Ports) {
       const binding = { session: readCookie(req.headers.cookie, cookie) ?? '', owner,
         id: action === 'status' ? req.get('x-registration-id') ?? '' : body.id };
       switch (action) {
+        case 'availability':
+          if (owner) throw new DeviceError('account_changed',401);
+          await checkHandle(body.handle);
+          res.json({available:true});
+          break;
         case 'start': {
           if (body.expectedOwner !== (owner?.mqttUsername ?? null)) throw new DeviceError('account_changed', 401);
           if (await pendingDelivery(binding.session)) throw new DeviceError('delivery_pending', 409);
@@ -82,7 +87,7 @@ export function registerDeviceEnrollment(router: Router, ports: Ports) {
           break;
         }
         case 'prove': {
-          const result = await proveClaim(binding, body.signature, config);
+          const result = await proveClaim(binding, body.signature, config, body.setupName);
           ports.invalidateOwnerNodeIdCache(result.username);
           ports.clearOwnerCache(result.username);
           res.json(result);
@@ -107,6 +112,7 @@ export function registerDeviceEnrollment(router: Router, ports: Ports) {
       res.status(problem.status).json({ error: problem.category });
     }
   };
+  router.post(path + '/availability', throttle(20), handle('availability'));
   router.post(path + '/start', throttle(config.starts, 3_600_000), handle('start'));
   router.post(path + '/prove', throttle(12), handle('prove'));
   router.post(path + '/credentials', throttle(6), handle('credentials'));
