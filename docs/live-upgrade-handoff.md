@@ -64,15 +64,22 @@ git diff --name-status "${live:?previous deployed source SHA}" "$release" -- 'ba
 ```bash
 set -euo pipefail
 api="${SITE_ORIGIN:?approved website origin without trailing slash}/tools/corescope/api"
-for path in health nodes/reported network-status mqtt/status perf audio-lab/buckets; do
+for path in health network-status mqtt/status perf audio-lab/buckets; do
   curl -fsS --max-time 30 "$api/$path" | jq -e 'type == "object" or type == "array"' >/dev/null
 done
+coverage=$(curl -fsS --max-time 30 "$api/config/client" | jq -r .clientRxCoverage)
+case "$coverage" in
+  true) curl -fsS --max-time 30 "$api/nodes/reported" | jq -e 'type == "object"' >/dev/null ;;
+  false) test "$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$api/nodes/reported")" = 404 ;;
+  *) echo 'Cannot determine the coverage setting' >&2; exit 1 ;;
+esac
 curl -fsS --max-time 30 --json '{"hex":"0200"}' "$api/decode" | jq -e . >/dev/null
 curl -fsS --max-time 30 --json '{"prefixes":["aa"]}' "$api/paths/inspect" | jq -e . >/dev/null
 curl -fsS --max-time 30 --json '{"hashes":["abc123"]}' "$api/packets/observations" | jq -e . >/dev/null
 ```
 
-For missing routes check the running CoreScope revision against the pinned
+A disabled client coverage feature intentionally returns 404 for reported
+nodes. Preserve that setting. For unexpected missing routes check the running CoreScope revision against the pinned
 submodule and confirm the website image and companion origin mount include
 the same release's proxy rules. A DEV site can have a separate gateway.
 Do not edit the external projects.

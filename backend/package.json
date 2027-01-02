@@ -39,7 +39,7 @@
     "test:device:journey": "node --import tsx --test test/guidedJourney.mjs",
     "test:device:relay": "node --import tsx --test test/relayLifecycle.mjs",
     "test:device:interop": "node --import tsx --test test/firmwareWire.mjs",
-    "test:owner-integration": "timeout 120s node --import tsx --test src/owner/ownerAuth*.integration.test.ts src/owner/enrollmentStore.integration.test.ts",
+    "test:owner-integration": "timeout 120s node --import tsx --test src/owner/ownerAuth*.integration.test.ts src/owner/enrollmentStore.integration.test.ts src/device/signupDefaults.integration.test.ts",
     "test:analysis-integration": "node scripts/run-analysis-integration.mjs",
     "test:schema-fixtures": "timeout 400s node --import tsx --test src/owner/packetShareRepository.integration.test.ts src/spam/repository.integration.test.ts src/db/nodeNameHistory.integration.test.ts",
     "test:owner-last-hop-integration": "timeout 120s node --import tsx --test src/owner/ownerService.integration.test.ts",
