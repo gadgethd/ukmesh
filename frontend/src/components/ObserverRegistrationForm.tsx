@@ -3,12 +3,12 @@ import { DeviceEnrollmentForm, type ConnectedObserver } from './DeviceEnrollment
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '../utils/api.js';
 
-function OperatorRegistrationForm() {
+export function OperatorRegistrationForm() {
   const [publicKey, setPublicKey] = useState('');
   const [iata, setIata] = useState('');
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{text:string; error:boolean} | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -26,27 +26,30 @@ function OperatorRegistrationForm() {
       body: JSON.stringify({ publicKey, iata, name, contact }),
       signal: controller.signal,
     }, { maxBytes: 64 * 1024, readErrorMessage: true,
-      validate: (value): value is { requestId: string } => !!value && typeof value === 'object'
+      validate: (value): value is { requestId: string; status?:string } => !!value && typeof value === 'object'
         && 'requestId' in value && typeof value.requestId === 'string',
     })
       .then((value) => {
         if (controller.signal.aborted) return;
-        setMessage(`Request ${value.requestId ?? ''} submitted. An operator will provision the MQTT account.`);
+        setMessage({error:false, text:value.status==='already_received'
+          ? `We already received request ${value.requestId}. You don’t need to submit it again.`
+          : `Request ${value.requestId} received. An operator will review it before setting up MQTT access.`});
       })
-      .catch((error: Error) => { if (!controller.signal.aborted) setMessage(error.message); })
+      .catch((error: Error) => { if (!controller.signal.aborted) setMessage({error:true,text:error.message}); })
       .finally(() => { if (!controller.signal.aborted) setSubmitting(false); });
   };
 
   return (
     <form className="observer-registration" onSubmit={submit}>
-      <label>Observer public key<input value={publicKey} onChange={(event) => setPublicKey(event.target.value)} maxLength={64} required /></label>
-      <label>IATA region<input value={iata} onChange={(event) => setIata(event.target.value.toUpperCase())} maxLength={8} required /></label>
-      <label>Display name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} /></label>
-      <label>Discord/email contact<input value={contact} onChange={(event) => setContact(event.target.value)} maxLength={200} required /></label>
+      <p>For a configured observer or Linux bridge, request MQTT access from a UK Mesh operator. They’ll review the details and use your contact information to follow up.</p>
+      <label>Observer public key<input value={publicKey} onChange={(event) => setPublicKey(event.target.value)} spellCheck={false} pattern="[A-Fa-f0-9]{64}" title="Enter the 64 hexadecimal characters of your public key" required /></label>
+      <label>Reporting area (IATA)<input value={iata} onChange={(event) => setIata(event.target.value.toUpperCase())} pattern="[A-Z0-9]{2,8}" title="Enter your area code, for example MME" maxLength={8} required /></label>
+      <label>Display name (optional)<input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} /></label>
+      <label>Discord username or email address<input value={contact} onChange={(event) => setContact(event.target.value)} minLength={3} maxLength={200} required /></label>
       <button type="submit" className="site-btn site-btn--primary" disabled={submitting}>
-        {submitting ? 'Submitting…' : 'Request MQTT observer user'}
+        {submitting ? 'Submitting…' : 'Request manual registration'}
       </button>
-      {message && <p className="prose-note" role="status">{message}</p>}
+      {message && <p className="prose-note" role={message.error?'alert':'status'}>{message.text}</p>}
     </form>
   );
 }

@@ -60,8 +60,7 @@
   align-items: center;
   gap: 6px;
 }
-.site-header__page-actions .site-btn { min-inline-size: 44px; gap: 6px; padding-inline: 9px; }
-.site-header__page-actions svg { flex: none; }
+
 .site-header__page-actions .site-btn::after { content: attr(aria-label); }
 .site-header__page-status {
   position: absolute;
@@ -81,15 +80,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 11px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg-base);
   color: var(--text-secondary);
-  font: 600 13px var(--font-body);
   text-decoration: none;
   cursor: pointer;
 }

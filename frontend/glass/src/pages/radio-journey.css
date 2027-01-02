@@ -63,7 +63,7 @@
 .radio-register aside{padding:var(--flow-pad);border:1px solid var(--border);border-radius:var(--flow-edge);background:var(--bg-panel-alt)}
 .radio-register aside h3{margin:0 0 8px;font-size:var(--panel-title);letter-spacing:-.02em}
 .radio-register aside p{margin-bottom:12px}
-.radio-register aside a{min-height:var(--content-control);display:flex;align-items:center;border-top:1px solid var(--border)}
+.radio-register aside > a{min-height:var(--content-control);display:flex;align-items:center;border-top:1px solid var(--border)}
 .radio-register .observer-registration{margin:0 0 12px;max-width:none}
 .radio-register summary{padding-block:10px;color:var(--text-secondary)}
 .radio-register .observer-registration label{gap:7px}

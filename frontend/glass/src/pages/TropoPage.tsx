@@ -151,8 +151,8 @@ export const TropoPage: React.FC = () => {
   const status = expired ? 'Forecast expired' : stale ? 'Stale forecast' : '';
   const valueText = formatValid(step.valid) + ', UK land peak ' + peak + ', ' + tier.shortLabel
     + ', frame ' + (selected + 1) + ' of ' + frames.length;
-  return <div className="forecast-view" data-refresh={refresh} data-moving={moving}>
-    <SitePageHeader title="Tropospheric ducting" subtitle="Analysis"/>
+  return <div className="forecast-view" data-expired={expired} data-refresh={refresh} data-moving={moving}>
+    <SitePageHeader title="Tropospheric ducting" subtitle={expired ? 'Past forecast only' : 'Analysis'}/>
     <div className="forecast-scene">
       <LazyMapBoundary className="tropo-map" label="Forecast map"
         fallback={<div className="forecast-map-state" role="status">Loading forecast map…</div>}>
@@ -182,7 +182,7 @@ export const TropoPage: React.FC = () => {
       <div className="forecast-readout">
         <div className="forecast-time" id="forecast-when">
           <strong><time dateTime={step.valid}>{formatValid(step.valid)}</time></strong>
-          {status && <span>{status}</span>}
+          {status && <span role="status">{status}</span>}
         </div>
         <div className="forecast-buttons">
           <button type="button" aria-disabled={!selected} aria-label="Previous forecast step"

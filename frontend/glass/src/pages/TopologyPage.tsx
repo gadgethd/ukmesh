@@ -176,7 +176,7 @@ export function TopologyPage() {
   }, [bridgesOnly, location.key, navigate, selected]);
 
   return <div className="topology-page site-content">
-    <SitePageHeader title="Repeater topology" subtitle="Network"/>
+    <SitePageHeader title="Repeater topology" subtitle={`Archive · ${dateLabel}`}/>
     <section className="mesh-atlas mesh-topology">
       <LazyMapBoundary className="topology-page__map" label="Geographic repeater topology">
         <TopologyMap region="archive" nodes={visible.nodes} links={visible.links} selectedNodeId={selected} bridgeNodeIds={bridges}

@@ -223,6 +223,54 @@ async function register(app) {
   await app.click('Prove ownership');
 }
 
+test('Username feedback follows the current value, keeps focus and allows recovery',async t=>{
+  let attempts=0;
+  const app=await setup(t,{webgl:false,width:390,height:844,api:async(route,path)=>{
+    if(path!=='/api/device-enrollment/availability')return false;
+    const {handle}=route.request().postDataJSON();
+    if(handle!=='retry-owner'||attempts++)return false;
+    await route.fulfill({status:503,json:{error:'unavailable'}});
+    return true;
+  }});
+  const {page,button}=app;
+  await connect(app,'/flash?mode=register');
+  await app.step('network');
+  const input=field(page,'Owner username (optional)');
+  const feedback=page.locator('.guided-availability');
+  await input.fill('wrong name');
+  await expect(input).toHaveAttribute('aria-invalid','true');
+  await expect(input).toHaveAccessibleDescription(/Start with a lowercase letter/);
+  await input.fill('occupied');
+  await expect(feedback).toContainText('Checking username');
+  await expect(button('Continue')).toBeDisabled();
+  await expect(input).toHaveAccessibleDescription(/username is unavailable/);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAttribute('aria-invalid','true');
+  const colours=()=>input.evaluate(el=>{
+    const s=getComputedStyle(el);
+    return [s.borderTopColor,s.outlineColor,s.outlineStyle];
+  });
+  const danger=await colours();
+  assert.equal(danger[0],danger[1]);
+  assert.equal(danger[2],'solid');
+  assert.equal(danger[0],await feedback.evaluate(el=>getComputedStyle(el).color));
+  await expect(feedback.locator('svg')).toBeVisible();
+  await input.fill('retry-owner');
+  await expect(feedback).toContainText('Couldn’t check');
+  await expect(input).toHaveAttribute('aria-invalid','false');
+  await expect(button('Continue')).toBeDisabled();
+  await app.click('Try again');
+  await expect(feedback).toContainText('Username available');
+  assert.notEqual((await colours())[0],danger[0]);
+  await expect(button('Continue')).toBeEnabled();
+  await input.fill('');
+  await expect(feedback).toBeEmpty();
+  await expect(button('Continue')).toBeEnabled();
+  assert.equal(attempts,2);
+  assert.deepEqual(writes((await app.fixture()).commands),[]);
+  await app.check();
+});
+
 test('Register existing as a signed-in owner, no second password or profile write',async t=>{
   const app=await setup(t,{owner:'test-owner',webgl:false});
   await register(app);
@@ -465,7 +513,11 @@ test('A reduced-motion, keyboard and SVG path remains usable without a WebGL con
   await expect(page.locator('.guided-mcrs')).toHaveCSS('--observer-contrast','1');
   await expect(page.locator('.guided-hardware')).toHaveAttribute('data-paused','true');
   await expect(page.locator('.guided-hardware canvas')).toBeHidden();
-  await expect(page.locator('.guided-feedback')).toContainText('Web Serial');
+  const compatibility=page.locator('.guided-compatibility');
+  await expect(compatibility).toContainText('Web Serial');
+  await expect(compatibility).toBeInViewport({ratio:1});
+  assert.ok((await compatibility.boundingBox()).y < (await page.locator('#guided-task-title').boundingBox()).y);
+  for (const link of await page.locator('.guided-links a').all()) assert.ok((await link.boundingBox()).height>=44);
   await click('Clip-on');await app.capture('fallback',true);
   await click('Antenna attached');await app.step('board');
   await page.getByRole('radio').first().focus();
@@ -540,7 +592,7 @@ for(const [width,height,contrast,variant=''] of [
     if(width>=1280)assert.ok(Math.max(...levels)-Math.min(...levels)<=3,'Action heights '+levels.join(', '));
     if(width===390||width===1440||width===3840) {
       await app.go('/login');
-      await expect(page.getByRole('heading',{name:'Observer sign-in'})).toBeVisible({timeout:width===3840?25_000:10_000});
+      await expect(page.getByRole('heading',{name:'Owner sign-in'})).toBeVisible({timeout:width===3840?25_000:10_000});
       await capture('login-'+label,width<500);
       app.state.owner='test-owner';
       app.state.verification=status('probation');

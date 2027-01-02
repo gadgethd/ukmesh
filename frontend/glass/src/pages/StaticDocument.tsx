@@ -83,6 +83,7 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
     }
     setTotal(count);
   },[library,status,term,category]);
+  const rightsTopic = topics.indexOf('Your rights') + 1;
   return <div className={`site-static-document ${library?'ref-source':privacy?'ref-privacy':''}`} data-loading={status === 'loading' || undefined}>
     <SitePageHeader title={title} subtitle={section} />
     {library&&<>
@@ -106,7 +107,7 @@ export function StaticDocument({ url, title, section }: { url: string; title: st
         <button className="site-btn site-btn--ghost" onClick={() => { search(''); choose(''); filterInput.current?.focus(); }}>Clear filters</button></div>}
     </>}
     {privacy&&<div className="ref-privacy-title"><h2>Privacy at UK Mesh</h2>
-      <a href={location.pathname+'#topic-5'}>Your rights ↓</a></div>}
+      {rightsTopic > 0 && <a href={location.pathname+'#topic-'+rightsTopic}>Your rights ↓</a>}</div>}
     {topics.length > 0 && !library && (
       <nav className="document-topics" aria-label="On this page">
         <strong>On this page</strong>

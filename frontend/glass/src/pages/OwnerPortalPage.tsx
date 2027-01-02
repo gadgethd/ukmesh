@@ -53,7 +53,7 @@ function OwnerAccount() {
               <h2>Owner portal</h2>
               <p>{hasGuidedFlasher()?'Check reporting, follow verification and manage your linked repeaters.':'Manage the repeaters linked to your MQTT account, compare signal strength and choose where to share packets.'}</p>
               <nav aria-label="Observer help">
-                {hasMcrsFlasher() && <Link to={hasGuidedFlasher()?'/flash?mode=register':'/flash?mode=manual'}><NavigationIcon name="register"/>Register an observer</Link>}
+                {hasMcrsFlasher() && <Link to={hasGuidedFlasher()?'/flash?mode=register':'/flash?mode=manual'}><NavigationIcon name="register"/>Register a repeater</Link>}
                 <Link to="/docs#topic-4"><NavigationIcon name="book"/>MQTT troubleshooting</Link>
                 <Link to="/health-check"><NavigationIcon name="health"/>Check radio reception</Link>
               </nav>

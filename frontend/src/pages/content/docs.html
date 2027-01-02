@@ -133,6 +133,35 @@
 
       <section class="prose-section">
         <h2>Troubleshooting</h2>
+        <h3>Registering a repeater over USB</h3>
+        <p>
+          Where the USB setup guide is available, choose <strong>Register existing repeater</strong>
+          for a radio that already runs compatible MCRS firmware. Use Chrome or Edge on a computer, a USB data cable and the same board throughout.
+          Close any serial monitor. If a username is taken, choose another, leave it blank for an automatic name
+          or sign in to your existing owner account before starting.
+        </p>
+        <p>
+          Save your one-time owner password before connecting to UK Mesh. It signs you in to the owner
+          portal. The repeater signs its own reports. A new flash does not necessarily change the repeater’s
+          identity or release an existing registration.
+        </p>
+        <h3>Wi-Fi connects but the clock is out of sync</h3>
+        <p>
+          Signed reporting needs an accurate clock. Once the board has a Wi-Fi address, allow up to
+          90 seconds for time synchronisation. Check that the network has internet access and allows
+          NTP, then run the check again. Change the password only if the board cannot join Wi-Fi.
+        </p>
+        <h3>Signed reporting has not started</h3>
+        <p>
+          Check the owner portal for a device sign-in, a status update and the first received packet.
+          If the MQTT restart reply was lost, check the saved settings first. To finish an interrupted
+          setup, sign in and register the existing repeater again. UK Mesh uses MQTT slot 1.
+          Back up any settings you need before replacing them.
+        </p>
+        <p>
+          A connected repeater may still be waiting for nearby traffic. Its reports stay private
+          during verification. The owner portal shows progress and any expiry date.
+        </p>
 
         <h3>RSSI and SNR</h3>
         <p>

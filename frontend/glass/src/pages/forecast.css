@@ -86,6 +86,11 @@
 .forecast-readout{min-inline-size:175px}
 .forecast-time{display:grid;gap:2px}
 .forecast-time span{color:#ffd77e;font-size:.92em}
+.forecast-view[data-expired=true] .forecast-deck{border-color:#ffce766b}
+.forecast-view[data-expired=true] .forecast-time span {
+  justify-self:start;font-size:max(13px,.95em);font-weight:650;line-height:1.35;
+  padding:3px 7px;border-radius:6px;background:#ffd77e;color:#302008;
+}
 .forecast-buttons {display:flex;gap:6px;margin-top:6px}
 .forecast-buttons button,.forecast-deck .forecast-best{border-radius:9px;border:1px solid var(--border);background:var(--bg-panel-alt)}
 .forecast-buttons button{height:var(--content-control);min-width:var(--content-control);font-size:1.5em;display:flex;align-items:center;justify-content:center}

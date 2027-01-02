@@ -1,0 +1,17 @@
+/* Both the page actions and the global actions include buttons and links. */
+.site-header :is(.site-header__page-actions .site-btn, .site-jump, .site-header__owner) {
+  font: 600 13px/1.25 var(--font-body);
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0 11px;
+  gap: 8px;
+  white-space: nowrap;
+}
+.site-header :is(.site-header__page-actions, .site-header__actions) svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 899px) {
+  .site-header .site-header__page-actions .site-btn { padding-inline: 0; }
+}

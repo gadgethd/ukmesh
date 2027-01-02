@@ -451,6 +451,14 @@ html[data-glass] .site-main .analysis-view .analysis-check input[type=checkbox]:
   .stats-page .stats-international time { margin-inline-start:auto }
 }
 @media(max-width:760px) {
+  .stats-page > .analysis-head:first-of-type { display:grid;grid-template-columns:minmax(0,1fr);gap:16px }
+  .stats-page > .analysis-head label select { flex:1;min-height:44px }
+  .stats-page .stats-refresh { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;margin-block:4px 18px }
+  .stats-page .stats-refresh p { margin:0;font-size:14px;line-height:1.45 }
+  .stats-page .stats-refresh time { display:block;white-space:normal;font-weight:550;color:var(--text-primary) }
+  .stats-page .stats-refresh .site-btn { min-height:44px;padding-inline:14px }
+  .stats-page .analysis-readouts > div { padding:14px 12px;gap:4px }
+  .stats-page .analysis-readouts dt { font-size:13px;text-wrap:balance }
   .stats-page .stats-details { grid-template-columns:repeat(2,minmax(0,1fr)); padding-inline:0 }
   .stats-page .stats-archives a:not(.site-btn) { grid-template-columns:1fr auto }
   .stats-archives a>span:nth-child(2) { grid-row:2; font-size:13px }

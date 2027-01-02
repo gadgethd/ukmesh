@@ -104,8 +104,8 @@ export function StatsContent({ example, snapshot, inventory }: ContentProps) {
     {snapshot && <div className="analysis-head stats-refresh">
       <div>
         <p role={failed ? 'alert' : 'status'}>
-          {failed ? 'Refresh failed. ' : snapshot.stale && 'Stale snapshot · '}
-          {windowEnd != null && <>DEV network · 24h to <time dateTime={new Date(windowEnd).toISOString()}>{utcTime(windowEnd)}</time>
+          {failed ? 'Refresh failed. DEV network · ' : snapshot.stale && 'Stale snapshot · '}
+          {windowEnd != null && <>24 hours to <time dateTime={new Date(windowEnd).toISOString()}>{utcTime(windowEnd)}</time>
             {changed && (windowEnd > fromHome ? ' · Newer snapshot than Home' : ' · Older snapshot than Home')}
           </>}
         </p>

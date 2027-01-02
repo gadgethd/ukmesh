@@ -209,7 +209,7 @@ export function useSetup({initial='home',owner,onBusyChange}:WizardProps) {
         case 'flash':
           if (!board || !confirmed) return;
           connectTask(async(port,signal)=>{
-            report('Checking the pinned DEV firmware');
+            report('Checking the pinned MCRS firmware');
             try { await installSetup(port,board,flashProgress,signal); }
             catch(error) {
               if (error instanceof SetupError && error.recovery==='verify') go('boot');

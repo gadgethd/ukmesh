@@ -44,7 +44,7 @@ export function RegionsPage() {
   }, [setParams]);
 
   return <div className="regions-page site-content">
-    <SitePageHeader title="MeshCore regions" subtitle="Network"/>
+    <SitePageHeader title="MeshCore regions" subtitle="Archive · 10 Nov 2026"/>
     <section className="mesh-atlas mesh-regions">
       <aside className="atlas-rail">
         <header>

@@ -11,8 +11,8 @@
 .observer-registration label { display: grid; gap: 4px; font-weight: 600; }
 .observer-registration input {
   width: 100%;
-  min-height: var(--ukmesh-control);
-  border: 1px solid var(--ukmesh-muted);
+  min-height: max(44px, var(--ukmesh-control, 44px));
+  border: 1px solid var(--border-bright, var(--ukmesh-muted));
   border-radius: var(--radius);
   padding-inline: 12px;
   background: var(--bg-base);
@@ -21,9 +21,9 @@
 }
 .observer-registration p { margin: 0; }
 .observer-registration code { overflow-wrap: anywhere; }
-.observer-registration .site-btn { justify-self: start; }
+.observer-registration .site-btn { justify-self: start; white-space: normal; min-height: 44px; }
 .observer-registration .site-btn:disabled { opacity: .65; cursor: wait; }
-.observer-registration [role="alert"] { color: var(--ukmesh-danger); }
+.observer-registration [role="alert"] { color: var(--danger, var(--ukmesh-danger)); }
 .observer-registration .enrollment-progress {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -5,7 +5,7 @@
 .site-nav__link .outbound{margin-left:auto;color:var(--text-secondary);font-size:13px}
 .site-layout .site-nav__label{font:580 10.5px var(--font-body);padding:14px 10px 8px;letter-spacing:.085em}
 .site-layout .site-nav__group:first-child .site-nav__label{padding-top:6px}
-.site-layout .site-header__actions>.site-jump,.site-layout .site-header__owner{border-radius:7px;min-height:40px;font:550 13px var(--font-body)}
+.site-layout .site-header__actions>.site-jump,.site-layout .site-header__owner{border-radius:7px}
 .site-layout .site-finder{border-color:var(--border);border-radius:14px}
 .site-layout .site-finder__bar h2{font:620 20px/1.2 var(--font-body);letter-spacing:-.03em}
 .site-layout .site-finder__form input{border-radius:8px}

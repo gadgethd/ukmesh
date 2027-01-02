@@ -53,9 +53,6 @@ html[data-glass] .site-layout select:not([multiple]){
  background-color:#ffffff0c;
 }
 html[data-glass] .site-layout .site-header .site-header__owner{color:var(--text-primary)}
-html[data-glass] .site-layout :is(.site-header__owner,.site-jump){
- padding-inline:15px;min-height:38px;
-}
 html[data-glass] .site-layout .site-finder{
  background:linear-gradient(150deg,#ffffff0c,transparent 60%),#191d20f0;
  backdrop-filter:blur(20px) saturate(150%);box-shadow:var(--rim),0 18px 70px #0006;border-color:#dafeff24
@@ -101,9 +98,6 @@ html[data-glass] :is(.directory-results a,.atlas-ranking button)[data-lit]:not([
   transition:transform .28s cubic-bezier(.22,.85,.36,1.35),box-shadow .18s,border-color .18s;
  }
  html[data-glass]:not([data-motion-paused]) .site-layout :is(.site-btn,.site-header__owner,.site-jump,.oh-start a,.archive-paging button,.stats-page__tab):active:not(:disabled){transform:scale(.965);transition-duration:.085s}
-}
-@media(max-width:720px){
- html[data-glass] .site-layout :is(.site-header__owner,.site-jump){padding-inline:11px}
 }
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){
  html[data-glass] .site-layout :is(.site-nav,.site-header,.site-finder,.home-matches,.site-main .oh-panel,.site-main .oh-readouts,.site-main .archive-body section){

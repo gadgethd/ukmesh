@@ -101,6 +101,40 @@ export function LocationFields({w}:{w:Wizard}) {
   </>;
 }
 
+function OwnerUsername({w}:{w:Wizard}) {
+  const id=useId();
+  const state=w.availability;
+  const invalid=state==='taken'||state==='invalid';
+  return <div className="guided-username" data-state={state}>
+    <label htmlFor={id}>Owner username (optional)</label>
+    <input id={id} value={w.handle} onChange={e=>w.name(e.target.value)} autoComplete="off"
+      autoCapitalize="none" spellCheck={false} maxLength={24} placeholder="Generate a username for me"
+      aria-invalid={invalid} aria-describedby={id+'-status '+id+'-hint'}/>
+    <div id={id+'-status'} role="status" aria-atomic="true" className="guided-availability">
+      {state!=='skip'&&<>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {state==='checking'?<path d="M10 2a8 8 0 1 1-8 8"/>:<>
+            <circle cx="10" cy="10" r="8"/>
+            <path d={state==='available'?'M6 10l3 3 5-6':'M10 6v5m0 3v.1'}/>
+          </>}
+        </svg>
+        <span>
+          {state==='checking'&&'Checking username…'}
+          {state==='available'&&'Username available. It will be reserved when you prove ownership.'}
+          {state==='taken'&&<>That username is unavailable. Choose another or <Link to="/login">sign in</Link>.</>}
+          {state==='invalid'&&'Start with a lowercase letter. Use only lowercase letters, digits or hyphens.'}
+          {state==='failed'&&<>Couldn’t check this username. <button type="button" className="site-btn site-btn--ghost" onClick={w.retryHandle}>Try again</button></>}
+        </span>
+      </>}
+    </div>
+    <p id={id+'-hint'} className="guided-help">
+      {state==='skip'?'Leave blank for a generated username, or start with a lowercase letter and use up to 24 lowercase letters, digits or hyphens. ':''}
+      Your password is issued once and cannot be replaced.
+    </p>
+  </div>;
+}
+
 export function AccountChoice({w}:{w:Wizard}) {
   return <>
     {w.newProfile&&<Tick checked={w.reporting} set={w.share}>
@@ -114,17 +148,7 @@ export function AccountChoice({w}:{w:Wizard}) {
         {w.options.temporary&&<p className="guided-warning">Reporting stays private. DEV removes each new observer after one hour, even if it stays online.</p>}
         {w.options.owner?<p>Link this device to <strong>{w.options.owner}</strong>. Your sign-in stays the same.</p>:<>
           <p>Already have an account? <Link to="/login">Sign in to your owner portal</Link> before registering an existing repeater.</p>
-          <label>Owner username (optional)
-            <input value={w.handle} onChange={e=>w.name(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={24} placeholder="Generate a username for me"/>
-          </label>
-          <div role="status" className="guided-help">
-            {w.availability==='checking'&&'Checking username…'}
-            {w.availability==='available'&&'Username available. It will be reserved when you prove ownership.'}
-            {w.availability==='taken'&&'That username is unavailable. Choose another or sign in to your existing account.'}
-            {w.availability==='invalid'&&'Start with a lowercase letter and use only lowercase letters, numbers or hyphens.'}
-            {w.availability==='failed'&&<>Couldn’t check this username. <button type="button" className="site-btn site-btn--ghost" onClick={w.retryHandle}>Try again</button></>}
-          </div>
-          <p className="guided-help">Start with a lowercase letter. Use up to 24 lowercase letters, digits or hyphens. Your password is issued once and cannot be replaced.</p>
+          <OwnerUsername w={w}/>
         </>}
         <label>Reporting area (IATA)
           <select value={w.profile.iata} onChange={e=>w.change({iata:e.target.value})}>

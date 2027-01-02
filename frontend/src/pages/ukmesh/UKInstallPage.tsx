@@ -3,6 +3,7 @@ import '../docs-pages.css';
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { ObserverRegistrationForm } from '../../components/ObserverRegistrationForm.js';
+import { hasGuidedFlasher } from '../../features/mcrs/guidedEnabled.js';
 import { getCurrentSite, hasMcrsFlasher } from '../../config/site.js';
 
 const HARDWARE = [
@@ -167,6 +168,14 @@ export const UKInstallPage: React.FC = () => {
 
         <section className="prose-section" id="mqtt-observer" aria-labelledby="mqtt-observer-title">
           <h2 id="mqtt-observer-title">Add an MQTT observer</h2>
+          {hasGuidedFlasher() && <>
+            <p>
+              For an MCRS repeater, <Link to="/flash">set up a new radio</Link> or{' '}
+              <Link to="/flash?mode=register">register a compatible repeater</Link> over USB.
+              The guide configures signed reporting in slot 1. Keep the owner password for the portal.
+            </p>
+            <h3>Linux bridges and manual registration</h3>
+          </>}
           <p>
             If you want your repeater or room server to feed the public dashboards, run an observer bridge on a Linux host
             connected to the node over USB. The bridge publishes what the node hears to the shared UK Mesh broker.
@@ -204,7 +213,8 @@ Password: <your password>`}</pre>
               to flash a firmware build with the MQTT bridge built in directly to your repeater node — no separate Linux device needed.
             </>}
           </div>
-          <h3>Firmware MQTT settings: change the default topic root</h3>
+          <h3>Topic settings for password-based observers</h3>
+          {hasGuidedFlasher() && <p>Skip these manual settings if you used the USB guide. It has already set the topic and device authentication.</p>}
           <p>
             The firmware default <code>meshcore</code> is incomplete for this broker. Your MQTT login may succeed
             while the broker denies every publish, leaving the device invisible on the dashboard.
@@ -238,7 +248,7 @@ get mqtt.1.topic.root`}</pre>
             <p>Flash MCRS, configure Wi-Fi and register your repeater over USB.</p>
             <p>
               <Link to="/flash" className="site-btn site-btn--primary">Open the MCRS flasher</Link>{' '}
-              <Link to="/flash?mode=manual" className="site-btn site-btn--ghost">Register observer</Link>
+              <Link to="/flash?mode=manual" className="site-btn site-btn--ghost">Request manual registration</Link>
             </p>
           </> : <ObserverRegistrationForm />}
         </section>

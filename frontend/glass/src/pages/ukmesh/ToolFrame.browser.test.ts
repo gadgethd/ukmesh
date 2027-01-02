@@ -24,6 +24,15 @@ browserTest('HopReach opens immediately below the header and fills the remaining
         const header = document.querySelector('.site-header')!.getBoundingClientRect();
         return frame.top === header.bottom && frame.bottom === innerHeight;
       })).toBe(true);
+      const actions=page.locator('.site-header__page-actions .site-btn, .site-header__actions :is(.site-jump,.site-header__owner):visible');
+      const metrics=await actions.evaluateAll(elements=>elements.map(el=>{
+        const style=getComputedStyle(el);
+        const icon=el.querySelector('svg')!;
+        return [style.fontFamily,style.fontSize,style.fontWeight,style.height,getComputedStyle(icon).width].join('/');
+      }));
+      expect(metrics).toHaveLength(4);
+      expect(new Set(metrics).size).toBe(1);
+      expect(metrics[0]).toMatch(/Inter.*\/13px\/600\/44px\/18px/);
     }
   } finally { await browser.close(); }
 });

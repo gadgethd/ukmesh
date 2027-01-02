@@ -161,8 +161,8 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
     <SitePageHeader title="Become an observer" subtitle="Radio setup" />
     <header className="mcrs-header">
       <div>
-        <h2>Become an observer</h2>
-        <p>Set up a repeater over USB or register a configured observer for MQTT.</p>
+        <h2>{manual?'Manual registration':'Become an observer'}</h2>
+        <p>{manual?'Already running a repeater or Linux bridge? Use its public key to request MQTT access.':'Set up a repeater over USB or register a configured observer for MQTT.'}</p>
       </div>
       <ExistingObserverNote />
     </header>
@@ -179,7 +179,7 @@ export function Flasher({ manual, owner, onBusyChange, onReturnToOwner }: {
       <aside>
         <h3>Before you start</h3>
         <p>Have your observer’s 64-character public key ready. Keep the private key on your device.</p>
-        <p>Use the same device to sign the verification challenge.</p>
+        <p>For automatic signed reporting on a compatible MCRS repeater, <Link to="/flash?mode=register">register over USB</Link>.</p>
         <Link to="/docs#topic-4">Troubleshoot MQTT</Link>
       </aside>
     </div> : <>

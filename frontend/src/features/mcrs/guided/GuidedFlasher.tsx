@@ -78,7 +78,7 @@ function Task({w}:{w:Wizard}) {
         <li><strong>{w.updating?'Keep your existing setup':w.proofOnly?'Link without changing settings':!w.newProfile?'Register without reflashing':'Check your backup'}</strong>
           <span>{w.updating?'Only a newer, reviewed application can be installed. Your settings and identity are preserved.':
             w.proofOnly?'USB signing confirms control of the repeater. Its reporting setup stays unchanged.':
-            !w.newProfile?'You’ll need compatible DEV firmware, a working Wi-Fi connection and a synchronised clock.':
+            !w.newProfile?'You’ll need compatible MCRS firmware, a working Wi-Fi connection and a synchronised clock.':
             'Flashing replaces firmware. Save your current settings and identity before starting.'}</span></li>
       </ol>
     </>;
@@ -87,7 +87,7 @@ function Task({w}:{w:Wizard}) {
     case 'flash': return <>
       <dl className="guided-review">
         <div><dt>Board</dt><dd>{w.board?.name} · {w.board?.flashSize}</dd></div>
-        <div><dt>DEV firmware</dt><dd><code>MCRS {setupBuild}</code></dd></div>
+        <div><dt>Firmware</dt><dd><code>MCRS {setupBuild}</code></dd></div>
       </dl>
       <p>Connect USB, hold {w.board?.id==='heltec-wsl3'?'USER':'PRG'}, tap RST and release both. Choose the matching port when prompted.</p>
       <p className="guided-warning">This overwrites the current firmware. Old Wi-Fi or broker settings may still be active after restart until you apply the new profile.</p>
@@ -163,6 +163,10 @@ export default function GuidedFlasher(props:WizardProps) {
         {inline?<Link to="/flash">Set up a new repeater</Link>:<Link to="/flash?mode=manual">Manual setup</Link>}
       </nav>}
     </header>
+    {!w.supported&&!terminal&&<p className="guided-warning guided-compatibility" role="status">
+      <strong>USB setup needs a computer.</strong> Open this page in Chrome or Edge with Web Serial over HTTPS.
+      {' '}<Link to="/flash?mode=manual">Use manual setup</Link> for an already configured observer.
+    </p>}
     {!inline&&<nav className="guided-journeys" aria-label="Choose a repeater task">
       {(['home','remote','update'] as const).map((id,index)=><button type="button" key={id} aria-pressed={w.journey===id} disabled={w.busy||w.step==='password'} onClick={()=>{if (id!==w.journey) select(id);}}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -179,7 +183,6 @@ export default function GuidedFlasher(props:WizardProps) {
           <Task w={w}/>
         </fieldset>
         <div className="guided-feedback">
-          {!w.supported&&!terminal&&<p className="guided-warning" role="status">USB setup needs Chrome or Edge on a computer with Web Serial and a secure connection. <Link to="/flash?mode=manual">Use manual setup</Link></p>}
           {w.busy&&<div role="status"><p>{w.progress||'Choose your repeater in the USB port dialog.'}</p>
             <progress aria-label="USB progress" max={100} value={w.percent}/>{w.percent!==undefined&&<span>{w.percent}%</span>}
           </div>}

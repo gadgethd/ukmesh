@@ -25,9 +25,9 @@ export function OwnerLoginSection(props: {
 }) {
   return (
     <section className="prose-section owner-login">
-      <h2 className="mesh-title">Observer sign-in</h2>
+      <h2 className="mesh-title">Owner sign-in</h2>
       {props.guided
-        ? <p>Use the username and password you saved during registration, or your existing MQTT login. UK Mesh issues each new portal password once. Nobody can reset or replace it.</p>
+        ? <p>Use the owner username and password you saved during setup. Existing observers can use their MQTT login. UK Mesh can’t reset a one-time owner password.</p>
         : <p>Sign in with the MQTT username and password for your observer.</p>}
       <form className="owner-login__form" onSubmit={props.onSubmit}>
         <div className="owner-login__field">

@@ -17,7 +17,8 @@
 .record-browser p{margin-top:5px}
 .archive-title{display:flex;align-items:baseline;justify-content:space-between;min-width:0;gap:6px 12px}
 .archive-title>div{min-width:0}
-.archive-title h3{font-size:var(--body);flex:none;color:var(--text-secondary);font-weight:500;letter-spacing:0}
+.archive-title h3{font-size:var(--body);flex:none;color:var(--accent);font-weight:580;letter-spacing:0}
+.record-browser :is(.archive-title,.history-head) p strong{color:var(--traffic);font:inherit;font-weight:600}
 .archive-title h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .archive-body {
  display:grid;grid-template-columns:var(--directory-width) minmax(0,1fr);gap:var(--gap);
@@ -130,7 +131,7 @@
  .archive-query input{font-size:16px}
  .archive-title h2{white-space:normal}
  .archive-title{display:block}
- .archive-title h3{margin-top:12px}
+ .archive-title h3{margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
  .archive-detail{grid-template-rows:auto auto}
  .archive-plot{min-height:190px}
 }

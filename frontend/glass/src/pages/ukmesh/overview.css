@@ -198,7 +198,11 @@
  .oh-conditions a{grid-template-columns:1fr auto;column-gap:4px}
  .oh-conditions a small{grid-column:1/-1}
 }
-.oh-region-source{display:flex;justify-content:space-between;margin-block:4px}
+.oh-region-source{display:flex;align-items:center;justify-content:space-between;margin-block:4px;gap:4px;flex-wrap:wrap}
+.oh-region-source time{
+ color:var(--traffic);background:var(--traffic-tint);padding:2px 7px;
+ border-radius:6px;font-weight:580;font-variant-numeric:tabular-nums
+}
 .oh-regions ol{display:grid;grid-auto-rows:1fr;list-style:none;padding:0;margin:0;flex:1}
 .oh-regions li a{
  display:grid;grid-template-columns:1.5fr minmax(36px,1fr) 5ch;gap:10px;

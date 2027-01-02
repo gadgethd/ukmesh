@@ -42,9 +42,9 @@ function Conditions({site}:{site:RecordSite}){
     <header className="archive-title">
       <div>
         <h2 title={site.name}>{site.name}</h2>
-        <p>DEV archive · Last heard 13 Dec 2026 at {site.lastHeard} UTC</p>
+        <p><strong>Archive</strong> · Last heard 13 Dec 2026 at {site.lastHeard} UTC</p>
       </div>
-      <h3>Site conditions</h3>
+      <h3>Current weather and outlook</h3>
     </header>
     <div className="weather-heading">
       {data===undefined && <span className="ui-visually-hidden" role="status">Loading conditions</span>}
@@ -67,7 +67,7 @@ function Activity({site}:{site:RecordSite}){
  return <section className="archive-history">
   <div className="history-head">
    <h3>Advert receptions</h3>
-   <p>13 Dec 2026 · 15:30–16:30 UTC</p>
+   <p><strong>Archive</strong> · 13 Dec 2026 · 15:30–16:30 UTC</p>
    <strong>{totalReceptions(site)} total</strong>
   </div>
   <div className="archive-plot">{values.map((v,i)=><div key={i} title={clock(i)+' UTC · '+v+' receptions'}>

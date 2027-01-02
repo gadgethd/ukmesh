@@ -1,4 +1,4 @@
-UK Mesh DEV guided repeater setup
+UK Mesh guided repeater setup
 
 This guide adapts the supplied board models, USB console and update workflow for UK Mesh.
 The firmware licence is stored beside each pinned set of setup images.
