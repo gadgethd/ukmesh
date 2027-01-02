@@ -113,6 +113,12 @@ jobs:
           JS
       - run: npm test
       - run: npm run test:owner-integration
+      - name: Check private assessments and automatic signed signup
+        run: |
+          node --import tsx --test src/device/assessment.integration.test.ts
+          UKMESH_DEVICE_ENV=production UKMESH_DEVICE_ORIGIN=https://www.ukmesh.com \
+            UKMESH_DEVICE_TEMPORARY=false MQTT_SELF_ENROLLMENT=false \
+            node --import tsx --test src/device/qualification.integration.test.ts
       - name: Analysis integration (fails fast when PostgreSQL is absent)
         timeout-minutes: 5
         run: npm run test:analysis-integration

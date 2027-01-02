@@ -1,8 +1,8 @@
 # Permanent signed registration
 
-The public site keeps its existing manual registration route by default.
-The optional build below is for qualification. It does not enable a live
-service. The [physical checks](bench.md), a reviewed upgrade and a real
+UKMesh 2.5 targets self-service registration with automatic verification.
+The standard website remains the fallback. A build alone cannot enable
+registration. The [physical checks](bench.md), a reviewed upgrade and a real
 24-hour trial with independent witnesses are still outstanding. Keep DEV on
 its own one-hour policy. Never transfer a DEV database, account, credential,
 trial or verification decision to the permanent service.
@@ -75,6 +75,50 @@ examples, dated snapshots and DEV privacy page on DEV.
   `meshcore/{IATA}/{PUBLIC_KEY}/packets` with the matching status topic.
   Only the UK Mesh network can supply witnesses. The existing publisher
   broker, its ACL and other public feeds are independent of these signups.
+
+## Automatic signup at the UKMesh 2.5 upgrade
+
+Prepare this mode during the upgrade. Keep the signed route closed while
+migrating and testing. Run the isolated qualification and record the board,
+TLS, reviewed firmware upgrade and independent 24-hour trial evidence before
+opening public access. If any prerequisite is missing, use the standard
+website and report the outstanding check. Do not approve individual devices
+to work around a missing trial.
+
+1. Verify the signed `website-signed` component (`meshcore-website-signed`)
+   and the fallback `website` from the same release. Set `WEBSITE_IMAGE`
+   to the reviewed signed-signup digest for activation. A runtime variable
+   cannot add the guided flow to an already built website. The firmware
+   mount prepared above is required even with the signed-signup image.
+2. Use the app and inventory overrides above on their respective projects.
+   Preserve the live project names, base files, other overlays and original
+   env files. Append `--env-file scripts/device-production/automatic.env`
+   **after** the explicit site env file on both Compose invocations and
+   include `--profile signed` on the app. Use these options consistently
+   for the selected mode. Keep site-specific values outside the checkout.
+   Shell exports take precedence over env files. Check the effective flags
+   with a filtered Compose config before applying any changes.
+3. Confirm signed MQTT on the API, ingest and gateway, registration on the API,
+   inventory on the reloader, and promotion on ingest. Keep the operator UI,
+   temporary trials, migration and password self-enrolment off. Preserve the
+   split ingest client and existing Mosquitto sessions. Start the isolated
+   relay, inventory worker, gateway and signed ingestion before exposing
+   registration. Keep the site closed until owner login, private reception,
+   existing observer continuity and manual fallback pass.
+4. Verify the first assessment is scheduled 24 hours after the first valid
+   reception. Complete evidence requires at least 100 distinct receptions,
+   30 matches, two independent witness owners and six matched hours. Serious
+   incidents and missing evidence prevent approval. Qualified observers
+   transition automatically. Only new eligible reports after the decision
+   become public. Private history stays private.
+5. Insufficient evidence stays private. Daily checks continue over the rolling
+   seven-day window, even in the review state. An observer can qualify later
+   without an operator. Quarantine, revocation and unresolved incidents are
+   separate exceptions. Never grant trust just because time elapsed.
+
+For rollback remove the automatic env file from both invocations and explicitly
+select the settings below. Preserve signed transport for existing radios if
+only registration needs to close.
 
 ## Controls and rollback
 

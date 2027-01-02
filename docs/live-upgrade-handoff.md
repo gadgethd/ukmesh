@@ -48,9 +48,13 @@ git diff --name-status "${live:?previous deployed source SHA}" "$release" -- 'ba
 - [ ] Preserve live routing and flags. Keep the ScotMesh credit and the
   existing live bridge setting. DEV keeps the bridge off. Do not import
   [DEV UI overlays](dev-ui-release.md), test accounts, keys or trials.
-  Keep manual registration and leave permanent signed enrolment off until
-  [qualification](device-observers/production.md) including the
-  [radio checks](device-observers/bench.md) and witnessed 24-hour trial.
+  Prepare [automatic signed signup](device-observers/production.md#automatic-signup-at-the-ukmesh-25-upgrade)
+  with the dedicated website digest and manual fallback. Complete the
+  [radio checks](device-observers/bench.md), reviewed upgrade and witnessed
+  24-hour trial before activation. Once qualified, apply the automatic
+  profile after migration and verify it before opening traffic. Leave the
+  operator UI off. If qualification remains open, retain the fallback and
+  record the activation blocker.
 - [ ] Follow the walkthrough in order. Drain writers, preserve the MQTT
   session, verify a fresh recovery point, migrate twice and check the owner
   database and grants. Use the correct split or combined handoff. Keep

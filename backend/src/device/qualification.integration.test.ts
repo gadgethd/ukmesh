@@ -3,14 +3,25 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { MeshCoreDecoder } from '@michaelhart/meshcore-decoder';
 import { connectFrame, fixture, identity, publishFrame, skip } from '../../test/deviceFixture.js';
-import { day, matchAllowance } from './config.js';
+import { parseEnv } from 'node:util';
+import { day, deviceConfig, matchAllowance } from './config.js';
 
 // The SQL boundary tests seed evidence sets directly. Here the same threshold
 // must be reachable via actual signed admission, both decoder paths and the
 // private/public routing gate. Only receipt and assessment times are advanced.
 test('decoded RX from two independent routes qualifies automatically and never backfills private traffic',
   { skip }, async t => {
-    const { sql, config, auth, register } = await fixture(t);
+    const { sql, config: fixtureConfig, auth, register } = await fixture(t);
+    const settings = parseEnv(readFileSync(new URL('../../../scripts/device-production/automatic.env', import.meta.url), 'utf8'));
+    const config = deviceConfig({
+      UKMESH_DEVICE_ENV: fixtureConfig.production ? 'production' : 'dev',
+      UKMESH_DEVICE_ORIGIN: fixtureConfig.origin,
+      UKMESH_DEVICE_TEMPORARY: 'false',
+      ...settings,
+    });
+    assert.ok(config.registration && config.transport && config.promotion);
+    assert.equal(config.operator, false);
+    assert.equal(config.network, fixtureConfig.network);
     const { admit, disconnect } = await import('./sessions.js');
     const { routeSigned, legacyIndex, advance } = await import('./evidence.js');
     const { assess } = await import('./assessment.js');

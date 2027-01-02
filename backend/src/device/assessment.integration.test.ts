@@ -103,7 +103,7 @@ test('24-hour assessments use rolling union, independent witnesses and a persist
     assert.equal((await sql.query('SELECT FROM core.device_windows WHERE node_id=$1',[key])).rowCount,1);
     assert.equal(await assess(config,now),0);
   });
-  await t.test('slow rural day-three pass and seven-day manual review after downtime', async () => {
+  await t.test('slow rural pass and automatic qualification after seven days in private review', async () => {
     const rural = await candidate();
     const quiet = await candidate();
     const isolated = await candidate();
@@ -124,9 +124,15 @@ test('24-hour assessments use rolling union, independent witnesses and a persist
     assert.equal((await totals(quiet,8)).distinct,0);
     await assess(config,at(8,matchAllowance));
     assert.equal(+(await get(quiet)).next_check,+at(9));
-    await maintainEvidence(at(8,matchAllowance));
+    // A quiet site can qualify later without an operator action.
+    await populate(isolated,100,30,6,2,at(8));
+    await complete(at(9,matchAllowance));
+    await assess({ ...config, operator:false },at(9,matchAllowance));
+    assert.equal((await get(isolated)).state,'trusted');
+    assert.equal((await get(quiet)).state,'review');
+    await maintainEvidence(at(9,matchAllowance));
     assert.equal((await sql.query('SELECT FROM core.device_receipts WHERE node_id=$1',[quiet])).rowCount,0);
-    assert.equal((await sql.query('SELECT FROM core.device_windows WHERE node_id=$1',[quiet])).rowCount,8);
+    assert.equal((await sql.query('SELECT FROM core.device_windows WHERE node_id=$1',[quiet])).rowCount,9);
   });
   await t.test('disabled promotion and incomplete evidence never qualify', async () => {
     const key = await candidate(at(9));

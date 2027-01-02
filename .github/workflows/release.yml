@@ -73,6 +73,16 @@ jobs:
             build_args: |
               VITE_APP_HOSTNAME=www.ukmesh.com
               VITE_SITE=ukmesh
+          - component: website-signed
+            image: meshcore-website-signed
+            context: .
+            file: Dockerfile.website
+            build_args: |
+              VITE_BUILD_TARGET=public-website
+              VITE_APP_HOSTNAME=www.ukmesh.com
+              VITE_SITE=ukmesh
+              VITE_NETWORK=ukmesh
+              VITE_PUBLIC_GUIDED_MCRS=true
           - component: website-dev
             image: meshcore-website-dev
             context: .
@@ -188,7 +198,7 @@ jobs:
             SOURCE_REVISION=${{ env.SOURCE_REVISION }}
             UKMESH_VERSION=${{ steps.identity.outputs.version }}
             ${{ matrix.component == 'health-check' && format('MESH_HEALTH_CHECK_REF={0}', steps.health_source.outputs.revision) || '' }}
-            ${{ matrix.component == 'website' && format('VITE_HOPREACH_ENABLED={0}', vars.UKMESH_HOPREACH_ENABLED || 'false') || '' }}
+            ${{ (matrix.component == 'website' || matrix.component == 'website-signed') && format('VITE_HOPREACH_ENABLED={0}', vars.UKMESH_HOPREACH_ENABLED || 'false') || '' }}
             ${{ matrix.component == 'website-dev' && format('VITE_HOPREACH_ENABLED={0}', vars.DEV_HOPREACH_ENABLED || 'false') || '' }}
             ${{ matrix.companion_path && format('COMPANION_REVISION={0}', steps.companion.outputs.revision) || '' }}
             ${{ matrix.build_args }}
@@ -296,6 +306,7 @@ jobs:
           - component: combined
           - component: app
           - component: website
+          - component: website-signed
           - component: website-dev
           - component: rf-worker
           - component: hopreach

@@ -233,7 +233,7 @@ After approval, tag the reviewed production revision and publish the release.
 If branch promotion changes the release revision, verify the final revision
 and rerun the affected gates before tagging. The
 `Signed container release` workflow scans and publishes evidence for
-all 12 components in the [release matrix](../.github/workflows/release.yml). The signing job runs for a version tag through the
+all 13 components in the [release matrix](../.github/workflows/release.yml). The signing job runs for a version tag through the
 `release-signing` environment. Verify each deployed digest, source revision
 and required companion source label before use. Use the same signed backend
 digest for the API, MQTT ingest and migration job.
@@ -419,9 +419,9 @@ migration ledger intact and retain the failed stores for review.
 
 ## 7. Pilot MQTT self-service separately
 
-This section covers password provisioning. Keep permanent signed registration
-off during promotion. Follow the separate [signed registration gates](device-observers/production.md)
-before enabling the guided build or signed services.
+This section covers password provisioning. For UKMesh 2.5 follow
+[automatic signed signup](device-observers/production.md#automatic-signup-at-the-ukmesh-25-upgrade)
+after the core migration. Leave the password pilot off for this deployment.
 
 Use an owned MCRS repeater and Linux bridge to qualify the production
 enrollment path before enabling it. Verify the user can choose a plain
