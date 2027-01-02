@@ -10,6 +10,12 @@ imports finalize layout in `sample:prepare`, after loading and convergence.
 This is explicit initialization/import maintenance, not a runtime clustering loop
 or a guarantee that later writes will preserve physical order indefinitely.
 
+For the [main upgrade](../../../../docs/runbook-migrate-ukmesh-1-to-2.md), compare full
+filenames. Both `170_private_repeater_display.sql` and `170_device_observers.sql`
+must be recorded even on a site that already applied 171. Migration
+`183_owner_setup_name.sql` adds the same nullable column as the separate
+owner database bootstrap in `../owner-auth.sql`.
+
 The immutable `016_private_prefixes.sql` has a PostgreSQL ambiguity in its
 historical rollup query. Environments that already applied it retain and verify
 its checksum. A completely empty database records an explicit

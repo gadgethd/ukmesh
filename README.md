@@ -25,7 +25,8 @@ and starts UKMesh, CoreScope and Beacon. Open `http://127.0.0.1:5173`. See the
 
 ## UKMesh 2.0
 
-- For an existing production deployment, follow the
+- For an existing production deployment, start with the
+  [live promotion checklist](docs/live-upgrade-handoff.md) and follow the
   [current main to ukmesh-dev migration walkthrough](docs/runbook-migrate-ukmesh-1-to-2.md).
 - For isolated setup and retained-data rehearsal, follow the
   [DEV migration guide](docs/dev-migration-2.0.md).

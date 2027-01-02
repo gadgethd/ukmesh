@@ -1,5 +1,6 @@
 # Upgrade a running UKMesh site from main to ukmesh-dev
 
+Start with the [promotion checklist](live-upgrade-handoff.md) before merging.
 Follow this walkthrough on the production host during an approved release
 window. Use the isolated DEV stack for rehearsal and the operator workstation
 for recovery evidence. Keep the exact production credentials, observer records,
@@ -9,14 +10,14 @@ private endpoints and receipts in protected operator storage.
 
 Use this route for an existing site on GitHub `main`. Both branches already
 identify as 2.0.0. On 2 January 2027 the source was
-`f208a87105efea84962260c3544456b8a9e04445`. Its 172 SQL migration files
+`cd14ced1857609303ceee5b81c8d824f2592684f`. Its 172 SQL migration files
 through `171_packet_frame_fields.sql` are unchanged in this candidate.
 The [Dev evidence](performance/storage-20270102.md) includes a restored
 older Dev database. It does not establish the state of your live database.
 
 ### Confirm the starting point
 
-In a maintenance checkout, fetch both branches without switching the running
+Before promotion, in a maintenance checkout, fetch both branches without switching the running
 checkout. Run each block in Bash and stop on error. Compare the running
 backend's image revision with the source below. If it differs, compare the
 actual deployed revision too. If either branch has advanced, review the
@@ -35,11 +36,17 @@ git diff --name-status "$base" "$candidate" -- 'backend/src/db/migrations/*.sql'
 git diff "$base" "$candidate" -- .env.example docker-compose.yml docker-compose.live.yml
 ```
 
-Expect **12 additions**. The runner uses full filenames. It must apply
+Save both SHAs with the release record. If the ancestry check fails, incorporate
+the newer main commits on DEV and repeat the checks. After promotion compare
+the saved base and the actual running revision with the final release SHA.
+Comparing the two moving branches after merging can hide the entire upgrade.
+
+Expect **13 additions** for the stated base. The runner uses full filenames. It must apply
 `170_device_observers.sql` even when `170_private_repeater_display.sql`
 and 171 are recorded. Then 172–177 install compression, ledger and packet
 storage support, 178–180 add compact facts, deliveries and daily analytics,
-and 181–182 add packet lookups. Never renumber a file or seed a ledger row.
+and 181–182 add packet lookups. Migration 183 adds the owner’s saved setup
+name. Never renumber a file or seed a ledger row.
 
 Record the following on the source and restored analytics database using a
 protected libpq service entry. Compare the complete ordered output. Stop on
@@ -58,13 +65,14 @@ SQL
 
 ### Rehearse first, then repeat on the live deployment
 
-1. Follow sections 1–3 below. Pin the candidate revision, rebuild its images
+1. Follow sections 1–2 below. Pin the candidate revision, build rehearsal images
    and restore the site's signed backup to isolated stores. Use a separate
    broker and block outbound delivery during rehearsal. Budget space for both
    packet stores, WAL, index builds and recovery. Measure the pause on that
    restore. Dev needed about 30 minutes for the main switch. If the broker
    cannot buffer the measured outage, pause publishers upstream first.
-2. Before section 4, drain the current MQTT session and pause all writers,
+2. For live, complete section 3 and rehearse the signed images first.
+   Before section 4, drain the current MQTT session and pause all writers,
    including privacy workers and scheduled mutations. Preserve the client ID
    and session. Take a verified recovery point. Run from the approved candidate
    checkout with the **live project's** Compose overlays for that environment.
@@ -91,6 +99,16 @@ SQL
    psql -X -v ON_ERROR_STOP=1 --single-transaction \
      -f backend/src/db/owner-auth.sql -f backend/src/db/migrations/170_device_observers.sql
    unset PGSERVICE
+   ```
+
+   The owner schema already includes the column added by
+   `183_owner_setup_name.sql`. Run these checks on the owner database
+   (analytics for a consolidated deployment) as the owner runtime role.
+   Both statements must succeed even when there are no rows.
+
+   ```sql
+   SELECT setup_name FROM core.owner_account_nodes LIMIT 0;
+   SELECT 1 FROM core.device_receipts LIMIT 0;
    ```
 
    Reconcile [analytics grants](upgrade-2.0.md#owner-authorization-and-configuration)
@@ -215,7 +233,7 @@ After approval, tag the reviewed production revision and publish the release.
 If branch promotion changes the release revision, verify the final revision
 and rerun the affected gates before tagging. The
 `Signed container release` workflow scans and publishes evidence for
-13 image digests. The signing job runs for a version tag through the
+all 12 components in the [release matrix](../.github/workflows/release.yml). The signing job runs for a version tag through the
 `release-signing` environment. Verify each deployed digest, source revision
 and required companion source label before use. Use the same signed backend
 digest for the API, MQTT ingest and migration job.
@@ -400,6 +418,10 @@ migration ledger intact and retain the failed stores for review.
 [Backup and restore](runbook-backup-restore.md)
 
 ## 7. Pilot MQTT self-service separately
+
+This section covers password provisioning. Keep permanent signed registration
+off during promotion. Follow the separate [signed registration gates](device-observers/production.md)
+before enabling the guided build or signed services.
 
 Use an owned MCRS repeater and Linux bridge to qualify the production
 enrollment path before enabling it. Verify the user can choose a plain

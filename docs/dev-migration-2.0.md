@@ -25,6 +25,7 @@ git fetch --no-tags origin \
   refs/heads/main:refs/remotes/origin/main \
   refs/heads/ukmesh-dev:refs/remotes/origin/ukmesh-dev
 git log --left-right --cherry-pick --oneline origin/main...origin/ukmesh-dev
+git merge-base --is-ancestor origin/main origin/ukmesh-dev || exit 1
 git diff --name-status origin/main origin/ukmesh-dev -- backend/src/db/migrations
 ```
 
@@ -109,7 +110,7 @@ covers themed assets and rollback.
    ```sql
    SELECT name, checksum_sha256
    FROM public.schema_migrations
-   WHERE left(name, 4) IN ('136_', '157_', '158_', '168_', '169_', '170_', '171_', '182_')
+   WHERE left(name, 4) IN ('136_', '157_', '158_', '168_', '169_', '170_', '171_', '182_', '183_')
    ORDER BY name;
    ```
 
